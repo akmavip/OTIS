@@ -134,7 +134,7 @@ Ba mươi hai ca không đạt **trùng khớp từng ca** với baseline và đ
 
 **Đối chiếu kết quả phân tích trên ảnh thật:** cùng 120 ảnh JPG của một buổi chụp, cùng toàn bộ model, chạy `tools/compare_v3_album.py` (workflow 3) trên baseline (đặt biến môi trường như launcher cũ) và trên OTIS_CULLING (không đặt biến nào). Kết quả **giống hệt**: 94 Đạt, 26 Lỗi, 0 Duyệt; cùng trạng thái mắt (50 OPEN, 49 UNKNOWN, 18 NO_FACE, 3 CLOSED), cùng số dấu hiệu và cùng quyết định, cảnh, đại diện của từng ảnh; ảnh nguồn không bị thay đổi byte nào.
 
-Kết quả chạy trên Windows của lần build này được ghi trong `dist\release\build-report.json` trên máy build; mục 7.4 ghi lại lần kiểm đã thực hiện.
+Kết quả build và chạy thử trên Windows được ghi ở mục 7.4.
 
 ### 7.3 Kiểm tra nhanh một EXE mới
 
@@ -148,6 +148,10 @@ Công cụ tự động sâu hơn: [tools/smoke_windows_package.ps1](../tools/sm
 ### 7.4 Nhật ký kiểm tra trên Windows
 
 Ghi lại mỗi lần build phát hành: ngày, commit, SHA-256 EXE, kết quả mục 7.3 và kết quả pytest trên Windows.
+
+| Ngày | Commit nguồn | EXE | Kết quả |
+|---|---|---|---|
+| 26/11/2026 | `c01dbd0` | 163.174.125 byte, SHA-256 `1f616d6dc091f08e4d83105a5e07907a9dd2b398ee1def000fff32b9860a6e73`, chưa ký | `build.cmd` trên Windows 11 x64, CPython 3.12.10: `PACKAGE_CONTENTS_VERIFIED`. Copy EXE và thư mục `models` sang thư mục có dấu “Thử di động OTIS” rồi mở thẳng EXE: tiêu đề và header đúng `OTIS_CULLING`; phân tích 24 ảnh JPG thật cho 22 Đạt, 2 Lỗi, trạng thái mắt 18 NO_FACE, 4 UNKNOWN, 2 CLOSED, 6 mặt được YuNet định vị, không có diagnostic thiếu model; **trùng khớp từng con số** với bản chạy source trên Linux cho cùng 24 ảnh. Dữ liệu ghi vào `%LOCALAPPDATA%\OTIS_CULLING`. Bản build trước đó (`13e9b05`) cho ra toàn bộ NO_FACE ở thư mục có dấu, dẫn tới bản sửa nạp YuNet từ bộ nhớ (mục 8). Chưa chạy pytest trên Windows. |
 
 ## 8. Thay đổi có chủ ý so với baseline
 
