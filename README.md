@@ -17,6 +17,40 @@ Không cần cài Python hay đặt cấu hình gì. Có thể copy cả thư m�
 
 Nếu `OTIS_CULLING.exe` chỉ nặng vài trăm byte, Git LFS chưa tải tệp thật: chạy `git lfs install` rồi `git lfs pull`.
 
+## Clone / pull sao cho đủ file (Git LFS)
+
+Các file nặng của repo này — `OTIS_CULLING.exe`, toàn bộ `models/*.onnx`, `*.task`, `*.npz` — được lưu bằng Git LFS: git chỉ giữ một file con trỏ vài trăm byte, file thật nằm ở kho LFS của GitHub và được tải xuống tự động khi clone/pull **nếu máy đã bật Git LFS**. Thiếu bước này thì code vẫn đủ nhưng exe và models chỉ là con trỏ, app không chạy được.
+
+Lần đầu clone, làm đúng thứ tự:
+
+```bat
+git lfs install
+git clone [private-link]
+cd OTIS
+git lfs pull
+```
+
+- `git lfs install` chỉ cần chạy một lần trên mỗi máy (Git for Windows đã kèm sẵn Git LFS).
+- `git lfs pull` chạy thêm cho chắc: nếu clone đã tải đủ file thật thì lệnh này không tải lại gì.
+
+Đã clone từ trước mà file chưa đủ, hoặc sau này cập nhật bản mới:
+
+```bat
+cd OTIS
+git pull
+git lfs pull
+```
+
+Kiểm tra đã đủ file thật chưa:
+
+```bat
+git lfs ls-files
+```
+
+Đồng thời nhìn dung lượng: `OTIS_CULLING.exe` phải nặng khoảng 156 MB và `models/clip_vision_uint8.onnx` khoảng 85 MB. File nào chỉ nặng vài trăm byte là file đó vẫn là con trỏ — chạy lại `git lfs pull`.
+
+Lưu ý: **không dùng nút Download ZIP trên GitHub** để lấy repo này. File ZIP chỉ chứa con trỏ LFS, không chứa exe và models thật; muốn đủ file phải clone bằng git như trên.
+
 Dữ liệu của ứng dụng (lịch sử, cài đặt, cache) nằm ở `%LOCALAPPDATA%\OTIS_CULLING`. Xóa thư mục này để làm sạch ứng dụng.
 
 ## Cấu trúc
