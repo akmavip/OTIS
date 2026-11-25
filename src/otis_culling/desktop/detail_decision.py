@@ -1,0 +1,175 @@
+"""A short decision for the current photo and its directly linked comparison."""
+from ..core import disposition, policy_disposition, record_outcome
+from ..media.face_evidence import FaceRegion, project_roi
+from .issue_presentation import dominant_issue, issue_badges
+
+
+def display_name(record):
+    return record.quality_evidence.get("burst_v3", {}).get("display_name") or record.asset.path.name
+
+
+def _visibility_witness(record, issue, lookup):
+    quality = record.quality_evidence
+    context = quality.get("subject_context") or {}
+    if issue == "FACE_NOT_VISIBLE":
+        people = quality.get("unlocated_faces", ())
+        selected = context.get("body_ids")
+    else:
+        people = record.face_evidence.get("face_observations", ())
+        selected = context.get("face_ids")
+    for person in people:
+        if person.get("significance") == "BACKGROUND" or (
+                selected is not None and person.get("face_id") not in selected):
+            continue
+        if issue == "FACE_REGION_UNCERTAIN" and not any(
+                region.get("code") == issue for region in person.get("review_regions", ())):
+            continue
+        peer_id = person.get("comparison_asset_id")
+        if peer_id and peer_id != record.asset.asset_id:
+            if witness := lookup(peer_id):
+                return witness
+    return None
+
+
+def comparison_record(record, lookup, records, focus_issue=None):
+    rel = record.quality_evidence.get("burst_v3", {})
+    if rel.get("state") == "PROVISIONAL":
+        return None
+    rep = rel.get("representative_id")
+    if rel.get("set_id") and rep and rep != record.asset.asset_id:
+        if target := lookup(rep):
+            return target
+    issue = focus_issue
+    if record.quality_evidence.get("policy_result"):
+        action, reason = policy_disposition(record.status, record.decision, record.quality_evidence)
+        if action == "review":
+            issue = issue or reason
+            if reason == "SIMILAR_REVIEW" and issue in _EYE | {"SIMILAR_REVIEW"}:
+                alternative = record.quality_evidence.get("subject_context", {}).get("eye_alternative") or {}
+                peer_id = alternative.get("asset_id")
+                if peer_id and peer_id != record.asset.asset_id:
+                    return lookup(peer_id)
+    if issue in {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN"}:
+        return _visibility_witness(record, issue, lookup)
+    current = record.asset.asset_id
+    rep = rel.get("representative_id")
+    if rep and rep != current:
+        if target := lookup(rep):
+            return target
+    if rep == current and rel.get("set_id"):
+        for member in records:
+            other = member.quality_evidence.get("burst_v3", {})
+            if (member.asset.asset_id != current and other.get("set_id") == rel["set_id"]
+                    and other.get("representative_id") == current):
+                return member
+    if record.quality_evidence.get("merge_protected"):
+        for row in records:
+            plan = row.quality_evidence.get("merge_plan_v3") or {}
+            base = plan.get("base")
+            for pair in plan.get("assignments", ()):
+                donor = pair.get("donor")
+                if base and donor and base != donor and current in (base, donor):
+                    if other := lookup(donor if current == base else base):
+                        return other
+    peer = rel.get("peer_id")
+    if peer and peer != current:
+        return lookup(peer)
+    return None
+
+
+_EYE = {"EYE_UNCERTAIN", "EYES_CLOSED", "HEAD_DOWN_EYE"}
+_QUESTIONS = {
+    "EYE_UNCERTAIN": "Biểu cảm và độ mở mắt của chủ thể có phù hợp?",
+    "EYES_CLOSED": "Chủ thể có nhắm mắt ngoài ý muốn?",
+    "HEAD_DOWN_EYE": "Dáng cúi đầu có thuộc khoảnh khắc cần giữ?",
+    "BLUR": "Vùng mặt chủ thể có đủ nét để giao?",
+    "BLUR_SUSPECTED_GLOBAL": "Chủ thể có đủ nét để giao?",
+    "FACE_NOT_VISIBLE": "Cử chỉ của chủ thể có đủ để giữ khoảnh khắc này?",
+    "FACE_REGION_UNCERTAIN": "Mặt chủ thể có bị che mất biểu cảm?",
+    "AWAY_FROM_CAMERA": "Hướng nhìn có phù hợp với cảnh chụp?",
+    "DARK_IMAGE": "Chủ thể có đủ sáng để giao?",
+    "TILT_WARNING": "Góc nghiêng có phù hợp với bố cục?",
+    "POSSIBLE_OUTSIDER": "Người tách khỏi nhóm có thuộc cảnh chụp?",
+}
+
+
+def measured_subjects(record, code):
+    """Named upright regions behind a decision; old catalogs have no such field."""
+    if code not in {"BLUR", "EYES_CLOSED"}:
+        return None
+    saved = record.quality_evidence.get("policy_result", {}).get("subject_regions")
+    if not isinstance(saved, list):
+        return None
+    faces = record.face_evidence.get("face_observations", ())
+    numbers = {f.get("face_id", f"face-{i}"): str(i + 1)
+               for i, f in enumerate(faces) if isinstance(f, dict)}
+    subjects = []
+    for entry in saved:
+        if not isinstance(entry, dict) or entry.get("code") != code:
+            continue
+        identifier = entry.get("face_id")
+        if not isinstance(identifier, str):
+            continue
+        box = FaceRegion(record.asset.asset_id, identifier, entry.get("box"))
+        if project_roi(box, display_size=(1, 1)) is not None:
+            subjects.append((numbers.get(identifier), box))
+    return subjects
+
+
+def detail_summary(record, peer):
+    if record.status == "PENDING":
+        return {None: "Đang chờ phân tích.", True: "Giữ theo lựa chọn của bạn.",
+                False: "Bỏ theo lựa chọn của bạn."}[record.decision.override]
+    quality = record.quality_evidence
+    rel = quality.get("burst_v3", {})
+    if quality.get("policy_result"):
+        action, reason = policy_disposition(record.status, record.decision, quality)
+    else:
+        action = disposition(record)
+        reason = dominant_issue(record.decision.issues)
+    if action == "source":
+        return "Vấn đề nguồn · Kiểm tra các tệp trùng tên."
+    if record.status not in ("OK", "PENDING"):
+        return {"UNREADABLE": "Không đọc được tệp nguồn.", "UNSUPPORTED": "Định dạng chưa được hỗ trợ."}.get(
+            record.status, "Chưa có kết quả phân tích.")
+    if action == "technical":
+        return "Chưa đủ phép đo · Phân tích lại nguồn."
+    from ..core import visible_override
+    if visible_override(record) is not None:
+        return "Giữ theo lựa chọn của bạn." if record.decision.override else "Bỏ theo lựa chọn của bạn."
+    if quality.get("merge_protected"):
+        return "Giữ làm nguồn ghép ảnh."
+    if action == "review":
+        question = _QUESTIONS.get(reason)
+        alternative = quality.get("subject_context", {}).get("eye_alternative") or {}
+        if reason == "SIMILAR_REVIEW" and peer and peer.asset.asset_id == alternative.get("asset_id"):
+            question = alternative.get("prompt")
+        if not question:
+            question = ("Hai tấm có biểu cảm hoặc cử chỉ nào cần giữ riêng?" if peer else
+                        "Bạn có muốn giữ khoảnh khắc này?")
+        return "Cần duyệt · " + question
+    if action == "reject":
+        kept_peer = (rel.get("state") in ("CONFIRMED", "MOMENT") and peer is not None
+                     and peer.asset.asset_id == rel.get("representative_id") and record_outcome(peer) is True)
+        if reason in {"BLUR", "EYES_CLOSED"}:
+            numbers = [n for n, _ in measured_subjects(record, reason) or () if n]
+            subject = "người " + ", ".join(numbers) if numbers else "chủ thể"
+            return ("Bỏ · Mặt " + subject + " bị mờ." if reason == "BLUR"
+                    else "Bỏ · " + subject.capitalize() + " nhắm mắt.") + (" Đã giữ " + display_name(peer) if kept_peer else "")
+        if kept_peer:
+            return "Bỏ ảnh dư · Đã giữ " + display_name(peer)
+        labels = issue_badges({reason}) if reason and reason in record.decision.issues else ()
+        return "Bỏ · " + labels[0].label if labels else "Bỏ theo kết quả lọc."
+    if reason == "COORDINATED_POSE":
+        return "Giữ động tác đồng loạt của nhóm."
+    if rel.get("state") == "VARIANT":
+        from ..culling.scenes import relation_label
+        return "Giữ lại · " + relation_label(record)
+    if (rel.get("state") in ("CONFIRMED", "MOMENT")
+            and rel.get("representative_id") == record.asset.asset_id):
+        return "Giữ làm ảnh đại diện."
+    if reason == "NO_CONFIRMED_DEFECT":
+        return "Giữ lại · Chưa có bằng chứng lỗi trên chủ thể."
+    if reason in _EYE:
+        return "Giữ lại · Gu lọc cho phép biểu cảm mắt này."
+    return "Giữ lại theo gu lọc."

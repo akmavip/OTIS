@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.venv-build/
+
+# Build output (the released exe is committed at the repository root)
+dist/
+build/
+
+# Local data and logs
+data/
+*.db
+*.sqlite3
+*.log

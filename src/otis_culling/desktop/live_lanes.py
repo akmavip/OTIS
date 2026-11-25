@@ -1,0 +1,389 @@
+"""Bounded native live progress, with thumbnails supplied by the analysis worker."""
+from __future__ import annotations
+
+from collections import Counter, OrderedDict, deque
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from ..engine import PhotoAnalysis
+from .otis_progress import ProgressStrip
+
+
+class LiveLanePanel(QWidget):
+    laneSelected = Signal(str)
+    thumbnailRequested = Signal(str, int)
+    openRequested = Signal(str)
+    groupExpanded = Signal(str)
+
+    _LANES = {'ANY': 'Tất cả', 'BLUR': 'Mờ / rung', 'EYES_CLOSED': 'Nhắm mắt',
+              'DUPLICATE': 'Gần giống'}
+    _ACCENTS = {'BLUR': '#ed7f89', 'EYES_CLOSED': '#d68fbb', 'DUPLICATE': '#d0af69'}
+
+    def __init__(self, parent=None, *, max_visible_group: int = 4, max_recent_records: int = 512):
+        super().__init__(parent)
+        self.max_visible_group = max(1, int(max_visible_group))
+        self.max_recent_records = max(16, int(max_recent_records))
+        self.selected_lane = 'ANY'
+        self.run_id: str | None = None
+        self.generation: int | None = None
+        self._records: dict[str, PhotoAnalysis] = {}
+        self._expanded: set[str] = set()
+        self._active_overflow_group: str | None = None
+        self._hovered_asset_id: str | None = None
+        self._preview_asset_id: str | None = None
+        self._latest_asset_id: str | None = None
+        self._visible_ids: tuple[str, ...] = ()
+        self._pictures: OrderedDict[str, tuple[bytes, QPixmap | None]] = OrderedDict()
+
+        self.setObjectName('otisLiveProgress')
+        self.setAccessibleName('Tiến độ lọc ảnh')
+        self.setStyleSheet('''
+            QFrame#otisProgressCard {background:#1b2028;border:1px solid #38414e;border-radius:9px;}
+            QScrollArea, QWidget#otisProgressSurface {background:#0b0d11;border:0;}
+            QLabel {color:#dce5f1;font:12px 'Segoe UI';background:transparent;}
+            QListWidget#otisRecentPhotos {background:#171c23;color:#cdd7e3;font:12px 'Segoe UI';
+                border:1px solid #39424f;border-radius:5px;padding:2px;}
+            QListWidget#otisRecentPhotos::item {padding:3px 5px;}
+            QListWidget#otisRecentPhotos::item:selected {background:#37465a;color:#f0f3f7;}
+            QLabel#otisProgressHeading {font-size:17px;font-weight:600;color:#e7edf6;}
+            QLabel#otisProgressNote {color:#9cacbf;}
+            QLabel#otisProgressSection {font-weight:600;color:#dce5f1;}
+            QLabel#otisEmptyStrip {border:1px dashed #4b5665;border-radius:6px;padding-left:12px;color:#9cacbf;}
+            QLabel#otisCurrentFrame {background:#171c23;border:1px solid #3f4956;border-radius:5px;color:#a8b6c8;}
+            QPushButton#otisLaneChoice {background:transparent;border:1px solid transparent;border-radius:4px;
+                padding:3px 7px;text-align:left;color:#c9d5e5;}
+            QPushButton#otisLaneChoice:checked {background:#293343;border:1px solid #43536c;color:#edf3fa;}
+            QPushButton#otisLaneChoice:hover, QToolButton#otisProgressPhoto:hover {border:1px solid #7488a4;}
+            QToolButton#otisProgressPhoto, QToolButton#otisProgressMore, QPushButton#otisProgressOverflow {
+                background:#20262e;color:#ced9e9;border:1px solid #444e5c;border-radius:5px;font:12px 'Segoe UI';}
+            QLabel#otisGroupSize {background:#493d28;color:#f0cd88;border-radius:7px;padding:0 4px;}
+        ''')
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(2, 4, 2, 4)
+        layout.setSpacing(16)
+        card = QFrame()
+        card.setObjectName('otisProgressCard')
+        card.setMaximumWidth(260)
+        left = QVBoxLayout(card)
+        left.setContentsMargins(12, 12, 12, 10)
+        left.setSpacing(3)
+        title = QLabel('Tiến độ lọc ảnh')
+        title.setObjectName('otisProgressHeading')
+        left.addWidget(title)
+        self.stage_values = {}
+        for key, label in (('scan', 'Quét thư mục'), ('analyze', 'Chấm ảnh'), ('group', 'Dựng kết quả')):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label))
+            row.addStretch()
+            value = QLabel('—')
+            value.setObjectName('otisProgressNote')
+            row.addWidget(value)
+            self.stage_values[key] = value
+            left.addLayout(row)
+        left.addSpacing(6)
+        self.results_heading = QLabel('Ảnh gần đây')
+        self.results_heading.setObjectName('otisProgressSection')
+        left.addWidget(self.results_heading)
+        self.lane_buttons = {}
+        for code in self._LANES:
+            button = QPushButton()
+            button.setObjectName('otisLaneChoice')
+            button.setCheckable(True)
+            button.clicked.connect(lambda _checked=False, key=code: self.select_lane(key))
+            self.lane_buttons[code] = button
+            left.addWidget(button)
+        self.photo_list = QListWidget()
+        self.photo_list.setObjectName('otisRecentPhotos')
+        self.photo_list.setAccessibleName('Ảnh đang được phân tích')
+        self.photo_list.setMinimumSize(80, 50)
+        self.photo_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.photo_list.setUniformItemSizes(True)
+        self.photo_list.setMouseTracking(True)
+        self.photo_list.itemEntered.connect(self._hover_item)
+        self.photo_list.itemActivated.connect(self._open_item)
+        left.addWidget(self.photo_list, 1)
+        self.empty_label = QLabel('Chưa có ảnh phù hợp trong làn này.')
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setObjectName('otisProgressNote')
+        left.addWidget(self.empty_label)
+        self.overflow_button = QPushButton('Xem thêm ảnh nhóm')
+        self.overflow_button.setObjectName('otisProgressOverflow')
+        self.overflow_button.clicked.connect(self._expand_active)
+        left.addWidget(self.overflow_button)
+        layout.addWidget(card, 1)
+
+        scroll = QScrollArea()
+        scroll.viewport().setObjectName('otisProgressSurface')
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setMinimumWidth(120)
+        scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        surface = QWidget()
+        surface.setObjectName('otisProgressSurface')
+        right = QVBoxLayout(surface)
+        right.setContentsMargins(0, 0, 8, 4)
+        right.setSpacing(12)
+        current = QHBoxLayout()
+        self.preview_label = QLabel()
+        self.preview_label.setObjectName('otisCurrentFrame')
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setFixedSize(100, 110)
+        current.addWidget(self.preview_label)
+        caption = QVBoxLayout()
+        self.current_caption = QLabel()
+        self.current_caption.setObjectName('otisProgressNote')
+        caption.addWidget(self.current_caption)
+        self.current_file = QLabel()
+        self.current_file.setTextFormat(Qt.TextFormat.PlainText)
+        self.current_file.setObjectName('otisProgressSection')
+        self.current_file.setWordWrap(True)
+        self.current_file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        caption.addWidget(self.current_file)
+        caption.addStretch()
+        current.addLayout(caption, 1)
+        right.addLayout(current)
+        self.strips = {}
+        for code, color in self._ACCENTS.items():
+            strip = ProgressStrip(self._LANES[code], color)
+            strip.previewRequested.connect(self.hover_photo)
+            strip.openRequested.connect(self.open_photo)
+            strip.moreRequested.connect(lambda key=code: self._browse_lane(key))
+            self.strips[code] = strip
+            right.addWidget(strip)
+        right.addStretch()
+        scroll.setWidget(surface)
+        layout.addWidget(scroll, 2)
+        self._refresh()
+
+    def update_progress(self, completed: int, total: int, *, grouping: bool = False):
+        """Called with a measured worker event. The final save controls completion."""
+        self.stage_values['scan'].setText(f'{total} ảnh')
+        self.stage_values['analyze'].setText(f'{completed} / {total}')
+        self.stage_values['group'].setText('Đang dựng' if grouping else 'Chờ')
+
+    def start(self, run_id: str, generation: int):
+        self.run_id = str(run_id)
+        self.generation = int(generation)
+        self._records.clear()
+        self._expanded.clear()
+        self._pictures.clear()
+        self._hovered_asset_id = self._preview_asset_id = self._latest_asset_id = None
+        self.selected_lane = 'ANY'
+        for value in self.stage_values.values():
+            value.setText('—')
+        self._refresh()
+
+    def push(self, record: PhotoAnalysis, *, run_id: str, generation: int) -> bool:
+        if self.run_id != run_id or self.generation != generation:
+            return False
+        self._latest_asset_id = record.asset.asset_id
+        self._records[self._latest_asset_id] = record
+        while len(self._records) > self.max_recent_records:
+            del self._records[next(iter(self._records))]
+        self._refresh()
+        return True
+
+    def load_results(self, records, *, run_id: str, generation: int) -> bool:
+        if self.run_id != run_id or self.generation != generation:
+            return False
+        recent = deque(records, maxlen=self.max_recent_records)
+        self._records = {item.asset.asset_id: item for item in recent}
+        self._refresh()
+        return True
+
+    def select_lane(self, code: str):
+        if code not in self._LANES:
+            raise ValueError('INVALID_ISSUE_LANE')
+        self.selected_lane = code
+        self._refresh()
+        self.laneSelected.emit(code)
+
+    def _browse_lane(self, code: str):
+        self.select_lane(code)
+        self.photo_list.setCurrentRow(0)
+        self.photo_list.setFocus()
+
+    def _refresh(self):
+        lanes = {key: [] for key in self._LANES}
+        group_sizes = Counter()
+        for rec in self._records.values():
+            issues = rec.decision.issues
+            lanes['ANY'].append(rec)
+            if issues.intersection({'BLUR', 'BLUR_SUSPECTED_GLOBAL'}):
+                lanes['BLUR'].append(rec)
+            for code in ('EYES_CLOSED', 'DUPLICATE'):
+                if code in issues:
+                    lanes[code].append(rec)
+            if rec.decision.group_id is not None:
+                group_sizes[rec.decision.group_id] += 1
+        self._expanded.intersection_update(group_sizes)
+        groups = {rec.decision.group_id for rec in lanes['DUPLICATE'] if rec.decision.group_id is not None}
+        for code, button in self.lane_buttons.items():
+            count = f'{len(groups)} nhóm' if code == 'DUPLICATE' else str(len(lanes[code]))
+            button.setText(f'{self._LANES[code]}   {count}')
+            button.setAccessibleName(f'Làn {self._LANES[code]} · {count}')
+            button.setChecked(code == self.selected_lane)
+
+        visible = []
+        selected_group = None
+        overflow = 0
+        visible_counts = Counter()
+        for rec in lanes[self.selected_lane]:
+            group = rec.decision.group_id
+            if group is not None and group not in self._expanded:
+                if visible_counts[group] >= self.max_visible_group:
+                    if selected_group is None:
+                        selected_group = group
+                    if selected_group == group:
+                        overflow += 1
+                    continue
+                visible_counts[group] += 1
+            visible.append(rec)
+        self._visible_ids = tuple(record.asset.asset_id for record in visible)
+        self._update_visible_items(visible)
+        self.empty_label.setVisible(not visible)
+        self._active_overflow_group = selected_group
+        self.overflow_button.setEnabled(bool(overflow))
+        self.overflow_button.setVisible(bool(overflow))
+        self.overflow_button.setText(f'Xem thêm ảnh nhóm +{overflow}' if overflow else 'Không còn ảnh ẩn')
+        self.overflow_button.setAccessibleName(self.overflow_button.text())
+
+        visible_ids = set(self._visible_ids)
+        for code, strip in self.strips.items():
+            is_active = self.selected_lane in ('ANY', code)
+            strip.setVisible(is_active)
+            if is_active:
+                matches = [rec for rec in lanes[code] if rec.asset.asset_id in visible_ids]
+                count = f'{len(lanes[code])} ảnh'
+                if code == 'DUPLICATE':
+                    count = f'{len(groups)} nhóm · {count}'
+                strip.update_records(matches, count_text=count,
+                                     groups=group_sizes if code == 'DUPLICATE' else {},
+                                     picture_for=self._picture)
+        if self._hovered_asset_id not in visible_ids:
+            self._hovered_asset_id = self._preview_asset_id = None
+            latest = self._latest_asset_id if self._latest_asset_id in visible_ids else next(reversed(self._visible_ids), None)
+            self._display(latest)
+
+    def _update_visible_items(self, records: list[PhotoAnalysis]):
+        listing = self.photo_list
+        role = Qt.ItemDataRole.UserRole
+        incoming = set(self._visible_ids)
+        items = {}
+        for row in reversed(range(listing.count())):
+            item = listing.item(row)
+            asset_id = item.data(role)
+            if asset_id in incoming:
+                items[asset_id] = item
+            else:
+                listing.takeItem(row)
+        for row, record in enumerate(records):
+            asset_id = record.asset.asset_id
+            item = items.get(asset_id)
+            if item is None:
+                item = QListWidgetItem(record.asset.path.name)
+                item.setData(role, asset_id)
+                listing.insertItem(row, item)
+            else:
+                if listing.row(item) != row:
+                    current = item is listing.currentItem()
+                    selected = item.isSelected()
+                    listing.insertItem(row, listing.takeItem(listing.row(item)))
+                    if current:
+                        listing.setCurrentItem(item)
+                    item.setSelected(selected)
+                if item.text() != record.asset.path.name:
+                    item.setText(record.asset.path.name)
+
+    def visible_asset_ids(self) -> tuple[str, ...]:
+        return self._visible_ids
+
+    def _picture(self, record):
+        data = record.thumbnail_png
+        if not data:
+            return None
+        key = record.asset.asset_id
+        entry = self._pictures.get(key)
+        if entry is not None and entry[0] is data:
+            self._pictures.move_to_end(key)
+            return entry[1]
+        pixmap = QPixmap()
+        picture = None
+        if pixmap.loadFromData(data, 'PNG'):
+            picture = pixmap.scaled(100, 110, Qt.AspectRatioMode.KeepAspectRatio,
+                                    Qt.TransformationMode.SmoothTransformation)
+        self._pictures[key] = (data, picture)
+        self._pictures.move_to_end(key)
+        while len(self._pictures) > 40:
+            self._pictures.popitem(last=False)
+        return picture
+
+    def _display(self, asset_id, *, missing='Chưa có bản xem trước'):
+        record = self._records.get(asset_id)
+        picture = self._picture(record) if record is not None else None
+        filename = record.asset.path.name if record is not None else ''
+        self.current_file.setText(filename)
+        self.current_file.setToolTip(filename)
+        self.current_caption.setText('Ảnh đang xem' if self._hovered_asset_id else 'Ảnh vừa chấm')
+        self.preview_label.setAccessibleName('Ảnh xem trước ' + filename)
+        if picture is None:
+            self.preview_label.setText(missing if record else 'Chưa có ảnh')
+        else:
+            self.preview_label.setPixmap(picture)
+        return picture is not None
+
+    def hover_photo(self, asset_id: str) -> bool:
+        if asset_id not in self._visible_ids:
+            return False
+        self._hovered_asset_id = asset_id
+        available = self._display(asset_id, missing='Đang tải ảnh xem trước…')
+        self._preview_asset_id = asset_id if available else None
+        self.thumbnailRequested.emit(asset_id, 512)
+        return True
+
+    def has_preview_for(self, asset_id: str) -> bool:
+        return self._hovered_asset_id == asset_id and self._preview_asset_id == asset_id
+
+    def accept_thumbnail(self, asset_id: str, png: bytes | None, *, run_id: str,
+                         generation: int, message: str = 'Không có ảnh xem trước') -> bool:
+        if (self.run_id != run_id or self.generation != generation
+                or self._hovered_asset_id != asset_id or asset_id not in self._visible_ids):
+            return False
+        record = self._records[asset_id]
+        previous = record.thumbnail_png
+        if png:
+            record.thumbnail_png = png
+        if png and self._display(asset_id):
+            self._preview_asset_id = asset_id
+            self._refresh()
+        else:
+            record.thumbnail_png = previous
+            self._preview_asset_id = None
+            self.preview_label.setText(message)
+        return True
+
+    def open_photo(self, asset_id: str) -> bool:
+        if asset_id not in self._visible_ids:
+            return False
+        self.openRequested.emit(asset_id)
+        return True
+
+    def _hover_item(self, item: QListWidgetItem):
+        self.hover_photo(item.data(Qt.ItemDataRole.UserRole))
+
+    def _open_item(self, item: QListWidgetItem):
+        self.open_photo(item.data(Qt.ItemDataRole.UserRole))
+
+    def _expand_active(self):
+        group = self._active_overflow_group
+        if group is not None:
+            self._expanded.add(group)
+            self._refresh()
+            self.groupExpanded.emit(group)

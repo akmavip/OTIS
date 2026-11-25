@@ -1,0 +1,232 @@
+"""Pure data and decision contracts for the independent culling application."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .engine import PhotoAnalysis
+
+
+_REVIEW_ISSUE_GROUPS = {
+    "BLUR": frozenset({"BLUR", "BLUR_SUSPECTED_GLOBAL"}),
+    "EYES_CLOSED": frozenset({"EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN"}),
+}
+
+
+@dataclass
+class CullingSettings:
+    blur_sensitivity: int = 67
+    eye_sensitivity: int = 67
+    duplicate_sensitivity: int = 50
+    keep_policy: str = "PERCENT"
+    keep_percent: int = 30
+    keep_count: int = 3
+    source_mode: str = "JPG_PLUS_RAW"
+    recursive_scan: bool = True
+    transfer_mode: str = "MOVE"
+    destination_root: Path | None = None
+    output_keep_template: str = "{tên gốc} da loc"
+    output_reject_template: str = "{tên gốc} loi"
+    intentional_tilt_deg: float = 10.0
+    tilt_enabled: bool = False
+    dark_warning_enabled: bool = False
+    learn_preferences: bool = True
+    transfer_target: str = "KEEP"
+    workflow_version: int = 2
+    minimum_eye_openness: float = .13
+    studio_pitch_deg: float | None = None
+    decision_policy: dict | None = None
+
+
+@dataclass
+class PhotoAsset:
+    asset_id: str
+    path: Path
+    root: Path
+    relative_path: str
+    width: int = 0
+    height: int = 0
+    captured_at: float = 0.0
+    is_readable: bool = True
+    media_type: str = "JPG"    # JPG, RAW, or OTHER
+    companions: tuple[Path, ...] = ()  # RAW/JPG/XMP with the same root-relative stem
+    source_dimensions_known: bool = False  # Upright source pixels, before analysis resizing.
+    timestamp_confidence: str = "PROVIDED"  # Explicit timestamps supplied by API callers.
+    pair_conflict: bool = False
+
+
+@dataclass
+class PhotoDecision:
+    asset_id: str
+    issues: set[str] = field(default_factory=set)
+    auto_keep: bool = True
+    override: Optional[bool] = None
+    reason_codes: list[str] = field(default_factory=list)
+    machine_rank: Optional[int] = None
+    group_id: Optional[str] = None
+    revision: int = 0
+
+    @property
+    def is_kept(self) -> bool:
+        return self.auto_keep if self.override is None else self.override
+
+    def set_manual(self, value: bool) -> None:
+        self.override = bool(value)
+        self.revision += 1
+
+    def matches_review_issue(self, category: str) -> bool:
+        """Match a results chip against the photo's original evidence codes."""
+        codes = _REVIEW_ISSUE_GROUPS.get(category)
+        if codes is not None:
+            return not self.issues.isdisjoint(codes)
+        return category == "ANY" or category in self.issues
+
+
+# These are classified warnings on a photo. An unavailable model or an unknown
+# eye status on its own supplies no positive evidence for this queue.
+_REVIEW_WARNINGS = frozenset({
+    "EYE_UNCERTAIN", "HEAD_DOWN_EYE", "AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN",
+    "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER", "BLUR_SUSPECTED_GLOBAL", "DARK_IMAGE",
+    "TILT_WARNING", "BLUR", "EYES_CLOSED", "FACE_CHECK_UNAVAILABLE",
+})
+
+
+_FACE_FAILURES = frozenset({
+    "FACE_MODEL_ERROR", "MODEL_PROVIDER_UNAVAILABLE", "MODEL_UNAVAILABLE",
+    "MODEL_MANIFEST_MISSING", "MODEL_MANIFEST_INVALID", "MODEL_LICENSE_UNVERIFIED",
+    "MODEL_LICENSE_EVIDENCE_MISSING", "MODEL_HASH_MISMATCH",
+})
+
+
+def _v3_evidence(version, quality):
+    if version is not None:
+        return version >= 3
+    return "burst_v3" in quality or "variant_observation" in quality
+
+
+def _legacy_face_exception(evidence):
+    # LocalFaceAnalyzer used to put its caught exception class and message only
+    # in the provider's own diagnostics on an UNKNOWN/UNAVAILABLE empty result.
+    if evidence.get("eye_status") not in {"UNKNOWN", "UNAVAILABLE"} or evidence.get("face_count") != 0:
+        return False
+    for message in evidence.get("diagnostics", ()):
+        if isinstance(message, str):
+            kind, separator, _ = message.partition(":")
+            if separator and kind.isidentifier() and (kind.endswith(("Error", "Exception")) or kind == "error"):
+                return True
+    return False
+
+
+def update_face_check_issue(decision, diagnostics, quality, version, enabled, face_evidence):
+    """Reflect an explicit failure of a requested check, including in older snapshots."""
+    failed = enabled and _v3_evidence(version, quality) and (
+        any(isinstance(message, str) and (message.partition(":")[0] in _FACE_FAILURES
+                                          or message.startswith("MODEL_WORKER_"))
+            for message in diagnostics) or _legacy_face_exception(face_evidence)
+    )
+    if failed:
+        decision.issues.add("FACE_CHECK_UNAVAILABLE")
+    else:
+        decision.issues.discard("FACE_CHECK_UNAVAILABLE")
+
+
+def _clean_spare(decision, quality):
+    rel = quality.get("burst_v3", {})
+    return (rel.get("single_clean_pick") and rel.get("representative_id")
+            and decision.asset_id != rel["representative_id"])
+
+
+def visible_override(record):
+    if record.decision.override is True and _clean_spare(record.decision, record.quality_evidence):
+        return None
+    return record.decision.override
+
+
+def policy_disposition(status, decision, quality):
+    result = quality["policy_result"]
+    if status != "OK":
+        return "technical", status
+    if quality.get("source_requires_reanalysis"):
+        return "technical", "STALE_SOURCE"
+    if "PAIR_CONFLICT" in decision.issues:
+        return "source", "PAIR_CONFLICT"
+    if decision.override is not False and _clean_spare(decision, quality):
+        reason = "SAME_MOMENT" if quality["burst_v3"]["state"] == "MOMENT" else "CONFIRMED_DUPLICATE"
+        return "reject", reason
+    if decision.override is not None:
+        return ("keep" if decision.override else "reject"), "MANUAL"
+    if quality.get("merge_protected"):
+        return "keep", "MERGE_PROTECTED"
+    relation = quality.get("burst_v3", {})
+    if relation.get("exception") == "NO_USABLE_REP":
+        return result["action"], result["winning"]
+    if relation.get("state") == "MOMENT":
+        if decision.auto_keep and relation.get("representative_id"):
+            return "keep", "REPRESENTATIVE_MOMENT"
+        if relation.get("representative_id"):
+            # A real technical defect remains visible even if the studio keeps spare frames.
+            if result["action"] in {"technical", "reject"}:
+                return result["action"], result["winning"]
+            return result.get("moment_action", "keep"), "SAME_MOMENT"
+        return result["action"], result["winning"]
+    if relation.get("state") == "CONFIRMED":
+        return ("keep" if decision.auto_keep else result.get("duplicate_action", "reject")), "CONFIRMED_DUPLICATE"
+    return result["action"], result["winning"]
+
+
+def disposition(record):
+    if record.quality_evidence.get("policy_result"):
+        return policy_disposition(record.status, record.decision, record.quality_evidence)[0]
+    outcome = record_outcome(record)
+    return ("keep" if outcome else "reject") if outcome is not None else (
+        "review" if record.status == "OK" else "technical")
+
+
+def review_outcome(status: str, decision: PhotoDecision, quality_evidence: dict | None = None,
+                   workflow_version: int | None = None) -> bool | None:
+    """Resolve the delivery decision. None covers review and unfinished analysis."""
+    if (quality_evidence or {}).get("policy_result") and workflow_version in (None, 3):
+        action, _ = policy_disposition(status, decision, quality_evidence)
+        return {"keep": True, "reject": False}.get(action)
+    if status == "UNREADABLE":
+        return False
+    if status != "OK":
+        return None
+    if _clean_spare(decision, quality_evidence or {}):
+        return False
+    if decision.override is not None:
+        return decision.override
+    if "PAIR_CONFLICT" in decision.issues:
+        return None
+    quality = quality_evidence or {}
+    relation = quality.get("burst_v3") or {}
+    # Older v3 snapshots already identify their pipeline by its measurements.
+    if not _v3_evidence(workflow_version, quality) or not decision.auto_keep:
+        return decision.auto_keep
+    if relation.get("state") == "CONFIRMED" or quality.get("merge_protected"):
+        return decision.auto_keep
+    if relation.get("state") == "REVIEW" or not decision.issues.isdisjoint(_REVIEW_WARNINGS):
+        return None
+    return decision.auto_keep
+
+
+def record_outcome(record: PhotoAnalysis) -> bool | None:
+    return review_outcome(record.status, record.decision, record.quality_evidence, record.workflow_version)
+
+
+def needs_review(record: PhotoAnalysis) -> bool:
+    """An analyzed photo awaiting an explicit keep/reject choice."""
+    return disposition(record) == "review"
+
+
+def keep_quota(group_size: int, settings: CullingSettings) -> int:
+    """Default source-mode group policy is PERCENT 30%, count-mode backup is 3."""
+    n = int(group_size)
+    if n <= 0:
+        return 0
+    if settings.keep_policy.upper() == "COUNT":
+        return max(1, min(n, int(settings.keep_count)))
+    percent = max(1, min(100, int(settings.keep_percent)))
+    return max(1, min(n, (n * percent + 99) // 100))

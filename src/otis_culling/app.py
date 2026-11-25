@@ -1,0 +1,2695 @@
+"""Runnable PySide6 desktop mini photo culling application.
+
+Stage-1 build: source preview, deterministic duplicate grouping, manual
+review and original-style photo-card display. No destructive file transfers.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from dataclasses import replace
+import sys
+from hashlib import sha1
+from pathlib import Path
+from threading import Semaphore
+from io import BytesIO
+
+from PIL import Image
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot, QDir, QSize, QItemSelectionModel, QEventLoop
+from PySide6.QtGui import QPixmap, QImage, QFont, QFontDatabase, QShortcut, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
+    QLabel, QPushButton, QLineEdit, QFileDialog, QProgressBar, QComboBox,
+    QFrame, QScrollArea, QDialog, QMessageBox, QSlider, QSpinBox, QCheckBox,
+    QTreeView, QFileSystemModel, QSplitter, QButtonGroup
+)
+
+from . import APP_NAME, __version__
+from .core import CullingSettings, PhotoAsset, PhotoDecision, needs_review, record_outcome
+from .domain.contracts import SourceRoot, SourceRoots, SourceMode
+from .sources.scanner import SourceScanner, ScanOptions
+from .sources.compat import to_legacy_assets
+from .sources.fingerprints import FingerprintCancelled
+from .analysis import load_rgb, scan_folder, UnsupportedRawPreview
+from .engine import PhotoAnalysis, analyze_folder
+from .photo_grid import PhotoGrid, PhotoListModel
+from .media.thumbnail_service import ThumbnailService
+from .workflows.cancel import CancelToken
+from .desktop.review_controller import ReviewHistory
+from .desktop.progress_page import LiveProgressController
+from .workflows.events import RunPhase
+from .storage.session_catalog import SessionCatalog
+from .storage.transactions import atomic_write
+
+
+_FONT_READY = False
+
+
+def ensure_windows_fonts():
+    """Use already installed Windows fonts, never redistribute font files."""
+    global _FONT_READY
+    if _FONT_READY:
+        return
+    for path in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
+        if Path(path).is_file():
+            QFontDatabase.addApplicationFont(path)
+    app = QApplication.instance()
+    if app is not None:
+        app.setFont(QFont("Segoe UI", 10))
+    _FONT_READY = True
+
+
+class SessionStore:
+    """Local manual decision history; never writes inside the customer image tree."""
+
+    def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2):
+        if data_dir is None:
+            base = Path(os.getenv("LOCALAPPDATA", str(Path.home())))
+            data_dir = base / "OTIS_CULLING"
+        self.root = Path(data_dir)
+        self.root.mkdir(parents=True, exist_ok=True)
+        from .storage.workflow_catalog import manual_mirror_for_workflow
+        self.path = manual_mirror_for_workflow(self.root, workflow_version)
+        self.settings_path = self.root / "settings.json"
+        self.connection: sqlite3.Connection | None = None
+        self.data: dict[str, bool] = {}
+        if self.path.exists():
+            try:
+                obj = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(obj, dict):
+                    self.data = {str(k): bool(v) for k, v in obj.items()}
+            except (ValueError, OSError):
+                self.data = {}  # warn in diagnostics, never erase source photos
+
+    def bind_settings(self, db: sqlite3.Connection):
+        db.execute("CREATE TABLE IF NOT EXISTS ui_settings (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+        self.connection = db
+        # Preserve old JSON as a migration source, never overwrite it on failed migration.
+        with atomic_write(db):
+            if not db.execute("SELECT 1 FROM ui_settings WHERE id=1").fetchone():
+                if not self.save_settings(self.load_settings()):
+                    raise OSError("SETTINGS_MIGRATION_FAILED")
+
+    def load_settings(self) -> CullingSettings:
+        try:
+            from .domain.settings import validate_settings
+            row = (self.connection.execute("SELECT payload FROM ui_settings WHERE id=1").fetchone()
+                   if self.connection is not None else None)
+            if row is not None:
+                data = json.loads(row[0])
+            elif self.settings_path.is_file():
+                data = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            else:
+                return CullingSettings()
+            normalized = validate_settings(data)
+            values = {name: getattr(normalized, name)
+                      for name in CullingSettings.__dataclass_fields__
+                      if hasattr(normalized, name)}
+            return CullingSettings(**values)
+        except (OSError, ValueError, TypeError, KeyError):
+            return CullingSettings()
+
+    def save_settings(self, settings: CullingSettings) -> bool:
+        from .domain.settings import validate_settings, serialize_settings
+        defaults = validate_settings({})
+        raw = serialize_settings(defaults)
+        for name in CullingSettings.__dataclass_fields__:
+            value = getattr(settings, name)
+            raw[name] = str(value) if isinstance(value, Path) else value
+        normalized = validate_settings(raw)
+        payload = serialize_settings(normalized)
+        if self.connection is not None:
+            try:
+                self.connection.execute(
+                    "INSERT INTO ui_settings(id,payload) VALUES(1,?) "
+                    "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                    (json.dumps(payload, ensure_ascii=False),)
+                )
+            except sqlite3.Error:
+                return False
+            return True
+        temp = self.settings_path.with_suffix(".tmp")
+        try:
+            with temp.open("w", encoding="utf-8") as stream:
+                json.dump(payload, stream, indent=2, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, self.settings_path)
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def load_override(self, asset_id: str) -> bool | None:
+        history = getattr(self, "review_history", None)
+        if history is not None:
+            return history.current_override(asset_id)
+        return self.data.get(asset_id)
+
+    def save_override(self, asset_id: str, value: bool | None):
+        self.save_overrides({asset_id: value})
+
+    def save_overrides(self, changes: dict[str, bool | None]):
+        updated = dict(self.data)
+        for asset_id, value in changes.items():
+            if value is None:
+                updated.pop(asset_id, None)
+            else:
+                updated[asset_id] = bool(value)
+        self.data = updated
+        self.mirror_warning = None
+        temp = self.path.with_suffix(".tmp")
+        try:
+            with temp.open("w", encoding="utf-8") as stream:
+                json.dump(updated, stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, self.path)
+        except OSError as exc:
+            # SQLite review events are committed before the optional legacy
+            # JSON mirror; never roll back a user's durable decision for this.
+            # record a visible diagnostic and reconstruct the mirror later.
+            self.mirror_warning = f"LEGACY_JSON_MIRROR_FAILED:{type(exc).__name__}"
+            return False
+        finally:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return True
+
+
+def _decode_source_card(asset, service, cancel):
+    record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset.asset_id), status="PENDING")
+    try:
+        if asset.media_type == "RAW":
+            # RAW is decoded only by the optional legal local decoder.
+            frame = load_rgb(asset.path, max_side=400)
+            image = Image.fromarray(frame, mode="RGB")
+            stream = BytesIO()
+            image.save(stream, format="PNG")
+            record.thumbnail_png = stream.getvalue()
+        else:
+            preview = service.get(asset, size=256, cancel=cancel)
+            if preview.png is None:
+                raise OSError(preview.diagnostic or "THUMBNAIL_UNAVAILABLE")
+            record.thumbnail_png = preview.png
+    except UnsupportedRawPreview as exc:
+        record.status = "UNSUPPORTED"
+        record.decision.issues.add("RAW_UNSUPPORTED")
+        record.diagnostics.append(str(exc))
+    except Exception as exc:
+        record.status = "UNREADABLE"
+        record.decision.issues.add("UNREADABLE")
+        record.decision.auto_keep = False
+        record.diagnostics.append(str(exc))
+    return record
+
+
+class SourceCardWorker(QThread):
+    def __init__(self, asset, generation, service):
+        # A host can delete a window even after its close event was ignored.
+        # Keep the native thread alive until its own completion in that case.
+        application = QApplication.instance()
+        super().__init__(application)
+        application.aboutToQuit.connect(self.stop_and_wait)
+        self.asset = asset
+        self.generation = generation
+        self.service = service
+        self.record = None
+
+    def is_cancelled(self):
+        return self.isInterruptionRequested()
+
+    @Slot()
+    def stop_and_wait(self):
+        self.requestInterruption()
+        self.wait()
+
+    def run(self):
+        if not self.is_cancelled():
+            self.record = _decode_source_card(self.asset, self.service, self)
+
+
+class PreviewWorker(QThread):
+    scanned = Signal(int, object)
+    photo = Signal(object)
+    completed = Signal(int)
+    failed = Signal(str)
+
+    def __init__(
+        self, folder: Path | None, source_mode: str = "JPG_PLUS_RAW",
+        raw_folder: Path | None = None, parent=None, *, recursive: bool = True
+    ):
+        super().__init__(parent)
+        self.folder = folder
+        self.source_mode = source_mode
+        self.raw_folder = raw_folder
+        self.recursive = recursive
+        self.generation = None
+        self.scanned_assets: list[PhotoAsset] = []
+        self.scan_diagnostics: list[str] = []
+        self.thumbnails = ThumbnailService()
+        self._completed_count = None
+        self._failure_message = None
+        self.finished.connect(self._publish_outcome, Qt.ConnectionType.QueuedConnection)
+
+    @Slot()
+    def _publish_outcome(self):
+        if self.isInterruptionRequested():
+            return
+        if self._failure_message is not None:
+            self.failed.emit(self._failure_message)
+        elif self._completed_count is not None:
+            self.completed.emit(self._completed_count)
+
+    @staticmethod
+    def _root_id(folder: Path, kind: str) -> str:
+        return sha1((kind + "|" + str(folder).casefold()).encode("utf-8")).hexdigest()[:20]
+
+    def is_cancelled(self) -> bool:
+        return self.isInterruptionRequested()
+
+    def run(self):
+        try:
+            if self.raw_folder is None:
+                assets = scan_folder(
+                    self.folder, mode=self.source_mode, recursive=self.recursive,
+                    diagnostics=self.scan_diagnostics,
+                )
+            else:
+                roots = SourceRoots(
+                    jpg_root=(SourceRoot(self._root_id(self.folder, "JPG"), self.folder, "JPG")
+                              if self.folder is not None else None),
+                    raw_root=SourceRoot(self._root_id(self.raw_folder, "RAW"), self.raw_folder, "RAW"),
+                    mode=SourceMode(self.source_mode),
+                )
+                report = SourceScanner().scan(
+                    roots, ScanOptions(recursive=self.recursive), cancel=self
+                )
+                self.scan_diagnostics.extend(report.diagnostics)
+                assets = to_legacy_assets(report, roots)
+            self.scanned_assets = list(assets)
+            if self.isInterruptionRequested():
+                return
+            if self.generation is not None:
+                self.scanned.emit(self.generation, self.scanned_assets)
+                self._completed_count = len(assets)
+                return
+            for asset in assets:
+                if self.isInterruptionRequested():
+                    return
+                record = _decode_source_card(asset, self.thumbnails, self)
+                self.photo.emit(record)
+            if not self.isInterruptionRequested():
+                self._completed_count = len(assets)
+        except Exception as exc:
+            self._failure_message = str(exc)
+
+
+class HistoryPreviewWorker(QThread):
+    """Restore previews only when their complete saved source family still matches."""
+    photo = Signal(str, bytes)
+    stale = Signal(str)
+
+    def __init__(self, records: list[PhotoAnalysis], parent=None):
+        super().__init__(parent)
+        self.records = records
+        self.thumbnails = ThumbnailService()
+
+    def is_cancelled(self) -> bool:
+        return self.isInterruptionRequested()
+
+    def run(self):
+        for record in self.records:
+            if self.isInterruptionRequested():
+                return
+            try:
+                from .workflows.reclassification_evidence import verified_source_preview
+                def decode(digest):
+                    if record.asset.media_type == "RAW":
+                        frame = load_rgb(record.asset.path, max_side=256)
+                        image = Image.fromarray(frame, "RGB")
+                        stream = BytesIO()
+                        image.save(stream, format="PNG")
+                        return stream.getvalue()
+                    return self.thumbnails.get(
+                        record.asset, size=256, cancel=self,
+                        decoder_version="history-verified-v1:" + digest,
+                    ).png
+
+                fresh, png = verified_source_preview(
+                    record, decode, should_cancel=self.isInterruptionRequested,
+                )
+                if self.isInterruptionRequested():
+                    return
+                if not fresh:
+                    self.stale.emit(record.asset.asset_id)
+                elif png:
+                    self.photo.emit(record.asset.asset_id, png)
+            except FingerprintCancelled:
+                return
+            except (OSError, ValueError, Image.DecompressionBombError):
+                if self.isInterruptionRequested():
+                    return
+                self.stale.emit(record.asset.asset_id)
+
+
+class AnalysisWorker(QThread):
+    found = Signal(int)
+    manifest = Signal(object, object)
+    progress = Signal(int, int)
+    photo = Signal(object)
+    groups = Signal(object)
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self, folder: Path, settings: CullingSettings,
+        assets_override: list[PhotoAsset] | None = None, parent=None
+    ):
+        super().__init__(parent)
+        self.folder = folder
+        from copy import deepcopy
+        self.settings = deepcopy(settings)
+        self.assets_override = assets_override
+        self._delivery_slots = Semaphore(4)
+        if self.settings.workflow_version >= 3 and assets_override is None:
+            self.photo.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
+            self.groups.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
+        self.source_roots = None
+        self.checkpoint_path = None
+        self.resume_cached = False
+        self.cpu_fallback = False
+        self.run_generation = None
+        self._outcome_emitted = False
+        self.cancel_token = CancelToken()
+        self._completed_results = None
+        self._failure_message = None
+        self.finished.connect(self._publish_outcome, Qt.ConnectionType.QueuedConnection)
+
+    @Slot()
+    def _publish_outcome(self):
+        # Release all worker-owned photo payloads even when cancellation
+        # suppresses its queued terminal event.
+        results, failure = self._completed_results, self._failure_message
+        self._completed_results = None
+        self._failure_message = None
+        self.assets_override = None
+        if (self.isInterruptionRequested() or self.cancel_token.is_cancelled()
+                or self._outcome_emitted):
+            return
+        if failure is None and results is None:
+            return
+        self._outcome_emitted = True
+        if failure is not None:
+            self.failed.emit(failure)
+        elif results is not None:
+            self.completed.emit(results)
+
+    @property
+    def is_paused(self) -> bool:
+        return self.cancel_token.is_paused
+
+    def pause(self):
+        self.cancel_token.pause()
+
+    def resume(self):
+        self.cancel_token.resume()
+
+    @Slot(object)
+    def _release_delivery(self, _):
+        self._delivery_slots.release()
+
+    def _deliver(self, signal, payload):
+        while not self.should_cancel():
+            if self._delivery_slots.acquire(timeout=.05):
+                signal.emit(payload)
+                return
+
+    def should_cancel(self) -> bool:
+        return self.isInterruptionRequested() or not self.cancel_token.wait_if_paused()
+
+    def run(self):
+        analyzer = None
+        checkpoint = None
+        try:
+            # The bounded child process owns native inference. Both parent and
+            # child verify the model manifest before loading external weights.
+            from .face import default_model_paths
+            from .models.isolated_face import IsolatedFaceAnalyzer
+            face_path, blink_path = default_model_paths()
+            from .models.manifest import verify_model_manifest
+            def signature(path):
+                authorization = verify_model_manifest(path) if path else None
+                if authorization and authorization.approved:
+                    manifest = authorization.manifest
+                    return manifest.sha256 + ":" + manifest.preprocess_version
+                return "unavailable:" + str(path or "")
+            # Retry preserves valid per-photo evidence from the configured
+            # providers. The fallback identity remains in each new observation.
+            from .models.pilot_assets import blink_signature, pilot_path, verified_pilot_file, REFERENCE_FILES
+            locator = REFERENCE_FILES["yunet"][1] if verified_pilot_file(pilot_path("yunet"), "yunet") else None
+            provider_id = json.dumps((signature(face_path), blink_signature(blink_path), locator))
+            if self.cpu_fallback:
+                from .models.bundled import bundled_face_model
+                face_path, blink_path = bundled_face_model(), None
+                if face_path is None:
+                    raise RuntimeError("CPU_FALLBACK_UNAVAILABLE: không có mô hình CPU đã xác minh")
+            if self.checkpoint_path is not None:
+                from .storage.analysis_checkpoints import AnalysisCheckpointStore
+                roots = self.source_roots or (self.folder, None)
+                checkpoint = AnalysisCheckpointStore(
+                    self.checkpoint_path, *roots, self.settings, provider_id)
+            analyzer = IsolatedFaceAnalyzer(
+                face_path, blink_path, self.settings,
+                should_cancel=self.should_cancel,
+            )
+            callbacks = dict(
+                on_progress=self.progress.emit,
+                on_photo=lambda record, i, n: self.photo.emit(record),
+                should_cancel=self.should_cancel, face_analyzer=analyzer,
+                checkpoint_store=checkpoint, resume_cached=self.resume_cached,
+                on_live_groups=self.groups.emit,
+            )
+            if self.settings.workflow_version >= 3 and self.assets_override is None:
+                from .workflows.stream_analysis import analyze_stream, source_roots
+                roots = source_roots(*self.source_roots, self.settings.source_mode)
+                callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
+                callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
+                results = analyze_stream(roots, self.settings, on_found=self.found.emit,
+                                         on_manifest=self.manifest.emit, **callbacks)
+            else:
+                results = analyze_folder(self.folder, self.settings,
+                                         assets_override=self.assets_override, **callbacks)
+            if not self.isInterruptionRequested():
+                self._completed_results = results
+        except Exception as exc:
+            self._failure_message = str(exc)
+        finally:
+            if analyzer is not None:
+                try:
+                    analyzer.close()
+                except Exception as exc:
+                    self._completed_results = None
+                    self._failure_message = f"MODEL_CLOSE_FAILED:{type(exc).__name__}"
+            if checkpoint is not None:
+                checkpoint.close()
+            if getattr(self.settings, 'workflow_version', 2) >= 3:
+                from .models.variant_landmarks import close_variant_worker
+                close_variant_worker()
+
+
+def _button(text: str, on_click=None, secondary=False):
+    from .desktop.otis_shell import button
+    return button(text, on_click, secondary)
+
+
+class SettingsDialog(QDialog):
+    """Edit a validated draft and commit it once through the caller's transaction."""
+
+    class _Switch(QCheckBox):
+        """A native checkbox with the compact switch indicator used in the filter form."""
+
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(34, 22)
+
+        def hitButton(self, pos):
+            return self.rect().contains(pos)
+
+        def paintEvent(self, event):
+            from PySide6.QtGui import QColor, QPainter
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            knob_right = self.isChecked() != (self.layoutDirection() == Qt.LayoutDirection.RightToLeft)
+            painter.setPen(QColor("#efd296" if self.hasFocus() else "#596170"))
+            painter.setBrush(QColor("#8c713d" if self.isChecked() else "#353d48"))
+            painter.drawRoundedRect(1, 2, 31, 17, 8, 8)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#ffe3a9" if self.isChecked() else "#b3bdca"))
+            painter.drawEllipse(17 if knob_right else 4, 5, 11, 11)
+            painter.end()
+
+    def __init__(self, settings: CullingSettings, parent=None, *, commit=None):
+        from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QRadioButton, QSizePolicy, QStackedWidget
+        from .desktop.transfer_dialog import CULL_DIALOG_STYLE
+
+        super().__init__(parent)
+        self.setWindowTitle("Cài đặt lọc")
+        self.setMinimumWidth(590)
+        self.resize(780, 700)
+        self.setStyleSheet(CULL_DIALOG_STYLE)
+        self.settings = settings
+        self._commit = commit
+        self._filling = True
+        self.source_root = getattr(parent, "source_folder", None) or getattr(parent, "raw_folder", None)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        title = QLabel("Cài đặt lọc")
+        title.setObjectName("dialogTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(title)
+        self.scroll = QScrollArea(self)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("dialogBody")
+        grid = QGridLayout(body)
+        grid.setContentsMargins(26, 18, 26, 20)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(13)
+        grid.setColumnStretch(1, 1)
+
+        def section(text):
+            heading = QLabel(text)
+            heading.setObjectName("sectionTitle")
+            grid.addWidget(heading, grid.rowCount(), 0, 1, 2)
+
+        def field(text, widget, visible_label=True):
+            row = grid.rowCount()
+            label = QLabel(text)
+            label.setBuddy(widget)
+            label.setWordWrap(True)
+            label.setMinimumWidth(150)
+            grid.addWidget(label, row, 0)
+            grid.addWidget(widget, row, 1)
+            if visible_label:
+                widget.setAccessibleName(text)
+
+        def horizontal():
+            container = QWidget()
+            line = QHBoxLayout(container)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(6)
+            return container, line
+
+        def button(text, slot=None):
+            item = QPushButton(text)
+            item.setAutoDefault(False)
+            if slot:
+                item.clicked.connect(slot)
+            return item
+
+        section("Ảnh lỗi")
+        ordinary = [(0, "Tắt"), (33, "Nhẹ"), (67, "Vừa"), (100, "Mạnh")]
+        duplicate = [(0, "Tắt"), (25, "Nhẹ"), (50, "Vừa"), (75, "Mạnh"), (100, "Rất mạnh")]
+        self.ranges = {}
+        for key, label, levels in (("blur", "Mờ / rung", ordinary), ("eye", "Nhắm mắt", ordinary),
+                                   ("duplicate", "Ảnh trùng", duplicate)):
+            container, line = horizontal()
+            slider = QSlider(Qt.Orientation.Horizontal)
+            setattr(self, key, slider)
+            slider.setRange(0, 100)
+            slider.setMinimumWidth(60)
+            slider.setAccessibleName(label)
+            line.addWidget(slider, 2)
+            readout = QLabel()
+            readout.setObjectName("rangeValue")
+            readout.setMinimumWidth(25)
+            readout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            readout.setAccessibleName(label + " · giá trị")
+            line.addWidget(readout)
+            preset_box, preset_line = horizontal()
+            preset_box.setObjectName("presetBox")
+            preset_line.setSpacing(1)
+            preset_line.setContentsMargins(2, 2, 2, 2)
+            line.addWidget(preset_box, 3)
+            presets = {}
+            for value, caption in levels:
+                item = button(caption)
+                item.setObjectName("preset")
+                item.setCheckable(True)
+                item.setAccessibleName(f"{label} · {caption} · {value}")
+                item.clicked.connect(lambda _checked=False, s=slider, v=value, k=key:
+                                     self._choose_preset(k, s, v))
+                preset_line.addWidget(item, 1)
+                presets[value] = item
+            self.ranges[key] = (slider, readout, presets)
+            slider.valueChanged.connect(lambda _value, k=key: self._show_range(k))
+            field(label, container, False)
+
+        self.eye_threshold = None
+        if getattr(settings, "workflow_version", 2) >= 3:
+            from .desktop.subject_controls import EyeThreshold
+            records = getattr(getattr(parent, "model", None), "analyses", [])
+            self.eye_threshold = EyeThreshold(settings, records, self.eye)
+            field("Độ mở mắt tối thiểu", self.eye_threshold)
+        self.down_pose = QLabel()
+        self.down_pose.setObjectName("pill")
+        self.down_pose.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        field("Góc cúi xuống", self.down_pose)
+
+        quota = QWidget()
+        quota_layout = QGridLayout(quota)
+        quota_layout.setContentsMargins(0, 0, 0, 0)
+        quota_layout.setColumnStretch(1, 1)
+        self.keep_policy = QComboBox(self)
+        self.keep_policy.addItems(["PERCENT", "COUNT"])
+        self.keep_policy.hide()
+        self.count_choice = QRadioButton("Theo số ảnh")
+        self.percent_choice = QRadioButton("Theo phần trăm")
+        self.keep_count = QSpinBox()
+        self.keep_count.setRange(1, 10)
+        self.keep_count.setAccessibleName("Số ảnh giữ mỗi nhóm")
+        self.keep_percent = QSpinBox()
+        self.keep_percent.setRange(10, 100)
+        self.keep_percent.setSingleStep(10)
+        self.keep_percent.setSuffix(" %")
+        self.keep_percent.setAccessibleName("Phần trăm ảnh giữ mỗi nhóm")
+        for idx, (choice, spin, policy) in enumerate(((self.count_choice, self.keep_count, "COUNT"),
+                                                      (self.percent_choice, self.keep_percent, "PERCENT"))):
+            choice.clicked.connect(lambda _checked=False, p=policy: self.keep_policy.setCurrentText(p))
+            quota_layout.addWidget(choice, idx, 0)
+            spin.setMinimumWidth(74)
+            quota_layout.addWidget(spin, idx, 2)
+        self.keep_policy.currentTextChanged.connect(self._sync_selection)
+        field("Số ảnh giữ mỗi nhóm trùng", quota, False)
+
+        self.tilt = self._Switch()
+        self.tilt_angle = QDoubleSpinBox()
+        self.tilt_angle.setDecimals(1)
+        self.tilt_angle.setSingleStep(0.5)
+        self.tilt_angle.setRange(0.0, 90.0)
+        self.tilt_angle.setSuffix(" °")
+        self.tilt.toggled.connect(self.tilt_angle.setEnabled)
+        self.dark_warning = self._Switch()
+        self.tilt_angle.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.tilt_angle.setMaximumWidth(90)
+        field("Tính lỗi lệch", self.tilt)
+        if getattr(settings, "workflow_version", 2) >= 3:
+            from .desktop.subject_controls import TiltTolerance
+            self.tilt_tolerance = TiltTolerance(self.tilt_angle)
+            self.tilt.toggled.connect(self.tilt_tolerance.setEnabled)
+            self.tilt_tolerance.setEnabled(settings.tilt_enabled)
+            field("Cho phép khung nghiêng", self.tilt_tolerance)
+        else:
+            field("Góc coi là nghiêng chủ ý", self.tilt_angle)
+        field("Cảnh báo quá tối", self.dark_warning)
+
+        section("Thư mục")
+        self.target_box = QComboBox(self)
+        self.target_box.addItems(["KEEP", "REJECT"])
+        self.transfer_mode = QComboBox(self)
+        self.transfer_mode.addItems(["MOVE", "COPY"])
+        self._segments = []
+        for label, combo, options in (
+                ("Ảnh cần chuyển", self.target_box, (("KEEP", "Ảnh đạt sang thư mục mới"), ("REJECT", "Ảnh lỗi ra riêng"))),
+                ("Thao tác", self.transfer_mode, (("COPY", "Sao chép (COPY)"), ("MOVE", "Di chuyển (MOVE)")))):
+            container, line = horizontal()
+            group = QButtonGroup(container)
+            group.setExclusive(True)
+            for value, caption in options:
+                item = button(caption)
+                item.setCheckable(True)
+                item.clicked.connect(lambda _checked=False, c=combo, v=value: c.setCurrentText(v))
+                group.addButton(item)
+                self._segments.append((combo, value, item))
+                line.addWidget(item)
+            line.addStretch()
+            combo.hide()
+            combo.currentTextChanged.connect(self._sync_selection)
+            field(label, container, False)
+
+        self.templates = QStackedWidget()
+        self.keep_folder = QLineEdit()
+        self.reject_folder = QLineEdit()
+        for edit, label in ((self.keep_folder, "Mẫu tên thư mục ảnh đạt"), (self.reject_folder, "Mẫu tên thư mục ảnh lỗi")):
+            edit.setAccessibleName(label)
+            edit.textChanged.connect(self._validate_draft)
+            self.templates.addWidget(edit)
+        field("Mẫu tên thư mục", self.templates, False)
+        tools, line = horizontal()
+        self.source_token = button("+ Tên gốc", lambda: self._insert_token("{tên gốc}"))
+        self.date_token = button("+ Ngày", lambda: self._insert_token("{ngày}"))
+        line.addWidget(self.source_token)
+        line.addWidget(self.date_token)
+        line.addStretch()
+        grid.addWidget(tools, grid.rowCount(), 1)
+        self.template_preview = QLabel()
+        self.template_preview.setObjectName("muted")
+        self.template_preview.setWordWrap(True)
+        self.template_preview.setTextFormat(Qt.TextFormat.PlainText)
+        grid.addWidget(self.template_preview, grid.rowCount(), 1)
+
+        destination_row, line = horizontal()
+        self.destination = QLineEdit()
+        self.destination.setAccessibleName("Thư mục đích mặc định")
+        self.destination.setPlaceholderText("Cùng cấp với thư mục nguồn")
+        line.addWidget(self.destination, 1)
+        self.browse_destination = button("Chọn…", self._choose_destination)
+        self.clear_destination = button("Bỏ", self.destination.clear)
+        self.clear_destination.setAccessibleName("Bỏ thư mục đích mặc định")
+        line.addWidget(self.browse_destination)
+        line.addWidget(self.clear_destination)
+        field("Thư mục đích mặc định", destination_row, False)
+        self.destination.textChanged.connect(self._validate_draft)
+
+        self.recursive_scan = QCheckBox("Bao gồm thư mục con")
+        self.recursive_scan.setAccessibleName("Bao gồm thư mục con khi quét ảnh")
+        self.learn_preferences = QCheckBox("Lưu thống kê lựa chọn thủ công")
+        field("Phạm vi quét nguồn", self.recursive_scan, False)
+        field("Học gu cục bộ", self.learn_preferences, False)
+        self.scroll.setWidget(body)
+        outer.addWidget(self.scroll, 1)
+
+        self.save_error = QLabel()
+        self.save_error.setObjectName("formError")
+        self.save_error.setTextFormat(Qt.TextFormat.PlainText)
+        self.save_error.setWordWrap(True)
+        outer.addWidget(self.save_error)
+        footer = QWidget()
+        footer.setObjectName("dialogFooter")
+        footer_row = QHBoxLayout(footer)
+        footer_row.setContentsMargins(22, 10, 22, 10)
+        self.reset_button = button("Về mặc định", self.reset_to_defaults)
+        footer_row.addWidget(self.reset_button)
+        footer_row.addStretch()
+        self.cancel_button = button("Hủy", self.reject)
+        self.done_button = button("Xong", self.accept)
+        self.done_button.setObjectName("primary")
+        footer_row.addWidget(self.cancel_button)
+        footer_row.addWidget(self.done_button)
+        outer.addWidget(footer)
+        self.keep_percent.valueChanged.connect(self._validate_draft)
+        self._fill(settings)
+
+    def _choose_preset(self, key, slider, value):
+        slider.setValue(value)
+        self._show_range(key)
+
+    def _show_range(self, key):
+        slider, readout, presets = self.ranges[key]
+        readout.setText(str(slider.value()))
+        for value, item in presets.items():
+            item.setChecked(value == slider.value())
+
+    def _sync_selection(self, *_args):
+        if self._filling:
+            return
+        count = self.keep_policy.currentText() == "COUNT"
+        self.count_choice.setChecked(count)
+        self.percent_choice.setChecked(not count)
+        self.keep_count.setEnabled(count)
+        self.keep_percent.setEnabled(not count)
+        for combo, value, item in self._segments:
+            item.setChecked(combo.currentText() == value)
+        self.templates.setCurrentWidget(self.keep_folder if self.target_box.currentText() == "KEEP" else self.reject_folder)
+        self._validate_draft()
+
+    def _insert_token(self, token):
+        edit = self.templates.currentWidget()
+        edit.insert(token)
+        edit.setFocus()
+
+    def _choose_destination(self):
+        start = self.destination.text().strip() or str(self.source_root.parent if self.source_root else Path.home())
+        directory = QFileDialog.getExistingDirectory(self, "Chọn thư mục đích mặc định", start)
+        if directory:
+            self.destination.setText(directory)
+
+    def _preview_name(self, edit):
+        from .desktop.transfer_dialog import render_output_name
+        name = self.source_root.name if self.source_root else "Tên thư mục nguồn"
+        return render_output_name(edit.text(), name)
+
+    def _validate_draft(self, *_args):
+        if self._filling:
+            return
+        error = ""
+        try:
+            selected = self._preview_name(self.templates.currentWidget())
+            dest = self.destination.text().strip()
+            base = Path(dest) if dest else (self.source_root.parent if self.source_root else None)
+            self.template_preview.setText("Ví dụ · " + str(base / selected if base else selected))
+        except ValueError:
+            self.template_preview.clear()
+        try:
+            self.apply()
+        except ValueError as exc:
+            error = str(exc)
+        self.clear_destination.setEnabled(bool(self.destination.text()))
+        self.done_button.setEnabled(not error)
+        self.save_error.setText(error)
+        self.save_error.setVisible(bool(error))
+
+    def accept(self):
+        try:
+            draft = self.apply()
+            if self._commit is not None:
+                self._commit(draft)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.save_error.setText(f"Không thể lưu cài đặt. {exc}")
+            self.save_error.show()
+            return
+        super().accept()
+
+    def _fill(self, settings: CullingSettings):
+        self._filling = True
+        self.blur.setValue(settings.blur_sensitivity)
+        self.eye.setValue(settings.eye_sensitivity)
+        if self.eye_threshold is not None:
+            self.eye_threshold.slider.setValue(round(100 * settings.minimum_eye_openness))
+        self.duplicate.setValue(settings.duplicate_sensitivity)
+        self.keep_policy.setCurrentText(settings.keep_policy)
+        self.keep_percent.setValue(settings.keep_percent)
+        self.keep_count.setValue(settings.keep_count)
+        self.tilt.setChecked(settings.tilt_enabled)
+        self.tilt_angle.setValue(settings.intentional_tilt_deg)
+        self.tilt_angle.setEnabled(settings.tilt_enabled)
+        angle = getattr(settings, "down_pose_deg", 12)
+        self.down_pose.setText(f"{angle:g}° · mặc định" if angle == 12 else f"{angle:g}°")
+        self.dark_warning.setChecked(settings.dark_warning_enabled)
+        self.recursive_scan.setChecked(settings.recursive_scan)
+        self.learn_preferences.setChecked(settings.learn_preferences)
+        self.destination.setText(str(settings.destination_root or ""))
+        self.keep_folder.setText(settings.output_keep_template)
+        self.reject_folder.setText(settings.output_reject_template)
+        self.target_box.setCurrentText(settings.transfer_target)
+        self.transfer_mode.setCurrentText(settings.transfer_mode)
+        self._filling = False
+        for key in self.ranges:
+            self._show_range(key)
+        self._sync_selection()
+
+    def reset_to_defaults(self):
+        self._fill(CullingSettings())
+
+    def apply(self):
+        from .domain.settings import validate_settings
+        destination = self.destination.text().strip()
+        if destination and not Path(destination).is_absolute():
+            raise ValueError("Hãy chọn đường dẫn đầy đủ cho thư mục đích.")
+        for edit, group in ((self.keep_folder, "đạt"), (self.reject_folder, "lỗi")):
+            try:
+                self._preview_name(edit)
+            except ValueError as exc:
+                raise ValueError(f"Mẫu tên thư mục ảnh {group} cần chứa {{tên gốc}} và tạo được tên hợp lệ.") from exc
+        if self.keep_percent.value() % 10:
+            raise ValueError("Phần trăm giữ mỗi nhóm phải chia hết cho 10.")
+        values = dict(
+            recursive_scan=self.recursive_scan.isChecked(),
+            minimum_eye_openness=(self.eye_threshold.slider.value() / 100 if self.eye_threshold is not None
+                                  else self.settings.minimum_eye_openness),
+            blur_sensitivity=self.blur.value(), eye_sensitivity=self.eye.value(),
+            duplicate_sensitivity=self.duplicate.value(), keep_policy=self.keep_policy.currentText(),
+            keep_percent=self.keep_percent.value(), keep_count=self.keep_count.value(),
+            tilt_enabled=self.tilt.isChecked(), intentional_tilt_deg=self.tilt_angle.value(),
+            dark_warning_enabled=self.dark_warning.isChecked(), learn_preferences=self.learn_preferences.isChecked(),
+            destination_root=destination or None, output_keep_template=self.keep_folder.text(),
+            output_reject_template=self.reject_folder.text(), transfer_mode=self.transfer_mode.currentText(),
+            transfer_target=self.target_box.currentText(),
+        )
+        normalized = validate_settings(values)
+        return replace(self.settings, **{key: getattr(normalized, key) for key in values})
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2):
+        super().__init__()
+        ensure_windows_fonts()
+        self.setWindowTitle(APP_NAME)
+        self.resize(1440, 900)
+        self.setMinimumSize(800, 680)
+        self.session_store = SessionStore(data_dir, workflow_version=workflow_version)
+        from .storage.workflow_catalog import catalog_for_workflow
+        self.launch_workflow_version = workflow_version
+        catalog_path = catalog_for_workflow(self.session_store.root, workflow_version)
+        self.session_catalog = SessionCatalog(catalog_path)
+        self.review_history = ReviewHistory(catalog_path, connection=self.session_catalog.connection)
+        self.review_history.import_previous(self.session_store.root / "review_actions.db")
+        self.session_store.bind_settings(self.session_catalog.connection)
+        self.settings = replace(self.session_store.load_settings(), workflow_version=workflow_version)
+        if workflow_version == 3:
+            self.setWindowTitle(APP_NAME)
+        self._active_catalog_run_id: str | None = None
+        self.review_history.import_legacy(self.session_store.data)
+        self.session_store.review_history = self.review_history
+        self._review_history_closed = False
+        self.model = PhotoListModel(self, related_order=workflow_version >= 3, strict_categories=workflow_version >= 3)
+        self.live_progress = LiveProgressController()
+        self._live_generation = 0
+        self._live_run_id: str | None = None
+        self.source_folder: Path | None = None
+        self.raw_folder: Path | None = None
+        self._preview_assets: list[PhotoAsset] = []
+        self._scan_diagnostics: list[str] = []
+        self._scan_retry_worker = None
+        self._selected_jpg: Path | None = None
+        self._selected_raw: Path | None = None
+        self._found_count = 0
+        self.preview_complete = False
+        self.analysis_finished = False
+        self.live_analyzed_count = 0
+        self.last_error: str | None = None
+        self._error_box: QMessageBox | None = None
+        self._close_pending = False
+        self._source_refresh_timer = QTimer(self)
+        self._source_refresh_timer.setSingleShot(True)
+        self._source_refresh_timer.setInterval(100)
+        self._source_refresh_timer.timeout.connect(self._refresh_source_preview)
+        self._shutdown_poll = QTimer(self)
+        self._shutdown_poll.setInterval(50)
+        self._shutdown_poll.timeout.connect(self._complete_shutdown_if_idle)
+        self._live_render_timer = QTimer(self)
+        self._live_render_timer.setSingleShot(True)
+        self._live_render_timer.setInterval(50)
+        self._live_render_timer.timeout.connect(self._render_live_updates)
+        self._pending_live_progress = None
+        self._preview_worker: PreviewWorker | None = None
+        self._card_worker = None
+        self._card_generation = None
+        self._analysis_worker: AnalysisWorker | None = None
+        self._settings_worker = None
+        self._history_preview_worker: HistoryPreviewWorker | None = None
+        self._live_preview_worker = None
+        self._live_preview_pending = None
+        self._live_preview_request = 0
+        self._live_detail_dialog = None
+        self._history_active = False
+        self._history_stale_ids = set()
+        self._resume_available = False
+        self._transfer_dialog = None
+
+        from .desktop.otis_shell import build_shell
+        from .desktop.otis_actions import install_actions
+        from .desktop.general_settings import install_general_settings
+        from .desktop.accessibility import configure_review_accessibility
+        side, global_header_layout = build_shell(self)
+        self.grid.thumbnailNeeded.connect(self._request_source_card)
+        install_actions(self, side)
+        configure_review_accessibility(self)
+        install_general_settings(self, global_header_layout)
+        self._refresh_counters()
+
+    def _active_source_folder(self):
+        if self.settings.source_mode == "RAW_ONLY":
+            return self.raw_folder or self.source_folder
+        return self.source_folder or self.raw_folder
+
+    def _return_roots(self):
+        primary = self._active_source_folder()
+        partner = (self.raw_folder if self.settings.source_mode != "RAW_ONLY"
+                   and self.raw_folder != primary else None)
+        return primary, partner
+
+    def _selected_source_roots(self):
+        if self.launch_workflow_version >= 3:
+            return self._selected_jpg, self._selected_raw
+        return self.source_folder, self.raw_folder
+
+    def _selected_source_folder(self):
+        jpg, raw = self._selected_source_roots()
+        return (raw or jpg) if self._picking_raw_only() else (jpg or raw)
+
+    def _picking_raw_only(self):
+        if self.launch_workflow_version >= 3:
+            return self.mode.currentIndex() == 1
+        return self.settings.source_mode == "RAW_ONLY"
+
+    def _selected_source_matches_run(self):
+        if self._picking_raw_only():
+            return (self.settings.source_mode == "RAW_ONLY"
+                    and self._selected_raw == self._active_source_folder())
+        return (self.settings.source_mode != "RAW_ONLY"
+                and self._selected_source_roots() == (self.source_folder, self.raw_folder)
+                and self._has_selected_sources())
+
+    def _show_raw_source_label(self, width):
+        if self.launch_workflow_version >= 3:
+            return self.mode.currentIndex() == 2 and width >= 1180
+        return self.raw_folder is not None and width >= 1180
+
+    def _has_selected_sources(self):
+        jpg, raw = self._selected_source_roots()
+        if self.mode.currentIndex() == 2:
+            return jpg is not None and raw is not None
+        return raw is not None if self._picking_raw_only() else jpg is not None
+
+    def _select_active_source(self, path):
+        if self._picking_raw_only():
+            self.set_raw_folder(path)
+        else:
+            self.set_source_folder(path)
+
+    def _tree_clicked(self, index):
+        if self.folder_model.isDir(index):
+            self._select_active_source(Path(self.folder_model.filePath(index)))
+
+    def _tree_activated(self, index):
+        # Legacy trees report both clicked and activated for a double-click.
+        if Path(self.folder_model.filePath(index)) != self._active_source_folder():
+            self._tree_clicked(index)
+
+    def _source_mode_changed(self, index: int):
+        """Switch the source picker mode, preserving an active v3 run."""
+        wanted = "RAW_ONLY" if index == 1 else "JPG_PLUS_RAW"
+        if self.launch_workflow_version >= 3:
+            self._selected_jpg = self._selected_raw = None
+            self._selection_changed()
+            return
+        workers = (self._preview_worker, self._analysis_worker)
+        if any(worker is not None and worker.isRunning() for worker in workers):
+            self.mode.blockSignals(True)
+            try:
+                self.mode.setCurrentIndex(
+                    1 if self.settings.source_mode == "RAW_ONLY" else 0
+                )
+            finally:
+                self.mode.blockSignals(False)
+            self.status_label.setText("Không thể đổi chế độ khi đang quét hoặc phân tích.")
+            return
+        if self.settings.source_mode == wanted:
+            return
+        self.settings.source_mode = wanted
+        self._refresh_raw_source_label()
+        if self.source_folder is not None or self.raw_folder is not None:
+            self._refresh_source_preview()
+
+    def _browse(self):
+        title = "Chọn thư mục RAW" if self._picking_raw_only() else "Chọn thư mục ảnh"
+        path = QFileDialog.getExistingDirectory(self, title, str(self._selected_source_folder() or Path.home()))
+        if path:
+            self._select_active_source(Path(path))
+
+    def _browse_jpg(self):
+        path = QFileDialog.getExistingDirectory(self, "Chọn thư mục JPG", str(self._selected_source_roots()[0] or Path.home()))
+        if path:
+            self.set_source_folder(Path(path))
+
+    def _browse_raw(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "Chọn thư mục RAW độc lập", str(self._selected_source_roots()[1] or Path.home())
+        )
+        if path:
+            self.set_raw_folder(Path(path))
+
+    def _path_entered(self):
+        typed = self.path_entry.text().strip()
+        path = Path(typed)
+        if typed and (self.launch_workflow_version >= 3 or path.is_dir()):
+            self._select_active_source(path)
+        else:
+            QMessageBox.warning(self, "Nguồn ảnh", "Thư mục không tồn tại.")
+
+    @staticmethod
+    def _validated_source(folder):
+        candidate = Path(folder)
+        if candidate.is_symlink() or getattr(candidate, "is_junction", lambda: False)():
+            raise ValueError("Không thể chọn liên kết thư mục làm nguồn.")
+        selected = candidate.resolve(strict=True)
+        if not selected.is_dir():
+            raise NotADirectoryError(selected)
+        return selected
+
+    def _confirm_source(self, folder, role):
+        if self._close_pending:
+            return
+        try:
+            selected = self._validated_source(folder)
+        except ValueError as exc:
+            self.status_label.setText(str(exc))
+            self._refresh_raw_source_label()
+            return
+        except OSError:
+            self.status_label.setText("Không truy cập được thư mục đã chọn.")
+            self._refresh_raw_source_label()
+            return
+        if role == "RAW":
+            self._selected_raw = selected
+            if self.mode.currentIndex() != 2:
+                self._selected_jpg = None
+        else:
+            self._selected_jpg = selected
+            if self.mode.currentIndex() != 2:
+                self._selected_raw = None
+        self._selection_changed()
+
+    def _selection_changed(self):
+        self._refresh_raw_source_label()
+        self._refresh_counters()
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            return
+        if self._has_selected_sources():
+            self.status_label.setText("Nguồn đã chọn. Bấm Phân tích để bắt đầu.")
+        elif self.mode.currentIndex() == 2:
+            self.status_label.setText("Chọn đủ thư mục JPG và RAW để phân tích.")
+        else:
+            self.status_label.setText("Chọn thư mục nguồn.")
+
+    def set_source_folder(self, folder: Path):
+        if self.launch_workflow_version >= 3:
+            return self._confirm_source(folder, "JPG")
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            self.status_label.setText("Không thể thay nguồn khi đang phân tích ảnh.")
+            return
+        selected = Path(folder).resolve(strict=True)
+        if not selected.is_dir():
+            raise NotADirectoryError(selected)
+        self.source_folder = selected
+        self._refresh_raw_source_label()
+        self._refresh_source_preview()
+
+    def set_raw_folder(self, folder: Path):
+        if self.launch_workflow_version >= 3:
+            return self._confirm_source(folder, "RAW")
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            self.status_label.setText("Không thể thay RAW khi đang phân tích ảnh.")
+            return
+        selected = Path(folder).resolve(strict=True)
+        if not selected.is_dir():
+            raise NotADirectoryError(selected)
+        self.raw_folder = selected
+        self._refresh_raw_source_label()
+        self._refresh_source_preview()
+
+    def _refresh_raw_source_label(self):
+        jpg, raw = self._selected_source_roots()
+        raw_only = self._picking_raw_only()
+        if self.launch_workflow_version >= 3:
+            self.path_entry.setText(str((raw if raw_only else jpg) or ""))
+            self.raw_folder_button.setVisible(self.mode.currentIndex() == 2)
+        else:
+            self.path_entry.setText(str(self._active_source_folder() or ""))
+        raw_source = (raw or jpg) if raw_only else raw
+        missing = "Chưa chọn thư mục ảnh RAW" if raw_only else "Chưa chọn thư mục RAW riêng"
+        self.raw_folder_label.setText(f"RAW: {raw_source}" if raw_source else missing)
+        self.raw_folder_button.setToolTip(str(raw) if raw else "")
+
+    def _refresh_source_preview(self):
+        self._scan_retry_worker = None
+        if self._close_pending:
+            return
+        if self.launch_workflow_version >= 3:
+            self._selection_changed()
+            return
+        self._history_active = False
+        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
+            self._history_preview_worker.requestInterruption()
+        if self.source_folder is None and self.raw_folder is None:
+            return
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            self.status_label.setText("Không thể đổi nguồn khi đang chạy.")
+            return
+        self._resume_available = False
+        self._discard_analysis_events()
+        self.live_lanes.setVisible(False)
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            # Don't block Qt while an old scan is cancelling; a new generation
+            # will begin once the old cooperative worker exits.
+            self._preview_worker.requestInterruption()
+            self.preview_complete = False
+            self.analyze_button.setEnabled(False)
+            self._source_refresh_timer.start()
+            return
+        self._source_refresh_timer.stop()
+        self._active_catalog_run_id = None
+        self.transfer_button.setEnabled(False)
+        self.model.replace([], reset_filters=True)
+        self._preview_assets = []
+        self._scan_diagnostics = []
+        self.preview_complete = False
+        self.analysis_finished = False
+        self.live_analyzed_count = 0
+        self.analyze_button.setEnabled(False)
+        self.live_progress.phase(RunPhase.SCANNING)
+        self.progress_bar.setValue(0)
+        self.phase_label.setText(self.live_progress.label)
+        self.status_label.setText("Đang quét ảnh nguồn (chưa chấm AI)…")
+        self._preview_worker = PreviewWorker(
+            self.source_folder, self.settings.source_mode, self.raw_folder, self,
+            recursive=self.settings.recursive_scan,
+        )
+        self._preview_worker.generation = self._live_generation
+        self._preview_worker.scanned.connect(self._source_scanned)
+        self._preview_worker.failed.connect(self._worker_error)
+        self._preview_worker.start()
+
+    @Slot(int, object)
+    def _source_scanned(self, generation, assets):
+        if self._close_pending or generation != self._live_generation:
+            return
+        records = []
+        overrides = self.review_history.current_overrides(asset.asset_id for asset in assets)
+        for asset in assets:
+            decision = PhotoDecision(asset.asset_id)
+            saved = overrides.get(asset.asset_id)
+            if saved is not None:
+                decision.set_manual(saved)
+            records.append(PhotoAnalysis(asset=asset, decision=decision, status="PENDING"))
+        self._card_generation = generation
+        self.model.replace(records)
+        self._preview_done(len(assets))
+
+    @Slot(object)
+    def _request_source_card(self, asset):
+        # Paint supplies current viewport demand. Keep one decode in flight and
+        # no backlog: the next repaint chooses from the then-visible cards.
+        if (self._close_pending or self._card_worker is not None
+                or self._card_generation != self._live_generation):
+            return
+        worker = SourceCardWorker(asset, self._live_generation, self._preview_worker.thumbnails)
+        self._card_worker = worker
+        worker.finished.connect(self._source_card_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _source_card_finished(self):
+        worker = self._card_worker
+        if worker is None or self.sender() is not worker:
+            return
+        self._card_worker = None
+        if self._close_pending:
+            return
+        if worker.generation == self._live_generation and worker.record is not None:
+            current = self.model.find(worker.asset.asset_id)
+            if current is not None and current.status == "PENDING":
+                current.thumbnail_png = worker.record.thumbnail_png
+                current.status = worker.record.status
+                current.decision.issues.update(worker.record.decision.issues)
+                current.decision.auto_keep = worker.record.decision.auto_keep
+                current.diagnostics.extend(worker.record.diagnostics)
+                self.model.upsert(current)
+                if current.status != "PENDING":
+                    self._schedule_live_update()
+        self.grid.viewport().update()
+
+    def _cancel_source_card(self):
+        self._card_generation = None
+        if self._card_worker is not None:
+            self._card_worker.requestInterruption()
+
+    @Slot(object)
+    def _preview_photo(self, record: PhotoAnalysis):
+        if self._close_pending:
+            return
+        sender = self.sender()
+        if isinstance(sender, QThread) and sender is not self._preview_worker:
+            return
+        saved = self.session_store.load_override(record.asset.asset_id)
+        if saved is not None:
+            record.decision.set_manual(saved)
+        self.model.append(record)
+        self._schedule_live_update()
+
+    @Slot(int)
+    def _preview_done(self, count: int):
+        if self._close_pending:
+            return
+        sender = self.sender()
+        if isinstance(sender, QThread) and sender is not self._preview_worker:
+            return
+        self._preview_assets = (
+            list(self._preview_worker.scanned_assets)
+            if self._preview_worker is not None else []
+        )
+        # Keep stable codes only: scan messages may contain relative filenames.
+        self._scan_diagnostics = list(dict.fromkeys(
+            value.partition(":")[0] for value in
+            getattr(self._preview_worker, "scan_diagnostics", ())
+        ))
+        retry_scan = self._scan_retry_worker is self._preview_worker and self._preview_worker is not None
+        self._scan_retry_worker = None
+        self._live_render_timer.stop()
+        self.preview_complete = True
+        self.phase_label.setText("Quét thư mục xong · Chưa chấm ảnh")
+        self.analyze_button.setEnabled(count > 0)
+        self.status_label.setText(f"{count} Ảnh sẵn sàng — bấm Phân tích để chấm ảnh.")
+        if self._scan_diagnostics:
+            self.status_label.setText(
+                self.status_label.text() + " Có lỗi quét thư mục; mở Kiểm tra lỗi để xem và thử lại."
+            )
+        self._refresh_counters()
+        if retry_scan and count > 0:
+            self.start_analysis(resume_cached=True, cpu_fallback=True)
+
+    def _discard_analysis_events(self):
+        # Native QThread interruption resets after finish; the token and
+        # generation remain valid while its final Qt signals are queued.
+        self._cancel_source_card()
+        self._live_generation += 1
+        self._live_render_timer.stop()
+        self._pending_live_progress = None
+        self._cancel_live_preview()
+        worker = self._analysis_worker
+        if worker is not None:
+            token = getattr(worker, "cancel_token", None)
+            if token is not None:
+                token.cancel()
+            worker.requestInterruption()
+
+    def _accept_analysis_event(self):
+        if self._close_pending:
+            return False
+        worker, sender = self._analysis_worker, self.sender()
+        if isinstance(sender, QThread) and sender is not worker:
+            return False
+        if worker is not None:
+            token = getattr(worker, "cancel_token", None)
+            if token is not None and token.is_cancelled():
+                return False
+            generation = getattr(worker, "run_generation", None)
+            if generation is not None and generation != self._live_generation:
+                return False
+            if worker.isInterruptionRequested():
+                return False
+        return True
+
+    def start_analysis(self, *, resume_cached=False, cpu_fallback=False, retry_current=False):
+        streaming = self.launch_workflow_version >= 3
+        if self._close_pending or (self._analysis_worker is not None and self._analysis_worker.isRunning()):
+            return
+        if not streaming and (self._active_source_folder() is None
+                              or not self.preview_complete or not self._preview_assets):
+            return
+        if streaming:
+            if self.cancel_button.isEnabled() or self._active_workers():
+                return
+            run_settings = self.settings
+            if retry_current:
+                roots = self.source_folder, self.raw_folder
+                failed_worker = self._analysis_worker
+                if (self._resume_available and failed_worker is not None
+                        and failed_worker.source_roots == roots):
+                    run_settings = failed_worker.settings
+            else:
+                if not self._has_selected_sources():
+                    return
+                roots = self._selected_source_roots()
+                source_mode = "RAW_ONLY" if self._picking_raw_only() else "JPG_PLUS_RAW"
+                run_settings = replace(run_settings, source_mode=source_mode)
+            if not any(roots):
+                return
+            try:
+                self.source_folder, self.raw_folder = tuple(
+                    self._validated_source(path) if path is not None else None for path in roots
+                )
+            except (OSError, ValueError):
+                self.status_label.setText("Không truy cập được thư mục nguồn. Hãy kiểm tra đường dẫn và quyền đọc.")
+                return
+            run_settings = replace(run_settings, workflow_version=self.launch_workflow_version)
+            if not retry_current:
+                # Use the saved learning preference again when opting back into a personal profile.
+                run_settings = replace(run_settings, learn_preferences=self.session_store.load_settings().learn_preferences)
+                run_settings = self.profiles.configure_run(run_settings)
+                run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
+            self.settings = run_settings
+            self.profiles.history.hide()
+            self.model.replace([], reset_filters=True)
+            self.preview_complete = False
+            self._preview_assets = []
+            self._found_count = 0
+            self.review_now_button.setEnabled(False)
+            self._scan_diagnostics = []
+        self.analysis_finished = False
+        self.last_error = None
+        self._resume_available = False
+        self._active_catalog_run_id = None
+        self._history_active = False
+        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
+            self._history_preview_worker.requestInterruption()
+        self.transfer_button.setEnabled(False)
+        self.live_analyzed_count = 0
+        self.analyze_button.setEnabled(False)
+        self._cancel_live_preview()
+        self._cancel_source_card()
+        self._live_generation += 1
+        self._live_run_id = f"ui-run-{self._live_generation}"
+        self.live_lanes.start(self._live_run_id,self._live_generation)
+        self.live_lanes.update_progress(0, len(self._preview_assets))
+        self.live_lanes.setVisible(True)
+        self.live_progress.phase(RunPhase.ANALYZING,total=len(self._preview_assets))
+        self.progress_bar.setValue(self.live_progress.percent)
+        self.phase_label.setText(self.live_progress.label)
+        self.status_label.setText("Đang chấm ảnh… (có thể xem ảnh trong khi chạy)")
+        self._analysis_worker = AnalysisWorker(
+            self.source_folder or self.raw_folder,
+            self.settings, None if streaming else list(self._preview_assets), self
+        )
+        self._analysis_worker.checkpoint_path = self.session_store.root / "analysis-checkpoints.db"
+        self._analysis_worker.resume_cached = resume_cached
+        self._analysis_worker.cpu_fallback = cpu_fallback
+        self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
+        self._analysis_worker.run_generation = self._live_generation
+        if streaming:
+            self._analysis_worker.found.connect(self._stream_found)
+            self._analysis_worker.manifest.connect(self._stream_manifest)
+            self.phase_label.setText("Tìm và phân tích ảnh")
+            self.status_label.setText("Đã tìm 0 · Đã phân tích 0")
+        self._analysis_worker.progress.connect(self._analysis_progress)
+        self._analysis_worker.photo.connect(self._analysis_live_photo)
+        self._analysis_worker.groups.connect(self._analysis_live_groups)
+        self._analysis_worker.finished.connect(self._analysis_idle)
+        self._analysis_worker.completed.connect(self._analysis_done)
+        self._analysis_worker.failed.connect(self._worker_error)
+        self._analysis_worker.start()
+        self.pause_button.setEnabled(True)
+        self.resume_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+        if streaming:
+            self._refresh_counters()
+
+    @Slot(int)
+    def _stream_found(self, count):
+        if self._accept_analysis_event():
+            self._found_count = count
+            self._schedule_live_update()
+
+    @Slot(object, object)
+    def _stream_manifest(self, assets, diagnostics):
+        if not self._accept_analysis_event():
+            return
+        self._preview_assets = list(assets)
+        self.preview_complete = True
+        self._scan_diagnostics = list(dict.fromkeys(d.partition(":")[0] for d in diagnostics))
+        self.phase_label.setText("Đối chiếu nguồn và nhóm ảnh")
+
+    def _review_now(self):
+        current = self.model.get(self.grid.currentIndex())
+        first = current if current and current.status == "OK" else next(
+            (r for r in self.model.analyses if r.status == "OK"), None)
+        if first:
+            self.open_photo(first.asset.asset_id)
+
+    @Slot(object)
+    def _analysis_live_photo(self, record: PhotoAnalysis):
+        """Update partial scores without waiting for final duplicate groups."""
+        if not self._accept_analysis_event():
+            return
+        from .storage.review_locks import restore_scan_choice
+        saved = restore_scan_choice(self, record)
+        if saved is not None:
+            record.decision.set_manual(saved)
+        existing = self.model.find(record.asset.asset_id)
+        if existing is not None:
+            if not record.thumbnail_png:
+                record.thumbnail_png = existing.thumbnail_png
+            if saved == existing.decision.override:
+                record.decision.revision = max(record.decision.revision, existing.decision.revision)
+        self.model.upsert(record)
+        if self._live_run_id is not None:
+            self.live_lanes.push(
+                record,run_id=self._live_run_id,
+                generation=self._live_generation
+            )
+        if self.settings.workflow_version >= 3:
+            self.live_analyzed_count = len(self.model.analyses)
+            if record.status == "OK":
+                self.review_now_button.setEnabled(True)
+        else:
+            self.live_analyzed_count += 1
+        self._schedule_live_update()
+
+    @Slot(object)
+    def _analysis_live_groups(self, records):
+        if not self._accept_analysis_event():
+            return
+        for record in records:
+            current = self.model.find(record.asset.asset_id)
+            if current is not None:
+                record.decision.override = current.decision.override
+                record.decision.revision = current.decision.revision
+                if not record.thumbnail_png:
+                    record.thumbnail_png = current.thumbnail_png
+            self.model.upsert(record)
+        dialog = self._live_detail_dialog
+        if self.settings.workflow_version >= 3 and dialog is not None:
+            self._append_live_scene(dialog, records)
+        self.live_lanes.setToolTip(
+            "Nhóm tạm thời trong tối đa 128 ảnh vừa chấm; nhóm cuối dùng toàn bộ phiên.")
+        self.live_lanes.load_results(
+            records, run_id=self._live_run_id, generation=self._live_generation)
+        self._schedule_live_update()
+
+    def _append_live_scene(self, dialog, records):
+        current = self.model.find(dialog.active_asset_id)
+        group = current.decision.group_id if current else None
+        if group:
+            known = {r.asset.asset_id for r in dialog.records}
+            additions = [r for r in records if r.decision.group_id == group
+                         and r.asset.asset_id not in known]
+            if additions:
+                dialog.append_scene_records(additions)
+                dialog.next_button.setEnabled(dialog.index + 1 < len(dialog.records))
+                dialog.next_button.setText(f"Ảnh sau → · +{len(additions)} ảnh cùng cảnh")
+                dialog.next_button.setAccessibleName(dialog.next_button.text())
+
+    @Slot()
+    def _analysis_idle(self):
+        worker, sender = self._analysis_worker, self.sender()
+        if self._close_pending or worker is None:
+            return
+        if isinstance(sender, QThread) and sender is not worker:
+            return
+        if (not worker.isRunning() and self._resume_available
+                and (self.preview_complete or self.settings.workflow_version >= 3)
+                and worker.source_roots == (self.source_folder, self.raw_folder)):
+            self.resume_button.setEnabled(True)
+            self.analyze_button.setEnabled(True)
+        if self.launch_workflow_version >= 3:
+            self._refresh_counters()
+
+    def retry_analysis(self):
+        if self._active_workers():
+            self.status_label.setText("Đợi tác vụ đang chạy dừng trước khi thử lại.")
+            return
+        if self.launch_workflow_version >= 3:
+            self.start_analysis(resume_cached=True, cpu_fallback=True, retry_current=True)
+            return
+        if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(self._scan_diagnostics):
+            # Bind continuation to this exact worker. A source change or window
+            # close invalidates it; old snapshots and manual review stay durable.
+            self._refresh_source_preview()
+            self._scan_retry_worker = self._preview_worker
+            return
+        self.start_analysis(resume_cached=True, cpu_fallback=True)
+
+    def _schedule_live_update(self):
+        if not self._live_render_timer.isActive():
+            self._live_render_timer.start()
+
+    def _render_live_updates(self):
+        self._live_render_timer.stop()
+        self._refresh_counters()
+        if (self.settings.workflow_version >= 3 and not self.preview_complete
+                and self._live_run_id and not self._resume_available):
+            self.status_label.setText(f"Đã tìm {self._found_count} · Đã phân tích {self.live_analyzed_count}")
+        progress = self._pending_live_progress
+        self._pending_live_progress = None
+        if progress is not None:
+            completed, total = progress
+            self.live_lanes.update_progress(completed, total, grouping=self.live_progress.current_phase == RunPhase.GROUPING)
+            self.progress_bar.setValue(self.live_progress.percent)
+            self.phase_label.setText(self.live_progress.label)
+            if self._analysis_worker is None or not self._analysis_worker.is_paused:
+                rate, eta = self.live_progress.speed_per_second, self.live_progress.eta_seconds
+                measured = (f" · {rate:.1f} ảnh/s · còn khoảng {eta:.0f}s"
+                            if rate is not None and eta is not None else "")
+                self.status_label.setText(f"Chấm ảnh {completed}/{total}" + measured)
+
+    @Slot(int, int)
+    def _analysis_progress(self, i: int, total: int):
+        if not self._accept_analysis_event():
+            return
+        self.live_progress.advance(i, total)
+        self._pending_live_progress = (i, total)
+        if total and i == total:
+            self.live_progress.phase(RunPhase.GROUPING)
+            self._render_live_updates()
+        else:
+            self._schedule_live_update()
+
+    @Slot(object)
+    def _analysis_done(self, results: list[PhotoAnalysis]):
+        if not self._accept_analysis_event():
+            return
+        self.pause_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self._live_render_timer.stop()
+        self._pending_live_progress = None
+        from .storage.review_locks import restore_scan_choice
+        for item in results:
+            existing = self.model.find(item.asset.asset_id)
+            if not item.thumbnail_png and existing is not None:
+                item.thumbnail_png = existing.thumbnail_png
+            saved = restore_scan_choice(self, item, final=True)
+            if saved is not None:
+                item.decision.set_manual(saved)
+            if existing is not None and saved == existing.decision.override:
+                item.decision.revision = max(item.decision.revision, existing.decision.revision)
+        if self.settings.workflow_version >= 3 and not results:
+            self.analysis_finished = False
+            self._resume_available = True
+            self.resume_button.setEnabled(True)
+            self.live_lanes.hide()
+            scan_failed = {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(self._scan_diagnostics)
+            self.status_label.setText(
+                "Không đọc được ảnh nguồn. Hãy kiểm tra quyền truy cập và thử lại."
+                if scan_failed else "Không tìm thấy ảnh trong nguồn đã chọn. Có thể thử lại."
+            )
+            return
+        from .culling.scenes import resolve_manual_choices
+        entry = None
+        roots = getattr(self._analysis_worker, "source_roots", None)
+        source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
+        run_settings = getattr(self._analysis_worker, "settings", self.settings)
+        try:
+            from .culling.merge_review import stage_review_plans
+            locked = {r.asset.asset_id for r in results if r.decision.override is not None}
+            updated, _ = stage_review_plans(results, [], locked, run_settings)
+            if updated:
+                by_id = {r.asset.asset_id: r for r in updated}
+                results = [by_id.get(r.asset.asset_id, r) for r in results]
+            resolve_manual_choices(results)
+            if source_root is not None or raw_root is not None:
+                entry = self.session_catalog.record_run(
+                    source_root, raw_root,
+                    source_mode=run_settings.source_mode,
+                    records=results,
+                    settings=run_settings,
+                )
+        except Exception as exc:
+            # The visible completion/transfer gate follows durable persistence.
+            self.analysis_finished = False
+            self._active_catalog_run_id = None
+            self.transfer_button.setEnabled(False)
+            self.analyze_button.setEnabled(self.preview_complete)
+            self.progress_bar.setValue(min(self.progress_bar.value(), 99))
+            self.live_lanes.hide()
+            self.phase_label.setText("Chưa lưu được kết quả")
+            self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
+            self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
+            return
+        self._active_catalog_run_id = entry.run_id if entry is not None else None
+        current = self.model.get(self.grid.currentIndex())
+        self.model.replace(results)
+        if self.settings.workflow_version >= 3:
+            if current is not None:
+                anchored = self.model.visible_index(current.asset.asset_id)
+                if anchored.isValid():
+                    self.grid.setCurrentIndex(anchored)
+            if self._live_detail_dialog is not None:
+                self._append_live_scene(self._live_detail_dialog, results)
+        if self._live_run_id is not None:
+            self.live_lanes.load_results(
+                results,run_id=self._live_run_id,
+                generation=self._live_generation
+            )
+        self.live_progress.complete()
+        self.progress_bar.setValue(self.live_progress.percent)
+        self.phase_label.setText("Hoàn tất ba giai đoạn")
+        self._resume_available = False
+        self.analysis_finished = True
+        self.live_lanes.setVisible(False)
+        self.last_error = None
+        self.transfer_button.setEnabled(self._active_catalog_run_id is not None)
+        self.live_analyzed_count = len(results)
+        self.analyze_button.setEnabled(True)
+        self._refresh_counters(summary_note="")
+        self.grid.viewport().update()
+
+    def _make_error_dialog(self):
+        from .desktop.errors_page import ErrorDialog
+        from .storage.analysis_checkpoints import retryable_analysis
+        items=[record for record in self.model.analyses if retryable_analysis(record)]
+        details={
+            "error":self.last_error or "Không có lỗi worker mới",
+            "affected_assets":[record.asset.asset_id for record in items],
+            "diagnostics":self._scan_diagnostics + [
+                msg for record in items for msg in record.diagnostics
+            ],
+        }
+        from .diagnostics.run_trace import collect_run_trace
+        details["trace"] = collect_run_trace(
+            self.session_catalog, self._active_catalog_run_id,
+            self.session_store.root, self.model.analyses,
+        )
+        return ErrorDialog(
+            code="WORKER_ERROR" if self.last_error else "SOURCE_DIAGNOSTICS",
+            message=self.last_error or (
+                "Thông tin xử lý ảnh và quét thư mục. Thử lại sẽ quét lại phần nguồn "
+                "không truy cập được, rồi xử lý bằng mô hình CPU cục bộ đã xác minh."
+            ),
+            details=details,
+            app_data_dir=self.session_store.root,
+            on_retry=self.retry_analysis if self.preview_complete or self._resume_available else None,
+            parent=self
+        )
+
+
+    def open_errors(self):
+        dialog = self._make_error_dialog()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def export_error_report(self):
+        dialog = self._make_error_dialog()
+        try:
+            dialog.export_report()
+            if not dialog.export_error.isHidden():
+                dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def _worker_error(self, message: str):
+        if self._close_pending:
+            return
+        sender = self.sender()
+        if isinstance(sender, PreviewWorker) and sender.generation not in (None, self._live_generation):
+            return
+        if isinstance(sender, AnalysisWorker) and not self._accept_analysis_event():
+            return
+        if isinstance(sender, QThread) and sender not in (self._preview_worker, self._analysis_worker):
+            return
+        self.pause_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self._render_live_updates()
+        self.live_lanes.hide()
+        self.last_error = message
+        self._resume_available = True
+        self.resume_button.setEnabled(self.preview_complete or self.settings.workflow_version >= 3)
+        self.analyze_button.setEnabled(self.preview_complete)
+        self.status_label.setText("Có lỗi khi xử lý ảnh.")
+        self._error_box = QMessageBox(
+            QMessageBox.Icon.Warning, "Lọc ảnh", message,
+            QMessageBox.StandardButton.Ok, self
+        )
+        self._error_box.open()  # non-modal, never blocks test or live worker signals
+
+    def set_filter(self, value: str):
+        self.live_progress.select_lane("ANY")
+        self.model.set_filter(value)
+        self._refresh_issue_counts()
+
+    def set_issue_filter(self, issue: str):
+        self.live_progress.select_lane("ANY" if "/" in issue else issue)
+        self.model.set_issue(issue)
+        self._sync_detail_filter()
+
+    def _sync_detail_filter(self):
+        index = (self.filter_controls.positions.get(self.model.issue_filter, 0) if self.model.filter_index is not None
+                 else self.detail_filter.findData(self.model.issue_filter))
+        self.detail_filter.setCurrentIndex(max(0, index))
+        n = len(self.model.context_ids)
+        self.context_count.setText(f"+ {n} ảnh đối chiếu" if n else "")
+
+    def _refresh_issue_counts(self):
+        if self.model.filter_index is not None:
+            self.filter_controls.refresh(self.model.active_filter, self.model.filter_index)
+            self._sync_detail_filter()
+            return
+        counts = dict.fromkeys(self.issue_buttons, 0)
+        from .desktop.review_filters import LABELS, breakdown, matches
+        records = [r for r in self.model.analyses if self.model.matches_outcome(r)]
+        for record in records:
+            for issue in counts:
+                counts[issue] += matches(record, issue)
+        reasons, signs = breakdown(records)
+        picker = self.detail_filter
+        picker.clear()
+        picker.addItem("Lọc chi tiết…", "ANY")
+        for heading, kind, values in (("Lý do chính · mỗi ảnh một lý do", "why", reasons),
+                                      ("Dấu hiệu · một ảnh có thể có nhiều", "tag", signs)):
+            picker.addItem(heading)
+            picker.model().item(picker.count()-1).setEnabled(False)
+            for key in sorted(values, key=lambda k: LABELS.get(k, k)):
+                label = LABELS.get(key, key)
+                picker.addItem(f"{label} · {values[key]}", f"{kind}/{key}")
+        if "/" in self.model.issue_filter and picker.findData(self.model.issue_filter) < 0:
+            key = self.model.issue_filter.split("/", 1)[1]
+            picker.addItem(f"{LABELS.get(key, key)} · 0", self.model.issue_filter)
+        self._sync_detail_filter()
+        for issue, count in counts.items():
+            button = self.issue_buttons[issue]
+            button.setText(f"{self._issue_button_labels[issue]} {count}")
+            button.setAccessibleName(button.text())
+            button.setToolTip("Số ảnh riêng biệt trong mục này. Một ảnh có thể mang nhiều dấu hiệu.")
+
+    def _refresh_counters(self, *, summary_note: str | None = None):
+        total = len(self.model.analyses)
+        if self.model.filter_index is not None:
+            counts = self.model.filter_index.counts
+            kept, review, rejected = (counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT"))
+            has_moments = bool(counts["ALL"]["SAME_MOMENT"])
+        else:
+            outcomes = [record_outcome(record) for record in self.model.analyses]
+            review = sum(needs_review(record) for record in self.model.analyses)
+            rejected, kept = outcomes.count(False), outcomes.count(True)
+            has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
+            self.issue_buttons["SAME_MOMENT"].setVisible(has_moments)
+        self.all_btn.setText(f"Tất cả {total}")
+        compact = self.launch_workflow_version >= 3
+        if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):
+            self.model.set_filter("KEEP" if kept else "REVIEW" if review else "REJECT")
+        rejected_title = "Lỗi" if compact or not has_moments else "Bỏ"
+        self.rej_btn.setText(f"{rejected_title} {rejected}")
+        self.keep_btn.setText(f"Đạt {kept}")
+        self.review_btn.setText(f"Duyệt {review}" if compact else f"Cần duyệt {review}")
+        # QAccessible reads explicit accessibleName, not updated QPushButton.text
+        # when _button() assigned an initial static name at construction.
+        for control in (self.all_btn, self.rej_btn, self.keep_btn, self.review_btn):
+            control.setAccessibleName(control.text())
+        self._refresh_issue_counts()
+        # Only a completed review summary follows decision changes. Keep
+        # separate worker progress, cancellation and diagnostic notices.
+        if self.analysis_finished and (
+            summary_note is not None or self.status_label.text().startswith(("Đã lọc ", "Đã mở lại "))
+        ):
+            title = "Đã mở lại" if self._history_active else "Đã lọc"
+            summary = f"{title} {total} ảnh · {rejected_title} {rejected} · Đạt {kept} · Cần duyệt {review}"
+            unclassified = total - rejected - kept - review
+            if unclassified:
+                summary += f" · Chưa phân loại {unclassified}"
+            if self._scan_diagnostics:
+                summary += " · Có lỗi quét thư mục; mở Kiểm tra lỗi"
+            if summary_note:
+                summary += f" · {summary_note}"
+            self.status_label.setText(summary)
+        run_id = self._active_catalog_run_id or ""
+        asset_ids = self.model.asset_ids()
+        self.undo_button.setEnabled(self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids))
+        self.redo_button.setEnabled(self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids))
+        self._shell_state.counts(total, kept, rejected, review)
+        self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
+
+    def set_manual_choice(self, asset_id: str, keep: bool):
+        record = self.model.find(asset_id)
+        if record is None:
+            return
+        if record.status not in ("OK", "PENDING"):
+            self.status_label.setText(
+                "Ảnh không đọc được hoặc RAW chưa hỗ trợ; không thể quyết định."
+            )
+            return
+        return self._record_review([record], keep)
+
+    @Slot(str)
+    def toggle_keep(self, asset_id: str):
+        record = self.model.find(asset_id)
+        if record is None:
+            return
+        from .desktop.issue_presentation import displayed_outcome
+        self.set_manual_choice(asset_id, displayed_outcome(record) is not True)
+
+    def apply_group_quota(self, policy: str, count: int, percent: int):
+        """Rerank from cached observations, preserve manual overrides."""
+        if policy not in ("COUNT", "PERCENT"):
+            raise ValueError("INVALID_GROUP_POLICY")
+        from .domain.settings import validate_settings
+        validate_settings({
+            "keep_policy": policy,
+            "keep_count": count,
+            "keep_percent": percent,
+        })
+        draft = replace(self.settings, keep_policy=policy, keep_count=count, keep_percent=percent)
+        try:
+            self._commit_settings(draft, reclassify=True)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status_label.setText(f"Không thể lưu hạn mức nhóm. {exc}")
+            return
+        quota = str(count) if policy == "COUNT" else f"{percent}%"
+        note = f"Đã áp dụng hạn mức nhóm: {policy} {quota}"
+        if self.analysis_finished:
+            self._refresh_counters(summary_note=note)
+        else:
+            self.status_label.setText(note)
+
+    def open_group_review(self, group_id: str | None = None):
+        from .desktop.group_review import GroupReviewDialog
+        if not isinstance(group_id, str):
+            group_id = None
+        selected_asset = self.model.find(group_id) if group_id else None
+        if selected_asset is not None and selected_asset.decision.group_id:
+            item = selected_asset
+        elif group_id:
+            item = next(
+                (record for record in self.model.analyses
+                 if record.decision.group_id == group_id), None
+            )
+        else:
+            selected = [
+                self.model.get(index) for index in self.grid.selectedIndexes()
+            ]
+            item = next(
+                (record for record in selected
+                 if record is not None and record.decision.group_id), None
+            )
+        if item is None:
+            item = next(
+                (record for record in self.model.analyses
+                 if record.decision.group_id), None
+            )
+        if item is None:
+            self.status_label.setText("Chưa có nhóm ảnh trùng để đánh giá.")
+            return
+        if item.quality_evidence.get('burst_v3'):
+            from .desktop.scene_review import SceneReviewDialog
+            dialog = SceneReviewDialog(
+                self.model.analyses, group_id=item.decision.group_id, initial_asset_id=item.asset.asset_id,
+                current_records=lambda: self.model.analyses, on_representative=lambda key: self.choose_representative(key, exclusive=True),
+                on_set_decision=self.set_manual_choice, on_undo=self.undo_review, on_redo=self.redo_review,
+                parent=self,
+            )
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
+            return
+        dialog = GroupReviewDialog(
+            self.model.analyses, group_id=item.decision.group_id,
+            keep_percent=self.settings.keep_percent,
+            keep_count=self.settings.keep_count,
+            keep_policy=self.settings.keep_policy,
+            current_records=lambda: self.model.analyses,
+            on_set_decision=self.set_manual_choice,
+            on_undo=self.undo_review,
+            on_redo=self.redo_review,
+            on_quota=self.apply_group_quota,
+            parent=self,
+        )
+        dialog.exec()
+
+    def _refilter_preserving_selection(self, selected_asset_ids: set[str] | None = None, *, changed=()):
+        if selected_asset_ids is None:
+            selected_asset_ids = {
+                record.asset.asset_id
+                for index in self.grid.selectedIndexes()
+                if (record := self.model.get(index)) is not None
+            }
+        self.model.refilter(changed=changed)
+        selection = self.grid.selectionModel()
+        for row in range(self.model.rowCount()):
+            index = self.model.index(row, 0)
+            record = self.model.get(index)
+            if record is not None and record.asset.asset_id in selected_asset_ids:
+                selection.select(index, QItemSelectionModel.SelectionFlag.Select)
+
+    def bulk_set_selected(self, keep: bool) -> int:
+        """One user action and one undo operation for all selected photos."""
+        records = [self.model.get(index) for index in self.grid.selectedIndexes()]
+        records = [record for record in records if record is not None]
+        if not records:
+            return 0
+        if any(rec.status != "OK" for rec in records):
+            self.status_label.setText(
+                "Vùng chọn có ảnh chưa phân tích hoặc không đọc được; không thay đổi ảnh nào."
+            )
+            return 0
+        return self._record_review(records, keep)
+
+    def choose_representative(self, asset_id: str, *, exclusive=False) -> int:
+        record = self.model.find(asset_id)
+        if record is None:
+            return 0
+        set_id = record.quality_evidence.get('burst_v3', {}).get('set_id')
+        if not set_id:
+            return 0
+        from .culling.scenes import has_deliverable_source
+        if not has_deliverable_source(record):
+            self.status_label.setText("Kiểm tra lại tệp nguồn trước khi chọn ảnh này làm đại diện.")
+            return 0
+        if record.quality_evidence["burst_v3"].get("single_clean_pick"):
+            return self._record_review([record], True)
+        members = [r for r in self.model.analyses if r.quality_evidence.get('burst_v3', {}).get('set_id') == set_id]
+        # Only the explicitly selected/replaced representatives become manual observations.
+        locks = [r for r in members if r.decision.override is True]
+        if exclusive:
+            others = [r for r in members if r is not record and record_outcome(r) is True]
+            if any(r.quality_evidence.get("merge_protected") for r in others):
+                self.status_label.setText("Bộ có ảnh đang dùng để ghép. Hãy kiểm tra kế hoạch ghép trước.")
+                return 0
+            locks = [r for r in others if r.decision.override is True or
+                     r.quality_evidence.get("policy_result", {}).get(
+                         "moment_action" if r.quality_evidence["burst_v3"].get("state") == "MOMENT" else "duplicate_action"
+                     ) in {"keep", "review"}]
+        elif len(locks) > 1:
+            self.status_label.setText('Nhiều ảnh đang khóa Giữ. Đổi lựa chọn tay trước khi chọn một đại diện.')
+            return 0
+        changes = [(r.asset.asset_id, r.decision.override, False) for r in locks if r is not record]
+        changes.append((asset_id, record.decision.override, True))
+        return self._record_changes(changes)
+
+    def _record_review(self, records, keep: bool) -> int:
+        if not keep:
+            return self._record_changes([(r.asset.asset_id, r.decision.override, False) for r in records])
+        selected = {}
+        grouped = {}
+        for row in sorted(records, key=lambda r: (r.decision.machine_rank or 10**9, r.asset.asset_id)):
+            rel = row.quality_evidence.get("burst_v3", {})
+            if rel.get("single_clean_pick"):
+                from .culling.scenes import has_deliverable_source
+                if not has_deliverable_source(row):
+                    self.status_label.setText("Kiểm tra lại tệp nguồn trước khi đổi ảnh được giữ trong nhóm trùng.")
+                    return 0
+                grouped.setdefault(rel["set_id"], row.asset.asset_id)
+            else:
+                selected[row.asset.asset_id] = True
+        for row in self.model.analyses if grouped else ():
+            set_id = row.quality_evidence.get("burst_v3", {}).get("set_id")
+            if set_id in grouped:
+                if grouped[set_id] == row.asset.asset_id:
+                    selected[row.asset.asset_id] = True
+                elif row.decision.override is True:
+                    selected[row.asset.asset_id] = False
+        return self._record_changes([(key, self.model.find(key).decision.override, value)
+                                     for key, value in selected.items()])
+
+
+    def _record_changes(self, changes) -> int:
+        def record_changes():
+            self.review_history.record_many(
+                changes, run_id=self._active_catalog_run_id,
+                legacy_asset_ids=self.model.asset_ids(),
+            )
+            return [(asset_id, after) for asset_id, before, after in changes]
+        return self._commit_review(record_changes)
+
+    def _commit_review(self, operation) -> int:
+        staged = []
+        revisions = {}
+        try:
+            with atomic_write(self.session_catalog.connection):
+                changes = operation()
+                if not changes:
+                    return 0
+                if isinstance(changes, tuple):
+                    changes = [changes]
+                for asset_id, value in changes:
+                    current = self.model.find(asset_id)
+                    if current is None:
+                        raise ValueError("Ảnh của lần chỉnh sửa này không có trong phiên đang mở.")
+                    revisions[asset_id] = current.decision.revision
+                    decision = replace(current.decision, override=value,
+                                       revision=current.decision.revision + 1)
+                    staged.append(replace(current, decision=decision))
+                from .culling.scenes import stage_related_choices
+                staged = stage_related_choices(self.model.analyses, staged)
+                manual_ids = set(revisions)
+                if self.settings.workflow_version >= 3:
+                    from .storage.review_locks import remember_review_lock
+                    for rec in staged:
+                        if rec.asset.asset_id in manual_ids:
+                            remember_review_lock(self.session_catalog.connection, rec,
+                                                 (self.source_folder, self.raw_folder))
+                from .culling.merge_review import stage_review_plans
+                staged, plans_changed = stage_review_plans(self.model.analyses, staged, manual_ids, self.settings)
+                for rec in staged:
+                    if rec.asset.asset_id not in revisions:
+                        revisions[rec.asset.asset_id] = rec.decision.revision
+                        rec.decision.revision += 1
+                if self._active_catalog_run_id is not None:
+                    self.session_catalog.update_decisions(self._active_catalog_run_id, staged,
+                                                          expected_revisions=revisions, manual_review=True,
+                                                          manual_asset_ids=manual_ids,
+                                                          persist_retouch=plans_changed)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            self.status_label.setText(f"Không thể lưu quyết định. {exc}")
+            return 0
+
+        self.session_store.save_overrides(dict(changes))
+        selected = {r.asset.asset_id for index in self.grid.selectedIndexes()
+                    if (r := self.model.get(index)) is not None}
+        for snapshot in staged:
+            asset_id = snapshot.asset.asset_id
+            current = self.model.find(asset_id)
+            current.decision = snapshot.decision
+            current.quality_evidence = snapshot.quality_evidence
+            if plans_changed:
+                current.face_evidence = snapshot.face_evidence
+            self.grid.card_delegate.invalidate(asset_id)
+        self._refilter_preserving_selection(selected, changed=staged)
+        self._refresh_counters()
+        self.grid.viewport().update()
+        return len(changes)
+
+    def undo_review(self):
+        return self._commit_review(lambda: self.review_history.undo(
+            run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids(),
+        ))
+
+    def redo_review(self):
+        return self._commit_review(lambda: self.review_history.redo(
+            run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids(),
+        ))
+
+    def open_issue_evidence(self, asset_id: str, issue: str):
+        record = self.model.find(asset_id)
+        if record is None or issue not in record.decision.issues:
+            return
+        self.open_photo(asset_id, focus_issue=issue)
+
+    def _live_preview_scope(self):
+        return (self._live_generation, self._live_run_id, self.source_folder,
+                self.raw_folder, self.settings.source_mode)
+
+    def _cancel_live_preview(self):
+        self._live_preview_request += 1
+        self._live_preview_pending = None
+        if self._live_preview_worker is not None:
+            self._live_preview_worker.cancel()
+
+    @Slot(str, int)
+    def _request_live_thumbnail(self, asset_id: str, size: int):
+        if (self._close_pending or size != 512 or self._live_run_id is None
+                or self.live_lanes.run_id != self._live_run_id
+                or self.live_lanes.generation != self._live_generation):
+            return
+        record = self.model.find(asset_id)
+        if record is None or asset_id not in self.live_lanes.visible_asset_ids():
+            return
+        scope = self._live_preview_scope()
+        worker = self._live_preview_worker
+        if (worker is not None and not worker.is_cancelled()
+                and worker.record.asset.asset_id == asset_id and worker.scope == scope
+                and not self.live_lanes.has_preview_for(asset_id)):
+            return
+        self._cancel_live_preview()
+        if self.live_lanes.has_preview_for(asset_id):
+            return
+        self._live_preview_pending = (self._live_preview_request, scope, record)
+        self._start_live_preview()
+
+    def _start_live_preview(self):
+        if (self._close_pending or self._live_preview_worker is not None
+                or self._live_preview_pending is None):
+            return
+        request_id, scope, record = self._live_preview_pending
+        self._live_preview_pending = None
+        if request_id != self._live_preview_request or scope != self._live_preview_scope():
+            return
+        from .desktop.live_photo_preview import LivePhotoPreviewWorker
+        worker = LivePhotoPreviewWorker(record, request_id, scope, self)
+        self._live_preview_worker = worker
+        worker.finished.connect(self._live_preview_ready, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _live_preview_ready(self):
+        worker = self._live_preview_worker
+        if worker is None or self.sender() is not worker:
+            return
+        self._live_preview_worker = None
+        try:
+            asset_id = worker.record.asset.asset_id
+            current = self.model.find(asset_id)
+            if (self._close_pending or worker.is_cancelled()
+                    or worker.request_id != self._live_preview_request
+                    or worker.scope != self._live_preview_scope() or current is None
+                    or current.asset.path != worker.record.asset.path
+                    or current.asset.companions != worker.record.asset.companions
+                    or current.source_fingerprints != worker.record.source_fingerprints):
+                return
+            message = ("Tệp nguồn đã thay đổi; phân tích lại để xem trước."
+                       if worker.fresh is False else "Không có ảnh xem trước; di chuột lại để thử lại.")
+            accepted = self.live_lanes.accept_thumbnail(
+                asset_id, worker.png, run_id=self._live_run_id,
+                generation=self._live_generation, message=message,
+            )
+            if accepted and worker.png:
+                current.thumbnail_png = worker.png
+                self.model.upsert(current, thumbnail_only=True)
+        finally:
+            worker.deleteLater()
+            self._start_live_preview()
+
+    @Slot(str)
+    def _open_live_photo(self, asset_id: str):
+        self.live_lanes.hover_photo(asset_id)
+        self.open_photo(asset_id)
+
+    @Slot(str)
+    def open_photo(self, asset_id: str, *, focus_issue: str | None = None, show_details=False):
+        record = self.model.find(asset_id)
+        if record is None:
+            return
+        from .desktop.detail_dialog import PhotoDetailDialog
+        items = [self.model.get(self.model.index(row, 0))
+                 for row in range(self.model.rowCount())]
+        items = [item for item in items if item is not None]
+        # Live lanes can open an asset that the results filter hides.
+        if not any(item.asset.asset_id == asset_id for item in items):
+            items = list(self.model.analyses)
+        live = (self._live_run_id is not None and not self.analysis_finished
+                and self.live_lanes.run_id == self._live_run_id
+                and self.live_lanes.generation == self._live_generation)
+        dialog = PhotoDetailDialog(
+            items, start_asset_id=asset_id, on_set_decision=self.set_manual_choice, review_model=self.model,
+            focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live, parent=self
+        )
+        self.general_settings_dialog.apply_preview_background(dialog)
+        previous = self._live_detail_dialog
+        self._live_detail_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            if self._live_detail_dialog is dialog:
+                self._live_detail_dialog = previous
+            if dialog._verified_worker is None:
+                dialog.deleteLater()
+            else:
+                # The backdrop can dismiss the viewer while source I/O winds down.
+                dialog._verified_worker.finished.connect(dialog.deleteLater)
+                dialog.reject()
+
+    def back_to_home(self) -> bool:
+        """Return to source picker; retain durable history and all original files."""
+        if self._active_workers():
+            self.status_label.setText(
+                "Đang có thao tác xử lý; hãy dừng và hoàn tất trước khi quay lại."
+            )
+            return False
+        self._discard_analysis_events()
+        self._history_active=False
+        if hasattr(self, "profiles"):
+            self.profiles.history.hide()
+        self._active_catalog_run_id=None
+        self._live_run_id=None
+        self._selected_jpg = self._selected_raw = None
+        self.review_now_button.setEnabled(False)
+        self.source_folder=None
+        self.raw_folder=None
+        self.path_entry.clear()
+        self._refresh_raw_source_label()
+        self.model.replace([], reset_filters=True)
+        self._preview_assets=[]
+        self.preview_complete=False
+        self.analysis_finished=False
+        self.live_analyzed_count=0
+        self.analyze_button.setEnabled(False)
+        self.pause_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self.progress_bar.setValue(0)
+        self.phase_label.setText("Chọn ảnh nguồn")
+        self.live_lanes.setVisible(False)
+        self.status_label.setText("Chọn thư mục JPG/RAW hoặc mở lịch sử để tiếp tục.")
+        self._refresh_counters()
+        return True
+
+    def open_history(self):
+        if self._active_workers():
+            self.status_label.setText("Đợi tác vụ hiện tại kết thúc trước khi mở lịch sử.")
+            return
+        from .desktop.history_dialog import HistoryDialog
+        dialog = HistoryDialog(self.session_catalog, self)
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            self.otis_actions.refresh_history()
+            if accepted and dialog.selected_entry is not None:
+                self.reopen_history_entry(dialog.selected_entry)
+        finally:
+            dialog.deleteLater()
+
+    def reopen_history_entry(self, entry):
+        if self._active_workers():
+            self.status_label.setText("Đợi tác vụ hiện tại kết thúc trước khi mở lịch sử.")
+            return
+        try:
+            entry, records, saved_settings = self.session_catalog.load_run_snapshot(
+                entry.run_id,
+            )
+        except Exception as exc:
+            self.last_error = f"SESSION_OPEN_FAILED:{type(exc).__name__}:{exc}"
+            self.status_label.setText("Không mở được phiên đã lưu. Nguồn hiện tại được giữ lại.")
+            return
+        self._discard_analysis_events()
+        self.live_lanes.setVisible(False)
+        self._active_catalog_run_id = entry.run_id
+        # These diagnostics describe the current scan, never a different saved run.
+        self._scan_diagnostics = []
+        self._scan_retry_worker = None
+        if entry.source_root is not None:
+            self.source_folder = entry.source_root
+            self.path_entry.setText(str(entry.source_root))
+        else:
+            self.source_folder = None
+            self.path_entry.clear()
+        self.raw_folder = entry.raw_root
+        self.settings = saved_settings or replace(self.settings, source_mode=entry.source_mode, workflow_version=2,
+                                                   decision_policy=None)
+        if hasattr(self, "profiles"):
+            self.profiles.show_history(self.settings)
+        if self.launch_workflow_version >= 3:
+            if entry.source_mode == "RAW_ONLY":
+                self._selected_jpg = None
+                self._selected_raw = entry.raw_root or entry.source_root
+            else:
+                self._selected_jpg, self._selected_raw = entry.source_root, entry.raw_root
+        blocked = self.mode.blockSignals(True)
+        try:
+            separate = self.launch_workflow_version >= 3 and entry.raw_root and entry.source_root
+            self.mode.setCurrentIndex(1 if entry.source_mode == "RAW_ONLY" else 2 if separate else 0)
+        finally:
+            self.mode.blockSignals(blocked)
+        self._refresh_raw_source_label()
+        self.review_now_button.setEnabled(False)
+        if not records:
+            if self.launch_workflow_version >= 3:
+                self._history_active = False
+                self._active_catalog_run_id = None
+                self._resume_available = False
+                self.model.replace([], reset_filters=True)
+                self.preview_complete = self.analysis_finished = False
+                self._preview_assets = []
+                self.live_analyzed_count = 0
+                self.pause_button.setEnabled(False)
+                self.resume_button.setEnabled(False)
+                self.cancel_button.setEnabled(False)
+                self.progress_bar.setValue(0)
+                self.phase_label.setText("Chọn ảnh nguồn")
+                self._selection_changed()
+                self.status_label.setText("Phiên cũ chưa lưu ảnh. Bấm Phân tích để quét lại nguồn.")
+                return
+            # Legacy catalog records predate durable per-photo snapshots.
+            self.settings = replace(self.settings, workflow_version=2)
+            self._refresh_source_preview()
+            self.status_label.setText(
+                "Phiên cũ không có dữ liệu ảnh lưu; đã quét lại nguồn."
+            )
+            return
+        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
+            self.status_label.setText("Đang khôi phục ảnh trước đó.")
+            return
+        self._history_active = True
+        self._history_stale_ids.clear()
+        self.model.replace(records, reset_filters=True)
+        self.live_progress.select_lane("ANY")
+        self._preview_assets = [record.asset for record in records]
+        self.preview_complete = True
+        self.analysis_finished = True
+        self.live_analyzed_count = len(records)
+        self.progress_bar.setValue(100)
+        self.transfer_button.setEnabled(True)
+        self.phase_label.setText("Đã mở lại kết quả lưu trữ")
+        self.analyze_button.setEnabled(True)
+        self._refresh_counters(summary_note="")
+        self._history_preview_worker = HistoryPreviewWorker(records, self)
+        self._history_preview_worker.photo.connect(self._history_photo)
+        self._history_preview_worker.stale.connect(self._history_stale)
+        self._history_preview_worker.start()
+        if self.launch_workflow_version >= 3:
+            self.otis_actions._refresh_gates()
+
+    @Slot(str,bytes)
+    def _history_photo(self, asset_id: str, png: bytes):
+        if not self._history_active:
+            return
+        sender = self.sender()
+        if isinstance(sender, QThread) and sender is not self._history_preview_worker:
+            return
+        record = self.model.find(asset_id)
+        if record is None:
+            return
+        record.thumbnail_png = png
+        self.model.upsert(record, thumbnail_only=True)
+        self.grid.viewport().update()
+
+    @Slot(str)
+    def _history_stale(self, asset_id: str):
+        if self._close_pending or not self._history_active:
+            return
+        sender = self.sender()
+        if isinstance(sender, QThread) and sender is not self._history_preview_worker:
+            return
+        record = self.model.find(asset_id)
+        if record is None:
+            return
+        # The archived decision, rank and durable snapshot remain unchanged.
+        # Unbound current pixels must not be shown with older measured regions.
+        record.thumbnail_png = b""
+        record.face_regions = []
+        record.face_evidence = {}
+        record.face_count = 0
+        record.eye_status = "UNKNOWN"
+        if "METRICS_CACHE_STALE_REANALYZE" not in record.diagnostics:
+            record.diagnostics.append("METRICS_CACHE_STALE_REANALYZE")
+        self._history_stale_ids.add(asset_id)
+        self.model.upsert(record)
+        self._refresh_issue_counts()
+        self.otis_actions.mark_stale(record)
+        self.status_label.setText(
+            f"{len(self._history_stale_ids)} ảnh trong lịch sử đã đổi hoặc không đọc được. "
+            "Bấm Phân tích để cập nhật kết quả."
+        )
+
+    def _verified_reclassification(self, draft):
+        if self._active_workers():
+            raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất trước khi áp dụng cài đặt.")
+        from .desktop.reclassification_worker import ReclassificationWorker
+        from .desktop.evidence_validation_dialog import EvidenceValidationDialog
+
+        def identity():
+            return (
+                self._active_catalog_run_id, self.source_folder, self.raw_folder,
+                self._live_generation, replace(self.settings),
+                {row.asset.asset_id: row.decision.revision for row in self.model.analyses},
+            )
+
+        expected = identity()
+        worker = ReclassificationWorker(self.model.analyses, settings=draft, parent=self)
+        self._settings_worker = worker
+        dialog = EvidenceValidationDialog(worker, self)
+        loop = QEventLoop(self)
+        outcome = {}
+
+        def finish(kind, payload=None):
+            outcome[kind] = payload
+            dialog.done(QDialog.DialogCode.Accepted if kind == "completed"
+                        else QDialog.DialogCode.Rejected)
+            loop.quit()
+
+        worker.completed.connect(lambda contexts: finish("completed", contexts))
+        worker.failed.connect(lambda message: finish("failed", message))
+        worker.cancelled.connect(lambda: finish("cancelled"))
+        dialog.show()
+        worker.start()
+        # A separate local event loop keeps Qt responsive but waits for the
+        # terminal signal even when a parent window is hidden during shutdown.
+        loop.exec()
+        updated = worker.updated_records
+        worker.updated_records = None
+        worker.contexts = None
+        self._settings_worker = None
+        worker.deleteLater()
+        dialog.deleteLater()
+        loop.deleteLater()
+        if self._close_pending:
+            raise ValueError("Ứng dụng đang đóng; chưa áp dụng cài đặt.")
+        if "cancelled" in outcome:
+            raise ValueError("Đã hủy kiểm tra dữ liệu; chưa áp dụng cài đặt.")
+        if "failed" in outcome or updated is None:
+            raise ValueError("Không thể kiểm tra dữ liệu: " + str(outcome.get("failed") or "Không có kết quả."))
+        if identity() != expected:
+            raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
+        return updated
+
+    def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None):
+        scope_changed = draft.recursive_scan != self.settings.recursive_scan
+        if scope_changed and self._active_workers():
+            raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất trước khi đổi phạm vi quét.")
+        selected = {r.asset.asset_id for i in self.grid.selectedIndexes()
+                    if (r := self.model.get(i)) is not None}
+        updated = None
+        revisions = {r.asset.asset_id: r.decision.revision for r in self.model.analyses}
+        if reclassify and not scope_changed:
+            updated = self._verified_reclassification(draft)
+            for record in updated:
+                prior = self.model.find(record.asset.asset_id)
+                # A new verified policy/evidence snapshot invalidates concurrent
+                # old-window review commands even if the KEEP value is unchanged.
+                record.decision.revision = prior.decision.revision + 1
+        with atomic_write(self.session_catalog.connection):
+            if prior_settings is not None and self.session_store.load_settings() != prior_settings:
+                raise ValueError("Cài đặt đã thay đổi. Hãy đóng và mở lại cài đặt.")
+
+            if self._active_catalog_run_id is not None and not scope_changed:
+                entry = self.session_catalog._entry(self._active_catalog_run_id)
+                if ((entry.source_root, entry.raw_root, entry.source_mode)
+                        != (self.source_folder, self.raw_folder, self.settings.source_mode)):
+                    raise ValueError("Nguồn của phiên đã được nối lại hoặc thay đổi. Hãy mở lại lịch sử.")
+            if not self.session_store.save_settings(draft):
+                raise OSError("Vui lòng kiểm tra quyền ghi và thử lại.")
+            if self._active_catalog_run_id is not None and not scope_changed:
+                if updated is not None:
+                    self.session_catalog.update_decisions(self._active_catalog_run_id, updated,
+                                                          expected_revisions=revisions, persist_analysis=True)
+                self.session_catalog.update_run_settings(self._active_catalog_run_id, draft)
+        self.settings = draft
+        if scope_changed:
+            self._refresh_source_preview()
+            return
+        if updated is not None:
+            self.model.replace(updated)
+            self._refilter_preserving_selection(selected)
+            self._refresh_counters()
+            self.grid.viewport().update()
+
+    def open_settings(self):
+        if hasattr(self, "profiles"):
+            return self.profiles.classic_settings()
+        prior = self.session_store.load_settings()
+        def save(draft):
+            self._commit_settings(draft, reclassify=self.analysis_finished, prior_settings=prior)
+        dialog = SettingsDialog(self.settings, self, commit=save)
+        dialog.recursive_scan.setEnabled(not self._active_workers())
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            stale = sum("METRICS_CACHE_STALE_REANALYZE" in row.diagnostics
+                        for row in self.model.analyses)
+            if stale:
+                self.status_label.setText(
+                    f"Đã lưu cấu hình. {stale} ảnh cần phân tích lại vì nguồn hoặc mô hình đã đổi."
+                )
+            elif self.analysis_finished:
+                self._refresh_counters(summary_note="Đã áp dụng cấu hình.")
+            else:
+                self.status_label.setText("Đã lưu cấu hình. Bấm Phân tích để áp dụng.")
+
+    def open_recovery(self, *, album_only=False):
+        if self._active_workers():
+            self.status_label.setText("Chờ tác vụ hiện tại hoàn tất trước khi mở khôi phục.")
+            return
+        from .desktop.transfer_dialog import TransferPlanDialog
+        scope = self._return_roots() if album_only else None
+        if album_only and scope[0] is None:
+            return
+        dialog = TransferPlanDialog(
+            source_root=None, records=[], app_data_dir=self.session_store.root,
+            return_album=scope, parent=self)
+        self._transfer_dialog = dialog
+        dialog.exec()
+        self.otis_actions.refresh_recovery()
+
+    def open_transfer(self):
+        if not self.analysis_finished or (self.source_folder is None and self.raw_folder is None):
+            self._transfer_blocked()
+            return
+        if not self.otis_actions.can_transfer():
+            return
+        from .desktop.transfer_dialog import TransferPlanDialog
+        dialog = TransferPlanDialog(
+            source_root=self.source_folder or self.raw_folder,
+            raw_root=self.raw_folder if self.source_folder is not None else None,
+            records=list(self.model.analyses),
+            app_data_dir=self.session_store.root,
+            run_id=self._active_catalog_run_id,
+            records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
+            settings=self.settings,
+            parent=self,
+        )
+        self._transfer_dialog = dialog
+        dialog.exec()
+        self.otis_actions.refresh_recovery()
+
+    def _current_transfer_records(self, run_id):
+        if (not run_id or self._active_catalog_run_id != run_id or not self.analysis_finished):
+            raise ValueError("Phiên ảnh đã thay đổi. Hãy mở lại kế hoạch sao chép.")
+        entry, records, _ = self.session_catalog.load_run_snapshot(run_id)
+        if (entry.source_root, entry.raw_root, entry.source_mode) != (
+                self.source_folder, self.raw_folder, self.settings.source_mode):
+            raise ValueError("Thư mục nguồn đã thay đổi. Hãy mở lại kế hoạch sao chép.")
+        return list(records)
+
+    def _transfer_blocked(self):
+        QMessageBox.information(
+            self, "Chưa bật chuyển file",
+            "Cắt ảnh đạt là chế độ mặc định của ứng dụng gốc.\n"
+            "Ứng dụng hiện chưa cho MOVE: còn cần kiểm tra journal, "
+            "mất điện, file bị khóa và khôi phục. Ảnh nguồn vẫn an toàn."
+        )
+
+    def cancel_analysis(self):
+        """Cancel without marking run as completed, even with queued signals."""
+        self._resume_available = True
+        self._source_refresh_timer.stop()
+        self._discard_analysis_events()
+        self.pause_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self.analysis_finished = False
+        self._render_live_updates()
+        self.live_lanes.hide()
+        self.status_label.setText("Đã yêu cầu dừng. Kết quả tạm đã lưu; bấm Tiếp tục sau khi worker dừng.")
+        self._analysis_idle()
+
+    def pause_analysis(self):
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            self._analysis_worker.pause()
+            self.pause_button.setEnabled(False)
+            self.resume_button.setEnabled(True)
+            self.status_label.setText("Đã tạm dừng phân tích.")
+
+    def resume_analysis(self):
+        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+            self._analysis_worker.resume()
+            self.resume_button.setEnabled(False)
+            self.pause_button.setEnabled(True)
+            self.status_label.setText("Đang tiếp tục phân tích…")
+        elif self._resume_available:
+            self.retry_analysis()
+
+    def _active_workers(self, *, include_source_card=False) -> list[QThread]:
+        workers = [worker for worker in (self._preview_worker, self._analysis_worker, self._settings_worker,
+                                         self._live_preview_worker)
+                   if worker is not None and worker.isRunning()]
+        if include_source_card and self._card_worker is not None and self._card_worker.isRunning():
+            workers.append(self._card_worker)
+        transfer = getattr(self._transfer_dialog, "copy_worker", None)
+        if transfer is not None and transfer.isRunning():
+            workers.append(transfer)
+        history = self._history_preview_worker
+        if history is not None and history.isRunning():
+            workers.append(history)
+        # Dismissed viewers can finish cancelling in the background. Only
+        # shutdown has to wait for those hidden source readers.
+        if include_source_card:
+            detail_workers = self.findChildren(QThread, "photoSourceVerification")
+        else:
+            detail_workers = [getattr(self._live_detail_dialog, "_verified_worker", None)]
+        workers.extend(worker for worker in detail_workers if worker is not None and worker.isRunning())
+        return workers
+
+    def _complete_shutdown_if_idle(self):
+        """Re-enter close only when every worker has finished in its own thread."""
+        if self._close_pending and not self._active_workers(include_source_card=True):
+            self._shutdown_poll.stop()
+            self.close()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_compact_layout"):
+            self._compact_layout.update_width(event.size().width())
+
+    def closeEvent(self, event):
+        self._close_pending = True
+        self._cancel_live_preview()
+        if self._live_detail_dialog is not None:
+            self._live_detail_dialog.reject()
+        self._source_refresh_timer.stop()
+        self._live_render_timer.stop()
+        workers = self._active_workers(include_source_card=True)
+        if workers:
+            # Closing while an image/model is being processed must not leave
+            # the PyInstaller child running behind a blocking QMessageBox.
+            self._close_pending = True
+            for worker in workers:
+                if hasattr(worker, "cancel_token"):
+                    worker.cancel_token.cancel()
+                worker.requestInterruption()
+            self.status_label.setText("Đang dừng xử lý để đóng ứng dụng…")
+            if not self._shutdown_poll.isActive():
+                self._shutdown_poll.start()
+            event.ignore()
+            return
+        self._shutdown_poll.stop()
+        self._live_render_timer.stop()
+        if not self._review_history_closed:
+            self.review_history.close()
+            self.session_catalog.close()
+            self._review_history_closed = True
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication.instance() or QApplication(sys.argv)
+    from .desktop.brand import install_application_icon
+    install_application_icon(app)
+    app.setStyle("Fusion")
+    window = MainWindow(workflow_version=3)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

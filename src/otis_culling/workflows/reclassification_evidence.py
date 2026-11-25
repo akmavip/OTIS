@@ -1,0 +1,115 @@
+"""Read-only validation of the source and model inputs behind saved metrics."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..models.pilot_assets import blink_signature as verified_blink_signature
+from ..models.manifest import verify_model_manifest
+from ..sources.fingerprints import FingerprintCancelled, capture_source_fingerprints
+from .reclassify import EvidenceContext
+
+
+def _verified_signature(path: Path | None) -> tuple[str, str] | None:
+    if path is None:
+        return None
+    authorization = verify_model_manifest(path)
+    if not authorization.approved or authorization.manifest is None:
+        return None
+    manifest = authorization.manifest
+    return manifest.sha256.casefold(), manifest.preprocess_version
+
+
+def _saved_signature(evidence, hash_key, version_key):
+    digest, version = evidence.get(hash_key), evidence.get(version_key)
+    if isinstance(digest, str) and digest and isinstance(version, str) and version:
+        return digest.casefold(), version
+    return None
+
+
+def _model_matches(record, face_signature, blink_signature):
+    evidence = record.face_evidence
+    observations = evidence.get("face_observations") or ()
+    saved_face = _saved_signature(evidence, "model_sha256", "preprocess_version")
+    has_face = (
+        bool(observations or record.face_regions)
+        or record.eye_status in {"OPEN", "CLOSED", "HEAD_DOWN", "NO_FACE"}
+        or bool(evidence.get("model_sha256") or evidence.get("preprocess_version"))
+    )
+    if has_face and (saved_face is None or saved_face != face_signature):
+        return False
+
+    saved_blink = _saved_signature(evidence, "blink_model_sha256", "blink_preprocess_version")
+    has_blink = (
+        bool(evidence.get("blink_model_sha256") or evidence.get("blink_preprocess_version"))
+        or any(isinstance(item, dict) and item.get("blink_score") is not None for item in observations)
+    )
+    return not has_blink or (saved_blink is not None and saved_blink == blink_signature)
+
+
+def source_matches_saved(record, *, should_cancel=None) -> bool:
+    """Verify the saved SHA-256 and metadata for every physical family member."""
+    paths = (record.asset.path, *record.asset.companions)
+    saved = record.source_fingerprints
+    if not saved or set(saved) != {str(path) for path in paths}:
+        return False
+    try:
+        current = capture_source_fingerprints(paths, should_cancel=should_cancel)
+    except OSError:
+        # Missing, replaced or reparse source paths need new analysis.
+        return False
+    return current == saved
+
+
+def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool, bytes | None]:
+    """Decode identity-verified source and recheck its full family after decoding.
+
+    The decoder receives the saved primary SHA-256 for its cache key.
+    This function performs file IO and belongs on a worker thread.
+    """
+    if not source_matches_saved(record, should_cancel=should_cancel):
+        return False, None
+    path = record.asset.path
+    original = record.source_fingerprints[str(path)]
+    if should_cancel is not None and should_cancel():
+        raise FingerprintCancelled()
+    png = decode(original["sha256"])
+    if not png:
+        return True, None
+    if not source_matches_saved(record, should_cancel=should_cancel):
+        return False, None
+    return True, png
+
+
+def build_reclassification_contexts(
+    records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
+) -> dict[str, EvidenceContext]:
+    """Hash complete source families and verify manifests without decoding images.
+
+    Run this on a worker. Successful validation does not replace the original
+    fingerprints, which remain the source identity of the saved measurements.
+    """
+    if should_cancel is not None and should_cancel():
+        raise FingerprintCancelled()
+    face_signature = _verified_signature(face_path)
+    blink_signature = verified_blink_signature(blink_path)
+    locator_identity = None
+    if any(record.face_evidence.get("locator_sha256") for record in records):
+        from ..models.pilot_assets import pilot_path, verified_pilot_file, REFERENCE_FILES
+        if verified_pilot_file(pilot_path("yunet"), "yunet"):
+            locator_identity = REFERENCE_FILES["yunet"][1]
+    parser_digest = None
+    if any(f.get("parser_sha256") for r in records for f in r.face_evidence.get("face_observations", ())):
+        from ..models.face_parsing import model_fingerprint
+        parser_digest = model_fingerprint()
+    contexts = {}
+    for record in records:
+        if should_cancel is not None and should_cancel():
+            raise FingerprintCancelled()
+        contexts[record.asset.asset_id] = EvidenceContext(
+            source_valid=source_matches_saved(record, should_cancel=should_cancel),
+            model_valid=(_model_matches(record, face_signature, blink_signature)
+                         and record.face_evidence.get("locator_sha256") in (None, locator_identity)
+                         and all(f.get("parser_sha256") in (None, parser_digest)
+                                 for f in record.face_evidence.get("face_observations", ()))),
+        )
+    return contexts

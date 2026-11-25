@@ -1,0 +1,366 @@
+"""Local face landmarks and optional BlinkCNN scores for measured review evidence."""
+from __future__ import annotations
+
+from pathlib import Path
+import math
+import os
+import logging
+import numpy as np
+from PIL import Image
+
+from .analysis import grayscale_900, normalized_face_blur, global_sharpness
+from .core import CullingSettings
+from .media.face_evidence import measure_upright_roi
+
+logger = logging.getLogger(__name__)
+
+LEFT_EYE = (33, 160, 158, 133, 153, 144)
+RIGHT_EYE = (362, 385, 387, 263, 373, 380)
+EAR_CLOSED_THRESHOLD = 0.13
+SQUINT_SMILE_THRESHOLD = 0.75
+BLINKCNN_MIDDLE_THRESHOLD = 0.30
+PITCH_LOOKDOWN_EXCLUDE = 20.0
+PITCH_HEAD_DOWN = 12.0
+
+
+def eye_aspect_ratio(points: list[tuple[float, float]] | tuple[tuple[float, float], ...]) -> float | None:
+    if len(points) != 6:
+        raise ValueError("EAR_EXPECTS_SIX_POINTS")
+    def distance(a, b):
+        return math.hypot(points[a][0] - points[b][0], points[a][1] - points[b][1])
+    width = distance(0, 3)
+    if width < 1e-6:
+        return None
+    return (distance(1, 5) + distance(2, 4)) / (2 * width)
+
+
+def blinkcnn_eye_tensor(image: np.ndarray, points: list[tuple[float, float]]) -> np.ndarray | None:
+    """Original source-inspired per-eye crop and tensor layout B,T,C,H,W."""
+    if len(points) != 6:
+        raise ValueError("EYE_CROP_EXPECTS_SIX_POINTS")
+    left = np.asarray(points[0], dtype=np.float64)
+    right = np.asarray(points[3], dtype=np.float64)
+    distance = float(np.linalg.norm(left - right))
+    side = distance * 2.0
+    if side < 4.0:
+        return None
+    center = (left + right) / 2.0
+    half = side / 2.0
+    rgb = np.asarray(image, dtype=np.uint8)
+    crop = Image.fromarray(rgb, "RGB").crop((
+        float(center[0] - half), float(center[1] - half),
+        float(center[0] + half), float(center[1] + half)
+    ))
+    crop = crop.resize((64, 64), Image.Resampling.BILINEAR)
+    array = np.asarray(crop, dtype=np.float32) / 255.0
+    result = array.transpose(2, 0, 1)[None, None, :, :, :]
+    return np.ascontiguousarray(result, dtype=np.float32)
+
+
+def _tau(sensitivity: int) -> float | None:
+    s = max(0, min(100, int(sensitivity)))
+    if s == 0:
+        return None
+    anchors = ((33, 0.65), (67, 0.30), (100, -0.50))
+    if s <= 33:
+        return anchors[0][1]
+    for (a, val), (b, dest) in zip(anchors, anchors[1:]):
+        if s == b:
+            return dest
+        if s < b:
+            return val + (dest - val) * (s - a) / (b - a)
+    return anchors[-1][1]
+
+
+def classify_eye_metrics(
+    *,
+    ear: float | None,
+    squint: float | None,
+    blink_score: float | None,
+    pitch: float | None,
+    sensitivity: int = 67,
+) -> str:
+    """Source rule order with a conservative no-model UNKNOWN fallback."""
+    tau = _tau(sensitivity)
+    if tau is None or ear is None or not math.isfinite(ear):
+        return "UNKNOWN"
+    if ear > EAR_CLOSED_THRESHOLD:
+        return "OPEN"
+    if squint is not None and squint >= SQUINT_SMILE_THRESHOLD and ear > 0.05:
+        return "OPEN"
+    if blink_score is not None and blink_score < tau:
+        return "OPEN"
+    if pitch is not None and pitch >= PITCH_LOOKDOWN_EXCLUDE:
+        return "OPEN"
+    if blink_score is None and ear > 0.09:
+        return "UNKNOWN"
+    if pitch is not None and pitch >= PITCH_HEAD_DOWN:
+        return "HEAD_DOWN"
+    return "CLOSED"
+
+
+def default_model_paths() -> tuple[Path | None, Path | None]:
+    """Resolve explicit local models or the verified open model bundle.
+
+    Never automatically pick weights out of the original commercial app's
+    extracted directory. Model provenance, license, and quality must be
+    validated separately before production auto-rejection is enabled.
+    """
+    face_env = os.getenv("OTIS_CULLING_FACE_LANDMARKER")
+    blink_env = os.getenv("OTIS_CULLING_BLINKCNN")
+    face = Path(face_env) if face_env else None
+    blink = Path(blink_env) if blink_env else None
+
+    if blink is None:
+        from .models.pilot_assets import pilot_path, verified_pilot_file
+        candidate = pilot_path("blink")
+        if verified_pilot_file(candidate, "blink"):
+            blink = candidate
+
+    # Permit a verified open model installed deliberately in app-private data.
+    # Never inspect or borrow weights from the commercial application's files.
+    if face is None and os.getenv("LOCALAPPDATA"):
+        candidate = (Path(os.environ["LOCALAPPDATA"]) / "OTIS_CULLING" /
+                     "models" / "face_landmarker.task")
+        if (candidate.is_file() and not candidate.is_symlink() and
+                not (hasattr(candidate, "is_junction") and candidate.is_junction())):
+            from .models.manifest import verify_model_manifest
+            from .models.private_research import (
+                validate_private_face_research, PRIVATE_RESEARCH_OPT_IN
+            )
+            approved = verify_model_manifest(candidate).approved
+            research = validate_private_face_research(
+                candidate, candidate.parent / PRIVATE_RESEARCH_OPT_IN
+            )
+            # A pinned research-only model is never loaded implicitly into
+            # every Qt worker. Explicit per-process opt-in avoids accidental
+            # native MediaPipe initialization in unattended/release runs.
+            research_enabled = os.getenv("OTIS_CULLING_ENABLE_FACE_RESEARCH") == "1"
+            if approved or (research_enabled and research.allowed):
+                face = candidate
+
+    if face is None and not face_env:
+        from .models.bundled import bundled_face_model
+        face = bundled_face_model()
+
+    return (
+        face if face is not None and face.is_file() else None,
+        blink if blink is not None and blink.is_file() else None,
+    )
+
+
+class LocalFaceAnalyzer:
+    """MediaPipe landmark adapter with optional local CPU BlinkCNN scores."""
+
+    review_only = True
+
+    def __init__(
+        self,
+        landmarker_path: Path | None = None,
+        blinkcnn_path: Path | None = None,
+        settings: CullingSettings | None = None,
+    ):
+        self.landmarker_path = Path(landmarker_path) if landmarker_path else None
+        self.blinkcnn_path = Path(blinkcnn_path) if blinkcnn_path else None
+        self.settings = settings or CullingSettings()
+        self.available = bool(self.landmarker_path and self.landmarker_path.is_file())
+        self._detector = None
+        self._locator = None
+        self._parser = None
+        self._session = None
+        self._blink_input_name = None
+        self.error: str | None = None
+
+    def _ensure(self):
+        if not self.available or self._detector is not None:
+            return
+        try:
+            import mediapipe as mp
+            options = mp.tasks.vision.FaceLandmarkerOptions(
+                base_options=mp.tasks.BaseOptions(model_asset_buffer=self.landmarker_path.read_bytes()),
+                running_mode=mp.tasks.vision.RunningMode.IMAGE,
+                num_faces=12,
+                output_face_blendshapes=True,
+                output_facial_transformation_matrixes=True,
+            )
+            self._detector = mp.tasks.vision.FaceLandmarker.create_from_options(options)
+            if self.blinkcnn_path and self.blinkcnn_path.is_file():
+                try:
+                    import onnxruntime as ort
+                    self._session = ort.InferenceSession(
+                        str(self.blinkcnn_path),
+                        providers=["CPUExecutionProvider"]
+                    )
+                    self._blink_input_name = self._session.get_inputs()[0].name
+                except Exception as exc:
+                    logger.warning("BlinkCNN optional model failed: %s", exc)
+        except Exception as exc:
+            self.available = False
+            self.error = f"{type(exc).__name__}:{exc}"
+            logger.warning("Face landmark model unavailable: %s", exc)
+
+    def _score_eyes(self, rgb: np.ndarray, points: list[tuple[float, float]]) -> list[float] | None:
+        if self._session is None or self._blink_input_name is None:
+            return None
+        outputs = []
+        try:
+            for indices in (LEFT_EYE, RIGHT_EYE):
+                crop = blinkcnn_eye_tensor(rgb, [points[i] for i in indices])
+                if crop is None:
+                    return None
+                y = self._session.run(None, {self._blink_input_name: crop})[0]
+                values = np.asarray(y)
+                if values.size != 1 or not np.isfinite(values).all():
+                    return None
+                outputs.append(float(values.item()))
+            return outputs
+        except Exception as exc:
+            logger.warning("BlinkCNN crop/inference unavailable: %s", exc)
+            return None
+
+    def analyze(self, rgb: np.ndarray) -> dict:
+        """Return observed per-photo evidence; missing model is never zero score."""
+        if not self.available:
+            return {"eye_status": "UNAVAILABLE", "issues": [], "face_count": 0, "face_regions": [],
+                    "diagnostics": ["MODEL_PROVIDER_UNAVAILABLE"]}
+        self._ensure()
+        if not self.available or self._detector is None:
+            return {"eye_status": "UNAVAILABLE", "issues": [], "face_count": 0, "face_regions": [],
+                    "diagnostics": ["MODEL_PROVIDER_UNAVAILABLE"]}
+        try:
+            import mediapipe as mp
+            data = np.ascontiguousarray(rgb, dtype=np.uint8)
+            height, width = data.shape[:2]
+            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=data))
+            if not result.face_landmarks:
+                from .models.face_locator import FaceLocator
+                from .models.pilot_assets import REFERENCE_FILES
+                if self._locator is None:
+                    self._locator = FaceLocator()
+                boxes = self._locator.locate(data)
+                if boxes:
+                    items = [{"face_id": f"face-{i}", "face_region": box, "eye_status": "UNKNOWN",
+                              "validity": "UNKNOWN", "face_width_px": round(box[2] * width),
+                              "measurement": "DETECTION_ONLY"} for i, box in enumerate(boxes)]
+                    return {"eye_status": "UNKNOWN", "issues": [], "face_count": len(boxes),
+                            "face_regions": boxes, "face_observations": items,
+                            "schema_version": "face-observations-v1", "model_provider": "CPU",
+                            "locator_sha256": REFERENCE_FILES["yunet"][1],
+                            "diagnostics": ["FACES_LOCATED_WITHOUT_EYE_LANDMARKS"]}
+                return {"eye_status": "NO_FACE", "issues": [],
+                        "face_count": 0, "face_regions": [],
+                        "schema_version": "face-observations-v1",
+                        "face_observations": []}
+            face_scores = []
+            regions = []
+            observations = []
+            for i, landmarks in enumerate(result.face_landmarks):
+                pts = [(float(p.x * width), float(p.y * height)) for p in landmarks]
+                left_points = [pts[j] for j in LEFT_EYE]
+                right_points = [pts[j] for j in RIGHT_EYE]
+                v3 = getattr(self.settings, "workflow_version", 2) >= 3
+                if v3:
+                    # The original pair names use image-left/right. V3 labels anatomical sides.
+                    left_points, right_points = right_points, left_points
+                left = eye_aspect_ratio(left_points)
+                right = eye_aspect_ratio(right_points)
+                ear = (left + right) / 2.0 if left is not None and right is not None else None
+                blend = {}
+                if result.face_blendshapes and i < len(result.face_blendshapes):
+                    blend = {cat.category_name: float(cat.score)
+                             for cat in result.face_blendshapes[i]}
+                squints = [blend[key] for key in ("eyeSquintLeft", "eyeSquintRight")
+                           if key in blend]
+                squint = max(squints) if squints else None
+                # Pose source extraction not fully verified; don't invent pitch.
+                pitch = yaw = None
+                if result.facial_transformation_matrixes and i < len(result.facial_transformation_matrixes):
+                    try:
+                        matrix = np.asarray(result.facial_transformation_matrixes[i]).reshape(4, 4)
+                        yaw = float(math.degrees(math.atan2(matrix[0, 2], matrix[2, 2])))
+                        # Conservative model pose indicator, not exact original value.
+                        pitch = float(math.degrees(math.atan2(-matrix[2, 1], matrix[2, 2])))
+                    except Exception:
+                        pitch = None
+                smiles = [blend[k] for k in ("mouthSmileLeft", "mouthSmileRight") if k in blend]
+                blink_scores = self._score_eyes(rgb, pts)
+                blink = sum(blink_scores) / 2 if blink_scores else None
+                x0 = max(0, int(min(x for x, _ in pts)))
+                y0 = max(0, int(min(y for _, y in pts)))
+                x1 = min(width, int(max(x for x, _ in pts)))
+                y1 = min(height, int(max(y for _, y in pts)))
+                blur = None
+                if x1 > x0 and y1 > y0:
+                    regions.append((x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height))
+                    roi = rgb[y0:y1, x0:x1]
+                    if roi.size:
+                        gray = grayscale_900(roi).astype(np.float64)
+                        net = global_sharpness(roi)
+                        sd = float(gray.std())
+                        blur = normalized_face_blur(net, sd, x1 - x0)
+                        if blur is not None:
+                            face_scores.append(blur)
+                observations.append({
+                    "face_id": f"face-{i}", "ear": ear,
+                    "left_ear": left, "right_ear": right,
+                    "eye_regions": {
+                        side: region
+                        for side, eye_points in (("left", left_points), ("right", right_points))
+                        if (region := measure_upright_roi(eye_points, image_size=(width, height)))
+                        is not None
+                    },
+                    "squint": squint, "blink_score": blink, "pitch": pitch,
+                    "eye_rule": 2, "smile": max(smiles) if smiles else None,
+                    "face_region": [x0/width, y0/height, max(0,x1-x0)/width, max(0,y1-y0)/height],
+                    "face_area_px": max(0,x1-x0) * max(0,y1-y0),
+                    "validity": "VALID" if all(
+                        math.dist(points[0], points[3]) >= 4
+                        and all(0 <= x < width and 0 <= y < height for x, y in points)
+                        for points in (left_points, right_points)
+                    ) else "UNKNOWN",
+                    "face_width_px": max(0, x1-x0),
+                    "normalized_face_blur": blur,
+                })
+                if v3:
+                    from .models.subject_measurements import measure_face
+                    item = observations[-1]
+                    item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
+                    from .models.face_parsing import FaceParser
+                    if self._parser is None:
+                        self._parser = FaceParser()
+                    self._parser.analyze(rgb, item)
+                    if blink_scores:
+                        item["left_blink_score"], item["right_blink_score"] = reversed(blink_scores)
+                    if item["eye_gaze"] == "CAMERA" and min(
+                        blend.get("eyeLookDownLeft", 0), blend.get("eyeLookDownRight", 0)
+                    ) >= .65:
+                        item["eye_gaze"] = "DOWN"
+                    item["eye_gaze_measured"] = item["eye_gaze"]
+                    if any(item["visibility"].get(side) != "CLEAR" for side in ("left_eye", "right_eye")):
+                        item["eye_gaze"] = "UNKNOWN"
+            largest = max(item["face_area_px"] for item in observations)
+            for item in observations:
+                item["significance"] = (
+                    "BACKGROUND" if not v3 and item["face_area_px"] < largest * 0.20 else "SUBJECT"
+                )
+            from .models.face_observations import classify_face_observations
+            classified = classify_face_observations(observations, self.settings)
+            return {**classified,
+                    "face_count": len(result.face_landmarks),
+                    "face_regions": regions,
+                    "normalized_face_blur": face_scores,
+                    "schema_version": "face-observations-v1",
+                    "face_observations": observations,
+                    "model_provider": "CPU",
+                    **({"parser_status": self._parser.status} if self._parser is not None else {})}
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}:{exc}"
+            logger.warning("Face analysis failed: %s", exc)
+            return {"eye_status": "UNKNOWN", "issues": [], "face_count": 0,
+                    "face_regions": [], "diagnostics": [f"FACE_MODEL_ERROR:{type(exc).__name__}"]}
+
+    def close(self):
+        if self._detector is not None:
+            self._detector.close()
+            self._detector = None
+        self._session = None

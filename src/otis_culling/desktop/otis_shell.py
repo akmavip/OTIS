@@ -1,0 +1,737 @@
+"""Native OTIS review workspace. Commands still use MainWindow's workflow methods."""
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QDir, QEvent, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
+    QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedLayout, QTreeView,
+    QVBoxLayout, QWidget,
+)
+
+from ..photo_grid import PhotoGrid
+from .live_lanes import LiveLanePanel
+
+
+BUTTON_STYLE = """
+QPushButton {
+    color:#d5dbe3; background:#20242c; border:1px solid #343b47;
+    border-radius:5px; padding:4px 9px; font:12px 'Segoe UI';
+}
+QPushButton:hover { background:#2d333d; border-color:#505866; }
+QPushButton:pressed { background:#171b22; }
+QPushButton[otisRole="primary"] {
+    background:#d7b66d; color:#211a0d; border-color:#d7b66d; font-weight:600;
+}
+QPushButton[otisRole="primary"]:hover { background:#e7c886; }
+QPushButton[otisRole="ghost"], QPushButton[otisRole="segment"] {
+    background:transparent; color:#aeb7c5; border:1px solid transparent; padding:3px 6px;
+}
+QPushButton[otisRole="ghost"]:hover, QPushButton[otisRole="segment"]:hover {background:#292f39;}
+QPushButton[otisRole="segment"]:checked {
+    background:#30291b; border:1px solid #75603a; color:#ecd39f;
+}
+QPushButton#otisNeedsReview {color:#ecc38b; font-weight:600;}
+QPushButton#otisNeedsReview:checked {background:#40321e; border-color:#b28950;}
+QPushButton[otisRole="reject"] {color:#f2a5aa; background:#352128; border-color:#66393f;}
+QPushButton:disabled, QPushButton[otisRole="primary"]:disabled {
+    background:#1a1e24; color:#79818e; border-color:#2e333c;
+}
+QPushButton[otisRole="ghost"]:disabled {background:transparent; border-color:transparent;}
+QPushButton:focus {border:2px solid #e9cb8a;}
+"""
+
+ROOT_STYLE = """
+QWidget#root {background:#0b0d11;}
+QLabel {color:#e5e7eb; font:12px 'Segoe UI'; background:transparent;}
+QWidget#otisHeader {background:#16191f; border-bottom:1px solid #2d323c;}
+QLabel#otisWordmark {font:700 17px 'Segoe UI'; color:#f0f1f3;}
+QWidget#otisSidebar {background:#101318; border-right:1px solid #292e37;}
+QTreeView {background:#101318; color:#b9c1cd; border:0; outline:0; font:12px 'Segoe UI';}
+QTreeView::item {height:25px; padding:0px 2px; border-radius:4px;}
+QTreeView::item:selected {background:#30291b; color:#ecd39f;}
+QLabel#otisSideHeading {font:600 13px 'Segoe UI'; color:#dde2e9;}
+QLabel#otisTitle {font:600 21px 'Segoe UI'; color:#f0f1f3;}
+QLabel#otisMuted, QLabel#otisFooterStatus {color:#a6aebc; font:12px 'Segoe UI';}
+QLabel#otisStats {color:#929cab; font:11px 'Segoe UI';}
+QLineEdit, QComboBox {
+    background:#1c2027; color:#d6dce5; border:1px solid #343b46;
+    border-radius:5px; padding:4px 7px; font:12px 'Segoe UI'; selection-background-color:#705a34;
+}
+QComboBox QAbstractItemView, QMenu {background:#20252d; color:#d6dce5; selection-background-color:#54472e;}
+QLineEdit#otisSourcePath {background:#101318; border-color:#252a33;}
+QWidget#otisSegments {background:#1c2027; border-radius:5px;}
+QWidget#otisToolbar {border-bottom:1px solid #282d36;}
+QWidget#otisProgress {background:#1a1e25; border:1px solid #333a45; border-radius:7px;}
+QProgressBar {background:#2b313a; border:0; border-radius:3px;}
+QProgressBar::chunk {background:#d7b66d; border-radius:3px;}
+QSlider::groove:horizontal {height:3px; background:#454b55; border-radius:1px;}
+QSlider::sub-page:horizontal {background:#ad925c;}
+QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; border-radius:5px;}
+QWidget#otisBatch {background:#171b21; border-top:1px solid #494232;}
+QWidget#otisFooter {border-top:1px solid #232831;}
+QLabel#otisEmptyTitle {font:600 16px 'Segoe UI'; color:#c6ccd6;}
+QScrollBar:vertical {background:#13161b; width:9px;}
+QScrollBar::handle:vertical {background:#3a414d; border-radius:4px; min-height:20px;}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}
+"""
+
+# The line icons use the same shapes as the approved workspace.
+_PATHS = {
+    "folder": "M3 9V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 9h19l-3 11H3z",
+    "transfer": "M3 8V5h7l2 3h9v12H3zM8 14h8m-3-3 3 3-3 3",
+    "undo": "m9 4-6 5 6 5M3 9h11a6 6 0 0 1 0 12",
+    "redo": "m15 4 6 5-6 5M21 9H10a6 6 0 0 0 0 12",
+    "layers": "m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5",
+    "sliders": "M4 3v7M4 14v7M12 3v12M12 19v2M20 3v2M20 9v12M1 10h6v4H1zM9 15h6v4H9zM17 5h6v4h-6z",
+    "refresh": "M20 7a9 9 0 0 0-15 0L2 10M2 4v6h6M4 17a9 9 0 0 0 15 0l3-3M22 20v-6h-6",
+    "gear": ("m10 3-1 2-2 1-2-.4-2 3 1.5 2v2.8l-1.5 2 2 3 2-.4 2 1 1 2h4l1-2 "
+             "2-1 2 .4 2-3-1.5-2v-2.8l1.5-2-2-3-2 .4-2-1-1-2z "
+             "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0"),
+    "grid": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    "image": "M3 3h18v18H3zM3 16l5-5 5 5 3-3 5 5M16 8h.3",
+    "list": "M8 5h13M8 12h13M8 19h13M2 4h2v2H2zM2 11h2v2H2zM2 18h2v2H2z",
+    "check": "m5 12 4 4L19 6",
+    "close": "m6 6 12 12M6 18 18 6",
+    "pin": "m16 3 5 5-3 1-4 5-1 4-7-7 4-1 5-4zM8 16l-5 5",
+    "forward": "m10 5 7 7-7 7",
+    "back": "m14 5-7 7 7 7",
+    "play": "m8 4 12 8-12 8z",
+}
+
+
+@lru_cache(maxsize=48)
+def icon(name, color="#b5becb"):
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+           f'<path d="{_PATHS[name]}" fill="none" stroke="{color}" stroke-width="1.7" '
+           'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return QIcon(pixmap)
+
+
+def button(text, on_click=None, secondary=False):
+    control = QPushButton(text)
+    control.setProperty("otisRole", "default" if secondary else "primary")
+    control.setAccessibleName(text)
+    control.setCursor(Qt.CursorShape.PointingHandCursor)
+    control.setMinimumHeight(30)
+    control.setStyleSheet(BUTTON_STYLE)
+    if on_click is not None:
+        control.clicked.connect(on_click)
+    return control
+
+
+def action(label, callback=None, *, glyph=None, role="default", icon_only=False):
+    control = button(label, callback, secondary=role != "primary")
+    control.setProperty("otisRole", role)
+    control.setToolTip(label)
+    if glyph:
+        color = "#211a0d" if role == "primary" else "#d7b66d"
+        control.setIcon(icon(glyph, color))
+        control.setIconSize(QSize(15, 15))
+    if icon_only:
+        control.setText("")
+        control.setFixedWidth(30)
+    return control
+
+
+def row(name="", *, margins=(0, 0, 0, 0), spacing=6):
+    frame = QWidget()
+    frame.setObjectName(name)
+    layout = QHBoxLayout(frame)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    return frame, layout
+
+
+def segments(parent_layout, controls):
+    frame, layout = row("otisSegments", margins=(2, 2, 2, 2), spacing=1)
+    group = QButtonGroup(frame)
+    for control in controls:
+        control.setCheckable(True)
+        control.setMinimumHeight(25)
+        group.addButton(control)
+        layout.addWidget(control)
+    parent_layout.addWidget(frame)
+    return frame
+
+
+def make_header(window, outer):
+    frame, header = row("otisHeader", margins=(20, 0, 18, 0))
+    frame.setFixedHeight(46)
+    wordmark = QLabel('OTIS<span style="color:#e8d2a0;font-weight:400">_CULLING</span>')
+    wordmark.setObjectName("otisWordmark")
+    wordmark.setAccessibleName("OTIS_CULLING")
+    if window.launch_workflow_version >= 3:
+        from .brand import application_icon
+        logo = QLabel()
+        logo.setObjectName("otisBrandIcon")
+        logo.setAccessibleName("OTIS_CULLING")
+        logo.setPixmap(application_icon().pixmap(34, 34))
+        header.addWidget(logo)
+    header.addWidget(wordmark)
+    header.addStretch()
+    outer.addWidget(frame)
+    return header
+
+
+class SourceTree(QTreeView):
+    """Select a source on a single row click, and expand on a double-click."""
+
+    sourceSelected = Signal(QModelIndex)
+
+    def __init__(self):
+        super().__init__()
+        self._pending_source = QPersistentModelIndex()
+        self._single_click = QTimer(self)
+        self._single_click.setSingleShot(True)
+        self._single_click.setTimerType(Qt.TimerType.PreciseTimer)
+        self._single_click.timeout.connect(self._select_pending)
+        self._double_release = False
+
+    def _select_pending(self):
+        index = QModelIndex(self._pending_source)
+        self._pending_source = QPersistentModelIndex()
+        if index.isValid():
+            self.sourceSelected.emit(index)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._double_release:
+            self._double_release = False
+            return
+        point = event.position().toPoint()
+        index = self.indexAt(point)
+        if index.isValid() and self.visualRect(index).contains(point):
+            if self._single_click.isActive():
+                self._select_pending()
+            self._pending_source = QPersistentModelIndex(index)
+            self._single_click.start(QApplication.doubleClickInterval())
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._single_click.stop()
+            self._pending_source = QPersistentModelIndex()
+            self._double_release = True
+            point = event.position().toPoint()
+            index = self.indexAt(point)
+            if index.isValid() and self.visualRect(index).contains(point):
+                if self.model().hasChildren(index):
+                    self.setExpanded(index, not self.isExpanded(index))
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            index = self.currentIndex()
+            if index.isValid():
+                self.sourceSelected.emit(index)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+def make_sidebar(window, body):
+    sidebar = QWidget()
+    sidebar.setObjectName("otisSidebar")
+    side = QVBoxLayout(sidebar)
+    side.setContentsMargins(14, 16, 14, 14)
+    side.setSpacing(8)
+    title = QLabel("Thư mục")
+    title.setObjectName("otisSideHeading")
+    side.addWidget(title)
+
+    window.folder_model = QFileSystemModel(window)
+    window.folder_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
+    home = str(Path.home())
+    window.folder_model.setRootPath(home)
+    window.tree = SourceTree() if window.launch_workflow_version >= 3 else QTreeView()
+    window.tree.setModel(window.folder_model)
+    window.tree.setRootIndex(window.folder_model.index(home))
+    window.tree.setHeaderHidden(True)
+    window.tree.setIndentation(13)
+    window.tree.setUniformRowHeights(True)
+    for column in (1, 2, 3):
+        window.tree.hideColumn(column)
+    if window.launch_workflow_version >= 3:
+        window.tree.sourceSelected.connect(window._tree_clicked)
+    else:
+        window.tree.clicked.connect(window._tree_clicked)
+        window.tree.activated.connect(window._tree_activated)
+    side.addWidget(window.tree, 1)
+
+    history, history_row = row()
+    history_row.addWidget(QLabel("Đã lọc"))
+    history_row.addStretch()
+    window.history_button = action("Xem tất cả", window.open_history, role="ghost")
+    window.history_button.setAccessibleName("Xem tất cả phiên đã lọc")
+    history_row.addWidget(window.history_button)
+    side.addWidget(history)
+    window.recovery_button = action("Khôi phục giao dịch…", window.open_recovery)
+    window.recovery_button.setParent(sidebar)
+    window.recovery_button.hide()
+    body.addWidget(sidebar)
+    return sidebar, side
+
+
+def make_heading(window, layout):
+    frame, heading = row(spacing=5)
+    frame.setMinimumHeight(49)
+    title = QLabel("Lọc ảnh")
+    title.setObjectName("otisTitle")
+    heading.addWidget(title)
+    heading.addStretch()
+    window.undo_button = action("Hoàn tác", window.undo_review, glyph="undo", role="ghost", icon_only=True)
+    window.redo_button = action("Làm lại", window.redo_review, glyph="redo", role="ghost", icon_only=True)
+    for control, sequence in ((window.undo_button, QKeySequence.StandardKey.Undo),
+                              (window.redo_button, QKeySequence.StandardKey.Redo)):
+        control.setToolTip(f"{control.accessibleName()} ({QKeySequence(sequence).toString()})")
+        QShortcut(sequence, window, activated=control.click)
+        heading.addWidget(control)
+    from .merge_review import open_active_merge_review
+    window.merge_button = action("Nhóm cần ghép (0)", lambda: open_active_merge_review(window), role="ghost")
+    window.group_button = action("Nhóm trùng", window.open_group_review, glyph="layers", role="ghost")
+    window.group_button.setToolTip("Mở nhóm của ảnh đang chọn để so các tấm và đổi ảnh đại diện.")
+    window.settings_button = action("Cài đặt lọc", glyph="sliders")
+    window.analyze_button = action("Phân tích", window.start_analysis, glyph="play")
+    window.analyze_button.setEnabled(False)
+    window.rescan_button = action("Lọc lại", glyph="refresh")
+    window.transfer_button = action("Chuyển ảnh đạt", glyph="transfer", role="primary")
+    window.transfer_button.setEnabled(False)
+    for control in (window.group_button, window.merge_button, window.settings_button, window.analyze_button,
+                    window.rescan_button, window.transfer_button):
+        heading.addWidget(control)
+    window.errors_button = action("Kiểm tra lỗi", window.open_errors)
+    window.errors_button.setParent(frame)
+    window.errors_button.hide()
+    layout.addWidget(frame)
+
+
+def make_sourcebar(window, layout):
+    frame, pathbar = row(spacing=6)
+    frame.setMinimumHeight(36)
+    window.back_button = action("Quay lại", window.back_to_home, glyph="back", icon_only=True, role="ghost")
+    window.browse_button = action("Duyệt thư mục…", window._browse, glyph="folder", role="ghost")
+    window.path_entry = QLineEdit()
+    window.path_entry.setObjectName("otisSourcePath")
+    window.path_entry.setPlaceholderText("Chọn thư mục JPG hoặc RAW…")
+    window.path_entry.setMinimumWidth(75)
+    window.path_entry.returnPressed.connect(window._path_entered)
+    pathbar.addWidget(window.back_button)
+    pathbar.addWidget(window.browse_button)
+    pathbar.addWidget(window.path_entry, 1)
+    window.source_count = QLabel()
+    window.source_count.setObjectName("otisMuted")
+    pathbar.addWidget(window.source_count)
+    window.raw_folder_label = QLabel()
+    window.raw_folder_label.setObjectName("otisMuted")
+    window.raw_folder_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    pathbar.addWidget(window.raw_folder_label, 1)
+    window.raw_folder_button = action("RAW…", window._browse_raw)
+    window.raw_folder_button.setAccessibleName("Chọn thư mục RAW riêng")
+    pathbar.addWidget(window.raw_folder_button)
+    window.mode = QComboBox()
+    window.mode.addItems(["JPG + RAW", "Chỉ RAW"])
+    if window.launch_workflow_version >= 3:
+        window.mode.addItem("JPG + RAW · Hai thư mục")
+    window.mode.setCurrentIndex(1 if window.settings.source_mode == "RAW_ONLY" else 0)
+    window.mode.currentIndexChanged.connect(window._source_mode_changed)
+    window.mode.setToolTip("Chế độ ảnh nguồn")
+    window._refresh_raw_source_label()
+    pathbar.addWidget(window.mode)
+    layout.addWidget(frame)
+    if window.launch_workflow_version >= 3:
+        from .profile_editor import ProfileController
+        controls, profile_layout = row(spacing=6)
+        window.profiles = ProfileController(window, profile_layout)
+        profile_layout.addStretch(1)
+        layout.addWidget(controls)
+
+
+class GalleryFilterControls:
+    """Create filter choices once. Refresh only the numbers for the selected category."""
+
+    def __init__(self, window):
+        from .review_filters import HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS
+        self.window = window
+        self.picker = window.detail_filter
+        self.positions = {}
+        self.labels = {}
+        self.buttons = dict(window.issue_buttons)
+        self.category = None
+        self.chip_categories = {}
+        self.last_counts = {}
+        self.picker.addItem("Thêm bộ lọc…", "ANY")
+        self.positions["ANY"] = 0
+        for kind, heading in (("why", "Lý do chính · mỗi ảnh một lý do"), ("tag", "Dấu hiệu · một ảnh có thể có nhiều")):
+            self.picker.addItem(heading)
+            self.picker.model().item(self.picker.count() - 1).setEnabled(False)
+            for code in sorted(LABELS, key=LABELS.get):
+                if code in HIDDEN_GALLERY_SIGNS and (kind == "tag" or code != "REPRESENTATIVE"):
+                    continue
+                label = "Chọn từ nhóm trùng" if code == "REPRESENTATIVE" else LABELS[code]
+                self._add_choice(f"{kind}/{code}", label)
+        for category, codes in QUICK_FILTERS.items():
+            for code in codes:
+                key = "tag/" + code
+                chip = action(LABELS[code], lambda checked=False, value=key: window.set_issue_filter(value), role="segment")
+                chip.setCheckable(True)
+                chip.setProperty("filterKey", key)
+                chip.hide()
+                window.issue_strip.layout().addWidget(chip)
+                window.extra_signs.append(chip)
+                self.buttons[key] = chip
+                self.chip_categories[key] = category
+        self.labels.update(window._issue_button_labels)
+        for chip in window.issue_buttons.values():
+            chip.setToolTip("Số ảnh riêng biệt trong mục đang chọn. Một ảnh có thể có nhiều dấu hiệu.")
+
+    def _add_choice(self, key, label):
+        self.positions[key] = self.picker.count()
+        self.labels[key] = label
+        self.picker.addItem(f"{label} · 0", key)
+
+    def refresh(self, category, index):
+        # Also preserve optional evidence codes from imported or newer catalogs.
+        for key in sorted(index.extra_keys - self.positions.keys()):
+            kind, code = key.split("/", 1)
+            self._add_choice(key, ("Lý do · " if kind == "why" else "Dấu hiệu · ") + code)
+        if self.category != category:
+            for key, owner in self.chip_categories.items():
+                self.buttons[key].setVisible(category == owner)
+            self.category = category
+        counts = index.counts[category]
+        for key, label in self.labels.items():
+            count = counts[key]
+            if self.last_counts.get(key) == count:
+                continue
+            self.last_counts[key] = count
+            if key != "ANY" and key in self.positions:
+                self.picker.setItemText(self.positions[key], f"{label} · {count}")
+            if key in self.buttons:
+                button = self.buttons[key]
+                title = f"{label} {count}"
+                text = label
+                if key in self.chip_categories:
+                    metrics = button.fontMetrics()
+                    text = metrics.elidedText(label, Qt.TextElideMode.ElideRight, 126 - metrics.horizontalAdvance(f" {count}"))
+                    button.setToolTip(title)
+                button.setText(f"{text} {count}")
+                button.setAccessibleName(title)
+
+
+def make_toolbar(window, layout):
+    frame = QWidget()
+    frame.setObjectName("otisToolbar")
+    window.gallery_toolbar = frame
+    controls = QVBoxLayout(frame)
+    controls.setContentsMargins(0, 4, 0, 6)
+    controls.setSpacing(4)
+    bar = QHBoxLayout()
+    controls.addLayout(bar)
+
+    window.all_btn = action("Tất cả 0", lambda: window.set_filter("ALL"), role="segment")
+    window.rej_btn = action("Lỗi 0", lambda: window.set_filter("REJECT"), role="segment")
+    window.keep_btn = action("Đạt 0", lambda: window.set_filter("KEEP"), role="segment")
+    window.review_btn = action("Cần duyệt 0", lambda: window.set_filter("REVIEW"), role="segment")
+    window.review_btn.setObjectName("otisNeedsReview")
+    compact = window.launch_workflow_version >= 3
+    if compact:
+        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn])
+        window.all_btn.setParent(frame)
+        window.all_btn.hide()
+    else:
+        segments(bar, [window.all_btn, window.review_btn, window.rej_btn, window.keep_btn])
+    window._issue_button_labels = {"ANY": "Mọi ảnh", "BLUR": "Mờ / rung", "EYES_CLOSED": "Mắt", "DUPLICATE": "Trùng",
+                                   "SAME_MOMENT": "Cùng khoảnh khắc"}
+    window.issue_buttons = {
+        code: action(label, lambda checked=False, value=code: window.set_issue_filter(value), role="segment")
+        for code, label in window._issue_button_labels.items()
+    }
+    evidence = QHBoxLayout()
+    controls.addLayout(evidence)
+    window.issue_strip = segments(evidence, window.issue_buttons.values())
+    evidence_label = QLabel("Dấu hiệu")
+    evidence_label.setObjectName("otisMuted")
+    window.issue_strip.layout().insertWidget(0, evidence_label)
+    window.issue_strip.setAccessibleName("Dấu hiệu trong nhóm ảnh đang xem")
+    window.detail_filter = QComboBox()
+    window.detail_filter.setAccessibleName("Lọc theo lý do chính hoặc từng dấu hiệu")
+    window.detail_filter.setMaximumWidth(310)
+    window.detail_filter.setToolTip("Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu.")
+    window.detail_filter.activated.connect(lambda i: window.set_issue_filter(window.detail_filter.itemData(i) or "ANY"))
+    window.extra_signs = []
+    if compact:
+        window.filter_controls = GalleryFilterControls(window)
+    window.issue_strip.layout().addWidget(window.detail_filter)
+    window.context_count = QLabel()
+    window.context_count.setObjectName("otisMuted")
+    evidence.addWidget(window.context_count)
+    evidence.addStretch()
+    bar.addStretch()
+    window.thumb_slider = QSlider(Qt.Orientation.Horizontal)
+    window.thumb_slider.setRange(130, 420)
+    window.thumb_slider.setValue(194)
+    window.thumb_slider.setFixedWidth(70)
+    window.thumb_slider.setToolTip("Kích thước ảnh thu nhỏ")
+    window.thumb_slider.valueChanged.connect(lambda value: window.grid.set_thumbnail_size(value))
+    bar.addWidget(window.thumb_slider)
+    window.view_grid_btn = action("Lưới", lambda: window.grid.set_display_mode("GRID"), glyph="grid", role="segment")
+    window.view_large_btn = action("Xem lớn", lambda: window.grid.set_display_mode("LARGE"), glyph="image", role="segment")
+    window.view_list_btn = action("Danh sách", lambda: window.grid.set_display_mode("LIST"), glyph="list", role="segment")
+    segments(bar, (window.view_grid_btn, window.view_large_btn, window.view_list_btn))
+    layout.addWidget(frame)
+
+
+def make_progress(window, layout):
+    window.progress_panel, progress = row("otisProgress", margins=(10, 7, 8, 7))
+    window.phase_label = QLabel("Quét thư mục")
+    window.phase_label.setWordWrap(True)
+    progress.addWidget(window.phase_label)
+    window.progress_bar = QProgressBar()
+    window.progress_bar.setRange(0, 100)
+    window.progress_bar.setValue(0)
+    window.progress_bar.setTextVisible(False)
+    window.progress_bar.setFixedHeight(6)
+    progress.addWidget(window.progress_bar, 1)
+    window.review_now_button = action("Duyệt ngay", window._review_now, glyph="image")
+    window.review_now_button.setVisible(window.launch_workflow_version >= 3)
+    window.review_now_button.setEnabled(False)
+    progress.addWidget(window.review_now_button)
+    window.pause_button = action("Tạm dừng", window.pause_analysis)
+    window.resume_button = action("Tiếp tục", window.resume_analysis)
+    window.cancel_button = action("Dừng", window.cancel_analysis, role="reject")
+    for control in (window.pause_button, window.resume_button, window.cancel_button):
+        control.setEnabled(False)
+        progress.addWidget(control)
+    layout.addWidget(window.progress_panel)
+    window.live_lanes = LiveLanePanel(window)
+    window.live_lanes.setVisible(False)
+    window.live_lanes.laneSelected.connect(window.set_issue_filter)
+    window.live_lanes.thumbnailRequested.connect(window._request_live_thumbnail)
+    window.live_lanes.openRequested.connect(window._open_live_photo)
+    layout.addWidget(window.live_lanes, 1)
+
+
+def make_gallery(window, layout):
+    frame = QWidget()
+    window.gallery_frame = frame
+    stack = QStackedLayout(frame)
+    stack.setStackingMode(QStackedLayout.StackingMode.StackAll)
+    stack.setContentsMargins(0, 0, 0, 0)
+    window.grid = PhotoGrid(window.model)
+    window.grid.keepRequested.connect(window.toggle_keep)
+    window.grid.manualDecisionRequested.connect(window.set_manual_choice)
+    window.grid.openRequested.connect(window.open_photo)
+    window.grid.groupRequested.connect(window.open_group_review)
+    window.grid.issueRequested.connect(window.open_issue_evidence)
+    stack.addWidget(window.grid)
+    window.empty_panel = QWidget()
+    window.empty_panel.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    empty = QVBoxLayout(window.empty_panel)
+    empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    picture = QLabel()
+    picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    picture.setPixmap(icon("folder", "#a38c5e").pixmap(32, 32))
+    window.empty_title = QLabel()
+    window.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    window.empty_title.setObjectName("otisEmptyTitle")
+    window.empty_hint = QLabel()
+    window.empty_hint.setObjectName("otisMuted")
+    window.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    for item in (picture, window.empty_title, window.empty_hint):
+        empty.addWidget(item)
+    stack.addWidget(window.empty_panel)
+    from .large_review import install_large_review
+    install_large_review(window, stack)
+    stack.setCurrentWidget(window.empty_panel)
+    layout.addWidget(frame, 1)
+
+    window.batch_bar, batch = row("otisBatch", margins=(12, 5, 12, 5))
+    window.selected_count = QLabel()
+    batch.addWidget(window.selected_count)
+    batch.addStretch()
+    window.batch_keep_btn = action("Giữ lại", lambda: window.bulk_set_selected(True), glyph="check")
+    window.batch_reject_btn = action("Bỏ", lambda: window.bulk_set_selected(False), glyph="close", role="reject")
+    batch.addWidget(window.batch_keep_btn)
+    batch.addWidget(window.batch_reject_btn)
+    batch.addStretch()
+    window.clear_selection_button = action("Bỏ chọn", window.grid.clearSelection, role="ghost")
+    batch.addWidget(window.clear_selection_button)
+    layout.addWidget(window.batch_bar)
+
+    frame, footer = row("otisFooter", margins=(0, 4, 0, 2), spacing=8)
+    window.status_label = QLabel("Chọn một thư mục ảnh để bắt đầu.")
+    window.status_label.setObjectName("otisFooterStatus")
+    window.status_label.setMinimumWidth(0)
+    window.status_label.setWordWrap(True)
+    footer.addWidget(window.status_label, 1)
+    window.footer_stats = QLabel()
+    window.footer_stats.setObjectName("otisStats")
+    footer.addWidget(window.footer_stats)
+    layout.addWidget(frame)
+
+
+class ShellState(QObject):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.sync)
+        for control in (window.pause_button, window.resume_button, window.cancel_button,
+                        window.analyze_button):
+            control.installEventFilter(self)
+        window.live_lanes.installEventFilter(self)
+        window.model.modelReset.connect(self.filters)
+        window.model.modelReset.connect(self.selection)
+        window.model.modelReset.connect(self.schedule)
+        window.model.rowsInserted.connect(self.empty)
+        window.model.rowsRemoved.connect(self.empty)
+        window.grid.displayModeChanged.connect(self.view)
+        window.grid.selectionModel().selectionChanged.connect(self.selection)
+        window.path_entry.textChanged.connect(self.schedule)
+
+    def schedule(self, *_):
+        self.timer.start(0)
+
+    def eventFilter(self, widget, event):
+        if event.type() == QEvent.Type.EnabledChange or (
+            widget is self.window.live_lanes and event.type() in (
+                QEvent.Type.ShowToParent, QEvent.Type.HideToParent
+            )
+        ):
+            self.schedule()
+        return False
+
+    def filters(self):
+        w = self.window
+        for key, control in (("ALL", w.all_btn), ("REVIEW", w.review_btn), ("REJECT", w.rej_btn), ("KEEP", w.keep_btn)):
+            control.setChecked(w.model.active_filter == key)
+        for key, control in w.issue_buttons.items():
+            control.setChecked(w.model.issue_filter == key)
+        for control in w.extra_signs:
+            control.setChecked(w.model.issue_filter == control.property("filterKey"))
+        w.issue_strip.setVisible(bool(w.model.analyses) and
+                                 (w.launch_workflow_version < 3 or w.model.active_filter != "ALL"))
+
+    def view(self, mode):
+        w = self.window
+        for name, control in (("GRID", w.view_grid_btn), ("LARGE", w.view_large_btn), ("LIST", w.view_list_btn)):
+            control.setChecked(mode == name)
+        w.thumb_slider.setEnabled(mode == "GRID")
+        if mode == "GRID":
+            previous = w.thumb_slider.blockSignals(True)
+            w.thumb_slider.setValue(w.grid.card_delegate.card_width)
+            w.thumb_slider.blockSignals(previous)
+
+    def selection(self, *_):
+        w = self.window
+        count = len(w.grid.selectedIndexes())
+        w.selected_count.setText(f"Đã chọn {count} ảnh")
+        w.batch_bar.setVisible(count > 0 and w.live_lanes.isHidden())
+
+    def empty(self, *_):
+        w = self.window
+        hidden = w.model.rowCount() > 0 or not w.live_lanes.isHidden()
+        w.empty_panel.setVisible(not hidden)
+        if hidden:
+            return
+        w.gallery_frame.layout().setCurrentWidget(w.empty_panel)
+        if w.model.analyses:
+            title, hint = "Không có ảnh phù hợp", "Thay đổi bộ lọc để xem các ảnh khác."
+        elif w.preview_complete:
+            title, hint = "Thư mục chưa có ảnh", "Chọn thư mục khác hoặc đổi chế độ JPG / RAW."
+        elif w.launch_workflow_version >= 3 and w._has_selected_sources():
+            title, hint = "Đã chọn thư mục", "Bấm Phân tích để quét và phân tích ảnh."
+        elif w.launch_workflow_version >= 3 and w._selected_source_folder() is not None:
+            title, hint = "Chọn đủ nguồn ảnh", "Chọn cả thư mục JPG và thư mục RAW."
+        elif w.launch_workflow_version < 3 and (w.source_folder is not None or w.raw_folder is not None):
+            title, hint = "Đang quét thư mục", ""
+        else:
+            title, hint = "Chọn thư mục ảnh", "Chọn thư mục ở thanh bên hoặc nhập đường dẫn phía trên."
+        w.empty_title.setText(title)
+        w.empty_hint.setText(hint)
+
+    def sync(self):
+        w = self.window
+        jpg, raw = w._selected_source_roots()
+        has_source = jpg is not None or raw is not None or w._active_source_folder() is not None
+        analyzing = w.cancel_button.isEnabled()
+        scanning = has_source and not w.preview_complete and w._preview_worker is not None and w._preview_worker.isRunning()
+        progress_page = not w.live_lanes.isHidden()
+        w.gallery_toolbar.setVisible(not progress_page)
+        w.gallery_frame.setVisible(not progress_page)
+        w.batch_bar.setVisible(not progress_page and bool(w.grid.selectedIndexes()))
+        w.back_button.setVisible(has_source)
+        w.browse_button.setText("" if has_source else "Duyệt thư mục…")
+        w.raw_folder_label.setVisible(w._show_raw_source_label(w.width()))
+        w.raw_folder_label.setToolTip(w.raw_folder_label.text())
+        w.raw_folder_button.setToolTip(str(raw) if raw else "Chọn thư mục RAW riêng")
+        w.path_entry.setToolTip(w.path_entry.text())
+        if w.launch_workflow_version >= 3:
+            show_rescan = w.analysis_finished and w._selected_source_matches_run()
+            w.analyze_button.setVisible(not show_rescan)
+            w.rescan_button.setVisible(show_rescan)
+        else:
+            w.analyze_button.setVisible(not w.analysis_finished and not analyzing)
+            w.rescan_button.setVisible(w.analysis_finished)
+        w.pause_button.setVisible(w.pause_button.isEnabled())
+        w.resume_button.setVisible(w.resume_button.isEnabled())
+        w.cancel_button.setVisible(analyzing)
+        w.progress_panel.setVisible(analyzing or scanning or w.resume_button.isEnabled())
+        self.empty()
+
+    def counts(self, total, kept, rejected, review):
+        from .merge_review import update_merge_button
+        w = self.window
+        update_merge_button(w)
+        formats = Counter(record.asset.media_type for record in w.model.analyses)
+        w.source_count.setText("  ·  ".join(f"{name} {n}" for name, n in sorted(formats.items())))
+        w.source_count.setVisible(bool(total))
+        w.footer_stats.setText(f"{total} ảnh · {kept} đạt · {rejected} lỗi · {review} cần duyệt")
+        w.footer_stats.setVisible(bool(total) and not w.status_label.text().startswith(("Đã lọc ", "Đã mở lại ")))
+        self.filters()
+        self.selection()
+        self.sync()
+
+
+def build_shell(window):
+    root = QWidget()
+    root.setObjectName("root")
+    root.setStyleSheet(ROOT_STYLE)
+    window.setCentralWidget(root)
+    outer = QVBoxLayout(root)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    global_header = make_header(window, outer)
+    body_frame, body = row(spacing=0)
+    outer.addWidget(body_frame, 1)
+    sidebar, side = make_sidebar(window, body)
+    content = QWidget()
+    content.setMinimumWidth(0)
+    layout = QVBoxLayout(content)
+    layout.setSpacing(4)
+    layout.setContentsMargins(22, 4, 22, 6)
+    body.addWidget(content, 1)
+    make_heading(window, layout)
+    make_sourcebar(window, layout)
+    make_toolbar(window, layout)
+    make_progress(window, layout)
+    make_gallery(window, layout)
+    window._shell_state = ShellState(window)
+    window._shell_state.view(window.grid.display_mode)
+    from .accessibility import CompactReviewLayout
+    window._compact_layout = CompactReviewLayout(window, sidebar, layout)
+    return side, global_header

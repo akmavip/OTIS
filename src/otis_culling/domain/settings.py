@@ -1,0 +1,156 @@
+"""Source-defined defaults with explicit validation and migration-ready serialization."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Any, Mapping
+
+from .contracts import CollisionPolicy, SourceMode, TransferMode
+
+
+class SettingsValidationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class CullingSettings:
+    schema_version: int = 2
+    blur_sensitivity: int = 67
+    eye_sensitivity: int = 67
+    duplicate_sensitivity: int = 50
+    keep_policy: str = "PERCENT"
+    keep_count: int = 3
+    keep_percent: int = 30
+    tilt_enabled: bool = False
+    intentional_tilt_deg: float = 10.0
+    down_pose_deg: float = 12.0
+    dark_warning_enabled: bool = False
+    source_mode: SourceMode = SourceMode.JPG_PLUS_RAW
+    source_file_type_preference: str = "raw"
+    recursive_scan: bool = True
+    transfer_mode: TransferMode = TransferMode.MOVE
+    destination_root: Path | None = None
+    output_keep_template: str = "{tên gốc} da loc"
+    output_reject_template: str = "{tên gốc} loi"
+    collision_policy: CollisionPolicy = CollisionPolicy.RENAME_NEW
+    learn_preferences: bool = True
+    use_gpu: bool = False
+    worker_count: int = 0
+    show_face_boxes: bool = True
+    allow_pair_keep_both: bool = False
+    transfer_target: str = "KEEP"
+    workflow_version: int = 2
+    minimum_eye_openness: float = .13
+    studio_pitch_deg: float | None = None
+    decision_policy: dict | None = None
+
+
+def _require_integer(name: str, value: Any, lo: int, hi: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise SettingsValidationError(f"INVALID_SETTING:{name}:range={lo}..{hi}")
+
+
+def _require_bool(name: str, value: Any) -> None:
+    if not isinstance(value, bool):
+        raise SettingsValidationError(f"INVALID_SETTING:{name}:boolean")
+
+
+def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
+    if not isinstance(raw, Mapping):
+        raise SettingsValidationError("INVALID_SETTINGS_PAYLOAD")
+    allowed = {f.name for f in fields(CullingSettings)}
+    extra = set(raw) - allowed
+    if extra:
+        raise SettingsValidationError("UNKNOWN_SETTINGS:" + ",".join(sorted(extra)))
+    data = asdict(CullingSettings())
+    data.update(raw)
+    for name, enum in (
+        ("source_mode", SourceMode),
+        ("transfer_mode", TransferMode),
+        ("collision_policy", CollisionPolicy),
+    ):
+        try:
+            data[name] = enum(data[name])
+        except (ValueError, TypeError) as exc:
+            raise SettingsValidationError(f"INVALID_SETTING:{name}") from exc
+
+    _require_integer("schema_version", data["schema_version"], 2, 2)
+    _require_integer("workflow_version", data["workflow_version"], 2, 3)
+    for name in ("blur_sensitivity", "eye_sensitivity", "duplicate_sensitivity"):
+        _require_integer(name, data[name], 0, 100)
+    threshold = data["minimum_eye_openness"]
+    if type(threshold) not in (int, float) or not .04 <= threshold <= .35:
+        raise SettingsValidationError("INVALID_SETTING:minimum_eye_openness:range=.04...35")
+    data["minimum_eye_openness"] = float(threshold)
+    pitch = data["studio_pitch_deg"]
+    if pitch is not None and (type(pitch) not in (int, float) or not 5 <= pitch <= 40):
+        raise SettingsValidationError("INVALID_SETTING:studio_pitch_deg")
+    if data["transfer_target"] not in ("KEEP", "REJECT"):
+        raise SettingsValidationError("INVALID_SETTING:transfer_target")
+    if data["keep_policy"] not in ("COUNT", "PERCENT"):
+        raise SettingsValidationError("INVALID_SETTING:keep_policy")
+    _require_integer("keep_count", data["keep_count"], 1, 10)
+    _require_integer("keep_percent", data["keep_percent"], 10, 100)
+    if data["keep_percent"] % 10:
+        raise SettingsValidationError("INVALID_SETTING:keep_percent:step10")
+    _require_integer("worker_count", data["worker_count"], 0, 128)
+    for name in (
+        "tilt_enabled", "dark_warning_enabled", "recursive_scan",
+        "learn_preferences", "use_gpu", "show_face_boxes", "allow_pair_keep_both",
+    ):
+        _require_bool(name, data[name])
+    for name in ("intentional_tilt_deg", "down_pose_deg"):
+        if isinstance(data[name], bool) or not isinstance(data[name], (int, float)):
+            raise SettingsValidationError("INVALID_SETTING:" + name)
+        lo, hi = (0, 90) if name == "intentional_tilt_deg" else (8, 20)
+        if not lo <= float(data[name]) <= hi:
+            raise SettingsValidationError(f"INVALID_SETTING:{name}:range={lo}..{hi}")
+        data[name] = float(data[name])
+    if data["source_file_type_preference"] not in ("raw", "jpg"):
+        raise SettingsValidationError("INVALID_SETTING:source_file_type_preference")
+    destination = data["destination_root"]
+    if destination is not None:
+        if not isinstance(destination, (str, Path)):
+            raise SettingsValidationError("INVALID_SETTING:destination_root")
+        destination = Path(destination)
+        if not destination.is_absolute():
+            raise SettingsValidationError("INVALID_SETTING:destination_root:absolute_required")
+        data["destination_root"] = destination
+    for name in ("output_keep_template", "output_reject_template"):
+        value = data[name]
+        if (not isinstance(value, str) or "{tên gốc}" not in value
+                or any(char in value for char in "\\/:*?\"<>|")
+                or ".." in value):
+            raise SettingsValidationError("INVALID_SETTING:" + name)
+    policy = data["decision_policy"]
+    if policy is not None:
+        from ..otis_profiles import ACTIONS, MODES, RULES
+        if (not isinstance(policy, dict) or policy.get("mode") not in MODES
+                or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
+                or type(policy.get("version")) is not int or policy["version"] < 1
+                or not isinstance(policy.get("rules"), dict) or not isinstance(policy.get("params"), dict)):
+            raise SettingsValidationError("INVALID_SETTING:decision_policy")
+        for code, rule in policy["rules"].items():
+            if (code not in set(RULES) | {"CONFIRMED_DUPLICATE"} or not isinstance(rule, dict)
+                    or type(rule.get("enabled")) is not bool or rule.get("action") not in ACTIONS
+                    or rule.get("fallback") not in {"keep", "review", "technical"}):
+                raise SettingsValidationError("INVALID_SETTING:decision_rule")
+        params = policy["params"]
+        if params.get("moment_style", "off") not in ("off", "strict", "balanced", "compact"):
+            raise SettingsValidationError("INVALID_SETTING:moment_style")
+        for name, lo, hi, integer in (("dark_fraction", 0, 1, False), ("dark_pixel_level", 0, 255, True),
+                ("cluster_min", 2, 12, True), ("cluster_gap", .5, 10, False)):
+            if name in params:
+                value = params[name]
+                if type(value) not in ((int,) if integer else (int, float)) or not lo <= value <= hi:
+                    raise SettingsValidationError("INVALID_SETTING:" + name)
+    return CullingSettings(**data)
+
+
+def serialize_settings(settings: CullingSettings) -> dict[str, Any]:
+    result = asdict(settings)
+    for key in ("source_mode", "transfer_mode", "collision_policy"):
+        result[key] = result[key].value
+    if result["destination_root"] is not None:
+        result["destination_root"] = str(result["destination_root"])
+    return result

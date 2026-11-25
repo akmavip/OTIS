@@ -1,0 +1,163 @@
+"""Named per-user decision profiles. Runs own a complete detached snapshot."""
+from copy import deepcopy
+from dataclasses import replace
+import json
+from uuid import uuid4
+
+from .storage.transactions import atomic_write
+
+FACTORY = "otis"
+MODES = {"cautious": "Thận trọng", "less_review": "Ít duyệt", "automatic": "Tự động"}
+ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
+           "technical": "Chưa đo được"}
+RULES = {
+    "EYE_UNCERTAIN": "Mắt chưa chắc / hai phép đo bất đồng",
+    "HEAD_DOWN_EYE": "Cúi đầu / nheo mắt",
+    "EYES_CLOSED": "Hai mắt nhắm rõ",
+    "BLUR": "Mờ mặt chủ thể", "BLUR_SUSPECTED_GLOBAL": "Nghi mờ toàn khung",
+    "DARK_IMAGE": "Ảnh tối", "TILT_WARNING": "Khung nghiêng",
+    "AWAY_FROM_CAMERA": "Hướng nhìn lệch", "FACE_REGION_UNCERTAIN": "Mặt nghi bị che",
+    "FACE_NOT_VISIBLE": "Có người, chưa thấy mặt", "POSSIBLE_OUTSIDER": "Người tách cụm chính",
+    "SIMILAR_REVIEW": "Ảnh tương tự chưa chắc trùng",
+    "CONFIRMED_DUPLICATE": "Tấm phụ của bộ trùng xác nhận",
+    "SAME_MOMENT": "Ảnh dư của cùng khoảnh khắc",
+    "FACE_CHECK_UNAVAILABLE": "Bộ đo mặt / mắt bị lỗi",
+}
+REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER"}
+PARAMS = {
+    "minimum_eye_openness": .13, "eye_sensitivity": 67, "blur_sensitivity": 67,
+    "duplicate_sensitivity": 50, "intentional_tilt_deg": 10., "tilt_enabled": False,
+    "dark_warning_enabled": False, "dark_fraction": .85, "dark_pixel_level": 30,
+    "cluster_min": 2, "cluster_gap": 2.5, "scene_intent": "natural",
+    "moment_style": "balanced",
+    "subject_scope": "primary", "representative": "quality",
+}
+
+
+def factory_snapshot(mode="less_review"):
+    if mode not in MODES:
+        raise ValueError("Chế độ lọc không hợp lệ.")
+    rules = {}
+    for key in RULES:
+        action = "keep"
+        if key in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}:
+            action = "reject"
+        elif key == "FACE_CHECK_UNAVAILABLE":
+            action = "technical"
+        elif key == "SIMILAR_REVIEW":
+            action = "review"
+        elif mode == "cautious":
+            action = "review"
+        elif mode == "less_review" and key in REJECTABLE | {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "FACE_CHECK_UNAVAILABLE", "AWAY_FROM_CAMERA"}:
+            action = "review"
+        elif mode == "automatic" and key in {"EYES_CLOSED", "BLUR"}:
+            action = "reject"
+        # An abstention alone does not ask the photographer to change delivery.
+        fallback = "keep"
+        rules[key] = {"enabled": True, "action": action, "fallback": fallback}
+    return {"id": FACTORY, "version": 1, "name": "OTIS mặc định", "mode": mode,
+            "params": dict(PARAMS), "rules": rules}
+
+
+def snapshot_settings(settings, snapshot):
+    mapped = {k: v for k, v in snapshot["params"].items() if hasattr(settings, k)}
+    return replace(settings, **mapped, decision_policy=deepcopy(snapshot))
+
+
+class ProfileStore:
+    """Store only user overrides, allowing each mode to supply its own defaults."""
+
+    def __init__(self, db, previous):
+        self.db = db
+        with atomic_write(db):
+            db.execute("CREATE TABLE IF NOT EXISTS decision_profiles "
+                       "(id TEXT PRIMARY KEY, name TEXT COLLATE NOCASE UNIQUE, version INTEGER, payload TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS decision_profile_default "
+                       "(slot INTEGER PRIMARY KEY CHECK(slot=1), profile TEXT, mode TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS personal_filter_switch "
+                       "(slot INTEGER PRIMARY KEY CHECK(slot=1), enabled INTEGER NOT NULL)")
+            if not db.execute("SELECT 1 FROM decision_profile_default").fetchone():
+                migration = factory_snapshot()
+                changed = {k: getattr(previous, k) for k, v in PARAMS.items()
+                           if hasattr(previous, k) and getattr(previous, k) != v}
+                identifier = FACTORY
+                if changed:
+                    migration["params"].update(changed)
+                    identifier = self.save(migration, "Cấu hình đang dùng của tôi", copy=True)
+                self.set_default(identifier, "less_review")
+
+    def personal_enabled(self):
+        row = self.db.execute("SELECT enabled FROM personal_filter_switch WHERE slot=1").fetchone()
+        return bool(row and row[0])
+
+    def set_personal_enabled(self, enabled):
+        with atomic_write(self.db):
+            self.db.execute("INSERT OR REPLACE INTO personal_filter_switch VALUES (1,?)", (int(enabled),))
+
+    def choices(self):
+        return [(FACTORY, "OTIS mặc định"), *[(r[0], r[1]) for r in self.db.execute(
+            "SELECT id,name FROM decision_profiles ORDER BY name COLLATE NOCASE")]]
+
+    def default(self):
+        return tuple(self.db.execute("SELECT profile,mode FROM decision_profile_default WHERE slot=1").fetchone())
+
+    def set_default(self, identifier, mode):
+        with atomic_write(self.db):
+            self.snapshot(identifier, mode)
+            self.db.execute("INSERT OR REPLACE INTO decision_profile_default VALUES(1,?,?)", (identifier, mode))
+
+    def snapshot(self, identifier, mode):
+        snapshot = factory_snapshot(mode)
+        if identifier == FACTORY:
+            return snapshot
+        row = self.db.execute("SELECT name,version,payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            raise ValueError("Gu đã bị xóa. Hãy chọn lại.")
+        overrides = json.loads(row[2])
+        snapshot.update(id=identifier, name=row[0], version=row[1])
+        snapshot["params"].update(overrides["params"])
+        for rule, values in overrides["rules"].items():
+            snapshot["rules"][rule].update(values)
+        return snapshot
+
+    def save(self, draft, name, *, copy=False):
+        name = name.strip()
+        if not name or name.casefold() == "otis mặc định".casefold():
+            raise ValueError("Nhập tên riêng cho gu.")
+        template = factory_snapshot(draft["mode"])
+        changes = {"params": {k: v for k, v in draft["params"].items() if template["params"][k] != v},
+                   "rules": {}}
+        for key, rule in draft["rules"].items():
+            delta = {k: v for k, v in rule.items() if v != template["rules"][key][k]}
+            if delta:
+                changes["rules"][key] = delta
+        identifier = draft["id"]
+        with atomic_write(self.db):
+            # Keep overrides matching this mode's defaults if inherited from a different mode.
+            if identifier != FACTORY:
+                source = self.snapshot(identifier, draft["mode"])
+                if source["version"] != draft["version"]:
+                    raise ValueError("Gu đã thay đổi. Hãy mở lại.")
+                payload = self.db.execute("SELECT payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()[0]
+                for key, values in json.loads(payload)["rules"].items():
+                    for field, value in values.items():
+                        if draft["rules"][key][field] == value:
+                            changes["rules"].setdefault(key, {})[field] = value
+            data = json.dumps(changes, ensure_ascii=False)
+            if identifier == FACTORY or copy:
+                identifier = uuid4().hex
+                self.db.execute("INSERT INTO decision_profiles VALUES(?,?,1,?)", (identifier, name, data))
+            else:
+                self.db.execute("UPDATE decision_profiles SET name=?,version=version+1,payload=? WHERE id=?",
+                                (name, data, identifier))
+        return identifier
+
+    def delete(self, draft):
+        if draft["id"] == FACTORY:
+            raise ValueError("Mẫu OTIS mặc định được bảo vệ.")
+        with atomic_write(self.db):
+            cursor = self.db.execute("DELETE FROM decision_profiles WHERE id=? AND version=?",
+                                     (draft["id"], draft["version"]))
+            if not cursor.rowcount:
+                raise ValueError("Gu đã thay đổi. Hãy mở lại.")
+            self.db.execute("UPDATE decision_profile_default SET profile=? WHERE profile=?", (FACTORY, draft["id"]))

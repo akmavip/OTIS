@@ -1,0 +1,182 @@
+"""Build an isolated Windows x64 one-file candidate and verify its payload."""
+from __future__ import annotations
+
+import argparse
+from datetime import UTC, datetime
+from hashlib import file_digest, sha256
+from importlib import metadata
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import subprocess
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "requirements-windows-build.txt"
+SPEC = ROOT / "OTIS_CULLING.spec"
+MODEL_ROOT = ROOT / "assets" / "models"
+MODEL_HASH = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+EXE_NAME = "OTIS_CULLING.exe"
+MODEL_FILES = (
+    "face_landmarker.task", "face_landmarker.task.manifest.json",
+    "LICENSE-Apache-2.0.txt", "NOTICE.txt", "PROVENANCE.json",
+)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+# The released executable is committed at the repository root. Rebuilding it
+# replaces that file, so it is not treated as a build input.
+RELEASED_EXE = ":(exclude)OTIS_CULLING.exe"
+
+
+def tracked_changes():
+    return git("status", "--porcelain", "--untracked-files=no", "--", ".", RELEASED_EXE)
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "-C", str(ROOT), *args], text=True, encoding="utf-8"
+    ).strip()
+
+
+def verify_build_inputs():
+    if platform.system() != "Windows" or platform.machine().upper() != "AMD64":
+        raise RuntimeError("A Windows AMD64 build environment is required")
+    if platform.python_version() != "3.12.10":
+        raise RuntimeError("CPython 3.12.10 is required by the Windows build lock")
+    pins = dict(
+        line.split("==", 1) for line in LOCK.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    )
+    for name, expected in pins.items():
+        if metadata.version(name) != expected:
+            raise RuntimeError(f"Build dependency version differs from lock: {name}=={expected}")
+    import cv2
+    expected_cv2 = ".".join(pins["opencv-contrib-python"].split(".")[:3])
+    if cv2.__version__ != expected_cv2:
+        raise RuntimeError("The pinned OpenCV contrib wheel must own the imported cv2 module")
+
+    manifest = json.loads((MODEL_ROOT / "face_landmarker.task.manifest.json").read_text(encoding="utf-8"))
+    provenance = json.loads((MODEL_ROOT / "PROVENANCE.json").read_text(encoding="utf-8"))
+    assets = {name: digest(MODEL_ROOT / name) for name in MODEL_FILES}
+    license_bytes = (MODEL_ROOT / "LICENSE-Apache-2.0.txt").read_bytes()
+    # Git for Windows may check out CRLF text; compare the published LF hash.
+    canonical_license_hash = sha256(license_bytes.replace(b"\r\n", b"\n")).hexdigest()
+    if (
+        assets["face_landmarker.task"] != MODEL_HASH
+        or manifest["sha256"] != MODEL_HASH
+        or provenance["sha256"] != MODEL_HASH
+        or manifest["license"] != "Apache-2.0"
+        or provenance["license_sha256"] != canonical_license_hash
+        or provenance["automatic_rejection_allowed"] is not False
+    ):
+        raise RuntimeError("Pinned model, provenance or license verification failed")
+    return pins, assets
+
+
+def inspect_archive(exe, assets):
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    entries = {name.replace("\\", "/"): name for name in archive.toc}
+    asset_prefix = "assets/models/"
+    bundled_assets = {name.removeprefix(asset_prefix) for name in entries if name.startswith(asset_prefix)}
+    if bundled_assets != set(assets):
+        raise RuntimeError("Unexpected set of packaged model files")
+    for name, expected in assets.items():
+        packaged = archive.extract(entries[asset_prefix + name])
+        if sha256(packaged).hexdigest() != expected:
+            raise RuntimeError(f"Packaged model asset hash differs: {name}")
+
+    native = {
+        "rawpy_extension": [entry for entry in entries if entry.startswith("rawpy/_rawpy.") and entry.endswith(".pyd")],
+        "libraw": [entry for entry in entries if entry.lower().endswith("/raw_r.dll") or entry.lower() == "raw_r.dll"],
+        "onnxruntime": [entry for entry in entries if entry.lower().endswith("/onnxruntime_pybind11_state.pyd")],
+        "mediapipe": [entry for entry in entries if entry.lower().endswith("/libmediapipe.dll")],
+    }
+    if not all(native.values()):
+        raise RuntimeError(f"Missing native payload: {native}")
+    pyz_name = next(name for name in archive.toc if name.lower().endswith(".pyz"))
+    modules = archive.open_embedded_archive(pyz_name).toc
+    for module in ("otis_culling.models.isolated_face", "otis_culling.models.embeddings", "onnxruntime",
+                   "mediapipe.tasks.python.vision.face_landmarker"):
+        if module not in modules:
+            raise RuntimeError(f"Missing packaged Python module: {module}")
+    return native
+
+
+def signature_status(exe):
+    # Pass the candidate path as an environment value to avoid shell interpolation.
+    env = dict(os.environ, OTIS_CULLING_CANDIDATE_SIGNATURE_PATH=str(exe))
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+         "(Get-AuthenticodeSignature -LiteralPath $env:OTIS_CULLING_CANDIDATE_SIGNATURE_PATH).Status.ToString()"],
+        env=env, text=True, capture_output=True, check=True,
+    )
+    return result.stdout.strip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist-dir", type=Path, help="A new candidate directory under this worktree's dist")
+    args = parser.parse_args()
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    if runpy.run_path(str(ROOT / "src/otis_culling/__init__.py"))["__version__"] != version:
+        parser.error("Runtime and package versions must agree")
+    revision = git("rev-parse", "HEAD")
+    if tracked_changes():
+        parser.error("Commit tracked build inputs before producing an addressed candidate")
+    dist_root = ROOT / "dist"
+    out = (args.dist_dir or dist_root / f"windows-{revision[:12]}").resolve()
+    if not out.is_relative_to(dist_root.resolve()) or out == dist_root.resolve():
+        parser.error("Candidate output must be a subdirectory of this worktree's dist")
+    out.mkdir(parents=True, exist_ok=False)
+    exe = out / EXE_NAME
+    work = ROOT / "build" / out.name
+    report = {
+        "status": "BUILD_STARTED",
+        "started_at_utc": datetime.now(UTC).isoformat(),
+        "source_git_commit": revision,
+        "source_date_epoch": git("show", "-s", "--format=%ct", revision),
+        "version": version,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "spec_sha256": digest(SPEC),
+        "dependency_lock_sha256": digest(LOCK),
+        "native_gui_smoke": "NOT_RUN",
+    }
+    try:
+        pins, assets = verify_build_inputs()
+        report["dependency_versions"] = pins
+        report["model_asset_sha256"] = assets
+        env = dict(os.environ, PYTHONHASHSEED="0", SOURCE_DATE_EPOCH=report["source_date_epoch"])
+        subprocess.run(
+            [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+             "--distpath", str(out), "--workpath", str(work), str(SPEC)],
+            cwd=ROOT, env=env, check=True,
+        )
+        if git("rev-parse", "HEAD") != revision or tracked_changes():
+            raise RuntimeError("Checkout changed during the build")
+        report["archive_native_entries"] = inspect_archive(exe, assets)
+        report.update(
+            status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),
+            exe_size_bytes=exe.stat().st_size, authenticode_status=signature_status(exe),
+        )
+    except Exception as exc:
+        report.update(status="FAILED", error=f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        report["finished_at_utc"] = datetime.now(UTC).isoformat()
+        (out / "build-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    main()

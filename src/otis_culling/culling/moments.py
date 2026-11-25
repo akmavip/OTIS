@@ -1,0 +1,361 @@
+"""Editorial substitution within a short burst, with direct source and subject checks."""
+from __future__ import annotations
+
+from hashlib import file_digest
+from math import dist, isfinite
+import os
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+from ..sources.fingerprints import _identity, _safe_stat
+from .moment_cache import compare_sources, preview
+from .variants import PairFinding, _vector_distance
+
+# seconds, permitted motion within a tile, median and lower-tail structural agreement.
+STYLES = {"strict": (2., 4, .91, .76), "balanced": (5., 7, .83, .59),
+          "compact": (8., 9, .77, .51)}
+
+
+def _preview(record):
+    return preview(record, _read_preview)
+
+
+def _single_capture(source):
+    if source.format != "MPO":
+        return source.format in {"JPEG", "PNG"} and getattr(source, "n_frames", 1) == 1
+    entries = getattr(source, "mpinfo", {}).get(0xB002, [])
+    if len(entries) != source.n_frames or not entries:
+        return False
+    primary = entries[0].get("Attribute", {})
+    if primary.get("MPType") != "Baseline MP Primary Image" or not primary.get("RepresentativeImageFlag"):
+        return False
+    width, height = source.size
+    for i, entry in enumerate(entries[1:], 1):
+        child = entry.get("Attribute", {})
+        if (child.get("MPType") not in {"Large Thumbnail (VGA Equivalent)", "Large Thumbnail (Full HD Equivalent)"}
+                or not child.get("DependentChildImageFlag") or not 0 < entry.get("Size", 0) < entries[0]["Size"]):
+            return False
+        source.seek(i)
+        if source.width > width or source.height > height or source.size == (width, height):
+            return False
+    source.seek(0)
+    return True
+
+
+def _read_preview(path, expected, identity):
+    """Build upright comparisons only from the original whose hash was measured."""
+    try:
+        with path.open("rb") as fh:
+            if _identity(os.fstat(fh.fileno())) != identity or file_digest(fh, "sha256").hexdigest() != expected:
+                return None
+            fh.seek(0)
+            with Image.open(fh) as source:
+                if not _single_capture(source):
+                    return None
+                source.draft("RGB", (640, 640))
+                with ImageOps.exif_transpose(source) as upright:
+                    upright.thumbnail((640, 640), Image.Resampling.BILINEAR)
+                    image = np.asarray(upright.convert("RGB"))
+            if _identity(os.fstat(fh.fileno())) == identity and _identity(_safe_stat(path)) == identity:
+                return image
+    except (OSError, ValueError, SyntaxError, EOFError, KeyError, IndexError, MemoryError, Image.DecompressionBombError):
+        return None
+
+
+def _box(value):
+    if (isinstance(value, (tuple, list)) and len(value) == 4
+            and all(type(x) in (float, int) and isfinite(x) for x in value) and min(value[2:]) > 0):
+        return value
+    return None
+
+
+def _center(box):
+    return (box[0] + box[2] / 2, box[1] + box[3] / 2)
+
+
+def _central_tile(point):
+    x, y = point
+    return .23 < x < .77 and .15 < y < .87
+
+
+def _matched(left, right, center):
+    """Mutual nearest geometry in adjacent aligned frames, independent of detector order."""
+    if not left or not right:
+        return []
+    costs = np.array([[dist(center(a), center(b)) for b in right] for a in left])
+    out = []
+    for i, values in enumerate(costs):
+        j = int(values.argmin())
+        if values[j] <= .09 and int(costs[:, j].argmin()) == i:
+            out.append((left[i], right[j]))
+    return out
+
+
+def _faces(rec):
+    group = rec.quality_evidence.get("effective_scene_intent") == "GROUP"
+    chosen = rec.quality_evidence.get("subject_context", {}).get("face_ids", ())
+    faces = []
+    for f in rec.face_evidence.get("face_observations", ()):
+        box = _box(f.get("face_region"))
+        if not box or f.get("significance") == "BACKGROUND":
+            continue
+        # In a wide documentary frame, a tiny peripheral bystander can flicker
+        # in and out of face detection while the same action remains visible.
+        x, _ = _center(box)
+        if (box[2] >= .04 or group or f.get("significance") == "PINNED" or .17 < x < .83
+                or (f.get("face_id") in chosen and (f.get("face_width_px") or 0) >= 80)):
+            faces.append(f)
+    return faces
+
+
+def _delta(a, b, field):
+    values = a.get(field), b.get(field)
+    if all(type(v) in (int, float) and isfinite(v) for v in values):
+        return abs(values[0] - values[1])
+    return 0.
+
+
+def _region_metrics(a, b, boxes):
+    """Compare the interior of a detected region, independently of landmark geometry."""
+    if len(boxes) != 2 or not all(_box(box) for box in boxes):
+        return None
+    return compare_sources(a, b, _read_preview, _compare_regions, tuple(tuple(box) for box in boxes))
+
+
+def _compare_regions(left, right, boxes):
+    samples = []
+    bright = []
+    for image, box in zip((left, right), boxes):
+        h,w = image.shape[:2]
+        x,y,bw,bh = box
+        crop = image[max(0,round(y*h)):min(h,round((y+bh)*h)), max(0,round(x*w)):min(w,round((x+bw)*w))]
+        if min(crop.shape[:2]) < 6:
+            return None
+        patch = cv2.resize(crop, (32,24), interpolation=cv2.INTER_LINEAR)
+        gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        if gray.std() < 7:
+            return None
+        samples.append(gray)
+        oral = patch[5:19, 5:27].astype(np.int16)
+        bright.append(float(np.mean((oral.min(axis=2) > 125) & (np.ptp(oral, axis=2) < 40))))
+    left, right = samples
+    # Permit a tiny detector rounding error while checking the interior detail.
+    template = left[2:-2, 2:-2]
+    _, corr, _, (dx,dy) = cv2.minMaxLoc(cv2.matchTemplate(right, template, cv2.TM_CCOEFF_NORMED))
+    delta = template - right[dy:dy+template.shape[0], dx:dx+template.shape[1]]
+    tail = float(np.quantile(np.abs(delta - np.median(delta)), .90))
+    return corr, tail, abs(bright[0] - bright[1])
+
+
+def _face_change(a, b, style):
+    contexts = [r.quality_evidence.get("subject_context", {}) for r in (a,b)]
+    if all(ctx.get("row_ids") for ctx in contexts) and bool(contexts[0].get("coordinated_motion")) != bool(
+            contexts[1].get("coordinated_motion")):
+        return PairFinding("VARIANT", "Cả hàng chuyển giữa dáng đứng và động tác đồng loạt.", "body")
+    left, right = _faces(a), _faces(b)
+    pairs = _matched(left, right, lambda f: _center(f["face_region"]))
+    matched_ids = {id(f) for pair in pairs for f in pair}
+    for f in (*left, *right):
+        if id(f) not in matched_ids and (f["face_region"][2] >= .045 or f.get("significance") == "PINNED"
+                                           or a.quality_evidence.get("effective_scene_intent") == "GROUP"):
+            return PairFinding("REVIEW", "Có khuôn mặt quan trọng chưa đối chiếu được.", "face")
+    for f, g in pairs:
+        # Properties of the detected lips and mouth corners survive old cached
+        # sessions, even when the smile scores of two expressions are identical.
+        for key, known in (("head_direction", {"FRONT","DOWN","SIDE"}), ("eye_gaze", {"CAMERA","DOWN","SIDE"})):
+            if f.get(key) in known and g.get(key) in known and f[key] != g[key]:
+                return PairFinding("VARIANT", "Chủ thể đổi hướng mặt hoặc hướng nhìn.", "face")
+        pose_change = _delta(f,g,"pitch") > 10 or _delta(f,g,"yaw") > 13
+        if max(f["face_region"][2], g["face_region"][2]) < .043:
+            # The source crop can resolve facial features even in a wide shot.
+            if not all(x.get("validity") == "VALID" and (x.get("face_width_px") or 0) >= 80 for x in (f,g)):
+                continue
+        limit = {"strict":.058, "balanced":.078, "compact":.12}[style]
+        mouths = [_box(x.get("region_boxes", {}).get("mouth")) for x in (f,g)]
+        gap = abs(mouths[0][3]/mouths[0][2] - mouths[1][3]/mouths[1][2]) if all(mouths) else 0.
+        mouth_change = gap > limit
+        if limit < gap < 1.55 * limit:
+            patch = _region_metrics(a, b, mouths)
+            if patch and patch[0] >= .87 and patch[1] <= 28 and patch[2] < .045:
+                mouth_change = False
+        if mouth_change or _delta(f,g,"smile") > limit * 3 or pose_change:
+            return PairFinding("VARIANT", "Chủ thể đổi nụ cười, độ mở miệng hoặc góc mặt.", "face")
+        if f.get("manual_obstruction") or g.get("manual_obstruction"):
+            return PairFinding("REVIEW", "Vùng mặt quan trọng đã được đánh dấu bị che.", "face")
+    return None
+
+
+def _bodies(record):
+    quality = record.quality_evidence
+    roles = quality.get("subject_policy", {}).get("roles", {})
+    chosen = quality.get("subject_context", {}).get("body_ids", ())
+    group = quality.get("effective_scene_intent") == "GROUP"
+    faces = record.face_evidence.get("face_observations", ())
+    observations = []
+    for i, body in enumerate(quality.get("variant_observation", {}).get("people", ())):
+        key = f"body-{i}"
+        face_index = body.get("face_index")
+        face = faces[face_index] if type(face_index) is int and 0 <= face_index < len(faces) else {}
+        role = roles.get(key) or roles.get(face.get("face_id"))
+        if role == "BACKGROUND":
+            continue
+        nominated = role in {"PINNED", "SUBJECT"}
+        required = nominated or group or key in chosen
+        box = _box(body.get("region"))
+        if box and (required or box[2] >= .09):
+            observations.append((body, required, nominated))
+    return observations
+
+
+def _stable_arm_pixels(a, b, people, joints):
+    # In a side portrait a foreshortened shoulder makes small movements huge
+    # in shoulder-normalized coordinates. Verify both ends on both sources.
+    points = []
+    for record, person in zip((a, b), people):
+        size = record.quality_evidence.get("variant_observation", {}).get("size", ())
+        center = person.get("center", ())
+        shoulder = person.get("shoulder_px")
+        if (len(size) != 2 or min(size) <= 0 or len(center) != 2 or
+                not isinstance(shoulder, (float, int)) or not 0 < shoulder < .045 * size[0]):
+            return False
+        points.append([(center[0] + person["pose"][j][0] * shoulder / size[0],
+                        center[1] + person["pose"][j][1] * shoulder / size[1]) for j in joints])
+    for first, second in zip(*points):
+        if dist(first, second) > .025:
+            return False
+        for x, y in (first, second):
+            if not (.06 <= x <= .94 and .045 <= y <= .955):
+                return False
+            box = (x - .06, y - .045, .12, .09)
+            patch = _region_metrics(a, b, [box, box])
+            if not patch or patch[0] < .95 or patch[1] > 14:
+                return False
+    return True
+
+
+def _body_change(a, b, style):
+    left, right = _bodies(a), _bodies(b)
+    pairs = _matched(left, right, lambda obs: _center(obs[0]["region"]))
+    matched = {id(obs[0]) for pair in pairs for obs in pair}
+    for body, required, nominated in (*left, *right):
+        if not required or id(body) in matched:
+            continue
+        # A missing detection can be harmless. Verify that person's actual
+        # region in both originals instead of relying on central frame tiles.
+        patch = _region_metrics(a, b, [body["region"], body["region"]])
+        if patch and (patch[0] < .89 or patch[1] > 24):
+            return PairFinding("VARIANT", "Vùng ảnh chứa chủ thể khác nhau ở hai khung.", "body",
+                               basis="body_region_change")
+        if nominated or not patch:
+            return PairFinding("REVIEW", "Chưa đối chiếu được cùng chủ thể trong hai ảnh.", "body",
+                               basis="body_unverified")
+    scale = {"strict":.78, "balanced":1., "compact":1.18}[style]
+    for (p, required_p, _), (q, required_q, _) in pairs:
+        for side, label in (("left","trái"), ("right","phải")):
+            hands = [x.get("hands", {}).get(side, {}).get("shape") for x in (p,q)]
+            delta = _vector_distance(*hands)
+            if delta is not None and delta > .32 * scale:
+                boxes = [x.get("hands", {}).get(side, {}).get("region") for x in (p, q)]
+                patch = _region_metrics(a, b, boxes)
+                if not patch or patch[0] < .89 or patch[1] > 28:
+                    return PairFinding("VARIANT", f"Cử chỉ ngón tay {label} thay đổi.", side + "_hand")
+        # A jumping pose detector is weak evidence on a tiny or occluded wrist.
+        # A coherent displacement of adjacent upper-body joints is more reliable.
+        pose = [x.get("pose", {}) for x in (p,q)]
+        for elbow, wrist in (("13","15"), ("14","16")):
+            deltas = [_vector_distance(pose[0].get(j), pose[1].get(j)) for j in (elbow, wrist)]
+            if all(v is not None and v > .60 * scale for v in deltas):
+                if len(left) == len(right) == 1 and _stable_arm_pixels(a, b, (p, q), (elbow, wrist)):
+                    continue
+                return PairFinding("VARIANT", "Vị trí cánh tay chủ thể thay đổi.", "body")
+        boxes = [p["region"], q["region"]]
+        if (required_p or required_q) and not all(_central_tile(_center(box)) for box in boxes):
+            # Matching torso locations does not establish the same action at the edge.
+            patch = _region_metrics(a, b, boxes)
+            if not patch:
+                return PairFinding("REVIEW", "Chưa xác minh được vùng chủ thể ở mép khung.", "body",
+                                   basis="body_unverified")
+            if patch[0] < .89 or patch[1] > 24:
+                return PairFinding("VARIANT", "Vùng chủ thể ở mép khung thay đổi giữa hai ảnh.", "body",
+                                   basis="body_region_change")
+    return None
+
+
+def _image_agreement(left, right, radius):
+    """Compare local appearance while allowing the camera and people to move slightly."""
+    if min(*left.shape[:2], *right.shape[:2]) < 80:
+        return None
+    h, w = left.shape[:2]
+    if abs((w/h) / (right.shape[1]/right.shape[0]) - 1) > .025:
+        return None
+    size = (round(200*w/max(w,h)), round(200*h/max(w,h)))
+    left, right = (cv2.resize(im, size, interpolation=cv2.INTER_AREA) for im in (left, right))
+    color = np.abs(left.mean(axis=(0,1)) - right.mean(axis=(0,1))).max()
+    gray_a, gray_b = (cv2.cvtColor(im, cv2.COLOR_RGB2GRAY) for im in (left, right))
+    height, width = gray_a.shape
+    scores = []
+    local_change = False
+    # Uniform regions cannot prove the same gesture. Insist on a reasonable
+    # number of textured tiles, including the center of the frame.
+    center_scores = []
+    for y in range(4, height-15, 20):
+        for x in range(4, width-15, 20):
+            tile = gray_a[y:y+20, x:x+20]
+            if tile.std() < 7:
+                continue
+            area = gray_b[max(0,y-radius):y+20+radius, max(0,x-radius):x+20+radius]
+            _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(area, tile, cv2.TM_CCOEFF_NORMED))
+            scores.append(score)
+            if _central_tile(((x+10)/width, (y+10)/height)):
+                center_scores.append(score)
+                if score < .53:
+                    best = area[dy:dy+tile.shape[0], dx:dx+tile.shape[1]]
+                    residual = np.abs(tile.astype(np.int16) - best.astype(np.int16))
+                    if np.quantile(residual, .85) > 55:
+                        local_change = True
+    if len(scores) < 8 or len(center_scores) < 3:
+        return None
+    return float(np.median(scores)), float(np.quantile(center_scores, .12)), float(color), local_change
+
+
+def compare_moment(a, b, style, strict):
+    if style not in STYLES or strict.basis == "source" or strict.basis == "source_conflict":
+        return strict
+    if strict.state == "VARIANT" and strict.region not in {"frame", "body"}:
+        return strict
+    if a.asset.companions or b.asset.companions or a.asset.root != b.asset.root:
+        return strict
+    max_gap, radius, median_min, low_min = STYLES[style]
+    for r in (a,b):
+        if (r.asset.timestamp_confidence not in {"EXIF","PROVIDED"} or not isfinite(r.asset.captured_at)
+                or r.asset.captured_at <= 0 or r.quality_evidence.get("source_requires_reanalysis")
+                or r.asset.pair_conflict or "PAIR_CONFLICT" in r.decision.issues
+                or "METRICS_CACHE_STALE_REANALYZE" in r.diagnostics):
+            return strict
+    if abs(a.asset.captured_at - b.asset.captured_at) > max_gap:
+        return strict
+    finding = _face_change(a,b,style) or _body_change(a,b,style)
+    if finding:
+        return finding
+    if strict.state == "CONFIRMED":
+        return strict
+    if not any(_bodies(r) or _faces(r) for r in (a,b)):
+        # Objects, text and landscapes retain the full-source detail gate.
+        return strict
+    metrics = compare_sources(a, b, _read_preview, _image_agreement, radius)
+    if metrics is None:
+        return strict
+    med, low, color, local_change = metrics
+    if local_change:
+        return PairFinding("REVIEW", "So vùng thay đổi trên chủ thể để chọn giữ thêm cử chỉ này.", "body",
+                           basis="action_conflict" if med >= .90 and low >= .70 else "landmarks")
+    if strict.state == "VARIANT" and strict.region == "body":
+        # Reconsider a single noisy joint only when the whole subject and its
+        # surroundings independently exhibit unusually close correspondence.
+        median_min, low_min = max(.94, median_min), max(.85, low_min)
+    if med >= median_min and low >= low_min and color <= 24:
+        return PairFinding("MOMENT", "Khung liền nhau có chủ thể, hành động và bố cục tương ứng.",
+                           basis="verified_source_tiles")
+    return strict
