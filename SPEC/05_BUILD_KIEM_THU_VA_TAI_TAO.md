@@ -166,6 +166,7 @@ Baseline là bản đã được chọn làm bản cuối trước khi đổi t�
 | Tệp tạm giao dịch COPY | Tiền tố cũ | `.otis-culling-tx-*.tmp` |
 | Định danh preprocessing Blink | Tên cũ | `otis-culling-blink-rgb64-raw-v1` (chỉ là nhãn trong evidence/cache) |
 | Thông báo khi bấm MOVE | Nhắc “bản thử nghiệm” | “Ứng dụng hiện chưa cho MOVE…”, nội dung khóa giữ nguyên |
+| Nạp YuNet | OpenCV mở tệp theo đường dẫn; thất bại im lặng khi thư mục chứa ký tự Unicode (ví dụ “Thử di động”), khiến ảnh không có landmark mất bước định vị mặt | Nạp từ bytes trong bộ nhớ; kết quả giống hệt trên 60 ảnh đối chứng, có test [test_face_locator_unicode_path.py](../tests/unit/test_face_locator_unicode_path.py) |
 | Qwen/Ollama | Đi kèm gói (khoảng 5,4 GB) | Không kèm; module vẫn trong source, chưa nối giao diện |
 | Hồ sơ QA lịch sử, kế hoạch, bản vá cũ | Nằm trong `docs/` | Gỡ khỏi repository; nội dung cần thiết đã đưa vào bộ SPEC |
 

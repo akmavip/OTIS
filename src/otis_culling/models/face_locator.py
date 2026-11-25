@@ -10,10 +10,15 @@ class FaceLocator:
         path = pilot_path("yunet")
         if verified_pilot_file(path, "yunet"):
             import cv2
+            import numpy as np
             try:
-                self.model = cv2.FaceDetectorYN.create(str(path), "", (320, 320), .85)
-            except cv2.error:
-                pass
+                # Load from memory: OpenCV cannot open non-ASCII file paths on
+                # Windows, and the app folder may live under any Unicode path.
+                weights = np.frombuffer(path.read_bytes(), np.uint8)
+                self.model = cv2.FaceDetectorYN.create(
+                    "onnx", weights, np.empty(0, np.uint8), (320, 320), .85)
+            except (cv2.error, OSError):
+                self.model = None
 
     def locate(self, rgb):
         if self.model is None:
