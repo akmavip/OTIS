@@ -26,9 +26,10 @@ def _affected_subjects(code, record, settings, params):
     subjects = [face for face in candidates if face.get("significance") in {"SUBJECT", "PINNED"}]
     if code == "BLUR":
         threshold = blur_threshold(settings.blur_sensitivity)
-        if threshold is not None and all(_valid_subject(f) and finite(f.get("normalized_face_blur"))
-                                         and 0 <= f["normalized_face_blur"] < threshold for f in subjects):
-            return subjects
+        primary = max(subjects, key=lambda f: f.get("face_width_px") or 0) if subjects else None
+        if (threshold is not None and primary is not None and _valid_subject(primary)
+                and finite(primary.get("normalized_face_blur")) and 0 <= primary["normalized_face_blur"] < threshold):
+            return [primary]
         return []
     aligned = context.get("coordinated_face_ids", ())
     return [f for f in subjects if f.get("face_id") not in aligned and _valid_subject(f, 40)
@@ -38,7 +39,7 @@ def _affected_subjects(code, record, settings, params):
                                  settings.studio_pitch_deg if settings.learn_preferences else None) == "CLOSED"]
 
 
-def _corroborated_for_rejection(code, record, affected):
+def _corroborated_for_rejection(code, record, affected, settings):
     advisory = record.face_evidence.get("review_only") or any(
         value.startswith(("MODEL_REVIEW_ONLY", "MODEL_PROVIDER_UNCALIBRATED_REVIEW_ONLY",
                           "OFFICIAL_MODEL_RESEARCH_ONLY")) for value in record.diagnostics)
@@ -48,7 +49,10 @@ def _corroborated_for_rejection(code, record, affected):
     if not selected or not all(face.get("face_id") in selected for face in affected):
         return False
     if code == "BLUR":
-        return "BLUR_SUSPECTED_GLOBAL" in record.decision.issues
+        threshold = blur_threshold(settings.blur_sensitivity)
+        return ("BLUR_SUSPECTED_GLOBAL" in record.decision.issues or "MOTION_BLUR" in record.decision.issues
+                or (threshold is not None and any(finite(f.get("normalized_face_blur"))
+                                                  and f["normalized_face_blur"] < .75 * threshold for f in affected)))
     # The named rule can act on a local source crop with an independent blink
     # classifier on both eyes, or a scene-matched open view of the same face.
     if code == "EYES_CLOSED" and any(face.get("closed_votes", 0) >= 2 for face in affected):
@@ -178,6 +182,13 @@ def evaluate(record, settings):
     for code in sorted(triggered):
         rule = rules.get(code, {"action":"reject"} if code == "CONFIRMED_DUPLICATE" else {})
         sufficient = code not in missing and _context_supports(code, record, settings, intent)
+        if code == "MOTION_BLUR":
+            limit = blur_threshold(settings.blur_sensitivity)
+            shown = [f for f in record.face_evidence.get("face_observations", ())
+                     if f.get("face_id") in quality.get("subject_context", {}).get("face_ids", ())]
+            if limit is not None and any(_valid_subject(f) and finite(f.get("normalized_face_blur"))
+                                         and f["normalized_face_blur"] >= limit for f in shown):
+                sufficient = False  # a sharp main face means the streaks are background motion
         if code in {"BLUR", "EYES_CLOSED"}:
             affected = _affected_subjects(code, record, settings, params)
             sufficient = bool(affected)
@@ -185,7 +196,7 @@ def evaluate(record, settings):
                 regions.extend(dict(code=code, face_id=f.get("face_id"), box=f["face_region"]) for f in affected)
         action = rule.get("action" if sufficient else "fallback", "review")
         if (action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"}
-                and not _corroborated_for_rejection(code, record, affected)):
+                and not _corroborated_for_rejection(code, record, affected, settings)):
             action = "review"
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
@@ -198,7 +209,8 @@ def evaluate(record, settings):
         if not applies:
             action = rule.get("fallback", "keep")
         if action == "reject" and (not sufficient or code not in {
-                "EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "CONFIRMED_DUPLICATE", "SAME_MOMENT"}):
+                "EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "CONFIRMED_DUPLICATE", "SAME_MOMENT",
+                "MOTION_BLUR", "DARK_IMAGE"}):
             action = "keep"
         if action not in {"keep", "review", "reject", "technical"}:
             action = "review"

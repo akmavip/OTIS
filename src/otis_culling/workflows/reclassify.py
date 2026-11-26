@@ -41,7 +41,7 @@ class CachedReclassifier:
     HARD_ISSUES=frozenset({"BLUR","EYES_CLOSED","UNREADABLE"})
     FACE_ISSUES = frozenset({"BLUR", "EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN",
                              "AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER"})
-    IMAGE_ISSUES = frozenset({"BLUR_SUSPECTED_GLOBAL", "DARK_IMAGE"})
+    IMAGE_ISSUES = frozenset({"BLUR_SUSPECTED_GLOBAL", "DARK_IMAGE", "MOTION_BLUR"})
 
     def reclassify(self,cached:Sequence[PhotoAnalysis],settings:CullingSettings,
                    *,contexts:Mapping[str,EvidenceContext]|None=None, should_cancel=None)->list[PhotoAnalysis]:
@@ -101,6 +101,11 @@ class CachedReclassifier:
                     record.decision.issues.discard("BLUR_SUSPECTED_GLOBAL")
                     if classified.issue_code:
                         record.decision.issues.add(classified.issue_code)
+                if quality.get("motion_blur") is not None:
+                    from ..media.motion_blur import is_motion_blur
+                    record.decision.issues.discard("MOTION_BLUR")
+                    if settings.blur_sensitivity and is_motion_blur(quality["motion_blur"]):
+                        record.decision.issues.add("MOTION_BLUR")
                 if quality.get("exposure") is not None:
                     record.decision.issues.discard("DARK_IMAGE")
                     if (settings.dark_warning_enabled and
@@ -118,7 +123,7 @@ class CachedReclassifier:
                 if warning.issue_code:
                     record.decision.issues.add(warning.issue_code)
             if settings.blur_sensitivity==0:
-                record.decision.issues.difference_update({"BLUR","BLUR_SUSPECTED_GLOBAL"})
+                record.decision.issues.difference_update({"BLUR","BLUR_SUSPECTED_GLOBAL","MOTION_BLUR"})
             if settings.eye_sensitivity==0:
                 record.decision.issues.difference_update({"EYES_CLOSED","HEAD_DOWN_EYE","EYE_UNCERTAIN"})
                 record.eye_status="UNKNOWN"

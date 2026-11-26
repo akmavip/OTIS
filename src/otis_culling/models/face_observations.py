@@ -201,10 +201,9 @@ def classify_scene_faces(observations, settings, *, subject_ids=None):
             issues.add(code)
     if snapshot and "SQUINT_SMILE" in statuses and settings.eye_sensitivity:
         issues.add("HEAD_DOWN_EYE")
-    blur = classify_face_blur([
-        FaceBlurObservation(str(f.get("face_id", i)), f.get("normalized_face_blur"))
-        for i, f in enumerate(significant)
-    ], settings.blur_sensitivity)
+    primary = max(significant, key=lambda f: f.get("face_width_px") or 0) if significant else None
+    blur = classify_face_blur([FaceBlurObservation(str(primary.get("face_id", 0)), primary.get("normalized_face_blur"))]
+                              if primary is not None else [], settings.blur_sensitivity)
     if blur.issue_code:
         issues.add(blur.issue_code)
     overall = overall_eye_status(statuses, fallback="UNKNOWN" if observations else "NO_FACE")

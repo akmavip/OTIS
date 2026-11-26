@@ -169,6 +169,10 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             record.quality_evidence = json.loads(json.dumps(asdict(metrics), allow_nan=False))
             if opts.workflow_version >= 3:
                 record.quality_evidence["glare_fraction"] = glare_fraction(rgb)
+                from .media.motion_blur import is_motion_blur, measure_motion_blur
+                record.quality_evidence["motion_blur"] = measure_motion_blur(rgb)
+                if opts.blur_sensitivity and is_motion_blur(record.quality_evidence["motion_blur"]):
+                    record.decision.issues.add("MOTION_BLUR")
             from .media.pose_warning import classify_tilt
             frame_tilt = classify_tilt(
                 metrics.frame_tilt.measured_degrees,
@@ -197,6 +201,12 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                         from .models.face_detail import refine_face_detail
                         refine_face_detail(details, asset.path, rgb, face_analyzer, opts, should_cancel)
                     record.face_evidence = json.loads(json.dumps(details, allow_nan=False))
+                    if opts.workflow_version >= 3:
+                        from .media.quality_metrics import FaceBlurObservation, classify_face_blur
+                        faces = record.face_evidence.get("face_observations", [])
+                        record.quality_evidence["face_blur"] = asdict(classify_face_blur(
+                            [FaceBlurObservation(str(f.get("face_id", i)), f.get("normalized_face_blur"))
+                             for i, f in enumerate(faces)], opts.blur_sensitivity))
                     record.face_evidence["review_only"] = bool(
                         getattr(face_analyzer, "review_only", False)
                     )
