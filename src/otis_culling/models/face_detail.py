@@ -70,11 +70,15 @@ def refine_face_detail(details, source_path, rgb, analyzer, settings, should_can
             tile = source.crop(box)
             tile.thumbnail((512, 512), Image.Resampling.LANCZOS)
             result = analyzer.analyze(np.ascontiguousarray(tile))
-            found = result.get("face_observations", [])
-            if len(found) != 1 or found[0].get("validity") != "VALID" or not found[0].get("face_region"):
+            found = [f for f in result.get("face_observations", [])
+                     if f.get("validity") == "VALID" and f.get("face_region")]
+            if not found:
                 continue
-            item = dict(found[0])
-            b = _global_box(item["face_region"], box, source.size)
+            target = (x + .5 * w, y + .5 * h)
+            boxes = [_global_box(f["face_region"], box, source.size) for f in found]
+            k = min(range(len(found)), key=lambda n: dist(target, (boxes[n][0] + .5 * boxes[n][2],
+                                                                  boxes[n][1] + .5 * boxes[n][3])))
+            item, b = dict(found[k]), boxes[k]
             if (not .65*w <= b[2] <= 1.5*w or not .65*h <= b[3] <= 1.5*h
                     or dist((x + .5*w, y + .5*h), (b[0] + .5*b[2], b[1] + .5*b[3])) > .25 * min(w,h)):
                 continue

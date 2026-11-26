@@ -74,7 +74,7 @@ class AnalysisCheckpointStore:
             analysis_settings.pop(key, None)
         # An app version alone cannot identify legacy hash preprocessing. A new
         # algorithm namespace invalidates old metrics before any grouping/retry.
-        context = {"schema": "otis-v2-face-group-rank-2", "app_version": __version__, "roots": root_key,
+        context = {"schema": "otis-v2-face-group-rank-3", "app_version": __version__, "roots": root_key,
                    "phash_algorithm": "phash256-dct64x64-16x16-little-v1",
                    "settings": analysis_settings, "provider": provider_id}
         if getattr(settings, "workflow_version", 2) >= 3:

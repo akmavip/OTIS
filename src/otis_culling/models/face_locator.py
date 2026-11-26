@@ -5,7 +5,7 @@ from .pilot_assets import pilot_path, verified_pilot_file
 
 
 class FaceLocator:
-    def __init__(self):
+    def __init__(self, score_threshold: float = .85):
         self.model = None
         path = pilot_path("yunet")
         if verified_pilot_file(path, "yunet"):
@@ -16,7 +16,7 @@ class FaceLocator:
                 # Windows, and the app folder may live under any Unicode path.
                 weights = np.frombuffer(path.read_bytes(), np.uint8)
                 self.model = cv2.FaceDetectorYN.create(
-                    "onnx", weights, np.empty(0, np.uint8), (320, 320), .85)
+                    "onnx", weights, np.empty(0, np.uint8), (320, 320), score_threshold)
             except (cv2.error, OSError):
                 self.model = None
 

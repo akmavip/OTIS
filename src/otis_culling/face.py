@@ -11,6 +11,7 @@ from PIL import Image
 from .analysis import grayscale_900, normalized_face_blur, global_sharpness
 from .core import CullingSettings
 from .media.face_evidence import measure_upright_roi
+from .models.face_crops import LOCATOR_SCORE, MIN_FACE_PX, extract_square, pick_center, square_crop, to_frame
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +281,20 @@ class LocalFaceAnalyzer:
             "normalized_face_blur": blur,
         }
         if v3:
+            def _max(*names):
+                values = [blend[n] for n in names if n in blend]
+                return max(values) if values else None
+
+            def _min(*names):
+                values = [blend[n] for n in names if n in blend]
+                return min(values) if values else None
+            item.update(jaw_open=blend.get("jawOpen"),
+                        mouth_frown=_max("mouthFrownLeft", "mouthFrownRight"),
+                        brow_down=_max("browDownLeft", "browDownRight"),
+                        cheek_squint=_max("cheekSquintLeft", "cheekSquintRight"),
+                        eye_look_down=_min("eyeLookDownLeft", "eyeLookDownRight"),
+                        eye_blink_left=blend.get("eyeBlinkLeft"),
+                        eye_blink_right=blend.get("eyeBlinkRight"))
             from .models.subject_measurements import measure_face
             item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
             from .models.face_parsing import FaceParser
@@ -298,6 +313,79 @@ class LocalFaceAnalyzer:
                 item["eye_gaze"] = "UNKNOWN"
         return item, face_box, blur
 
+    def _face_hits(self, data):
+        """YuNet boxes first, then landmarks on each square crop (workflow 3)."""
+        import mediapipe as mp
+        from .models.face_locator import FaceLocator
+        height, width = data.shape[:2]
+        if self._locator is None:
+            self._locator = FaceLocator(score_threshold=LOCATOR_SCORE)
+        boxes = [list(b) for b in self._locator.locate(data) if b[2] * width >= MIN_FACE_PX]
+        if not boxes:
+            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=data))
+            hits = []
+            for i, landmarks in enumerate(result.face_landmarks):
+                pts = [(float(p.x * width), float(p.y * height)) for p in landmarks]
+                blend = ({c.category_name: float(c.score) for c in result.face_blendshapes[i]}
+                         if result.face_blendshapes and i < len(result.face_blendshapes) else {})
+                matrix = (np.asarray(result.facial_transformation_matrixes[i]).reshape(4, 4)
+                          if result.facial_transformation_matrixes and i < len(result.facial_transformation_matrixes) else None)
+                hits.append((pts, blend, matrix))
+            return hits, []
+        hits, missing = [], []
+        for box in boxes:
+            left, top, side = square_crop(box, width, height)
+            crop = extract_square(data, left, top, side)
+            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
+            sets = [[(float(p.x), float(p.y)) for p in landmarks] for landmarks in result.face_landmarks]
+            k = pick_center(sets)
+            if k is None:
+                missing.append(box)
+                continue
+            blend = ({c.category_name: float(c.score) for c in result.face_blendshapes[k]}
+                     if result.face_blendshapes and k < len(result.face_blendshapes) else {})
+            matrix = (np.asarray(result.facial_transformation_matrixes[k]).reshape(4, 4)
+                      if result.facial_transformation_matrixes and k < len(result.facial_transformation_matrixes) else None)
+            hits.append((to_frame(sets[k], left, top, side), blend, matrix))
+        return hits, missing
+
+    def _analyze_v3(self, data, rgb, width, height):
+        from .models.pilot_assets import REFERENCE_FILES
+        hits, missing = self._face_hits(data)
+        if not hits and not missing:
+            return {"eye_status": "NO_FACE", "issues": [], "face_count": 0, "face_regions": [],
+                    "schema_version": "face-observations-v1", "face_observations": []}
+        observations, regions, face_scores = [], [], []
+        # The hair/occlusion parser costs ~70 ms per face: bound it to the 4 largest faces.
+        widths = [max(p[0] for p in pts) - min(p[0] for p in pts) for pts, _, _ in hits]
+        parsed = set(sorted(range(len(hits)), key=lambda n: -widths[n])[:4])
+        for i, (pts, blend, matrix) in enumerate(hits):
+            item, region, blur = self._measure_one(i, pts, blend, matrix, rgb, True, i in parsed)
+            observations.append(item)
+            if region is not None:
+                regions.append(region)
+            if blur is not None:
+                face_scores.append(blur)
+        for j, box in enumerate(missing, start=len(hits)):
+            observations.append({"face_id": f"face-{j}", "face_region": box, "eye_status": "UNKNOWN",
+                                 "validity": "UNKNOWN", "face_width_px": round(box[2] * width),
+                                 "face_area_px": round(box[2] * width) * round(box[3] * height),
+                                 "measurement": "DETECTION_ONLY"})
+            regions.append(tuple(box))
+        for item in observations:
+            item["significance"] = "SUBJECT"
+        from .models.face_observations import classify_face_observations
+        classified = classify_face_observations(observations, self.settings)
+        result = {**classified, "face_count": len(observations), "face_regions": regions,
+                  "normalized_face_blur": face_scores, "schema_version": "face-observations-v1",
+                  "face_observations": observations, "model_provider": "CPU",
+                  "locator_sha256": REFERENCE_FILES["yunet"][1]}
+        if missing:
+            result["diagnostics"] = ["FACES_LOCATED_WITHOUT_EYE_LANDMARKS"]
+        if self._parser is not None:
+            result["parser_status"] = self._parser.status
+        return result
+
     def analyze(self, rgb: np.ndarray) -> dict:
         """Return observed per-photo evidence; missing model is never zero score."""
         if not self.available:
@@ -311,6 +399,9 @@ class LocalFaceAnalyzer:
             import mediapipe as mp
             data = np.ascontiguousarray(rgb, dtype=np.uint8)
             height, width = data.shape[:2]
+            v3 = getattr(self.settings, "workflow_version", 2) >= 3
+            if v3:
+                return self._analyze_v3(data, rgb, width, height)
             result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=data))
             if not result.face_landmarks:
                 from .models.face_locator import FaceLocator
@@ -334,7 +425,6 @@ class LocalFaceAnalyzer:
             face_scores = []
             regions = []
             observations = []
-            v3 = getattr(self.settings, "workflow_version", 2) >= 3
             for i, landmarks in enumerate(result.face_landmarks):
                 pts = [(float(p.x * width), float(p.y * height)) for p in landmarks]
                 blend = ({cat.category_name: float(cat.score) for cat in result.face_blendshapes[i]}
