@@ -12,7 +12,7 @@ from otis_culling.photo_grid import PhotoGrid, PhotoListModel
 
 
 def test_glossary_and_combined_eye_variant_evidence():
-    assert len(ISSUE_MEANINGS) == 17
+    assert len(ISSUE_MEANINGS) == 20
     assert _REVIEW_WARNINGS <= ISSUE_MEANINGS.keys()
     root = Path("test")
     records = [PhotoAnalysis(PhotoAsset(name, root/name, root, name), PhotoDecision(name))
@@ -23,7 +23,7 @@ def test_glossary_and_combined_eye_variant_evidence():
     photo.quality_evidence["burst_v3"] = dict(state="VARIANT", region="left_hand",
         reason="Hình ngón tay trái thay đổi.", peer_id=peer.asset.asset_id)
     result = record_explanation(photo, {p.asset.asset_id:p for p in records}.get)
-    for expected in ("Khác tay trái", "Mắt chưa rõ", "0.309", "0.280", "sample_349.JPG"):
+    for expected in ("Khác tay trái", "0.309", "0.280", "sample_349.JPG"):
         assert expected in result
 
 

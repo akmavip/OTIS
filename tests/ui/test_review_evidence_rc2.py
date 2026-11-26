@@ -8,7 +8,7 @@ def test_partition_and_specific_overlap_follow_overrides(qtbot, tmp_path):
     win = MainWindow(tmp_path / "state", workflow_version=3)
     qtbot.addWidget(win)
     records = []
-    for name, issues, reason in [("A", {"BLUR", "EYE_UNCERTAIN"}, "BLUR"),
+    for name, issues, reason in [("A", {"BLUR", "HEAD_DOWN_EYE"}, "BLUR"),
                                  ("B", {"EYES_CLOSED"}, "EYES_CLOSED")]:
         record = PhotoAnalysis(PhotoAsset(name, tmp_path/(name + ".jpg"), tmp_path, name + ".jpg"),
                                PhotoDecision(name, issues=issues), status="OK", workflow_version=3,
@@ -17,8 +17,8 @@ def test_partition_and_specific_overlap_follow_overrides(qtbot, tmp_path):
     win._analysis_done(records)
     win.set_filter("REJECT")
     assert breakdown(records)[0] == {"BLUR": 1, "EYES_CLOSED": 1}
-    assert win.detail_filter.findData("tag/EYE_UNCERTAIN") >= 0
-    win.set_issue_filter("tag/EYE_UNCERTAIN")
+    assert win.detail_filter.findData("tag/HEAD_DOWN_EYE") >= 0
+    win.set_issue_filter("tag/HEAD_DOWN_EYE")
     assert win.model.rowCount() == 1 and win.model.get(win.model.index(0,0)).asset.asset_id == "A"
     win.set_manual_choice("A", True)
     assert win.model.rowCount() == 0
@@ -90,13 +90,13 @@ def test_preloaded_tags_keep_their_rows_and_count_edits_once(qtbot, tmp_path, mo
     win = MainWindow(tmp_path / "state", workflow_version=3)
     qtbot.addWidget(win)
     picker = win.detail_filter
-    pos = picker.findData("tag/EYE_UNCERTAIN")
+    pos = picker.findData("tag/HEAD_DOWN_EYE")
     slot = QPersistentModelIndex(picker.model().index(pos, 0))
     assert pos >= 0 and slot.data().endswith(" · 0")
     initial_count = picker.count()
     row = PhotoAnalysis(PhotoAsset("a", tmp_path/"a.jpg", tmp_path, "a.jpg"),
-                        PhotoDecision("a", issues={"EYE_UNCERTAIN"}), workflow_version=3,
-                        quality_evidence={"policy_result": {"action": "review", "winning": "EYE_UNCERTAIN"}})
+                        PhotoDecision("a", issues={"HEAD_DOWN_EYE"}), workflow_version=3,
+                        quality_evidence={"policy_result": {"action": "review", "winning": "HEAD_DOWN_EYE"}})
     win.model.append(row)
     win.set_filter("REVIEW")
     assert slot.data().endswith(" · 1")
@@ -107,14 +107,14 @@ def test_preloaded_tags_keep_their_rows_and_count_edits_once(qtbot, tmp_path, mo
         patch.setattr(review_filters, "primary_reason", unexpected)
         for key, n in (("KEEP", 0), ("REVIEW", 1), ("REJECT", 0)):
             win.set_filter(key)
-            win.set_issue_filter("tag/EYE_UNCERTAIN")
+            win.set_issue_filter("tag/HEAD_DOWN_EYE")
             assert slot.isValid() and slot.data().endswith(f" · {n}")
             assert win.model.rowCount() == n
     row.decision.override = True
     win.model.upsert(row)
     win.set_filter("KEEP")
     assert slot.data().endswith(" · 1")
-    assert win.filter_controls.positions["tag/EYE_UNCERTAIN"] == pos
+    assert win.filter_controls.positions["tag/HEAD_DOWN_EYE"] == pos
     win.model.replace([])
     win.set_filter("KEEP")
     assert slot.isValid() and slot.data().endswith(" · 0") and picker.count() == initial_count

@@ -49,7 +49,7 @@ def test_act012_013_014_015_issue_lane_buttons(qtbot,tmp_path):
         _record(tmp_path,"dup.jpg",keep=False,issues=["DUPLICATE"]),
     ])
     w._refresh_counters()
-    for text,code in [("Mờ / rung","BLUR"),("Mắt","EYES_CLOSED"),("Trùng","DUPLICATE")]:
+    for text,code in [("Mờ / rung","BLUR"),("Mắt","EYES_CLOSED"),("Trùng / cùng khoảnh khắc","DUPLICATE")]:
         _click(qtbot,w,text + " 1")
         assert w.live_progress.selected_lane==code
         assert w.model.rowCount()==1

@@ -363,7 +363,7 @@ class GalleryFilterControls:
     """Create filter choices once. Refresh only the numbers for the selected category."""
 
     def __init__(self, window):
-        from .review_filters import HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS
+        from .review_filters import HIDDEN_CODES, HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS, SIGN_ALIASES
         self.window = window
         self.picker = window.detail_filter
         self.positions = {}
@@ -378,6 +378,8 @@ class GalleryFilterControls:
             self.picker.addItem(heading)
             self.picker.model().item(self.picker.count() - 1).setEnabled(False)
             for code in sorted(LABELS, key=LABELS.get):
+                if code in SIGN_ALIASES or (kind == "tag" and code in HIDDEN_CODES):
+                    continue
                 if code in HIDDEN_GALLERY_SIGNS and (kind == "tag" or code != "REPRESENTATIVE"):
                     continue
                 label = "Chọn từ nhóm trùng" if code == "REPRESENTATIVE" else LABELS[code]
@@ -453,8 +455,7 @@ def make_toolbar(window, layout):
         window.all_btn.hide()
     else:
         segments(bar, [window.all_btn, window.review_btn, window.rej_btn, window.keep_btn])
-    window._issue_button_labels = {"ANY": "Mọi ảnh", "BLUR": "Mờ / rung", "EYES_CLOSED": "Mắt", "DUPLICATE": "Trùng",
-                                   "SAME_MOMENT": "Cùng khoảnh khắc"}
+    window._issue_button_labels = {"ANY": "Mọi ảnh", "BLUR": "Mờ / rung", "EYES_CLOSED": "Mắt", "DUPLICATE": "Trùng / cùng khoảnh khắc"}
     window.issue_buttons = {
         code: action(label, lambda checked=False, value=code: window.set_issue_filter(value), role="segment")
         for code, label in window._issue_button_labels.items()

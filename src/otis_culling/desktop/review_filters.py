@@ -8,15 +8,18 @@ from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 LABELS = {
     **_LABEL,
     "MANUAL_KEEP": "Bạn đã giữ", "MANUAL_REJECT": "Bạn đã bỏ",
-    "REPRESENTATIVE": "Ảnh đại diện", "MERGE_PROTECTED": "Giữ làm nguồn ghép",
+    "REPRESENTATIVE": "Đại diện nhóm", "REPRESENTATIVE_MOMENT": "Đại diện nhóm",
+    "MERGE_PROTECTED": "Nguồn ghép", "MERGE_SOURCE": "Nguồn ghép",
     "VARIANT": "Biến thể khác", "COORDINATED_POSE": "Động tác đồng loạt",
-    "NO_ISSUE": "Chưa phát hiện lỗi", "NO_CONFIRMED_DEFECT": "Chưa thấy lỗi rõ ở chủ thể",
-    "SHARP_SUBJECT": "Mặt chủ thể đủ nét",
-    "OPEN_EYES": "Chủ thể mở mắt", "REVIEW_PAIR": "Cùng cảnh cần so",
-    "SIMILAR_REVIEW": "Hai ảnh tương tự cần so", "CONFIRMED_DUPLICATE": "Trùng đã xác nhận",
+    "NO_ISSUE": "Ảnh đơn đạt", "NO_CONFIRMED_DEFECT": "Ảnh đơn đạt",
+    "SHARP_SUBJECT": "Mặt chủ thể đủ nét", "OPEN_EYES": "Chủ thể mở mắt",
+    "REVIEW_PAIR": "Cần chọn 1 trong nhóm", "SIMILAR_REVIEW": "Cần chọn 1 trong nhóm",
+    "CONFIRMED_DUPLICATE": "Trùng",
     "PENDING": "Chờ phân tích", "UNSUPPORTED": "Định dạng chưa hỗ trợ",
     "STALE_SOURCE": "Nguồn đã đổi", "STALE_MEASUREMENTS": "Cần cập nhật phép đo",
-    "KEPT": "Giữ theo kết quả lọc", "REJECTED": "Bỏ theo kết quả lọc", "UNDECIDED": "Chưa quyết định",
+    "KEPT": "Đạt", "REJECTED": "Lỗi", "UNDECIDED": "Chưa quyết định",
+    "SUSPECT_REJECT": "App tự bỏ vì nghi lỗi mắt", "SUSPECT_REVIEW": "Nghi lỗi · cần xem",
+    "SUSPECT_OUTSIDE_QUOTA": "Nghi ngờ ngoài hạn mức", "POSED_CLOSED_EYES": "Nhắm mắt tạo dáng",
 }
 MEANINGS = {
     **ISSUE_MEANINGS,
@@ -29,6 +32,16 @@ MEANINGS = {
 }
 POSITIVE = {"REPRESENTATIVE", "MERGE_PROTECTED", "VARIANT", "COORDINATED_POSE", "OPEN_EYES",
             "NO_ISSUE", "NO_CONFIRMED_DEFECT", "MANUAL_KEEP", "KEPT", "SHARP_SUBJECT"}
+HIDDEN_CODES = frozenset({"NO_ISSUE", "NO_CONFIRMED_DEFECT", "SHARP_SUBJECT", "OPEN_EYES", "KEPT",
+                          "REJECTED", "UNDECIDED", "FACE_NOT_VISIBLE", "EYE_UNCERTAIN", "TILT_WARNING"})
+SIGN_ALIASES = {"BLUR_SUSPECTED_GLOBAL": "BLUR", "MOTION_BLUR": "BLUR", "SAME_MOMENT": "DUPLICATE",
+                "CONFIRMED_DUPLICATE": "DUPLICATE", "REVIEW_PAIR": "SIMILAR_REVIEW",
+                "EDGE_INTRUDER": "POSSIBLE_OUTSIDER", "REPRESENTATIVE_MOMENT": "REPRESENTATIVE",
+                "NO_CONFIRMED_DEFECT": "NO_ISSUE", "MERGE_PROTECTED": "MERGE_SOURCE"}
+
+
+def canonical(code):
+    return SIGN_ALIASES.get(code, code)
 
 
 def primary_reason(record):
@@ -54,7 +67,7 @@ def primary_reason(record):
 def tags(record, *, reason=None):
     codes = set(record.decision.issues)
     if record.workflow_version != 3 and not record.quality_evidence.get("burst_v3"):
-        return codes
+        return {canonical(c) for c in codes} - HIDDEN_CODES
     codes.add(reason if reason is not None else primary_reason(record))
     rel = record.quality_evidence.get("burst_v3", {})
     if rel.get("state") == "VARIANT":
@@ -71,21 +84,26 @@ def tags(record, *, reason=None):
         if chosen and {f["face_id"] for f in faces} == chosen and all(
                 f.get("validity") == "VALID" and f.get("eye_status") == "OPEN" for f in faces):
             codes.add("OPEN_EYES")
-    return codes
+    return {canonical(c) for c in codes} - HIDDEN_CODES
 
 
 HIDDEN_GALLERY_SIGNS = {"SHARP_SUBJECT", "OPEN_EYES", "REPRESENTATIVE"}
 
 
 def gallery_tags(record):
-    return tags(record) - HIDDEN_GALLERY_SIGNS
+    if record.workflow_version != 3 and not record.quality_evidence.get("burst_v3"):
+        return tags(record) - HIDDEN_GALLERY_SIGNS
+    if disposition(record) == "keep":
+        return set()
+    reason = canonical(primary_reason(record))
+    return set() if reason in HIDDEN_CODES else {reason}
 
 
 def matches(record, key):
     if key == "DUPLICATE" and record.quality_evidence.get("burst_v3", {}).get("set_id"):
         return True
     if key.startswith("why/"):
-        return primary_reason(record) == key[4:]
+        return canonical(primary_reason(record)) == key[4:]
     if key.startswith("tag/"):
         return key[4:] in tags(record)
     return record.decision.matches_review_issue(key)
@@ -94,17 +112,17 @@ def matches(record, key):
 def breakdown(records):
     reasons, signs = Counter(), Counter()
     for record in records:
-        reasons[primary_reason(record)] += 1
+        reasons[canonical(primary_reason(record))] += 1
         signs.update(tags(record))
     return reasons, signs
 
 
 QUICK_FILTERS = {
     "KEEP": ("VARIANT", "MANUAL_KEEP"),
-    "REVIEW": ("EYE_UNCERTAIN", "SIMILAR_REVIEW"),
-    "REJECT": ("CONFIRMED_DUPLICATE", "MANUAL_REJECT"),
+    "REVIEW": ("SUSPECT_REVIEW", "SIMILAR_REVIEW"),
+    "REJECT": ("DUPLICATE", "MANUAL_REJECT"),
 }
-OVERVIEW_FILTERS = ("BLUR", "EYES_CLOSED", "DUPLICATE", "SAME_MOMENT")
+OVERVIEW_FILTERS = ("BLUR", "EYES_CLOSED", "DUPLICATE")
 
 
 class IndexedPhoto(NamedTuple):
@@ -124,8 +142,9 @@ class ReviewFilterIndex:
     def update(self, record):
         category = {"keep": "KEEP", "review": "REVIEW", "reject": "REJECT"}.get(disposition(record), "")
         reason = primary_reason(record)
+        reason = canonical(reason)
         signs = tags(record, reason=reason) - HIDDEN_GALLERY_SIGNS
-        keys = {"ANY", "why/" + reason, *record.decision.issues}
+        keys = {"ANY", "why/" + reason, *(canonical(c) for c in record.decision.issues)}
         keys.update("tag/" + code for code in signs)
         keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))
         entry = IndexedPhoto(category, frozenset(keys), frozenset(signs))

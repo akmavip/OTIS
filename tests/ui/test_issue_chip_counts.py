@@ -26,7 +26,7 @@ def test_two_hard_issues_count_one_reject_and_one_in_each_visible_chip(qtbot, tm
     assert window.keep_btn.text() == "Đạt 0"
     assert chip(window, "Mờ / rung").text() == "Mờ / rung 1"
     assert chip(window, "Mắt").text() == "Mắt 1"
-    assert chip(window, "Trùng").text() == "Trùng 0"
+    assert chip(window, "Trùng").text() == "Trùng / cùng khoảnh khắc 0"
     for label in ("Mờ / rung", "Mắt", "Trùng"):
         assert chip(window, label).accessibleName() == chip(window, label).text()
     window.close()
@@ -44,12 +44,12 @@ def test_issue_chip_counts_keep_unique_membership_across_filters_and_manual_keep
     window.set_issue_filter("DUPLICATE")
     assert window.model.rowCount() == 0
     assert [chip(window, label).text() for label in ("Mờ / rung", "Mắt", "Trùng")] == [
-        "Mờ / rung 0", "Mắt 0", "Trùng 0",
+        "Mờ / rung 0", "Mắt 0", "Trùng / cùng khoảnh khắc 0",
     ]
     window.set_manual_choice("both", True)
     assert window.rej_btn.text() == "Lỗi 1" and window.keep_btn.text() == "Đạt 1"
     assert [chip(window, label).text() for label in ("Mờ / rung", "Mắt", "Trùng")] == [
-        "Mờ / rung 1", "Mắt 1", "Trùng 0",
+        "Mờ / rung 1", "Mắt 1", "Trùng / cùng khoảnh khắc 0",
     ]
     assert window.model.find("both").decision.issues == {"BLUR", "BLUR_SUSPECTED_GLOBAL", "EYES_CLOSED"}
     window.close()
@@ -62,12 +62,10 @@ def test_editorial_group_is_filterable_and_eye_evidence_does_not_request_manual_
     spare=item('spare',{'SAME_MOMENT','EYE_UNCERTAIN'})
     spare.quality_evidence['policy_result']=dict(action='reject',winning='SAME_MOMENT')
     w._analysis_done([spare])
-    button=w.issue_buttons['SAME_MOMENT']
-    assert '1' in button.text()
-    w.set_issue_filter('SAME_MOMENT')
+    assert 'SAME_MOMENT' not in w.issue_buttons
     assert w.model.rowCount()==1
     assert w.rej_btn.text()=='Bỏ 1'
     badges={b.code:b.label for b in issue_badges(spare.decision.issues)}
-    assert badges['SAME_MOMENT']=='Cùng khoảnh khắc'
+    assert badges['SAME_MOMENT']=='Trùng'
     assert 'duyệt' not in badges['EYE_UNCERTAIN'].lower()
     w.close()

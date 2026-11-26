@@ -48,7 +48,7 @@ def test_eye_review_counts_match_each_click_and_manual_choice(qtbot, tmp_path):
     eye.click()
     assert window.model.rowCount() == 1
     assert window.large_review.decision.text() == "Giữ lại"
-    assert "Bạn đã giữ" in window.large_review.badges.text() and "Mắt" in window.large_review.badges.text()
+    assert window.large_review.badges.text() == ""  # Đạt cards carry no tags
     assert window.undo_review() == 1
     assert window.model.rowCount() == 0 and eye.text() == "Mắt 0"
 

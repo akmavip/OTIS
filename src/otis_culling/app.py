@@ -1828,7 +1828,6 @@ class MainWindow(QMainWindow):
             review = sum(needs_review(record) for record in self.model.analyses)
             rejected, kept = outcomes.count(False), outcomes.count(True)
             has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
-            self.issue_buttons["SAME_MOMENT"].setVisible(has_moments)
         self.all_btn.setText(f"Tất cả {total}")
         compact = self.launch_workflow_version >= 3
         if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):

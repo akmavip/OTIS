@@ -111,7 +111,7 @@ def test_warning_and_manual_tags_paint_with_the_original_evidence(qtbot, tmp_pat
         grid.card_delegate.paint(painter, option, index)
     finally:
         painter.end()
-    assert label in painter.runs and "Mắt chưa rõ" in painter.runs
+    assert label in painter.runs and "Mắt chưa rõ" not in painter.runs
     assert not any(text.startswith("Máy chọn") for text in painter.runs)
     assert (manual is not None or "Giữ lại" not in painter.runs)
 

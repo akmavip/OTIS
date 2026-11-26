@@ -17,6 +17,8 @@ ISSUES = {
     "DUPLICATE", "BLUR", "BLUR_SUSPECTED_GLOBAL", "EYES_CLOSED", "HEAD_DOWN_EYE",
     "TILT_WARNING", "DARK_IMAGE", "UNREADABLE", "RAW_UNSUPPORTED",
 }
+# BLUR_SUSPECTED_GLOBAL is merged into BLUR and TILT_WARNING is hidden on cards.
+SHOWN = ISSUES - {"BLUR_SUSPECTED_GLOBAL", "TILT_WARNING"}
 
 
 @pytest.fixture
@@ -80,10 +82,10 @@ def test_every_issue_badge_on_small_cards_is_readable_and_clickable(
     finally:
         painter.end()
 
-    descriptions = {badge.color.lower(): badge for badge in issue_badges(ISSUES)}
+    descriptions = {badge.color.lower(): badge for badge in issue_badges(SHOWN)}
     runs = [(descriptions[color], rect, label, width)
             for color, rect, label, width in painter.text_runs if color in descriptions]
-    assert {badge.code for badge, *_ in runs} == ISSUES
+    assert {badge.code for badge, *_ in runs} == SHOWN
     card = option.rect
     caption, = [rect for _, rect, text, _ in painter.text_runs if text == photo.name]
     for badge, rect, label, width in runs:
@@ -96,9 +98,9 @@ def test_every_issue_badge_on_small_cards_is_readable_and_clickable(
         assert width <= rect.width(), (badge.code, label, width, rect.width())
 
     global_badge, global_rect, global_label, _ = next(
-        run for run in runs if run[0].code == "BLUR_SUSPECTED_GLOBAL")
+        run for run in runs if run[0].code == "BLUR")
     if mode == "minimum":
-        assert global_label == "Nghi mờ"
+        assert global_label == "Mờ/rung"
     point = global_rect.center()
     help_event = QHelpEvent(QEvent.Type.ToolTip, point, grid.viewport().mapToGlobal(point))
     QApplication.sendEvent(grid.viewport(), help_event)

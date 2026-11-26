@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 
 _REVIEW_ISSUE_GROUPS = {
-    "BLUR": frozenset({"BLUR", "BLUR_SUSPECTED_GLOBAL"}),
+    "BLUR": frozenset({"BLUR", "BLUR_SUSPECTED_GLOBAL", "MOTION_BLUR"}),
     "EYES_CLOSED": frozenset({"EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN"}),
 }
 
