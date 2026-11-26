@@ -1,6 +1,8 @@
 """Read-only presentation order, including direct comparison context for filtered rows."""
 from collections import defaultdict
 
+from ..core import needs_review
+
 
 def capture_key(record):
     asset = record.asset
@@ -74,3 +76,10 @@ def review_order(records, accept=lambda record: True, *, include_context=True):
                 stack.extend(t[-1] for t in sorted(neighbors, reverse=True))
         groups.extend(ordered)
     return [by_id[k] for k in groups], context
+
+
+def first_ready_review(records):
+    for record in sorted(records, key=capture_key):
+        if needs_review(record) and record.quality_evidence.get("burst_v3", {}).get("state") != "PROVISIONAL":
+            return record
+    return None

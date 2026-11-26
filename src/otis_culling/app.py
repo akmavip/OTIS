@@ -1486,11 +1486,12 @@ class MainWindow(QMainWindow):
         self.phase_label.setText("Đối chiếu nguồn và nhóm ảnh")
 
     def _review_now(self):
-        current = self.model.get(self.grid.currentIndex())
-        first = current if current and current.status == "OK" else next(
-            (r for r in self.model.analyses if r.status == "OK"), None)
-        if first:
-            self.open_photo(first.asset.asset_id)
+        from .desktop.review_order import first_ready_review
+        first = first_ready_review(self.model.analyses)
+        if first is None:
+            self.status_label.setText("Chưa có ảnh cần duyệt đã chốt.")
+            return
+        self.open_photo(first.asset.asset_id)
 
     @Slot(object)
     def _analysis_live_photo(self, record: PhotoAnalysis):
@@ -1515,7 +1516,7 @@ class MainWindow(QMainWindow):
             )
         if self.settings.workflow_version >= 3:
             self.live_analyzed_count = len(self.model.analyses)
-            if record.status == "OK":
+            if needs_review(record):
                 self.review_now_button.setEnabled(True)
         else:
             self.live_analyzed_count += 1
