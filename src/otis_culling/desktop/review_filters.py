@@ -29,6 +29,21 @@ MEANINGS = {
     "REPRESENTATIVE": "Tấm đang giữ để đại diện cho các ảnh có thể thay thế được.",
     "VARIANT": "Máy ghi nhận khác biệt về dáng, cử chỉ, nét mặt hoặc bố cục.",
     "REVIEW_PAIR": "Cần so trực tiếp hai tấm trước khi chọn một tấm thay cho tấm kia.",
+    "DUPLICATE": "Ảnh dư: đã giữ một tấm khác cùng khoảnh khắc.",
+    "SUSPECT_REJECT": "Nhiều số đo cùng cho thấy lỗi mắt nên app tự bỏ. Bạn vẫn đổi lại được.",
+    "SUSPECT_REVIEW": "Có dấu hiệu lỗi nhưng chưa chắc; nằm trong hạn mức Duyệt.",
+    "SUSPECT_OUTSIDE_QUOTA": "Có dấu hiệu lỗi nhẹ nhưng vượt hạn mức Duyệt nên vẫn để ở Đạt.",
+    "SIMILAR_REVIEW": "Hai tấm gần giống nhau; chọn giữ một tấm.",
+    "MERGE_SOURCE": "Cặp ảnh dùng để ghép mặt; giữ cả hai hoặc bỏ cả hai.",
+    "POSED_CLOSED_EYES": "Nhắm mắt có chủ đích (tạo dáng, hôn, cả loạt đều nhắm).",
+    "COORDINATED_POSE": "Cả nhóm cùng làm một động tác.",
+}
+DISPLAY_GROUPS = {
+    "Lỗi": ("EYES_CLOSED", "BLUR", "DARK_IMAGE", "DUPLICATE", "SUSPECT_REJECT", "TURNED_AWAY", "UNREADABLE", "RAW_UNSUPPORTED"),
+    "Cảnh báo": ("SIMILAR_REVIEW", "SUSPECT_REVIEW", "POSSIBLE_OUTSIDER", "FACE_REGION_UNCERTAIN",
+                 "HEAD_DOWN_EYE", "AWAY_FROM_CAMERA", "SUSPECT_OUTSIDE_QUOTA", "FACE_CHECK_UNAVAILABLE", "PAIR_CONFLICT"),
+    "Quan hệ nhóm": ("REPRESENTATIVE", "VARIANT", "COORDINATED_POSE", "MERGE_SOURCE", "POSED_CLOSED_EYES"),
+    "Lựa chọn của bạn": ("MANUAL_KEEP", "MANUAL_REJECT"),
 }
 POSITIVE = {"REPRESENTATIVE", "MERGE_PROTECTED", "VARIANT", "COORDINATED_POSE", "OPEN_EYES",
             "NO_ISSUE", "NO_CONFIRMED_DEFECT", "MANUAL_KEEP", "KEPT", "SHARP_SUBJECT"}

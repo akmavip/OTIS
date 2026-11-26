@@ -79,7 +79,9 @@ def test_unavailable_face_check_explains_badge_without_counting_closed_eyes(qtbo
     assert grid.card_delegate.helpEvent(event, grid, option, index)
     assert tooltip == []
     from otis_culling.desktop.issue_presentation import record_explanation
-    assert "Bộ đo mặt và mắt chưa trả được kết quả." in record_explanation(record)
+    from otis_culling.desktop.review_filters import MEANINGS
+    assert "Chưa kiểm tra được mặt và mắt" in record_explanation(record)
+    assert MEANINGS["FACE_CHECK_UNAVAILABLE"] == "Bộ đo mặt và mắt chưa trả được kết quả."
     eyes = window.issue_buttons["EYES_CLOSED"]
     assert eyes.text() == "Mắt 0"
     eyes.click()

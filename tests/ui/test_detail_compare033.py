@@ -48,7 +48,7 @@ def test_kept_variant_shows_two_large_photos_and_only_expands_measurements_on_re
     detail.fit_button.click()
     detail.evidence_button.click()
     assert detail.issues_label.isVisible() and detail.evidence_image.isVisible()
-    assert "0.317" in detail.issues_label.text()
+    assert "0.317" in detail.technical_label.text()
     detail.evidence_button.click()
     detail.compare_button.click()
     assert not detail.peer_image.isVisible()

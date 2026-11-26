@@ -210,35 +210,88 @@ def policy_explanation(record):
     return lines
 
 
-def record_explanation(record, lookup=None):
+def _number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def face_phrases(face, blur_threshold):
+    """Plain-language phrases for one measured face, in a fixed order."""
+    phrases = []
+    status = face.get("eye_status")
+    if face.get("posed_closed") is True:
+        phrases.append("Nhắm mắt tạo dáng")
+    elif status == "CLOSED":
+        phrases.append("Mắt nhắm")
+    if status == "SQUINT_SMILE":
+        phrases.append("Cười tít mắt")
+    if status == "HEAD_DOWN":
+        phrases.append("Đang nhìn xuống")
+    baseline, left, right = face.get("open_ear_baseline"), face.get("left_ear"), face.get("right_ear")
+    if (status == "OPEN" and _number(baseline) and _number(left) and _number(right)
+            and min(left, right) < 0.65 * baseline):
+        phrases.append("Mắt hơi nhỏ")
+    blur = face.get("normalized_face_blur")
+    if blur_threshold is not None and _number(blur) and blur < blur_threshold:
+        phrases.append("Mặt hơi mờ")
+    visibility = face.get("visibility") or {}
+    if face.get("manual_obstruction") or any(value == "UNCERTAIN" for value in visibility.values()):
+        phrases.append("Có vật che mặt")
+    jaw, smile = face.get("jaw_open"), face.get("smile")
+    if _number(jaw) and _number(smile) and jaw >= 0.35 and smile < 0.3:
+        phrases.append("Đang nói")
+    frown, brow = face.get("mouth_frown"), face.get("brow_down")
+    if (_number(frown) and frown >= 0.3) or (_number(brow) and _number(smile) and brow >= 0.5 and smile < 0.2):
+        phrases.append("Nhăn mặt")
+    return phrases
+
+
+def record_explanation_parts(record, lookup=None):
+    """Return (plain-language part, technical part) of the photo explanation."""
+    from .. import analysis
+    from ..core import disposition
     from ..culling.scenes import relation_label
+    from .review_filters import LABELS, POSITIVE, canonical, primary_reason, tags
     rel = record.quality_evidence.get("burst_v3") or {}
-    lines = policy_explanation(record)
+    verdict = {"keep": "Đạt", "review": "Duyệt", "reject": "Lỗi", "technical": "Chưa đo được",
+               "source": "Vấn đề nguồn"}.get(disposition(record), "")
+    reason = canonical(primary_reason(record))
+    plain = [f"{verdict}: {LABELS.get(reason, reason)}"]
     if label := relation_label(record):
-        lines.append(label)
+        plain.append(label)
+    chosen = set(record.quality_evidence.get("subject_context", {}).get("face_ids", ()))
+    threshold = analysis.blur_threshold(67)
+    faces = record.face_evidence.get("face_observations", ())
+    for i, face in enumerate(faces, 1):
+        if face.get("face_id") in chosen and (phrases := face_phrases(face, threshold)):
+            plain.append(f"Người {i}: " + ", ".join(phrases))
+    others = {code for code in tags(record) if code != reason and code not in POSITIVE}
+    for badge in issue_badges(others):
+        plain.append(f"• {LABELS.get(badge.code, badge.code)}")
+    technical = list(policy_explanation(record))
     if rel.get("set_id"):
-        lines.append("Mã nhóm trùng · " + rel["set_id"])
-    if reason := rel.get("reason"):
-        lines.append(reason)
+        technical.append("Mã nhóm trùng · " + rel["set_id"])
+    if text := rel.get("reason"):
+        technical.append(text)
     peer = lookup(rel["peer_id"]) if lookup and rel.get("peer_id") else None
     peer_name = (peer.quality_evidence.get("burst_v3", {}).get("display_name")
                  or peer.asset.path.name) if peer else rel.get("peer_name")
     if peer_name:
-        lines.append("So với " + peer_name)
-    from .review_filters import tags, MEANINGS
-    for badge in issue_badges(tags(record)):
-        lines.append(badge.label + (" · " + MEANINGS[badge.code] if badge.code in MEANINGS else ""))
-    if record.decision.issues.intersection({"EYE_UNCERTAIN", "EYES_CLOSED", "HEAD_DOWN_EYE"}):
-        for i, face in enumerate(record.face_evidence.get("face_observations", ()), 1):
-            values = []
-            for key, label in (("left_ear", "độ mở trái"), ("right_ear", "độ mở phải"),
-                               ("left_blink_score", "BlinkCNN thô trái"), ("right_blink_score", "BlinkCNN thô phải")):
-                value = face.get(key)
-                if type(value) in (float, int) and isfinite(value):
-                    values.append(f"{label} {value:.3f}")
-            if values:
-                lines.append(f"Người {i} · " + ", ".join(values))
-    return "\n".join(lines)
+        technical.append("So với " + peer_name)
+    for i, face in enumerate(faces, 1):
+        values = []
+        for key, label in (("left_ear", "độ mở trái"), ("right_ear", "độ mở phải"),
+                           ("left_blink_score", "BlinkCNN thô trái"), ("right_blink_score", "BlinkCNN thô phải")):
+            value = face.get(key)
+            if _number(value):
+                values.append(f"{label} {value:.3f}")
+        if values:
+            technical.append(f"Người {i} · " + ", ".join(values))
+    return "\n".join(plain), "\n".join(technical)
+
+
+def record_explanation(record, lookup=None):
+    plain, technical = record_explanation_parts(record, lookup)
+    return "\n".join(part for part in (plain, technical) if part)
 
 
 def open_glossary(parent):
@@ -248,11 +301,9 @@ def open_glossary(parent):
     dialog.setWindowTitle("Ý nghĩa các nhãn")
     layout = QVBoxLayout(dialog)
     browser = QTextBrowser()
+    from .review_filters import DISPLAY_GROUPS, LABELS, MEANINGS
     sections = [
-        ("Dấu hiệu", {(_LABEL[key] if _COMPACT_LABEL[key] == _LABEL[key] else
-                          f"{_LABEL[key]} ({_COMPACT_LABEL[key]})"): value
-                       for key, value in ISSUE_MEANINGS.items()}),
-        ("Quan hệ", RELATION_MEANINGS),
+        *((title, {LABELS[code]: MEANINGS[code] for code in codes}) for title, codes in DISPLAY_GROUPS.items()),
         ("Người và vùng đo", {
             "Vùng mặt / mắt đã đo": "Vị trí phép đo. Trái và phải thuộc về người trong ảnh.",
             "Mở / Nhắm rõ / Nheo khi cười / Nhìn xuống / Khó xác định": "Tín hiệu mắt của từng người.",

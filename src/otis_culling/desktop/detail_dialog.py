@@ -8,7 +8,7 @@ from typing import Callable, Sequence
 from PySide6.QtCore import QEvent, QRectF, QSize, QSignalBlocker, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+    QComboBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget
 )
 
 from ..engine import PhotoAnalysis
@@ -204,6 +204,15 @@ class PhotoDetailDialog(DetailOverlay):
         self.issues_label.setTextFormat(Qt.TextFormat.PlainText)
         self.issues_label.setWordWrap(True)
         self.issues_label.setStyleSheet("color:#b8c4d1;")
+        self.technical_toggle = QToolButton()
+        self.technical_toggle.setText("Chi tiết kỹ thuật ▸")
+        self.technical_toggle.setCheckable(True)
+        self.technical_toggle.setChecked(False)
+        self.technical_label = QLabel()
+        self.technical_label.setWordWrap(True)
+        self.technical_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.technical_label.setVisible(False)
+        self.technical_toggle.toggled.connect(self._toggle_technical)
         self.metadata_label.setTextFormat(Qt.TextFormat.PlainText)
         self.metadata_label.setWordWrap(True)
         evidence_details.addWidget(self.metadata_label)
@@ -235,6 +244,8 @@ class PhotoDetailDialog(DetailOverlay):
         evidence_layout.addStretch()
         evidence_details.addWidget(self.evidence_panel)
         evidence_details.addWidget(self.issues_label)
+        evidence_details.addWidget(self.technical_toggle)
+        evidence_details.addWidget(self.technical_label)
 
         footer = QHBoxLayout()
         from .subject_controls import install_scene_button
@@ -454,10 +465,11 @@ class PhotoDetailDialog(DetailOverlay):
                 for badge in issues
             ) or "Không có lỗi được xác nhận")
         )
-        from .issue_presentation import record_explanation
-        detail = record_explanation(rec, self._lookup)
-        if detail:
-            self.issues_label.setText(detail)
+        from .issue_presentation import record_explanation_parts
+        plain, technical = record_explanation_parts(rec, self._lookup)
+        self.issues_label.setText(plain)
+        self.technical_label.setText(technical)
+        self.technical_toggle.setVisible(bool(technical))
 
         if self._source_stale:
             self.summary.setText("Phân tích lại nguồn để xem bằng chứng đã cập nhật.")
@@ -788,6 +800,10 @@ class PhotoDetailDialog(DetailOverlay):
 
     def _remember_choice(self, keep):
         self._pressed_choice = self.active_asset_id, keep
+
+    def _toggle_technical(self, checked):
+        self.technical_label.setVisible(checked)
+        self.technical_toggle.setText("Chi tiết kỹ thuật ▾" if checked else "Chi tiết kỹ thuật ▸")
 
     def _choose(self, keep):
         asset_id, keep = self._pressed_choice or (self.active_asset_id, keep)
