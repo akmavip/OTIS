@@ -20,7 +20,7 @@ EYE_LABELS = {"OPEN": "Mở", "CLOSED": "Nhắm rõ", "SQUINT_SMILE": "Nheo khi 
               "HEAD_DOWN": "Nhìn xuống", "UNKNOWN": "Khó xác định"}
 REGIONS = {"left_eye": "mắt trái", "right_eye": "mắt phải", "nose": "mũi", "mouth": "miệng"}
 FACE_CODES = {"BLUR", "EYES_CLOSED", "EYE_UNCERTAIN", "HEAD_DOWN_EYE"}
-SCENE_CODES = {"AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER", "EDGE_INTRUDER"}
+SCENE_CODES = {"AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER", "EDGE_INTRUDER", "TURNED_AWAY"}
 EDGE = 0.08
 
 
@@ -237,6 +237,16 @@ def _subject_warnings(record, settings):
         role = policy.get("roles", {}).get(body_id, "AUTO")
         missing.append({"face_id": body_id, "body_region": body["region"], "significance": role})
     record.quality_evidence["unlocated_faces"] = missing
+    record.quality_evidence.pop("turned_away_note", None)
+    unmeasured = context.get("unmeasured_body_ids", ())
+    if len(selected) + len(unmeasured) >= 3:
+        turned = [f for f in faces if id(f) in selected and type(f.get("yaw")) in (int, float) and isfinite(f["yaw"]) and abs(f["yaw"]) >= 70]
+        turned += [b for i, b in enumerate(bodies) if f"body-{i}" in context.get("body_ids", ()) and b.get("back_view") is True]
+        if turned:
+            issues.add("TURNED_AWAY")
+            record.quality_evidence["turned_away_note"] = (
+                "Nhiều người cùng quay — có thể cố ý" if len(turned) >= 2
+                else "Một người quay lệch khi cả nhóm nhìn máy")
 
     def touches_edge(box):
         x, y, w, h = box

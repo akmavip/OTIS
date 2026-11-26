@@ -201,6 +201,8 @@ def evaluate(record, settings):
             if rule.get("enabled", True):
                 regions.extend(dict(code=code, face_id=f.get("face_id"), box=f["face_region"]) for f in affected)
         action = rule.get("action" if sufficient else "fallback", "review")
+        if code == "TURNED_AWAY" and params.get("allow_group_turned_away", True):
+            action = "keep"
         if (action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"}
                 and not _corroborated_for_rejection(code, record, affected, settings)):
             action = "review"

@@ -256,6 +256,8 @@ def record_explanation_parts(record, lookup=None):
                "source": "Vấn đề nguồn"}.get(disposition(record), "")
     reason = canonical(primary_reason(record))
     plain = [f"{verdict}: {LABELS.get(reason, reason)}"]
+    if note := record.quality_evidence.get("turned_away_note"):
+        plain.append(note)
     if label := relation_label(record):
         plain.append(label)
     chosen = set(record.quality_evidence.get("subject_context", {}).get("face_ids", ()))
