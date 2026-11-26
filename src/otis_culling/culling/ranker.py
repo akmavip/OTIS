@@ -19,6 +19,28 @@ def _valid(value):
     return isinstance(value, (int, float)) and isfinite(value) and value >= 0
 
 
+def rank_signals(rec, faces):
+    """Ranking signals of one frame (D5). Lower is better except where the sort key negates."""
+    from ..models.expression import group_expression
+    issues = rec.decision.issues
+    expression = 0.0
+    if faces and all(f.get("visibility", {}).get(k) == "CLEAR" for f in faces
+                     for k in ("left_eye", "right_eye", "mouth")):
+        value = group_expression(faces)
+        expression = value if value is not None else 0.0
+    ratios = []
+    for f in faces:
+        baseline, left, right = f.get("open_ear_baseline"), f.get("left_ear"), f.get("right_ear")
+        if all(isinstance(v, (int, float)) and isfinite(v) for v in (baseline, left, right)) and baseline > 0:
+            ratios.append(min(1.2, min(left, right) / baseline))
+    return dict(blurred=int(bool({"BLUR", "MOTION_BLUR"} & issues)),
+                covered=int("FACE_REGION_UNCERTAIN" in issues),
+                edge=int(bool({"EDGE_INTRUDER", "POSSIBLE_OUTSIDER"} & issues)),
+                expression=expression,
+                eye_ratio=sum(ratios) / len(ratios) if ratios else 1,
+                glare=round(rec.quality_evidence.get("glare_fraction", 0), 3))
+
+
 def rank_group(members, settings, *, editorial=False, preferences=None):
     from ..models.face_observations import measured_eye_status
 
@@ -28,6 +50,8 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
     pose_scores = {r.asset.asset_id:group_pose_score(r,settings) for r in members} if editorial else {}
     candidates = []
     visibility = {}
+    signals = {}
+    person_sets = {}
     already_rejected = {r.asset.asset_id for r in members
                         if not r.decision.auto_keep and "GROUP_WAS_KEPT" not in r.decision.reason_codes}
     for rec in members:
@@ -48,6 +72,8 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
                 visibility[rec.asset.asset_id] = sum(
                     f.get("visibility", {}).get(k) == "UNCERTAIN"
                     for f in faces for k in ("left_eye", "right_eye", "mouth"))
+        signals[rec.asset.asset_id] = rank_signals(rec, faces)
+        person_sets[rec.asset.asset_id] = frozenset(f.get("scene_person_id") for f in faces)
         scores = [f["normalized_face_blur"] for f in faces if _valid(f.get("normalized_face_blur"))]
         # A measured eye on a significant face can break a tie. Tiny faces,
         # uncertain expressions and downward gaze carry no blink penalty.
@@ -66,8 +92,25 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
     # The normalized facial measure and the global Laplacian variance have
     # different units. Compare scores only within the same kind of evidence.
     frame_scores = {r.asset.asset_id: r.sharpness for r in members if _valid(r.sharpness)} if getattr(settings, "workflow_version", 2) >= 3 else {}
-    candidates.sort(key=lambda x: (x.asset_id in already_rejected, x.closed, portrait_penalties.get(x.asset_id, 0), x.metric != "FACE",
+    if len(set(person_sets.values())) > 1:
+        # Smiles of different people are not comparable.
+        for values in signals.values():
+            values["expression"] = 0.0
+    best_sharpness = {}
+    for x in candidates:
+        best_sharpness[x.metric] = max(best_sharpness.get(x.metric, 0), x.sharpness)
+
+    def sharp_bucket(x):
+        return 0 if x.sharpness >= 0.85 * best_sharpness[x.metric] else 1
+
+    def signal(x):
+        return signals[x.asset_id]
+
+    candidates.sort(key=lambda x: (x.asset_id in already_rejected, x.closed, signal(x)["blurred"],
+                                   max(signal(x)["covered"], signal(x)["edge"]), sharp_bucket(x),
+                                   portrait_penalties.get(x.asset_id, 0), x.metric != "FACE",
                                    visibility.get(x.asset_id, 0), -pose_scores.get(x.asset_id, 0), preferences.get(x.asset_id, ()),
+                                   -signal(x)["expression"], -signal(x)["eye_ratio"], signal(x)["glare"],
                                    -x.sharpness, -frame_scores.get(x.asset_id, 0), x.asset_id))
     if not candidates:
         return ()
