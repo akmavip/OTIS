@@ -123,6 +123,7 @@ def clean_portrait_preferences(members, settings):
 
 def resolve_set(records):
     """Choose a representative from a confirmed set with current manual locks."""
+    from .burst import EDITORIAL_BASES
     ordered = sorted(records, key=lambda r: (r.decision.machine_rank or 10**9, r.asset.asset_id))
     deliverable = [r for r in ordered if has_deliverable_source(r)]
     kept = [r for r in deliverable if r.decision.override is True]
@@ -152,7 +153,7 @@ def resolve_set(records):
             basis = rel['comparisons'].get(other_family, 'verified_source_tiles')
             if other_family == own_family and r is not rep:
                 basis = 'source'
-            editorial = r is rep or rep is None or basis == 'verified_source_tiles'
+            editorial = r is rep or rep is None or basis in EDITORIAL_BASES
             rel.update(state='MOMENT' if editorial else 'CONFIRMED',
                        kind='editorial' if editorial else 'source' if basis == 'source' else 'visual_duplicate',
                        basis='verified_source_tiles' if r is rep else basis)
@@ -250,6 +251,8 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                 finding = compare_variants(a, b)
                 if style in STYLES:
                     finding = compare_moment(a, b, style, finding)
+                    from .burst import burst_moment
+                    finding = burst_moment(a, b, finding, settings)
                 if finding.state not in {'CONFIRMED', 'MOMENT'}:
                     for left, right in ((a,b),(b,a)):
                         old = reasons.get(left.asset.asset_id)
@@ -293,7 +296,8 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
         ids = tuple(sorted(r.asset.asset_id for r in members))
         anchors = {family[0].asset.asset_id for family in cluster}
         links = {a:{b:v for b,v in comparisons[a].items() if b in anchors} for a in anchors}
-        mixed_moment = any('verified_source_tiles' in others.values() for others in links.values())
+        from .burst import EDITORIAL_BASES
+        mixed_moment = any(v in EDITORIAL_BASES for others in links.values() for v in others.values())
         set_id = _id('M' if mixed_moment else 'D', ids)
         if settings.decision_policy:
             for r in members:

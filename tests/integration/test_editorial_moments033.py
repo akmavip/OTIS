@@ -15,6 +15,7 @@ from otis_culling.workflows.reclassify import CachedReclassifier
 def settings(style="balanced"):
     policy = factory_snapshot("automatic")
     policy["params"]["moment_style"] = style
+    policy["params"]["burst_gap_s"] = 0.0
     return snapshot_settings(CullingSettings(workflow_version=3), policy)
 
 

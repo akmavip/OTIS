@@ -59,7 +59,8 @@ def classify_pair(a: CandidateEvidence, b: CandidateEvidence, *, sensitivity: in
         return PairDecision.MATCH
     if gap <= 2 and color <= 35 and distance <= min(72, limit + 16):
         return PairDecision.MATCH
-    if color <= 55 and distance <= min(112, limit + (48 if gap <= 2 else 16)):
+    if color <= 55:
+        # Zoom and reframing move the hash far; DINOv2 verifies the scene instead (D2).
         return PairDecision.AMBIGUOUS
     return PairDecision.SEPARATE
 
