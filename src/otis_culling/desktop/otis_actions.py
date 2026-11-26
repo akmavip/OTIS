@@ -550,8 +550,12 @@ class GalleryActions(QObject):
             self.window.reopen_history_entry(entry)
 
     def analyze(self):
+        w = self.window
         if self.can_analyze():
-            self.window.start_analysis()
+            fast = (w.analysis_finished and w._active_catalog_run_id is not None and w.launch_workflow_version >= 3
+                    and w._selected_source_matches_run() and len(w._preview_assets) == len(w.model.analyses))
+            if not (fast and w.refilter_saved_run()):
+                w.start_analysis()
         self._refresh_gates()
 
     def transfer(self):

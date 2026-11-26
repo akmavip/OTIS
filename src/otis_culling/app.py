@@ -2503,6 +2503,18 @@ class MainWindow(QMainWindow):
             raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
         return updated
 
+    def refilter_saved_run(self) -> bool:
+        draft = replace(self.settings, learn_preferences=self.session_store.load_settings().learn_preferences)
+        draft = self.profiles.configure_run(draft)
+        draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
+        try:
+            self._commit_settings(draft, reclassify=True)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status_label.setText(f"Không lọc lại nhanh được ({exc}). Đang phân tích lại.")
+            return False
+        self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
+        return True
+
     def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None):
         scope_changed = draft.recursive_scan != self.settings.recursive_scan
         if scope_changed and self._active_workers():
