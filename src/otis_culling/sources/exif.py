@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from PIL import Image
 
@@ -44,6 +44,10 @@ def inspect_jpeg(path: Path, fallback_mtime: float) -> ExifObservation:
                     raw_time.strip() + " " + raw_offset.strip(),
                     "%Y:%m:%d %H:%M:%S %z",
                 )
+                subsec = camera.get(37521) or exif.get(37521)
+                digits = subsec.strip() if isinstance(subsec, str) else ""
+                if digits.isdigit():
+                    parsed += timedelta(seconds=int(digits) / 10 ** len(digits))
                 return ExifObservation(
                     width, height, orientation,
                     parsed.astimezone(timezone.utc), "EXIF"
