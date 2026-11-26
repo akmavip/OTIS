@@ -146,6 +146,9 @@ class DuplicateService:
                 for record in records:
                     if provisional or not record.quality_evidence.get("burst_v3"):
                         evaluate(record, settings)
+                if not provisional:
+                    from .review_quota import apply_review_quota
+                    apply_review_quota(records, settings)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

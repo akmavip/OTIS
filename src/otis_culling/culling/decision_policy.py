@@ -232,6 +232,11 @@ def evaluate(record, settings):
         winning = "COORDINATED_POSE"
     elif winner is None and active:
         winning = "NO_CONFIRMED_DEFECT"
+    band = quality.get("review_quota", {}).get("band")
+    if action == "keep" and band == "REJECT":
+        action, winning = "reject", "SUSPECT_REJECT"
+    elif action == "keep" and band == "REVIEW":
+        action, winning = "review", "SUSPECT_REVIEW"
     if "STALE_MEASUREMENTS" in missing:
         action, winning = "technical", "STALE_MEASUREMENTS"
     # A manual change of representative can change which relation applies to a spare.
@@ -249,6 +254,8 @@ def evaluate(record, settings):
                 _valid_subject(f) and finite(f.get("normalized_face_blur")) and f["normalized_face_blur"] >= threshold
                 for f in subjects)):
         positive.append("SHARP_SUBJECT")
+    if band == "OUTSIDE":
+        positive.append("SUSPECT_OUTSIDE_QUOTA")
     if params.get("allow_posed_closed_eyes", True) and any(f.get("posed_closed") for f in subjects):
         positive.append("POSED_CLOSED_EYES")
 
