@@ -104,7 +104,7 @@ def test_storage_keeps_snapshot_and_counts_only_semantic_outcomes(tmp_path):
     catalog.close()
 
 
-@pytest.mark.parametrize("limit,expected", [(.10, "keep"), (.13, "reject"), (.16, "reject")])
+@pytest.mark.parametrize("limit,expected", [(.08, "keep"), (.13, "reject"), (.16, "reject")])
 def test_ear_slider_reclassifies_saved_subject_observations(tmp_path, limit, expected):
     row = photo(tmp_path)
     observed = face()

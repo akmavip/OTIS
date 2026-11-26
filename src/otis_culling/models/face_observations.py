@@ -90,7 +90,31 @@ def scene_eye_status(item, sensitivity, minimum_eye_openness, studio_pitch_deg=N
         return "UNKNOWN"
     if max(eyes) > 2.3 * max(.01, min(eyes)):
         return "UNKNOWN"
+    from .eye_votes import MAX_YAW, closed_votes
+    votes, available = closed_votes(item, minimum_eye_openness)
+    item["closed_votes"] = votes
+    pitch, baseline_pitch = item.get("pitch"), item.get("pitch_baseline")
+    relative_pitch = (pitch - baseline_pitch if _finite(pitch) and _finite(baseline_pitch)
+                      else pitch if _finite(pitch) else None)
+    yaw = item.get("yaw")
+    sharp = _finite(item.get("normalized_face_blur")) and item["normalized_face_blur"] >= .035
+    if sharp and available >= 2 and votes >= 2 and (not _finite(yaw) or abs(yaw) <= MAX_YAW):
+        smile, cheek, look_down = item.get("smile"), item.get("cheek_squint"), item.get("eye_look_down")
+        smiling = _finite(smile) and smile >= .5
+        if smiling and _finite(cheek) and cheek >= .4:
+            return "SQUINT_SMILE"
+        if smiling and (item.get("head_direction") == "DOWN"
+                        or (relative_pitch is not None and relative_pitch >= 20)):
+            return "SQUINT_SMILE"
+        if (_finite(look_down) and look_down >= .5 and relative_pitch is not None and relative_pitch >= 15
+                and max(eyes) > .05):
+            return "HEAD_DOWN"
+        if not (smiling and not _finite(cheek)):
+            # A smile measured without cheek data (older sessions) keeps the legacy path below.
+            return "CLOSED"
     down = item.get("head_direction") == "DOWN"
+    if _finite(item.get("pitch")) and _finite(item.get("pitch_baseline")):
+        down = item.get("head_direction") != "SIDE" and item["pitch"] - item["pitch_baseline"] >= 20
     if studio_pitch_deg is not None and _finite(item.get("pitch")):
         down = item.get("head_direction") != "SIDE" and item["pitch"] >= studio_pitch_deg
     if down or item.get("eye_gaze") == "DOWN":

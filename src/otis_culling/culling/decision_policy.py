@@ -9,10 +9,10 @@ def finite(value):
     return type(value) in (int, float) and isfinite(value)
 
 
-def _valid_subject(face):
+def _valid_subject(face, min_width=80):
     box = face.get("face_region")
     return (face.get("validity") == "VALID" and finite(face.get("face_width_px"))
-            and face["face_width_px"] >= 80 and isinstance(box, (tuple, list)) and len(box) == 4
+            and face["face_width_px"] >= min_width and isinstance(box, (tuple, list)) and len(box) == 4
             and all(finite(v) and 0 <= v <= 1 for v in box) and min(box[2:]) > 0
             and box[0] + box[2] <= 1.000001 and box[1] + box[3] <= 1.000001)
 
@@ -31,8 +31,9 @@ def _affected_subjects(code, record, settings, params):
             return subjects
         return []
     aligned = context.get("coordinated_face_ids", ())
-    return [f for f in subjects if f.get("face_id") not in aligned and _valid_subject(f)
-            and all(finite(f.get(k)) for k in ("left_blink_score", "right_blink_score"))
+    return [f for f in subjects if f.get("face_id") not in aligned and _valid_subject(f, 40)
+            and (all(finite(f.get(k)) for k in ("left_blink_score", "right_blink_score")) or f.get("closed_votes", 0) >= 2)
+            and not (f.get("posed_closed") and params.get("allow_posed_closed_eyes", True))
             and scene_eye_status(f, settings.eye_sensitivity, settings.minimum_eye_openness,
                                  settings.studio_pitch_deg if settings.learn_preferences else None) == "CLOSED"]
 
@@ -50,6 +51,8 @@ def _corroborated_for_rejection(code, record, affected):
         return "BLUR_SUSPECTED_GLOBAL" in record.decision.issues
     # The named rule can act on a local source crop with an independent blink
     # classifier on both eyes, or a scene-matched open view of the same face.
+    if code == "EYES_CLOSED" and any(face.get("closed_votes", 0) >= 2 for face in affected):
+        return True
     return any(face.get("facial_measurement_version") == 3 and face.get("eye_rule") == 2
                and (face.get("measurement") == "SOURCE_CROP" or face.get("comparison_asset_id"))
                for face in affected)
@@ -226,6 +229,8 @@ def evaluate(record, settings):
                 _valid_subject(f) and finite(f.get("normalized_face_blur")) and f["normalized_face_blur"] >= threshold
                 for f in subjects)):
         positive.append("SHARP_SUBJECT")
+    if params.get("allow_posed_closed_eyes", True) and any(f.get("posed_closed") for f in subjects):
+        positive.append("POSED_CLOSED_EYES")
 
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,

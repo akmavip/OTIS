@@ -125,9 +125,12 @@ def _measure_track(track, scene_length):
     # A temporal median requires independent frames. A two-frame difference alone cannot
     # tell which face region changed, nor can local texture determine the occluding object.
     typical = {k: np.median(v, axis=0).tolist() for k, v in images.items() if len(v) >= 3}
+    pitches = [face["pitch"] for _, face in track if type(face.get("pitch")) in (int, float) and isfinite(face["pitch"])]
+    pitch_baseline = round(float(median(pitches)), 2) if len(pitches) >= 3 else None
     for row, face in track:
         face["match_confidence"] = "HIGH" if len(track) >= 2 else "UNKNOWN"
         face["open_ear_baseline"] = baseline
+        face["pitch_baseline"] = pitch_baseline
         visibility = dict(face.get("visibility_measured", {}))
         differences = {}
         for key, reference in typical.items():
@@ -171,7 +174,9 @@ def _subject_warnings(record, settings):
         classified = classify_face_observations(faces, settings, subject_ids=ids)
         aligned = context.get("coordinated_face_ids", ())
         closed = [f["face_id"] for f in faces if id(f) in selected and f.get("eye_status") == "CLOSED"]
-        if "EYES_CLOSED" in classified["issues"] and closed and all(key in aligned for key in closed):
+        posed = ({f["face_id"] for f in faces if f.get("posed_closed")}
+                 if params.get("allow_posed_closed_eyes", True) else set())
+        if "EYES_CLOSED" in classified["issues"] and closed and all(key in aligned or key in posed for key in closed):
             classified["issues"].remove("EYES_CLOSED")
             classified["eye_status"] = "UNKNOWN"
         if context.get("unmeasured_body_ids") and "BLUR" in classified["issues"]:
@@ -301,12 +306,32 @@ def _link_open_eye_alternatives(rows, settings):
                 break
 
 
+def mark_posed_closed(tracks, records):
+    """Closed eyes that look deliberate: closed in every frame of a person, or two faces touching."""
+    from .eye_votes import closed_votes
+    for track in tracks.values():
+        for _, face in track:
+            face["posed_closed"] = False
+    for track in tracks.values():
+        if len(track) >= 3 and all(closed_votes(face)[0] >= 2 for _, face in track):
+            for _, face in track:
+                face["posed_closed"] = True
+    for record in records:
+        closed = [f for f in _face_list(record) if closed_votes(f)[0] >= 2 and f.get("face_region")]
+        for i, first in enumerate(closed):
+            for second in closed[i + 1:]:
+                width = (first["face_region"][2] + second["face_region"][2]) / 2
+                if dist(_center(first["face_region"]), _center(second["face_region"])) < 1.2 * width:
+                    first["posed_closed"] = second["posed_closed"] = True
+
+
 def analyze_scene_subjects(scene_members, settings):
     if not scene_members or getattr(settings, "workflow_version", 2) < 3:
         return
     tracks = _track_faces(scene_members)
     for track in tracks.values():
         _measure_track(track, len(scene_members))
+    mark_posed_closed(tracks, scene_members)
     snapshot = getattr(settings, "decision_policy", None)
     params = (snapshot or {}).get("params", {})
     default_intent = {"group_camera": "GROUP", "posed": "PORTRAIT"}.get(params.get("scene_intent"), "NATURAL")
