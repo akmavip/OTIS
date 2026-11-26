@@ -83,6 +83,9 @@ def test_review_before_manifest_and_next_source_does_not_interrupt(qtbot, tmp_pa
                 pass
         return report
     monkeypatch.setattr(SourceScanner, "scan", gated)
+    # "Duyệt ngay" now opens only settled photos that need review; make the sample photo one.
+    monkeypatch.setattr("otis_culling.app.needs_review", lambda record: True)
+    monkeypatch.setattr("otis_culling.desktop.review_order.needs_review", lambda record: True)
     try:
         w.set_source_folder(jpg)
         w.start_analysis()
