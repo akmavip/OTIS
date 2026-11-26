@@ -399,6 +399,9 @@ class AnalysisWorker(QThread):
         # Release all worker-owned photo payloads even when cancellation
         # suppresses its queued terminal event.
         results, failure = self._completed_results, self._failure_message
+        from .diagnostics import timing
+        timing.mark("PUBLISH", interrupted=self.isInterruptionRequested(), cancelled=self.cancel_token.is_cancelled(),
+                    emitted=self._outcome_emitted, has_results=results is not None)
         self._completed_results = None
         self._failure_message = None
         self.assets_override = None
@@ -489,6 +492,8 @@ class AnalysisWorker(QThread):
                 results = analyze_folder(self.folder, self.settings,
                                          assets_override=self.assets_override, **callbacks)
             if not self.isInterruptionRequested():
+                from .diagnostics import timing
+                timing.mark("WORKER_RESULTS", photos=len(results))
                 self._completed_results = results
         except Exception as exc:
             self._failure_message = str(exc)
@@ -1348,19 +1353,25 @@ class MainWindow(QMainWindow):
             worker.requestInterruption()
 
     def _accept_analysis_event(self):
+        from .diagnostics import timing
         if self._close_pending:
+            timing.mark("EVENT_REJECTED", reason="closing")
             return False
         worker, sender = self._analysis_worker, self.sender()
         if isinstance(sender, QThread) and sender is not worker:
+            timing.mark("EVENT_REJECTED", reason="other_worker")
             return False
         if worker is not None:
             token = getattr(worker, "cancel_token", None)
             if token is not None and token.is_cancelled():
+                timing.mark("EVENT_REJECTED", reason="cancelled")
                 return False
             generation = getattr(worker, "run_generation", None)
             if generation is not None and generation != self._live_generation:
+                timing.mark("EVENT_REJECTED", reason="generation")
                 return False
             if worker.isInterruptionRequested():
+                timing.mark("EVENT_REJECTED", reason="interrupted")
                 return False
         return True
 
@@ -1622,6 +1633,8 @@ class MainWindow(QMainWindow):
     def _analysis_done(self, results: list[PhotoAnalysis]):
         if not self._accept_analysis_event():
             return
+        from .diagnostics import timing
+        timing.mark("DONE_START", photos=len(results))
         self.pause_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
@@ -1668,6 +1681,7 @@ class MainWindow(QMainWindow):
                     records=results,
                     settings=run_settings,
                 )
+            timing.mark("DONE_SAVED")
         except Exception as exc:
             # The visible completion/transfer gate follows durable persistence.
             self.analysis_finished = False
@@ -1707,6 +1721,7 @@ class MainWindow(QMainWindow):
         self.analyze_button.setEnabled(True)
         self._refresh_counters(summary_note="")
         self.grid.viewport().update()
+        timing.mark("DONE_SHOWN")
 
     def _make_error_dialog(self):
         from .desktop.errors_page import ErrorDialog

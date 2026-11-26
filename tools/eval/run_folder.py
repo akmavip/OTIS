@@ -43,6 +43,8 @@ def main(argv=None) -> None:
     folder, output = Path(args[0]), Path(args[1])
     if output.resolve().is_relative_to(folder.resolve()):
         raise SystemExit("Refusing to write the result inside the image folder")
+    import os
+    os.environ["OTIS_CULLING_TIMING_LOG"] = str(output.with_suffix(".timing.log"))
     application = QApplication([])
     with tempfile.TemporaryDirectory(prefix="otis-eval-") as tmp:
         window = MainWindow(Path(tmp), workflow_version=3)

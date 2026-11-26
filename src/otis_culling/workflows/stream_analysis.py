@@ -165,7 +165,10 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     if on_progress:
                         on_progress(i, len(manifest))
                 ordered = [records[a.asset_id] for a in manifest]
+                from ..diagnostics import timing
+                timing.mark("FINALIZE_START", photos=len(ordered))
                 finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress)
+                timing.mark("FINALIZE_END")
                 return ordered
     except FingerprintCancelled:
         return []
