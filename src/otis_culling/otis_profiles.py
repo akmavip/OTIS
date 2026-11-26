@@ -32,7 +32,7 @@ REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "MOTION_BLUR", "DARK_I
 PARAMS = {
     "minimum_eye_openness": .13, "eye_sensitivity": 67, "blur_sensitivity": 67,
     "duplicate_sensitivity": 50, "intentional_tilt_deg": 10., "tilt_enabled": False,
-    "dark_warning_enabled": False, "dark_fraction": .85, "dark_pixel_level": 30,
+    "dark_warning_enabled": True, "dark_fraction": .85, "dark_pixel_level": 30,
     "cluster_min": 2, "cluster_gap": 2.5, "scene_intent": "natural",
     "moment_style": "balanced",
     "subject_scope": "primary", "representative": "quality",
@@ -70,6 +70,9 @@ def snapshot_settings(settings, snapshot):
     return replace(settings, **mapped, decision_policy=deepcopy(snapshot))
 
 
+MIGRATION_IGNORED = frozenset({"dark_warning_enabled"})
+
+
 class ProfileStore:
     """Store only user overrides, allowing each mode to supply its own defaults."""
 
@@ -85,7 +88,7 @@ class ProfileStore:
             if not db.execute("SELECT 1 FROM decision_profile_default").fetchone():
                 migration = factory_snapshot()
                 changed = {k: getattr(previous, k) for k, v in PARAMS.items()
-                           if hasattr(previous, k) and getattr(previous, k) != v}
+                           if hasattr(previous, k) and k not in MIGRATION_IGNORED and getattr(previous, k) != v}
                 identifier = FACTORY
                 if changed:
                     migration["params"].update(changed)

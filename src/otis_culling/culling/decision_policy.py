@@ -127,7 +127,7 @@ def _image_rules(record, settings, params):
             missing.add("TILT_WARNING")
         elif abs(angle) > settings.intentional_tilt_deg:
             issues.add("TILT_WARNING")
-    if settings.dark_warning_enabled:
+    if settings.dark_warning_enabled and quality.get("exposure"):
         exposure = quality.get("exposure") or {}
         level = params.get("dark_pixel_level", 30)
         histogram = exposure.get("luma_histogram")
@@ -142,7 +142,13 @@ def _image_rules(record, settings, params):
         if not finite(fraction) or not 0 <= fraction <= 1:
             missing.add("DARK_IMAGE")
         elif fraction >= params.get("dark_fraction", .85):
-            issues.add("DARK_IMAGE")
+            chosen = quality.get("subject_context", {}).get("face_ids", ())
+            lit = any(f.get("face_id") in chosen and finite(f.get("luma")) and f["luma"] >= 60 / 255
+                      for f in record.face_evidence.get("face_observations", ()))
+            if lit:
+                quality["dark_measurement"]["lowkey_face"] = True
+            else:
+                issues.add("DARK_IMAGE")
     return missing
 
 

@@ -11,7 +11,7 @@ def test_two_visible_modes_and_new_params():
     assert MODE_LABELS["cautious"] == "Thận trọng (cũ)" and "cautious" in ALL_MODES
     assert PARAMS["review_quota_percent"] == 10 and PARAMS["burst_gap_s"] == 2.0
     assert PARAMS["keep_wide_and_close"] is False and PARAMS["allow_group_turned_away"] is True
-    assert PARAMS["allow_posed_closed_eyes"] is True and PARAMS["dark_warning_enabled"] is False
+    assert PARAMS["allow_posed_closed_eyes"] is True and PARAMS["dark_warning_enabled"] is True
     assert {"MOTION_BLUR", "TURNED_AWAY", "EDGE_INTRUDER", "TILT_WARNING", "FACE_NOT_VISIBLE"} <= set(RULES)
 
 
