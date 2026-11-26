@@ -125,12 +125,17 @@ def _measure_track(track, scene_length):
     # A temporal median requires independent frames. A two-frame difference alone cannot
     # tell which face region changed, nor can local texture determine the occluding object.
     typical = {k: np.median(v, axis=0).tolist() for k, v in images.items() if len(v) >= 3}
+    centers = [((f["face_region"][0] + f["face_region"][2] / 2), (f["face_region"][1] + f["face_region"][3] / 2))
+               for _, f in track if f.get("face_region")]
+    spread = (round(float(max(np.std([c[0] for c in centers]), np.std([c[1] for c in centers]))), 5)
+              if len(centers) >= 3 else None)
     pitches = [face["pitch"] for _, face in track if type(face.get("pitch")) in (int, float) and isfinite(face["pitch"])]
     pitch_baseline = round(float(median(pitches)), 2) if len(pitches) >= 3 else None
     for row, face in track:
         face["match_confidence"] = "HIGH" if len(track) >= 2 else "UNKNOWN"
         face["open_ear_baseline"] = baseline
         face["pitch_baseline"] = pitch_baseline
+        face["track_center_spread"] = spread
         visibility = dict(face.get("visibility_measured", {}))
         differences = {}
         for key, reference in typical.items():
@@ -325,6 +330,43 @@ def mark_posed_closed(tracks, records):
                     first["posed_closed"] = second["posed_closed"] = True
 
 
+def assign_auto_roles(record):
+    """Small, soft or static-picture faces are background; the rest stay subjects (S1, G2)."""
+    faces = _face_list(record)
+    roles = record.quality_evidence.get("subject_policy", {}).get("roles", {})
+    auto = [(i, f) for i, f in enumerate(faces)
+            if f.get("face_region") and roles.get(f.get("face_id")) not in {"PINNED", "SUBJECT", "BACKGROUND"}]
+    if not auto:
+        return
+
+    def number(value):
+        return type(value) in (int, float) and isfinite(value)
+
+    max_w = max(f["face_region"][2] for _, f in auto)
+    blurs = [f["normalized_face_blur"] for _, f in auto if number(f.get("normalized_face_blur"))]
+    best = max(blurs) if blurs else None
+    bodies = record.quality_evidence.get("variant_observation", {}).get("people", [])
+    for index, face in auto:
+        cx, cy = _center(face["face_region"])
+        has_body = False
+        for body in bodies:
+            region = body.get("region")
+            if body.get("face_index") == index or (
+                    region and region[0] <= cx <= region[0] + region[2] and region[1] <= cy <= region[1] + region[3]):
+                has_body = True
+                break
+        attendance = face.get("attendance") or [0]
+        spread = face.get("track_center_spread")
+        static = (not has_body) and attendance[0] >= 3 and spread is not None and spread < 0.005
+        face["static_picture"] = static
+        blur = face.get("normalized_face_blur")
+        if static or face["face_region"][2] < 0.5 * max_w or (
+                best is not None and number(blur) and blur < 0.6 * best):
+            face["significance"] = "BACKGROUND"
+        else:
+            face["significance"] = "SUBJECT"
+
+
 def analyze_scene_subjects(scene_members, settings):
     if not scene_members or getattr(settings, "workflow_version", 2) < 3:
         return
@@ -332,6 +374,8 @@ def analyze_scene_subjects(scene_members, settings):
     for track in tracks.values():
         _measure_track(track, len(scene_members))
     mark_posed_closed(tracks, scene_members)
+    for row in scene_members:
+        assign_auto_roles(row)
     snapshot = getattr(settings, "decision_policy", None)
     params = (snapshot or {}).get("params", {})
     default_intent = {"group_camera": "GROUP", "posed": "PORTRAIT"}.get(params.get("scene_intent"), "NATURAL")

@@ -143,7 +143,7 @@ def test_rare_person_in_two_person_frame_is_not_an_outsider():
     guest["face_region"] = [.91,.3,.06,.10]
     rows[-1].face_evidence["face_observations"].append(guest)
     analyze_scene_subjects(rows, cfg)
-    assert guest["significance"] == "SUBJECT"
+    assert guest["significance"] == "BACKGROUND"  # small face is background (S1)
     assert "POSSIBLE_OUTSIDER" not in rows[-1].decision.issues
     update_policy(rows, "c", {"face-1":"SUBJECT"}, {}, "GROUP", False)
     analyze_scene_subjects(rows, cfg)
