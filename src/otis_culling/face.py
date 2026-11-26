@@ -218,6 +218,86 @@ class LocalFaceAnalyzer:
             logger.warning("BlinkCNN crop/inference unavailable: %s", exc)
             return None
 
+    def _measure_one(self, i, pts, blend, matrix, rgb, v3, parse=True):
+        """Measure one located face. Returns (observation, region or None, blur or None)."""
+        height, width = rgb.shape[:2]
+        left_points = [pts[j] for j in LEFT_EYE]
+        right_points = [pts[j] for j in RIGHT_EYE]
+        if v3:
+            # The original pair names use image-left/right. V3 labels anatomical sides.
+            left_points, right_points = right_points, left_points
+        left = eye_aspect_ratio(left_points)
+        right = eye_aspect_ratio(right_points)
+        ear = (left + right) / 2.0 if left is not None and right is not None else None
+        squints = [blend[key] for key in ("eyeSquintLeft", "eyeSquintRight")
+                   if key in blend]
+        squint = max(squints) if squints else None
+        # Pose source extraction not fully verified; don't invent pitch.
+        pitch = yaw = None
+        if matrix is not None:
+            try:
+                yaw = float(math.degrees(math.atan2(matrix[0, 2], matrix[2, 2])))
+                # Conservative model pose indicator, not exact original value.
+                pitch = float(math.degrees(math.atan2(-matrix[2, 1], matrix[2, 2])))
+            except Exception:
+                pitch = None
+        smiles = [blend[k] for k in ("mouthSmileLeft", "mouthSmileRight") if k in blend]
+        blink_scores = self._score_eyes(rgb, pts)
+        blink = sum(blink_scores) / 2 if blink_scores else None
+        x0 = max(0, int(min(x for x, _ in pts)))
+        y0 = max(0, int(min(y for _, y in pts)))
+        x1 = min(width, int(max(x for x, _ in pts)))
+        y1 = min(height, int(max(y for _, y in pts)))
+        blur = None
+        face_box = None
+        if x1 > x0 and y1 > y0:
+            face_box = (x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height)
+            roi = rgb[y0:y1, x0:x1]
+            if roi.size:
+                gray = grayscale_900(roi).astype(np.float64)
+                net = global_sharpness(roi)
+                sd = float(gray.std())
+                blur = normalized_face_blur(net, sd, x1 - x0)
+        item = {
+            "face_id": f"face-{i}", "ear": ear,
+            "left_ear": left, "right_ear": right,
+            "eye_regions": {
+                side: region
+                for side, eye_points in (("left", left_points), ("right", right_points))
+                if (region := measure_upright_roi(eye_points, image_size=(width, height)))
+                is not None
+            },
+            "squint": squint, "blink_score": blink, "pitch": pitch,
+            "eye_rule": 2, "smile": max(smiles) if smiles else None,
+            "face_region": [x0/width, y0/height, max(0,x1-x0)/width, max(0,y1-y0)/height],
+            "face_area_px": max(0,x1-x0) * max(0,y1-y0),
+            "validity": "VALID" if all(
+                math.dist(points[0], points[3]) >= 4
+                and all(0 <= x < width and 0 <= y < height for x, y in points)
+                for points in (left_points, right_points)
+            ) else "UNKNOWN",
+            "face_width_px": max(0, x1-x0),
+            "normalized_face_blur": blur,
+        }
+        if v3:
+            from .models.subject_measurements import measure_face
+            item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
+            from .models.face_parsing import FaceParser
+            if self._parser is None:
+                self._parser = FaceParser()
+            if parse:
+                self._parser.analyze(rgb, item)
+            if blink_scores:
+                item["left_blink_score"], item["right_blink_score"] = reversed(blink_scores)
+            if item["eye_gaze"] == "CAMERA" and min(
+                blend.get("eyeLookDownLeft", 0), blend.get("eyeLookDownRight", 0)
+            ) >= .65:
+                item["eye_gaze"] = "DOWN"
+            item["eye_gaze_measured"] = item["eye_gaze"]
+            if any(item["visibility"].get(side) != "CLEAR" for side in ("left_eye", "right_eye")):
+                item["eye_gaze"] = "UNKNOWN"
+        return item, face_box, blur
+
     def analyze(self, rgb: np.ndarray) -> dict:
         """Return observed per-photo evidence; missing model is never zero score."""
         if not self.available:
@@ -254,90 +334,19 @@ class LocalFaceAnalyzer:
             face_scores = []
             regions = []
             observations = []
+            v3 = getattr(self.settings, "workflow_version", 2) >= 3
             for i, landmarks in enumerate(result.face_landmarks):
                 pts = [(float(p.x * width), float(p.y * height)) for p in landmarks]
-                left_points = [pts[j] for j in LEFT_EYE]
-                right_points = [pts[j] for j in RIGHT_EYE]
-                v3 = getattr(self.settings, "workflow_version", 2) >= 3
-                if v3:
-                    # The original pair names use image-left/right. V3 labels anatomical sides.
-                    left_points, right_points = right_points, left_points
-                left = eye_aspect_ratio(left_points)
-                right = eye_aspect_ratio(right_points)
-                ear = (left + right) / 2.0 if left is not None and right is not None else None
-                blend = {}
-                if result.face_blendshapes and i < len(result.face_blendshapes):
-                    blend = {cat.category_name: float(cat.score)
-                             for cat in result.face_blendshapes[i]}
-                squints = [blend[key] for key in ("eyeSquintLeft", "eyeSquintRight")
-                           if key in blend]
-                squint = max(squints) if squints else None
-                # Pose source extraction not fully verified; don't invent pitch.
-                pitch = yaw = None
-                if result.facial_transformation_matrixes and i < len(result.facial_transformation_matrixes):
-                    try:
-                        matrix = np.asarray(result.facial_transformation_matrixes[i]).reshape(4, 4)
-                        yaw = float(math.degrees(math.atan2(matrix[0, 2], matrix[2, 2])))
-                        # Conservative model pose indicator, not exact original value.
-                        pitch = float(math.degrees(math.atan2(-matrix[2, 1], matrix[2, 2])))
-                    except Exception:
-                        pitch = None
-                smiles = [blend[k] for k in ("mouthSmileLeft", "mouthSmileRight") if k in blend]
-                blink_scores = self._score_eyes(rgb, pts)
-                blink = sum(blink_scores) / 2 if blink_scores else None
-                x0 = max(0, int(min(x for x, _ in pts)))
-                y0 = max(0, int(min(y for _, y in pts)))
-                x1 = min(width, int(max(x for x, _ in pts)))
-                y1 = min(height, int(max(y for _, y in pts)))
-                blur = None
-                if x1 > x0 and y1 > y0:
-                    regions.append((x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height))
-                    roi = rgb[y0:y1, x0:x1]
-                    if roi.size:
-                        gray = grayscale_900(roi).astype(np.float64)
-                        net = global_sharpness(roi)
-                        sd = float(gray.std())
-                        blur = normalized_face_blur(net, sd, x1 - x0)
-                        if blur is not None:
-                            face_scores.append(blur)
-                observations.append({
-                    "face_id": f"face-{i}", "ear": ear,
-                    "left_ear": left, "right_ear": right,
-                    "eye_regions": {
-                        side: region
-                        for side, eye_points in (("left", left_points), ("right", right_points))
-                        if (region := measure_upright_roi(eye_points, image_size=(width, height)))
-                        is not None
-                    },
-                    "squint": squint, "blink_score": blink, "pitch": pitch,
-                    "eye_rule": 2, "smile": max(smiles) if smiles else None,
-                    "face_region": [x0/width, y0/height, max(0,x1-x0)/width, max(0,y1-y0)/height],
-                    "face_area_px": max(0,x1-x0) * max(0,y1-y0),
-                    "validity": "VALID" if all(
-                        math.dist(points[0], points[3]) >= 4
-                        and all(0 <= x < width and 0 <= y < height for x, y in points)
-                        for points in (left_points, right_points)
-                    ) else "UNKNOWN",
-                    "face_width_px": max(0, x1-x0),
-                    "normalized_face_blur": blur,
-                })
-                if v3:
-                    from .models.subject_measurements import measure_face
-                    item = observations[-1]
-                    item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
-                    from .models.face_parsing import FaceParser
-                    if self._parser is None:
-                        self._parser = FaceParser()
-                    self._parser.analyze(rgb, item)
-                    if blink_scores:
-                        item["left_blink_score"], item["right_blink_score"] = reversed(blink_scores)
-                    if item["eye_gaze"] == "CAMERA" and min(
-                        blend.get("eyeLookDownLeft", 0), blend.get("eyeLookDownRight", 0)
-                    ) >= .65:
-                        item["eye_gaze"] = "DOWN"
-                    item["eye_gaze_measured"] = item["eye_gaze"]
-                    if any(item["visibility"].get(side) != "CLEAR" for side in ("left_eye", "right_eye")):
-                        item["eye_gaze"] = "UNKNOWN"
+                blend = ({cat.category_name: float(cat.score) for cat in result.face_blendshapes[i]}
+                         if result.face_blendshapes and i < len(result.face_blendshapes) else {})
+                matrix = (np.asarray(result.facial_transformation_matrixes[i]).reshape(4, 4)
+                          if result.facial_transformation_matrixes and i < len(result.facial_transformation_matrixes) else None)
+                item, region, blur = self._measure_one(i, pts, blend, matrix, rgb, v3)
+                observations.append(item)
+                if region is not None:
+                    regions.append(region)
+                if blur is not None:
+                    face_scores.append(blur)
             largest = max(item["face_area_px"] for item in observations)
             for item in observations:
                 item["significance"] = (
