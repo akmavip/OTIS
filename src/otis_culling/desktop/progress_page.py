@@ -16,6 +16,8 @@ class LiveProgressController:
         self._started=monotonic()
         self.speed_per_second:float|None=None
         self.eta_seconds:float|None=None
+        self.grouped=0
+        self.group_total=0
 
     @property
     def label(self)->str:
@@ -24,6 +26,8 @@ class LiveProgressController:
         if self.current_phase==RunPhase.ANALYZING:
             return f"Chấm ảnh {self.analyzed}/{self.total}"
         if self.current_phase==RunPhase.GROUPING:
+            if self.group_total:
+                return f"Dựng kết quả {self.grouped}/{self.group_total} cảnh"
             return "Dựng kết quả"
         return "Đang xử lý"
 
@@ -35,9 +39,11 @@ class LiveProgressController:
         elif phase==RunPhase.ANALYZING:
             self.analyzed=0
             self.total=max(0,total)
-            self.percent=15
+            self.percent=5
         elif phase==RunPhase.GROUPING:
-            self.percent=95
+            self.percent=85
+            self.grouped=0
+            self.group_total=0
 
     def advance(self,completed:int,total:int):
         if self.current_phase!=RunPhase.ANALYZING:
@@ -46,10 +52,15 @@ class LiveProgressController:
             raise ValueError("INVALID_PROGRESS")
         self.analyzed=completed
         self.total=total
-        self.percent=15+int(75*completed/total) if total else 15
+        self.percent=5+int(80*completed/total) if total else 5
         elapsed=max(1e-3,monotonic()-self._started)
         self.speed_per_second=completed/elapsed
         self.eta_seconds=(total-completed)/self.speed_per_second if self.speed_per_second>0 else None
+
+    def group_advance(self,done:int,total:int):
+        self.grouped=done
+        self.group_total=total
+        self.percent=85+int(14*done/total) if total else 85
 
     def complete(self):
         self.percent=100

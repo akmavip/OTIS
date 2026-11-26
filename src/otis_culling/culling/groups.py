@@ -77,8 +77,9 @@ class _CandidateIndex:
 
 
 class DuplicateService:
-    def __init__(self, verify_ambiguous=None, *, should_cancel=None):
+    def __init__(self, verify_ambiguous=None, *, should_cancel=None, on_progress=None):
         self.should_cancel = should_cancel
+        self.on_progress = on_progress
         self.verify_ambiguous = verify_ambiguous
 
     def _match(self, a, b, evidence, sensitivity):

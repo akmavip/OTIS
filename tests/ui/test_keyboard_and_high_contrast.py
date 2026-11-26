@@ -146,7 +146,7 @@ def test_live_progress_coalesces_intermediate_widget_updates(qtbot, tmp_path):
         window._analysis_progress(completed, 100)
 
     assert updates.count() == 0
-    qtbot.waitUntil(lambda: window.progress_bar.value() == 89)
+    qtbot.waitUntil(lambda: window.progress_bar.value() == 84)
     assert updates.count() == 1
     assert "99/100" in window.status_label.text()
 

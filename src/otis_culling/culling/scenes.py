@@ -393,7 +393,7 @@ def apply_scenes(records, settings, service, *, provisional=False):
         if r.asset.asset_id not in by_id and r.status == 'OK' and r.quality_evidence.get('merge_protected'):
             scenes[r.asset.asset_id].append(r)
     confirmed = []
-    for members in scenes.values():
+    for done, members in enumerate(scenes.values(), 1):
         # Give singletons an identity for subject/intent and AI review as well.
         scene_id = _id('S', (r.asset.asset_id for r in members))
         for r in members:
@@ -412,4 +412,6 @@ def apply_scenes(records, settings, service, *, provisional=False):
         if len(members) > 1:
             protect_complementary_sources(members)
         confirmed.extend(refresh_scene_variants(members,settings,should_cancel=service.should_cancel))
+        if service.on_progress:
+            service.on_progress(done, len(scenes))
     return tuple(confirmed)

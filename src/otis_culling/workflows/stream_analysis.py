@@ -79,7 +79,7 @@ def scan_events(scanner, roots, options, should_cancel):
 def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
                    resume_cached=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
-                   scanner=None):
+                   scanner=None, on_group_progress=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
     options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
     if checkpoint_store is not None and not resume_cached:
@@ -165,7 +165,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     if on_progress:
                         on_progress(i, len(manifest))
                 ordered = [records[a.asset_id] for a in manifest]
-                finalize_groups(ordered, settings, checkpoint_store, should_cancel)
+                finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress)
                 return ordered
     except FingerprintCancelled:
         return []

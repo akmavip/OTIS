@@ -268,12 +268,12 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     return record
 
 
-def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None):
+def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None):
     from .culling.groups import DuplicateService
     from .models.embeddings import CandidateVerifier
     verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel)
                 if opts.duplicate_sensitivity > 0 else None)
-    DuplicateService(verifier, should_cancel=should_cancel).apply_groups(results, opts)
+    DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress).apply_groups(results, opts)
 
 
 def analyze_folder(
@@ -288,6 +288,7 @@ def analyze_folder(
     checkpoint_store: object | None = None,
     resume_cached: bool = False,
     on_live_groups: Callable[[list[PhotoAnalysis]], None] | None = None,
+    on_group_progress: Callable[[int, int], None] | None = None,
 ) -> list[PhotoAnalysis]:
     """Analyze JPG-like files without making any writes to their source paths."""
     opts = settings or CullingSettings()
@@ -336,7 +337,7 @@ def analyze_folder(
     if should_cancel is not None and should_cancel():
         return results
     try:
-        finalize_groups(results, opts, checkpoint_store, should_cancel)
+        finalize_groups(results, opts, checkpoint_store, should_cancel, on_group_progress)
     except FingerprintCancelled:
         pass
     return results

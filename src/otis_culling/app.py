@@ -364,6 +364,7 @@ class AnalysisWorker(QThread):
     found = Signal(int)
     manifest = Signal(object, object)
     progress = Signal(int, int)
+    grouping = Signal(int, int)
     photo = Signal(object)
     groups = Signal(object)
     completed = Signal(object)
@@ -475,7 +476,7 @@ class AnalysisWorker(QThread):
                 on_photo=lambda record, i, n: self.photo.emit(record),
                 should_cancel=self.should_cancel, face_analyzer=analyzer,
                 checkpoint_store=checkpoint, resume_cached=self.resume_cached,
-                on_live_groups=self.groups.emit,
+                on_live_groups=self.groups.emit, on_group_progress=self.grouping.emit,
             )
             if self.settings.workflow_version >= 3 and self.assets_override is None:
                 from .workflows.stream_analysis import analyze_stream, source_roots
@@ -1445,6 +1446,7 @@ class MainWindow(QMainWindow):
             self.phase_label.setText("Tìm và phân tích ảnh")
             self.status_label.setText("Đã tìm 0 · Đã phân tích 0")
         self._analysis_worker.progress.connect(self._analysis_progress)
+        self._analysis_worker.grouping.connect(self._grouping_progress)
         self._analysis_worker.photo.connect(self._analysis_live_photo)
         self._analysis_worker.groups.connect(self._analysis_live_groups)
         self._analysis_worker.finished.connect(self._analysis_idle)
@@ -1595,6 +1597,14 @@ class MainWindow(QMainWindow):
                 measured = (f" · {rate:.1f} ảnh/s · còn khoảng {eta:.0f}s"
                             if rate is not None and eta is not None else "")
                 self.status_label.setText(f"Chấm ảnh {completed}/{total}" + measured)
+
+    @Slot(int, int)
+    def _grouping_progress(self, done: int, total: int):
+        if not self._accept_analysis_event():
+            return
+        self.live_progress.group_advance(done, total)
+        self.progress_bar.setValue(self.live_progress.percent)
+        self.phase_label.setText(self.live_progress.label)
 
     @Slot(int, int)
     def _analysis_progress(self, i: int, total: int):
