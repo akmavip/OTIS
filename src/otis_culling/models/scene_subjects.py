@@ -152,6 +152,7 @@ def _subject_warnings(record, settings):
     context = record.quality_evidence.get("subject_context", {})
     ids = context.get("face_ids")
     selected = {id(face) for face in selected_subjects(faces, scope, ids)}
+    group_size = len(selected)
     intent = record.quality_evidence["effective_scene_intent"]
     issues = record.decision.issues
     prior_face_failure = bool(issues & {"BLUR", "EYES_CLOSED"})
@@ -209,7 +210,7 @@ def _subject_warnings(record, settings):
                 issues.add("FACE_REGION_UNCERTAIN")
                 f["review_regions"].append({"code": "FACE_REGION_UNCERTAIN", "region": name,
                                             "box": boxes.get(name) or f.get("face_region")})
-        if (snapshot or intent == "GROUP") and (f.get("head_direction") in ("DOWN", "SIDE")
+        if group_size >= 3 and (f.get("head_direction") in ("DOWN", "SIDE")
                                   or f.get("eye_gaze") in ("DOWN", "SIDE")):
             issues.add("AWAY_FROM_CAMERA")
             f["review_regions"].append({"code": "AWAY_FROM_CAMERA", "region": "face",
@@ -223,8 +224,6 @@ def _subject_warnings(record, settings):
         body_id = f"body-{i}"
         role = policy.get("roles", {}).get(body_id, "AUTO")
         missing.append({"face_id": body_id, "body_region": body["region"], "significance": role})
-        if role != "BACKGROUND":
-            issues.add("FACE_NOT_VISIBLE")
     record.quality_evidence["unlocated_faces"] = missing
     evidence = spatial_group(record, settings)
     record.quality_evidence["outsider_group"] = evidence

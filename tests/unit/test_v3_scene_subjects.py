@@ -105,7 +105,7 @@ def test_order_independent_burst_reference_roles_tilt_and_reference_frame():
     update_policy(rows, "2", {"face-1":"BACKGROUND", "face-0":"PINNED"}, {"face-0":"FOREHEAD_HAIR"}, "GROUP", True)
     analyze_scene_subjects(rows, cfg)
     assert rows[2].face_evidence["face_observations"][0]["comparison_asset_id"] == "1"
-    assert "AWAY_FROM_CAMERA" in rows[2].decision.issues
+    assert "AWAY_FROM_CAMERA" not in rows[2].decision.issues  # gaze is judged only for groups of 3+
     assert all("TILT_WARNING" not in r.decision.issues for r in rows)
     assert all(next(f for f in r.face_evidence["face_observations"] if f["face_id"] == "face-1")["significance"] == "BACKGROUND" for r in rows)
     assert all("annotations" not in r.quality_evidence["subject_policy"] for r in rows if r is not rows[2])
@@ -130,7 +130,7 @@ def test_body_without_face_gets_review_even_when_another_face_is_detected():
     cfg = CullingSettings(workflow_version=3)
     analyze_scene_subjects([a], cfg)
     assert a.quality_evidence["unlocated_faces"][0]["body_region"] == [.55,.2,.25,.7]
-    assert "FACE_NOT_VISIBLE" in a.decision.issues
+    assert "FACE_NOT_VISIBLE" not in a.decision.issues  # body without face is no longer tagged
     update_policy([a], "a", {"body-1":"BACKGROUND"}, {}, "GROUP", False)
     analyze_scene_subjects([a], cfg)
     assert "FACE_NOT_VISIBLE" not in a.decision.issues
@@ -268,7 +268,7 @@ def test_pinned_primary_limits_named_warnings_while_preserving_measurements():
     assert not record.decision.issues & {"AWAY_FROM_CAMERA", "HEAD_DOWN_EYE"}
     snapshot["params"]["subject_scope"] = "all"
     analyze_scene_subjects([record], snapshot_settings(cfg, snapshot))
-    assert record.decision.issues >= {"AWAY_FROM_CAMERA", "HEAD_DOWN_EYE"}
+    assert record.decision.issues >= {"HEAD_DOWN_EYE"} and "AWAY_FROM_CAMERA" not in record.decision.issues
     record.quality_evidence["subject_policy"]["roles"]["face-1"] = "BACKGROUND"
     analyze_scene_subjects([record], snapshot_settings(cfg, snapshot))
     assert not record.decision.issues & {"AWAY_FROM_CAMERA", "HEAD_DOWN_EYE"}
