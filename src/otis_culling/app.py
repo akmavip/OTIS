@@ -1423,7 +1423,7 @@ class MainWindow(QMainWindow):
         self._cancel_source_card()
         self._live_generation += 1
         self._live_run_id = f"ui-run-{self._live_generation}"
-        self.live_lanes.start(self._live_run_id,self._live_generation)
+        self.live_lanes.start(self._live_run_id, self._live_generation, keep_counts=resume_cached)
         self.live_lanes.update_progress(0, len(self._preview_assets))
         self.live_lanes.setVisible(True)
         self.live_progress.phase(RunPhase.ANALYZING,total=len(self._preview_assets))
@@ -1591,6 +1591,7 @@ class MainWindow(QMainWindow):
             self.phase_label.setText(self.live_progress.label)
             if self._analysis_worker is None or not self._analysis_worker.is_paused:
                 rate, eta = self.live_progress.speed_per_second, self.live_progress.eta_seconds
+                self.live_lanes.set_speed(rate, eta)
                 measured = (f" · {rate:.1f} ảnh/s · còn khoảng {eta:.0f}s"
                             if rate is not None and eta is not None else "")
                 self.status_label.setText(f"Chấm ảnh {completed}/{total}" + measured)

@@ -32,6 +32,8 @@ class LiveLanePanel(QWidget):
         self.run_id: str | None = None
         self.generation: int | None = None
         self._records: dict[str, PhotoAnalysis] = {}
+        self._lane_members: dict[str, frozenset[str]] = {}
+        self._group_of: dict[str, str] = {}
         self._expanded: set[str] = set()
         self._active_overflow_group: str | None = None
         self._hovered_asset_id: str | None = None
@@ -85,6 +87,9 @@ class LiveLanePanel(QWidget):
             row.addWidget(value)
             self.stage_values[key] = value
             left.addLayout(row)
+        self.speed_label = QLabel("")
+        self.speed_label.setObjectName('otisProgressNote')
+        left.addWidget(self.speed_label)
         left.addSpacing(6)
         self.results_heading = QLabel('Ảnh gần đây')
         self.results_heading.setObjectName('otisProgressSection')
@@ -168,10 +173,47 @@ class LiveLanePanel(QWidget):
         self.stage_values['analyze'].setText(f'{completed} / {total}')
         self.stage_values['group'].setText('Đang dựng' if grouping else 'Chờ')
 
-    def start(self, run_id: str, generation: int):
+    @staticmethod
+    def _lanes_for(record) -> frozenset[str]:
+        issues = record.decision.issues
+        lanes = {'ANY'}
+        if issues.intersection({'BLUR', 'BLUR_SUSPECTED_GLOBAL', 'MOTION_BLUR'}):
+            lanes.add('BLUR')
+        if 'EYES_CLOSED' in issues:
+            lanes.add('EYES_CLOSED')
+        return frozenset(lanes)
+
+    def _remember(self, record):
+        asset_id = record.asset.asset_id
+        self._lane_members[asset_id] = self._lanes_for(record)
+        if record.decision.group_id is not None:
+            self._group_of[asset_id] = record.decision.group_id
+        else:
+            self._group_of.pop(asset_id, None)
+
+    def lane_counts(self) -> dict[str, int]:
+        counts = {key: 0 for key in self._LANES}
+        for lanes in self._lane_members.values():
+            for key in lanes:
+                counts[key] += 1
+        counts["DUPLICATE"] = len(set(self._group_of.values()))
+        return counts
+
+    def set_speed(self, rate, eta_seconds):
+        if rate is None or eta_seconds is None:
+            self.speed_label.setText("")
+            return
+        rest = (f"còn khoảng {round(eta_seconds)} giây" if eta_seconds < 60
+                else f"còn khoảng {round(eta_seconds / 60)} phút")
+        self.speed_label.setText(f"{rate:.1f}".replace(".", ",") + " ảnh/giây · " + rest)
+
+    def start(self, run_id: str, generation: int, *, keep_counts: bool = False):
         self.run_id = str(run_id)
         self.generation = int(generation)
         self._records.clear()
+        if not keep_counts:
+            self._lane_members.clear()
+            self._group_of.clear()
         self._expanded.clear()
         self._pictures.clear()
         self._hovered_asset_id = self._preview_asset_id = self._latest_asset_id = None
@@ -185,6 +227,7 @@ class LiveLanePanel(QWidget):
             return False
         self._latest_asset_id = record.asset.asset_id
         self._records[self._latest_asset_id] = record
+        self._remember(record)
         while len(self._records) > self.max_recent_records:
             del self._records[next(iter(self._records))]
         self._refresh()
@@ -193,6 +236,9 @@ class LiveLanePanel(QWidget):
     def load_results(self, records, *, run_id: str, generation: int) -> bool:
         if self.run_id != run_id or self.generation != generation:
             return False
+        records = list(records)
+        for item in records:
+            self._remember(item)
         recent = deque(records, maxlen=self.max_recent_records)
         self._records = {item.asset.asset_id: item for item in recent}
         self._refresh()
@@ -216,17 +262,19 @@ class LiveLanePanel(QWidget):
         for rec in self._records.values():
             issues = rec.decision.issues
             lanes['ANY'].append(rec)
-            if issues.intersection({'BLUR', 'BLUR_SUSPECTED_GLOBAL'}):
+            if issues.intersection({'BLUR', 'BLUR_SUSPECTED_GLOBAL', 'MOTION_BLUR'}):
                 lanes['BLUR'].append(rec)
-            for code in ('EYES_CLOSED', 'DUPLICATE'):
-                if code in issues:
-                    lanes[code].append(rec)
+            if 'EYES_CLOSED' in issues:
+                lanes['EYES_CLOSED'].append(rec)
+            if rec.decision.group_id is not None:
+                lanes['DUPLICATE'].append(rec)
             if rec.decision.group_id is not None:
                 group_sizes[rec.decision.group_id] += 1
         self._expanded.intersection_update(group_sizes)
         groups = {rec.decision.group_id for rec in lanes['DUPLICATE'] if rec.decision.group_id is not None}
+        counts = self.lane_counts()
         for code, button in self.lane_buttons.items():
-            count = f'{len(groups)} nhóm' if code == 'DUPLICATE' else str(len(lanes[code]))
+            count = f"{counts['DUPLICATE']} nhóm" if code == 'DUPLICATE' else str(counts[code])
             button.setText(f'{self._LANES[code]}   {count}')
             button.setAccessibleName(f'Làn {self._LANES[code]} · {count}')
             button.setChecked(code == self.selected_lane)
