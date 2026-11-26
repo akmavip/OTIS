@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
 from ..engine import PhotoAnalysis
 from .otis_progress import ProgressStrip
 
+PREVIEW_SIZE = (480, 360)
+
 
 class LiveLanePanel(QWidget):
     laneSelected = Signal(str)
@@ -139,7 +141,7 @@ class LiveLanePanel(QWidget):
         self.preview_label.setObjectName('otisCurrentFrame')
         self.preview_label.setWordWrap(True)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setFixedSize(100, 110)
+        self.preview_label.setFixedSize(*PREVIEW_SIZE)
         current.addWidget(self.preview_label)
         caption = QVBoxLayout()
         self.current_caption = QLabel()
@@ -154,6 +156,7 @@ class LiveLanePanel(QWidget):
         caption.addStretch()
         current.addLayout(caption, 1)
         right.addLayout(current)
+        right.addStretch(1)
         self.strips = {}
         for code, color in self._ACCENTS.items():
             strip = ProgressStrip(self._LANES[code], color)
@@ -162,7 +165,6 @@ class LiveLanePanel(QWidget):
             strip.moreRequested.connect(lambda key=code: self._browse_lane(key))
             self.strips[code] = strip
             right.addWidget(strip)
-        right.addStretch()
         scroll.setWidget(surface)
         layout.addWidget(scroll, 2)
         self._refresh()
@@ -365,7 +367,7 @@ class LiveLanePanel(QWidget):
         pixmap = QPixmap()
         picture = None
         if pixmap.loadFromData(data, 'PNG'):
-            picture = pixmap.scaled(100, 110, Qt.AspectRatioMode.KeepAspectRatio,
+            picture = pixmap.scaled(*PREVIEW_SIZE, Qt.AspectRatioMode.KeepAspectRatio,
                                     Qt.TransformationMode.SmoothTransformation)
         self._pictures[key] = (data, picture)
         self._pictures.move_to_end(key)
