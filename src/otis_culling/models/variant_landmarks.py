@@ -103,20 +103,28 @@ class VariantAnalyzer:
             return None
         center = (pts[11]+pts[12])/2
         head = xy[0] if 0 in visible else None
-        matched = []
-        for i,face in enumerate(faces):
-            box = face.get('face_region')
-            if head is not None and box and face.get('validity') == 'VALID':
-                x,y,w,h=box
-                if x <= head[0] <= x+w and y <= head[1] <= y+h:
-                    matched.append(i)
+        anchors = [xy[i] for i in (0, 7, 8) if i in visible]
+        best, best_distance = None, None
+        if anchors:
+            ax = sum(p[0] for p in anchors) / len(anchors)
+            ay = sum(p[1] for p in anchors) / len(anchors)
+            for i, face in enumerate(faces):
+                box = face.get('face_region')
+                if not box or face.get('validity') != 'VALID':
+                    continue
+                x, y, w, h = box
+                cx, cy = x + w / 2, y + h / 2
+                if all(abs(px - cx) <= .75 * w and abs(py - cy) <= .75 * h for px, py in anchors):
+                    distance = ((ax - cx) ** 2 + (ay - cy) ** 2) ** .5
+                    if best is None or distance < best_distance:
+                        best, best_distance = i, distance
         corners = xy[sorted(visible)]
         lo, hi = corners.min(axis=0), corners.max(axis=0)
         span = hi-lo
         region = [*lo,*span]
         return dict(center=(center/[width,height]).round(5).tolist(), shoulder_px=float(shoulder),
                     head=head.round(5).tolist() if head is not None else None, region=[round(float(x),5) for x in region],
-                    face_index=matched[0] if len(matched)==1 else None,
+                    face_index=best, back_view=not any(i in visible for i in (0, 2, 5)),
                     pose={str(i):((pts[i]-center)/shoulder).round(4).tolist() for i in (0,11,12,13,14,15,16,23,24,25,26,27,28) if i in visible},
                     wrists={s:xy[j].round(5).tolist() for s,j in [('left',15),('right',16)] if j in visible},hands={})
 
