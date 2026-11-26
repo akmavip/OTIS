@@ -232,7 +232,7 @@ def test_retry_keeps_failed_run_settings_after_next_selection_changes(qtbot, tmp
     monkeypatch.setattr(AnalysisWorker, "run", simulated_run)
     w.set_source_folder(jpg)
     w.profiles.store.set_personal_enabled(True)
-    w.profiles.mode_box.setCurrentIndex(w.profiles.mode_box.findData("cautious"))
+    w.profiles.mode_box.setCurrentIndex(w.profiles.mode_box.findData("less_review"))
     w.analyze_button.click()
     qtbot.waitUntil(lambda: w._resume_available and not w._active_workers())
     w._error_box.accept()

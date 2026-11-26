@@ -13,7 +13,7 @@ def test_editing_and_reset_are_drafts_until_save(qtbot, tmp_path):
     assert win.profiles.snapshot()["params"]["minimum_eye_openness"] == .13
     dlg.reset()
     assert dlg.draft() == dlg.original
-    dlg.inputs["intentional_tilt_deg"].setValue(20)
+    dlg.inputs["duplicate_sensitivity"].setValue(20)
     dlg.reject()
     assert win.profiles.store.default() == (FACTORY, "less_review")
 
@@ -23,13 +23,13 @@ def test_named_profile_and_mode_source_selection(qtbot, tmp_path):
     qtbot.addWidget(win)
     controller = win.profiles
     draft = controller.snapshot()
-    draft["params"].update(tilt_enabled=True, intentional_tilt_deg=20)
+    draft["params"].update(duplicate_sensitivity=20)
     key = controller.store.save(draft, "Chân dung")
     controller.refresh()
     controller.profile_box.setCurrentIndex(controller.profile_box.findData(key))
     controller.mode_box.setCurrentIndex(controller.mode_box.findData("automatic"))
     assert controller.snapshot()["rules"]["EYES_CLOSED"]["action"] == "reject"
-    assert controller.snapshot()["params"]["intentional_tilt_deg"] == 20
+    assert controller.snapshot()["params"]["duplicate_sensitivity"] == 20
     assert controller.store.default() == (FACTORY, "less_review")
 
 
@@ -57,7 +57,7 @@ def test_preview_cancel_and_explicit_apply(qtbot, tmp_path, monkeypatch):
     win.analysis_finished = True
     editor = ProfileEditor(win.profiles, 0)
     qtbot.addWidget(editor)
-    editor.inputs["intentional_tilt_deg"].setValue(20)
+    editor.inputs["duplicate_sensitivity"].setValue(20)
     def verified(settings):
         new = deepcopy(record)
         new.quality_evidence["policy_result"] = {
@@ -74,11 +74,11 @@ def test_preview_cancel_and_explicit_apply(qtbot, tmp_path, monkeypatch):
         editor.preview()
     close_preview(False)
     _, records, stored = win.session_catalog.load_run_snapshot(entry.run_id)
-    assert records[0].decision.revision == 0 and stored.intentional_tilt_deg == 10
+    assert records[0].decision.revision == 0 and stored.duplicate_sensitivity == 50
     close_preview(True)
     _, records, stored = win.session_catalog.load_run_snapshot(entry.run_id)
-    assert records[0].decision.revision == 1 and stored.intentional_tilt_deg == 20
-    assert win.profiles.snapshot()["params"]["intentional_tilt_deg"] == 10
+    assert records[0].decision.revision == 1 and stored.duplicate_sensitivity == 20
+    assert win.profiles.snapshot()["params"]["duplicate_sensitivity"] == 50
 
 
 def test_editing_a_profile_does_not_open_album_files_until_explicit_preview(qtbot, tmp_path, monkeypatch):

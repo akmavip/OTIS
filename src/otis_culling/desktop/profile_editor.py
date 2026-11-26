@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..otis_profiles import (
-    ACTIONS, FACTORY, MODES, PARAMS, REJECTABLE, RULES, ProfileStore,
+    ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, REJECTABLE, RULES, ProfileStore,
     factory_snapshot, snapshot_settings,
 )
 from ..storage.transactions import atomic_write
@@ -25,13 +25,18 @@ NUMERIC = {
     "eye_sensitivity": ("Độ nhạy nhắm mắt", 0, 100, 1, "/100", "Tăng để nhạy hơn với mắt nhắm."),
     "blur_sensitivity": ("Độ nhạy mờ mặt", 0, 100, 1, "/100", "Tăng để phát hiện mờ nhẹ hơn."),
     "duplicate_sensitivity": ("Độ nhạy ảnh tương tự", 0, 100, 1, "/100", "Tăng để xét nhiều cặp hơn."),
-    "intentional_tilt_deg": ("Góc nghiêng chấp nhận", 0., 90., 1., "°", "Tăng để chấp nhận khung nghiêng hơn. Bằng giới hạn vẫn đạt."),
     "dark_fraction": ("Diện tích tối · đề xuất", 0., 1., .01, "", "Tỷ lệ 0–1. Tăng để đòi hỏi nhiều pixel tối hơn."),
     "dark_pixel_level": ("Mức sáng pixel · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều pixel vào diện tích tối hơn."),
     "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
     "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
+    "review_quota_percent": ("Hạn mức Duyệt", 5, 15, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt."),
+    "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
 }
-TOGGLES = {"tilt_enabled": "Đo góc nghiêng", "dark_warning_enabled": "Đo vùng tối"}
+TOGGLES = {"dark_warning_enabled": "Đo vùng tối",
+           "keep_wide_and_close": "Giữ cả ảnh toàn cảnh và ảnh cận",
+           "allow_group_turned_away": "Cho phép quay ngang/quay lưng trong ảnh nhóm",
+           "allow_posed_closed_eyes": "Cho phép nhắm mắt tạo dáng"}
+EDITOR_HIDDEN_RULES = {"TILT_WARNING", "FACE_NOT_VISIBLE"}
 CHOICES = {
     "moment_style": ("Chọn đại diện mỗi khoảnh khắc", {"off": "Tắt", "strict": "Giữ nhiều biến thể",
                       "balanced": "Cân bằng", "compact": "Rút gọn hơn"}),
@@ -82,7 +87,9 @@ def describe_diff(old, new):
             name, _, _, _, unit, _ = NUMERIC[key]
             before, val = f"{before}{unit}", f"{val}{unit}"
         else:
-            name = TOGGLES[key]
+            name = TOGGLES.get(key)
+            if name is None:
+                continue
             before, val = ("Bật" if before else "Tắt"), ("Bật" if val else "Tắt")
         lines.append(f"{name} · {before} → {val}")
     for key, row in new["rules"].items():
@@ -104,6 +111,8 @@ class ProfileController:
         self.window = window
         self.store = ProfileStore(window.session_catalog.connection, window.settings)
         self.identifier, self.mode = self.store.default()
+        if self.mode not in MODES:
+            self.mode = "automatic"
         self.profile_box = QComboBox()
         self.profile_box.setAccessibleName("Gu lọc cho lần phân tích")
         self.mode_box = combo(MODES)
@@ -167,7 +176,7 @@ class ProfileController:
         saved = getattr(settings, "decision_policy", None)
         self.archived = deepcopy(saved)
         if saved:
-            self.history.setText(f"Phiên: {saved['name']} v{saved['version']} · {MODES[saved['mode']]}")
+            self.history.setText(f"Phiên: {saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
             if "moment_style" not in saved.get("params", {}):
                 self.history.setText(self.history.text() + " · Chưa lọc theo khoảnh khắc")
             self.history.setToolTip("\n".join(describe_diff(factory_snapshot(saved["mode"]), saved)) or "Thông số gốc OTIS")
@@ -195,7 +204,7 @@ class ProfileController:
             state = "Bật" if rule["enabled"] else "Tắt"
             lines.append(f"{RULES.get(key,key)} · {state} · Đủ: {ACTIONS[rule['action']]} · Thiếu: {ACTIONS[rule['fallback']]}")
         dialog = QDialog(self.window)
-        dialog.setWindowTitle(f"{saved['name']} v{saved['version']} · {MODES[saved['mode']]}")
+        dialog.setWindowTitle(f"{saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit("\n".join(lines))
         text.setReadOnly(True)
@@ -301,7 +310,7 @@ class ProfileEditor(QDialog):
             row.addWidget(note, 1)
             form.addRow(label, row)
         for key, label in TOGGLES.items():
-            self.inputs[key] = QCheckBox("Bật kiểm tra (gốc: tắt)")
+            self.inputs[key] = QCheckBox("Bật (gốc: " + ("bật" if PARAMS[key] else "tắt") + ")")
             form.addRow(label, self.inputs[key])
         for key, (label, choices) in CHOICES.items():
             self.inputs[key] = combo(choices)
@@ -314,7 +323,7 @@ class ProfileEditor(QDialog):
         for i, label in enumerate(("Bật", "Điều kiện", "Ngưỡng / căn cứ", "Khi đủ", "Khi thiếu")):
             grid.addWidget(QLabel(label), 0, i)
         self.rule_inputs = {}
-        for i, (key, label) in enumerate(RULES.items(), 1):
+        for i, (key, label) in enumerate([(k, v) for k, v in RULES.items() if k not in EDITOR_HIDDEN_RULES], 1):
             allowed = ["keep", "review"]
             if key in REJECTABLE or key in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}:
                 allowed.append("reject")
@@ -384,7 +393,9 @@ class ProfileEditor(QDialog):
     def fill(self, snapshot):
         self.loading = True
         for key, value in snapshot["params"].items():
-            w = self.inputs[key]
+            w = self.inputs.get(key)
+            if w is None:
+                continue
             if isinstance(w, QComboBox):
                 choose(w, value)
             elif isinstance(w, QCheckBox):
@@ -392,7 +403,10 @@ class ProfileEditor(QDialog):
             else:
                 w.setValue(value)
         for key, values in snapshot["rules"].items():
-            check, action, fallback = self.rule_inputs[key]
+            controls = self.rule_inputs.get(key)
+            if controls is None:
+                continue
+            check, action, fallback = controls
             check.setChecked(values["enabled"])
             choose(action, values["action"])
             choose(fallback, values["fallback"])
@@ -593,7 +607,7 @@ class ProfileEditor(QDialog):
         layout.addWidget(QLabel(summary))
         output = QPlainTextEdit()
         output.setReadOnly(True)
-        sections = (("Thông số thay đổi", describe_diff(getattr(self.win.settings,"decision_policy",None) or factory_snapshot("cautious"),draft)),
+        sections = (("Thông số thay đổi", describe_diff(getattr(self.win.settings,"decision_policy",None) or factory_snapshot("automatic"),draft)),
                     ("Sắp tự bỏ", rejected), ("Cần phân tích lại", missing), ("Tính từ số đo đã lưu", changes))
         output.setPlainText("\n\n".join(title+"\n"+("\n".join(lines) or "Không có") for title,lines in sections))
         layout.addWidget(output)

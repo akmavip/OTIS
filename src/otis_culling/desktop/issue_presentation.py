@@ -163,7 +163,7 @@ def policy_explanation(record):
     if not result:
         return []
     from ..core import policy_disposition
-    from ..otis_profiles import ACTIONS, MODES, RULES
+    from ..otis_profiles import ACTIONS, MODE_LABELS, RULES
     profile = result.get("profile") or {}
     final, reason = policy_disposition(record.status, record.decision, record.quality_evidence)
     actions = {**ACTIONS, "keep":"Giữ theo cài đặt", "source":"Vấn đề nguồn"}
@@ -180,7 +180,7 @@ def policy_explanation(record):
              "COORDINATED_POSE":"Động tác chung của cả nhóm", "NO_CONFIRMED_DEFECT":"Chưa thấy lỗi rõ trên chủ thể",
              "STALE_MEASUREMENTS":"Phép đo cần cập nhật", "PENDING":"Chờ phân tích"}
     lines = [action + " · " + names.get(reason, reason)]
-    profile_info = [profile.get("name"), MODES.get(profile.get("mode"))]
+    profile_info = [profile.get("name"), MODE_LABELS.get(profile.get("mode"))]
     if profile.get("version") is not None:
         profile_info.append(f"v{profile['version']}")
     if parts := list(filter(None, profile_info)):

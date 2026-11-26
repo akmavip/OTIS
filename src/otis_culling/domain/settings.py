@@ -124,8 +124,8 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
             raise SettingsValidationError("INVALID_SETTING:" + name)
     policy = data["decision_policy"]
     if policy is not None:
-        from ..otis_profiles import ACTIONS, MODES, RULES
-        if (not isinstance(policy, dict) or policy.get("mode") not in MODES
+        from ..otis_profiles import ACTIONS, ALL_MODES, RULES
+        if (not isinstance(policy, dict) or policy.get("mode") not in ALL_MODES
                 or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
                 or type(policy.get("version")) is not int or policy["version"] < 1
                 or not isinstance(policy.get("rules"), dict) or not isinstance(policy.get("params"), dict)):

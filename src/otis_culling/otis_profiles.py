@@ -7,7 +7,9 @@ from uuid import uuid4
 from .storage.transactions import atomic_write
 
 FACTORY = "otis"
-MODES = {"cautious": "Thận trọng", "less_review": "Ít duyệt", "automatic": "Tự động"}
+MODES = {"automatic": "Tự động", "less_review": "Ít duyệt"}
+MODE_LABELS = {**MODES, "cautious": "Thận trọng (cũ)"}
+ALL_MODES = ("automatic", "less_review", "cautious")
 ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
            "technical": "Chưa đo được"}
 RULES = {
@@ -22,8 +24,11 @@ RULES = {
     "CONFIRMED_DUPLICATE": "Tấm phụ của bộ trùng xác nhận",
     "SAME_MOMENT": "Ảnh dư của cùng khoảnh khắc",
     "FACE_CHECK_UNAVAILABLE": "Bộ đo mặt / mắt bị lỗi",
+    "MOTION_BLUR": "Rung / nhòe chuyển động",
+    "TURNED_AWAY": "Quay lưng / quay ngang trong ảnh nhóm",
+    "EDGE_INTRUDER": "Người hoặc tay lọt mép khung",
 }
-REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER"}
+REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "MOTION_BLUR", "DARK_IMAGE"}
 PARAMS = {
     "minimum_eye_openness": .13, "eye_sensitivity": 67, "blur_sensitivity": 67,
     "duplicate_sensitivity": 50, "intentional_tilt_deg": 10., "tilt_enabled": False,
@@ -31,11 +36,13 @@ PARAMS = {
     "cluster_min": 2, "cluster_gap": 2.5, "scene_intent": "natural",
     "moment_style": "balanced",
     "subject_scope": "primary", "representative": "quality",
+    "review_quota_percent": 10, "burst_gap_s": 2.0, "keep_wide_and_close": False,
+    "allow_group_turned_away": True, "allow_posed_closed_eyes": True,
 }
 
 
 def factory_snapshot(mode="less_review"):
-    if mode not in MODES:
+    if mode not in ALL_MODES:
         raise ValueError("Chế độ lọc không hợp lệ.")
     rules = {}
     for key in RULES:
@@ -44,17 +51,16 @@ def factory_snapshot(mode="less_review"):
             action = "reject"
         elif key == "FACE_CHECK_UNAVAILABLE":
             action = "technical"
-        elif key == "SIMILAR_REVIEW":
+        elif key in {"SIMILAR_REVIEW", "TURNED_AWAY"}:
             action = "review"
         elif mode == "cautious":
             action = "review"
-        elif mode == "less_review" and key in REJECTABLE | {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "FACE_CHECK_UNAVAILABLE", "AWAY_FROM_CAMERA"}:
+        elif mode == "less_review" and key in REJECTABLE | {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "AWAY_FROM_CAMERA"}:
             action = "review"
-        elif mode == "automatic" and key in {"EYES_CLOSED", "BLUR"}:
+        elif mode == "automatic" and key in {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE"}:
             action = "reject"
         # An abstention alone does not ask the photographer to change delivery.
-        fallback = "keep"
-        rules[key] = {"enabled": True, "action": action, "fallback": fallback}
+        rules[key] = {"enabled": True, "action": action, "fallback": "keep"}
     return {"id": FACTORY, "version": 1, "name": "OTIS mặc định", "mode": mode,
             "params": dict(PARAMS), "rules": rules}
 
@@ -117,7 +123,8 @@ class ProfileStore:
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
-            snapshot["rules"][rule].update(values)
+            if rule in snapshot["rules"]:
+                snapshot["rules"][rule].update(values)
         return snapshot
 
     def save(self, draft, name, *, copy=False):
@@ -140,6 +147,8 @@ class ProfileStore:
                     raise ValueError("Gu đã thay đổi. Hãy mở lại.")
                 payload = self.db.execute("SELECT payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()[0]
                 for key, values in json.loads(payload)["rules"].items():
+                    if key not in draft["rules"]:
+                        continue
                     for field, value in values.items():
                         if draft["rules"][key][field] == value:
                             changes["rules"].setdefault(key, {})[field] = value
