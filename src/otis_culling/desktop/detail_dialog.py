@@ -432,6 +432,8 @@ class PhotoDetailDialog(DetailOverlay):
         from ..culling.scenes import relation_label
         relation = relation_label(rec)
         records = self.records if self._review_model is None else self._review_model.analyses
+        if rec.quality_evidence.get("merge_protected"):
+            self.compare_button.setChecked(True)
         peer = comparison_record(rec, self._lookup, records, self.focus_issue)
         self._update_peer(peer)
         self.summary.setText(detail_summary(rec, peer))
@@ -442,7 +444,8 @@ class PhotoDetailDialog(DetailOverlay):
         if rec.quality_evidence.get("burst_v3", {}).get("set_id"):
             self.main_caption.setText(self.main_caption.text() + "   ·   " + relation)
         from .photo_actions import label_choices
-        label_choices(self.keep_button, self.reject_button, name, comparing=not self.peer_pane.isHidden())
+        label_choices(self.keep_button, self.reject_button, name, comparing=not self.peer_pane.isHidden(),
+                      pair=bool(rec.quality_evidence.get("merge_protected")))
         self.image_label.setAccessibleName(self.main_caption.text())
         scene_action = "So cảnh · " + display_name(peer) if peer else "So ảnh cùng cảnh"
         if rec.quality_evidence.get("burst_v3", {}).get("set_id"):

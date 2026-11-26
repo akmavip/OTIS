@@ -268,7 +268,8 @@ class LargeReview(QWidget):
         self.decision.setStyleSheet(f"color:{color};")
         self.filename.setText(asset.path.name)
         from .photo_actions import label_choices
-        label_choices(self.keep_button, self.reject_button, asset.path.name)
+        label_choices(self.keep_button, self.reject_button, asset.path.name,
+                      pair=bool(record.quality_evidence.get("merge_protected")))
         from ..culling.scenes import relation_label
         relation = relation_label(record)
         if relation and decision.group_id:

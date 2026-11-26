@@ -112,7 +112,7 @@ def test_completion_reselects_unlocked_donor_before_saving_export(tmp_path, qtbo
     w.settings = settings
     rejected = merge.current_plan(rows)["assignments"][0]["donor"]
     w.model.replace(deepcopy(rows))
-    assert w.set_manual_choice(rejected, False) == 1
+    assert w._record_review([w.model.find(rejected)], False) == 1  # single-record path keeps a spare donor to reselect
     w._analysis_done(rows)
     assert w.analysis_finished
     records = w._current_transfer_records(w._active_catalog_run_id)
@@ -158,7 +158,7 @@ def test_manual_retoucher_pin_reject_undo_and_redo_are_atomic(tmp_path, qtbot, r
     assert merge.current_plan(saved()) == plan and merge.current_plan(w.model.analyses) == plan
     # A manual transaction can revise the retouch plan, never the source measurements.
     w.model.find(rejected).quality_evidence["unsaved_measurement"] = "transient"
-    assert w.set_manual_choice(rejected, False) == 1
+    assert w.set_manual_choice(rejected, False) == 2
     after = saved()
     assert all("unsaved_measurement" not in r.quality_evidence for r in after)
     assert merge.current_plan(after) is None and not any(r.quality_evidence.get(merge.PROTECT) for r in after)

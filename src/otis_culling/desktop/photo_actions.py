@@ -8,7 +8,14 @@ def style_decision(button, keep):
                          "border-radius:4px; padding:4px 8px;} QPushButton:focus {border:2px solid white;}")
 
 
-def label_choices(keep_button, reject_button, name, *, comparing=False):
+def label_choices(keep_button, reject_button, name, *, comparing=False, pair=False):
+    if pair:
+        for button, label in ((keep_button, "Giữ cả 2"), (reject_button, "Bỏ cả 2")):
+            title = f"{label} · {name}"
+            button.setText(label)
+            button.setAccessibleName(title)
+            button.setToolTip(title)
+        return
     for button, verb in ((keep_button, "Giữ"), (reject_button, "Bỏ")):
         label = f"{verb} ảnh bên trái" if comparing else verb
         title = f"{label} · {name}" if comparing else f"{verb} {name}"

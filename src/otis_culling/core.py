@@ -159,7 +159,7 @@ def policy_disposition(status, decision, quality):
     if decision.override is not None:
         return ("keep" if decision.override else "reject"), "MANUAL"
     if quality.get("merge_protected"):
-        return "keep", "MERGE_PROTECTED"
+        return "review", "MERGE_SOURCE"
     relation = quality.get("burst_v3", {})
     if relation.get("exception") == "NO_USABLE_REP":
         return result["action"], result["winning"]

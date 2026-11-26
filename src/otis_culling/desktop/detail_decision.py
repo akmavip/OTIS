@@ -32,6 +32,11 @@ def _visibility_witness(record, issue, lookup):
 
 
 def comparison_record(record, lookup, records, focus_issue=None):
+    if record.quality_evidence.get("merge_protected"):
+        from ..culling.merge_review import merge_partners
+        partners = merge_partners(list(records), record)
+        if partners:
+            return lookup(partners[0].asset.asset_id) or partners[0]
     rel = record.quality_evidence.get("burst_v3", {})
     if rel.get("state") == "PROVISIONAL":
         return None

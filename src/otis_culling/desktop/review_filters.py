@@ -99,6 +99,8 @@ def tags(record, *, reason=None):
         if chosen and {f["face_id"] for f in faces} == chosen and all(
                 f.get("validity") == "VALID" and f.get("eye_status") == "OPEN" for f in faces):
             codes.add("OPEN_EYES")
+    if record.quality_evidence.get("merge_protected"):
+        codes.add("MERGE_SOURCE")
     return {canonical(c) for c in codes} - HIDDEN_CODES
 
 

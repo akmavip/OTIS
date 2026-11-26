@@ -441,3 +441,11 @@ def export_plan(path, records):
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def merge_partners(records, record):
+    scene = record.quality_evidence.get("burst_v3", {}).get("scene_id")
+    if not record.quality_evidence.get(PROTECT) or not scene:
+        return []
+    return [r for r in records if r is not record and r.quality_evidence.get(PROTECT)
+            and r.quality_evidence.get("burst_v3", {}).get("scene_id") == scene]

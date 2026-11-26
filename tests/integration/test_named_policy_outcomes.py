@@ -53,7 +53,7 @@ def test_review_outranks_reject_and_protections_precede_rules(tmp_path):
     assert needs_review(record)
     assert len(record.quality_evidence["policy_result"]["rules"]) == 2
     record.quality_evidence["merge_protected"] = True
-    assert disposition(record) == "keep"
+    assert disposition(record) == "review"
     record.decision.override = False
     assert disposition(record) == "reject"
     record.decision.issues.add("PAIR_CONFLICT")

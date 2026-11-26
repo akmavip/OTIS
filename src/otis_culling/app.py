@@ -1873,7 +1873,9 @@ class MainWindow(QMainWindow):
                 "Ảnh không đọc được hoặc RAW chưa hỗ trợ; không thể quyết định."
             )
             return
-        return self._record_review([record], keep)
+        from .culling.merge_review import merge_partners
+        partners = [r for r in merge_partners(self.model.analyses, record) if r.status == "OK"]
+        return self._record_review([record, *partners], keep)
 
     @Slot(str)
     def toggle_keep(self, asset_id: str):
