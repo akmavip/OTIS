@@ -20,7 +20,8 @@ EYE_LABELS = {"OPEN": "Mở", "CLOSED": "Nhắm rõ", "SQUINT_SMILE": "Nheo khi 
               "HEAD_DOWN": "Nhìn xuống", "UNKNOWN": "Khó xác định"}
 REGIONS = {"left_eye": "mắt trái", "right_eye": "mắt phải", "nose": "mũi", "mouth": "miệng"}
 FACE_CODES = {"BLUR", "EYES_CLOSED", "EYE_UNCERTAIN", "HEAD_DOWN_EYE"}
-SCENE_CODES = {"AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER"}
+SCENE_CODES = {"AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER", "EDGE_INTRUDER"}
+EDGE = 0.08
 
 
 
@@ -165,6 +166,7 @@ def _subject_warnings(record, settings):
     issues = record.decision.issues
     prior_face_failure = bool(issues & {"BLUR", "EYES_CLOSED"})
     issues.difference_update(SCENE_CODES)
+    record.quality_evidence["edge_regions"] = []
     if faces:
         for f in faces:
             note = policy.get("annotations", {}).get(f["face_id"])
@@ -235,6 +237,33 @@ def _subject_warnings(record, settings):
         role = policy.get("roles", {}).get(body_id, "AUTO")
         missing.append({"face_id": body_id, "body_region": body["region"], "significance": role})
     record.quality_evidence["unlocated_faces"] = missing
+
+    def touches_edge(box):
+        x, y, w, h = box
+        return x < EDGE or y < EDGE or x + w > 1 - EDGE or y + h > 1 - EDGE
+
+    def valid_box(box):
+        return (isinstance(box, (list, tuple)) and len(box) == 4
+                and all(type(v) in (int, float) and isfinite(v) for v in box))
+
+    body_ids = set(context.get("body_ids", ()))
+    for i, body in enumerate(bodies):
+        if f"body-{i}" in body_ids:
+            continue
+        index = body.get("face_index")
+        body_face = faces[index] if type(index) is int and 0 <= index < len(faces) else None
+        region = body.get("region")
+        flagged = []
+        if (valid_box(region) and touches_edge(region) and region[2] * region[3] >= 0.01
+                and not (body_face is not None and body_face.get("significance") in {"SUBJECT", "PINNED"})):
+            flagged.append(region)
+        for hand in (body.get("hands") or {}).values():
+            hand_box = (hand or {}).get("region")
+            if valid_box(hand_box) and touches_edge(hand_box):
+                flagged.append(hand_box)
+        for box in flagged:
+            issues.add("EDGE_INTRUDER")
+            record.quality_evidence["edge_regions"].append({"code": "EDGE_INTRUDER", "region": "body", "box": list(box)})
     evidence = spatial_group(record, settings)
     record.quality_evidence["outsider_group"] = evidence
     if evidence["status"] == "CONFIRMED":

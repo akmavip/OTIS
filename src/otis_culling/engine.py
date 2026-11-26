@@ -49,6 +49,13 @@ def _make_thumbnail(rgb: np.ndarray, max_side: int = 450) -> bytes:
     return stream.getvalue()
 
 
+def glare_fraction(rgb: np.ndarray) -> float:
+    """Share of pixels that are nearly pure white (HSV V >= 250 and S <= 30)."""
+    import cv2
+    hsv = cv2.cvtColor(np.ascontiguousarray(rgb, dtype=np.uint8), cv2.COLOR_RGB2HSV)
+    return round(float(np.mean((hsv[..., 2] >= 250) & (hsv[..., 1] <= 30))), 5)
+
+
 def _signature(rgb: np.ndarray) -> tuple[float, ...]:
     # Keep the existing float32 pixel order, including its rounding on large
     # frames. Alternative integer sums or float64 moments change saved evidence.
@@ -160,6 +167,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 capture_histogram=bool(opts.workflow_version == 3 and opts.decision_policy),
             )
             record.quality_evidence = json.loads(json.dumps(asdict(metrics), allow_nan=False))
+            if opts.workflow_version >= 3:
+                record.quality_evidence["glare_fraction"] = glare_fraction(rgb)
             from .media.pose_warning import classify_tilt
             frame_tilt = classify_tilt(
                 metrics.frame_tilt.measured_degrees,
