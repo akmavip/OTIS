@@ -295,6 +295,8 @@ class LocalFaceAnalyzer:
                         eye_look_down=_min("eyeLookDownLeft", "eyeLookDownRight"),
                         eye_blink_left=blend.get("eyeBlinkLeft"),
                         eye_blink_right=blend.get("eyeBlinkRight"))
+            from .models.expression import expression_score
+            item["expression"] = expression_score(item)
             from .models.subject_measurements import measure_face
             item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
             from .models.face_parsing import FaceParser
