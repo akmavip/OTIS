@@ -816,3 +816,5 @@ class PhotoDetailDialog(DetailOverlay):
                 self.on_toggle(asset_id)
         if self._review_model is None:
             self.refresh_current()
+        if self.index + 1 < len(self.records):
+            self.next_photo()

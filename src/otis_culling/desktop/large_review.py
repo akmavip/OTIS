@@ -344,9 +344,18 @@ class LargeReview(QWidget):
             self.review.grid.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Toggle)
 
     def _decide(self, keep):
-        record = self.review.model.get(self.review.model.visible_index(self.active_asset_id))
+        model = self.review.model
+        index = model.visible_index(self.active_asset_id)
+        record = model.get(model.index(index.row(), 0)) if index.isValid() else None
+        next_id = None
+        if index.isValid() and model.rowCount() > 1:
+            following = model.get(model.index((index.row() + 1) % model.rowCount(), 0))
+            next_id = following.asset.asset_id if following is not None else None
         if record is not None and (displayed_outcome(record) is not keep or record.decision.override is not keep):
             self.review.set_manual_choice(record.asset.asset_id, keep)
+        if next_id is not None and model.visible_index(next_id).isValid():
+            self.active_asset_id = next_id
+            self.refresh()
 
     def _open_detail(self):
         if self.review.model.visible_index(self.active_asset_id).isValid():
