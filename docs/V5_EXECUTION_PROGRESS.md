@@ -195,3 +195,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - Kế hoạch retouch xác định đúng thành viên nguồn ghép; ảnh cùng cảnh hoặc pin độc lập không bị đưa vào thao tác review theo nhóm. Đổi fixture legacy thành kế hoạch có assignment thật, thêm ca không có assignment.
 - RED rev2-independent-red (2 FAIL G6). GREEN rev2-independent-green (97 PASS tổng); rev2-merge-scope-regression (29 PASS exit 0, 13.219s) gồm retouch, undo/bulk, detail comparison và review queue.
 - BLOCKED: tạo cặp thủ công mới, UI, persistence hai chiều và undo/redo của thao tác Giữ cả 2 vẫn chưa nghiệm thu. Không coi ledger này là G6 PASS.
+
+## Task 5.2 - Công cụ so sánh có xác minh receipt
+
+- So sánh theo membership và source family, receipt actual exit/hash/identity, canonical grouping/representative, manual/merge, n_OK, quota, churn, cache và độ phủ nhãn. Baseline lịch sử LIMITED; không suy ra timing có thể so sánh khi thiếu provenance.
+- RED rev2-independent-red (14 FAIL vì thiếu công cụ). GREEN rev2-independent-green (97 PASS tổng, gồm 14 ca comparator và 10 ca evaluator/wrapper liên quan theo inventory). Trace `runs/<name>/receipt.json` và JUnit của campaign gốc.
+- Full 844 chưa được phép theo prerequisite freeze; không có std-cold, cautious-reclassify, std-warm mới. Tiếp tục Task 4.1 độc lập và candidate G12 chỉ để kiểm thử.
