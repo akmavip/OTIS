@@ -99,8 +99,8 @@ def _entry(kind,key,box,source,role_signals,intrusion_signals,confirmed):
                 object_id=key,role="OUTSIDE_GROUP" if role_signals else "UNKNOWN",source=source,
                 edge_contact=dist<=tol+EPS,edge_distance=round(dist,8),
                 status="CONFIRMED" if confirmed else "SUSPECT",
-                reason=("Ng??i ngo?i nh?m b? c?t t?i m?p khung, c? b?ng ch?ng ??c l?p." if confirmed else
-                        "V?ng g?n m?p khung, ch?a ?? b?ng ch?ng ?? x?c nh?n ng??i l?t khung."),
+                reason=("Người ngoài nhóm bị cắt tại mép khung, có bằng chứng độc lập." if confirmed else
+                        "Vùng gần mép khung, chưa đủ bằng chứng để xác nhận người lọt khung."),
                 corroboration={"role":role_signals,"intrusion":intrusion_signals})
 
 

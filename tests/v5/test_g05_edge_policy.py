@@ -157,3 +157,36 @@ def test_persistent_central_participant_not_displaced_by_transient_cut_face(tmp_
     analyze_scene_subjects(rows,cfg)
     assert "edge" in rows[0].quality_evidence["subject_context"]["face_ids"]
     assert not confirmed_intruder(rows[0],cfg)
+
+
+def test_confirmed_body_edge_precedes_independent_eye_rejection_and_quota(tmp_path):
+    """Reproduce competing real rules without fabricating a CONFIRMED status."""
+    r = intruder(tmp_path)
+    cfg = settings("standard")
+    r.face_evidence["face_observations"][0].update(
+        left_ear=.06, right_ear=.06, left_blink_score=5., right_blink_score=5.,
+        blink_score=5., eye_status="CLOSED",
+        visibility_measured={"left_eye": "CLEAR", "right_eye": "CLEAR", "nose": "CLEAR", "mouth": "CLEAR"})
+    analyze_scene_subjects([r], cfg)
+    assert confirmed_intruder(r, cfg)
+    r.decision.issues.add("EYES_CLOSED")
+    evaluate(r, cfg)
+    result = r.quality_evidence["policy_result"]
+    rules = {entry["code"]: entry for entry in result["rules"]}
+    assert rules["EYES_CLOSED"]["action"] == "reject"
+    assert rules["EDGE_INTRUDER"]["action"] == "reject"
+    assert disposition(r) == "reject"
+    assert result["final_reason"] == "EDGE_INTRUDER"
+    report = apply_review_quota([r], cfg)
+    assert report["review_count"] == 0 and not report["conflict"]
+    assert disposition(r) == "reject"
+    assert r.quality_evidence["policy_result"]["final_reason"] == "EDGE_INTRUDER"
+
+
+def test_edge_reason_is_readable_vietnamese(tmp_path):
+    r = intruder(tmp_path)
+    cfg = settings("standard")
+    analyze_scene_subjects([r], cfg)
+    assert confirmed_intruder(r, cfg)
+    reason = r.quality_evidence["edge_regions"][0]["reason"]
+    assert reason == "Người ngoài nhóm bị cắt tại mép khung, có bằng chứng độc lập."
