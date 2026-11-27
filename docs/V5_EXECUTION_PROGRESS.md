@@ -312,3 +312,14 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - tools/eval/verify_v5_smoke.py kiểm wrapper/child exit, identity candidate/đường dẫn và PID dựa trên create time, checksum model/ảnh nằm trong subset, profile cách ly, PNG và các tác vụ UIA cần có, ảnh COPY và SQLite đã đóng. Một receipt quy định đúng một scale 100% hoặc 125%. Các receipt chỉ startup hay một JPEG tổng hợp không đạt hợp đồng full-acceptance.
 - g12-native-receipt-contract-red 18 FAIL do thiếu validator. g12-native-receipt-contract-verified 65 PASS actual exit 0. Test tổng hợp kiểm hợp đồng; collector đầy đủ và acceptance native thật vẫn cần thực hiện.
+
+## Task 5.5/5.6 - Candidate 0cfc89d và native một JPEG
+
+- build-candidate-v5-0cfc89d PASS actual exit 0 sau 139.547s. Candidate SHA-256 14254a5a570c96485a10a2e2ab3dd39cc4a2a60a3c282574e0631fe36dfa0bd4, 163471086 byte, Authenticode NotSigned, exact source [private-id]. pip check PASS. Bản relocated kiểm 8 sidecar, 5 asset bundled và dependency lock.
+- native-v5-0cfc89d-one-jpeg-100 và -125 PASS actual exit 0, 24.281s/24.203s, 4 PID mỗi lượt thoát 0. UIA chọn đúng source và SQLite giữ một JPEG OK đúng SHA sau close. Hai receipt raw-state-100-verified và raw-state-125-verified xác minh raw cache key, payload checksum và chữ ký model sau đóng. Lượt raw-state-100 đầu FAIL do script kiểm đọc sai nhánh fingerprint trong JSON; không chạy lại analysis.
+- Giữ trạng thái RELEASE NOT APPROVED. Native COPY và các luồng E2E đầy đủ chưa đạt. Không thay EXE đang dùng, không chạy 844.
+
+## Task 0.2/5.1 - Windows heartbeat khi có tiến trình đọc
+
+- rev2-source-full-0cfc89d INCOMPLETE sau 121.031s do PermissionError ở lần thay heartbeat JSON. Không JUnit và không coi exit null là lỗi sản phẩm. File heartbeat.json.partial của tick 120s tồn tại còn bản trước ở tick 110s; QA đã thu dọn đúng cây PID.
+- g00-atomic-heartbeat-sharing-red tái hiện WinError 5 bằng Win32 handle đọc heartbeat không có FILE_SHARE_DELETE. Ghi JSON vẫn fsync và atomic replace; retry tối đa 0.95s chỉ với Windows access/sharing/lock violation. g00-atomic-heartbeat-sharing-verified 57 PASS actual exit 0. Tiếp tục source suite dùng lại đúng inventory và OUT_OF_SCOPE, giữ riêng receipt thất bại.

@@ -39,6 +39,41 @@ def test_normal_exit(tmp_path):
     assert "real child" in (tmp_path / "ok/stdout.log").read_text()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing violation semantics")
+def test_atomic_heartbeat_survives_a_reader_without_delete_sharing(tmp_path, monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+
+    path = tmp_path / "heartbeat.json"
+    qa.atomic_json(path, {"elapsed": 10})
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_file = kernel.CreateFileW
+    open_file.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                          wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    open_file.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    reader = open_file(str(path), 0x80000000, 0x00000001 | 0x00000002, None, 3, 0x80, None)
+    assert reader not in (None, ctypes.c_void_p(-1).value)
+    waited = []
+
+    def reader_finishes(delay):
+        waited.append(delay)
+        assert path.read_text(encoding="utf-8").strip().endswith("}")
+        assert close(reader)
+
+    try:
+        monkeypatch.setattr(qa.time, "sleep", reader_finishes)
+        qa.atomic_json(path, {"elapsed": 20})
+    finally:
+        if not waited:
+            close(reader)
+    assert len(waited) == 1
+    assert qa.read_json(path) == {"elapsed": 20}
+    assert not path.with_suffix(".json.partial").exists()
+
+
 def test_inventory_missing_duplicate_skip_and_failed():
     r = {"status": "PASS", "pass": True, "nodeids": ["a", "b"], "results": {"a":"PASS","b":"SKIP"}}
     report = qa.report_suite([r, r], ["a","b","c"])

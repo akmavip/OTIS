@@ -47,7 +47,16 @@ def atomic_json(path, data):
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
-    temp.replace(path)
+    # A Windows reader that opened the previous snapshot without delete
+    # sharing can briefly prevent an atomic replacement.
+    for attempt in range(20):
+        try:
+            temp.replace(path)
+            return
+        except PermissionError as exc:
+            if attempt == 19 or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(.05)
 
 
 def digest(path):
