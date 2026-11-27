@@ -7,9 +7,9 @@ from uuid import uuid4
 from .storage.transactions import atomic_write
 
 FACTORY = "otis"
-MODES = {"automatic": "Tự động", "less_review": "Ít duyệt"}
-MODE_LABELS = {**MODES, "cautious": "Thận trọng (cũ)"}
-ALL_MODES = ("automatic", "less_review", "cautious")
+MODES = {"automatic": "Tự động", "less_review": "Ít duyệt", "cautious": "Thận trọng"}
+MODE_LABELS = {**MODES, "standard": "Lọc tiêu chuẩn"}
+ALL_MODES = ("automatic", "less_review", "cautious", "standard")
 ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
            "technical": "Chưa đo được"}
 RULES = {
@@ -26,9 +26,11 @@ RULES = {
     "FACE_CHECK_UNAVAILABLE": "Bộ đo mặt / mắt bị lỗi",
     "MOTION_BLUR": "Rung / nhòe chuyển động",
     "TURNED_AWAY": "Quay lưng / quay ngang trong ảnh nhóm",
+    "EVIDENCE_UNKNOWN": "Chủ thể chưa đủ bằng chứng đo",
     "EDGE_INTRUDER": "Người hoặc tay lọt mép khung",
 }
-REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "MOTION_BLUR", "DARK_IMAGE"}
+LEGACY_REJECTABLE = {"EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "MOTION_BLUR", "DARK_IMAGE"}
+REJECTABLE = LEGACY_REJECTABLE | {"EDGE_INTRUDER"}
 PARAMS = {
     "minimum_eye_openness": .13, "eye_sensitivity": 67, "blur_sensitivity": 67,
     "duplicate_sensitivity": 50, "intentional_tilt_deg": 10., "tilt_enabled": False,
@@ -38,14 +40,22 @@ PARAMS = {
     "subject_scope": "primary", "representative": "quality",
     "review_quota_percent": 10, "burst_gap_s": 2.0, "keep_wide_and_close": False,
     "allow_group_turned_away": True, "allow_posed_closed_eyes": True,
+    "edge_reject_min_area": .03,
 }
 
 
-def factory_snapshot(mode="less_review"):
-    if mode not in ALL_MODES:
+def policy_schema(policy):
+    # Profile revision is a concurrency token, not the policy schema.
+    return 1 if policy and policy.get("policy_version") == 1 and policy.get("version", 0) >= 1 else 0
+
+
+def factory_snapshot(mode="less_review", *, policy_version=1):
+    if mode not in ALL_MODES or policy_version not in (0, 1) or (mode == "standard" and policy_version == 0):
         raise ValueError("Chế độ lọc không hợp lệ.")
     rules = {}
     for key in RULES:
+        if key == "EVIDENCE_UNKNOWN" and (policy_version == 0 or mode != "cautious"):
+            continue
         action = "keep"
         if key in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}:
             action = "reject"
@@ -55,14 +65,21 @@ def factory_snapshot(mode="less_review"):
             action = "review"
         elif mode == "cautious":
             action = "review"
-        elif mode == "less_review" and key in REJECTABLE | {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "AWAY_FROM_CAMERA"}:
+        elif mode == "less_review" and key in LEGACY_REJECTABLE | {"FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "AWAY_FROM_CAMERA"}:
             action = "review"
-        elif mode == "automatic" and key in {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE"}:
+        elif mode in {"automatic", "standard"} and key in {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE"}:
+            action = "reject"
+        if policy_version == 1 and mode in {"standard", "automatic"} and key == "EDGE_INTRUDER":
             action = "reject"
         # An abstention alone does not ask the photographer to change delivery.
         rules[key] = {"enabled": True, "action": action, "fallback": "keep"}
-    return {"id": FACTORY, "version": 1, "name": "OTIS mặc định", "mode": mode,
-            "params": dict(PARAMS), "rules": rules}
+    params = dict(PARAMS)
+    if policy_version == 0:
+        params.pop("edge_reject_min_area")
+    return {"id": FACTORY, "version": 1, "policy_version": policy_version,
+            "quota_strategy": ({"standard":"hard","cautious":"none"}.get(mode,"soft")
+                               if policy_version == 1 else "soft"),
+            "name": "OTIS mặc định", "mode": mode, "params": params, "rules": rules}
 
 
 def snapshot_settings(settings, snapshot):
@@ -123,6 +140,7 @@ class ProfileStore:
         if row is None:
             raise ValueError("Gu đã bị xóa. Hãy chọn lại.")
         overrides = json.loads(row[2])
+        snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0))
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
@@ -134,8 +152,10 @@ class ProfileStore:
         name = name.strip()
         if not name or name.casefold() == "otis mặc định".casefold():
             raise ValueError("Nhập tên riêng cho gu.")
-        template = factory_snapshot(draft["mode"])
-        changes = {"params": {k: v for k, v in draft["params"].items() if template["params"][k] != v},
+        schema = policy_schema(draft)
+        template = factory_snapshot(draft["mode"], policy_version=schema)
+        changes = {"policy_version": schema,
+                   "params": {k: v for k, v in draft["params"].items() if template["params"][k] != v},
                    "rules": {}}
         for key, rule in draft["rules"].items():
             delta = {k: v for k, v in rule.items() if v != template["rules"][key][k]}

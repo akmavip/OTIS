@@ -127,7 +127,7 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
         from ..otis_profiles import ACTIONS, ALL_MODES, RULES
         if (not isinstance(policy, dict) or policy.get("mode") not in ALL_MODES
                 or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
-                or type(policy.get("version")) is not int or policy["version"] < 1
+                or type(policy.get("version")) is not int or policy["version"] < 0
                 or not isinstance(policy.get("rules"), dict) or not isinstance(policy.get("params"), dict)):
             raise SettingsValidationError("INVALID_SETTING:decision_policy")
         for code, rule in policy["rules"].items():
@@ -135,11 +135,15 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
                     or type(rule.get("enabled")) is not bool or rule.get("action") not in ACTIONS
                     or rule.get("fallback") not in {"keep", "review", "technical"}):
                 raise SettingsValidationError("INVALID_SETTING:decision_rule")
+        if "policy_version" in policy and (type(policy["policy_version"]) is not int or policy["policy_version"] not in (0, 1)):
+            raise SettingsValidationError("INVALID_SETTING:policy_version")
+        if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
+            raise SettingsValidationError("INVALID_SETTING:quota_strategy")
         params = policy["params"]
         if params.get("moment_style", "off") not in ("off", "strict", "balanced", "compact"):
             raise SettingsValidationError("INVALID_SETTING:moment_style")
         for name, lo, hi, integer in (("dark_fraction", 0, 1, False), ("dark_pixel_level", 0, 255, True),
-                ("cluster_min", 2, 12, True), ("cluster_gap", .5, 10, False)):
+                ("cluster_min", 2, 12, True), ("cluster_gap", .5, 10, False), ("edge_reject_min_area", .01, 1., False)):
             if name in params:
                 value = params[name]
                 if type(value) not in ((int,) if integer else (int, float)) or not lo <= value <= hi:

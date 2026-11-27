@@ -125,10 +125,18 @@ def resolve_set(records):
     """Choose a representative from a confirmed set with current manual locks."""
     from .burst import EDITORIAL_BASES
     ordered = sorted(records, key=lambda r: (r.decision.machine_rank or 10**9, r.asset.asset_id))
-    deliverable = [r for r in ordered if has_deliverable_source(r)]
+    from ..otis_profiles import policy_schema
+    def modern(r):
+        return bool(policy_schema(r.quality_evidence.get("policy_result", {}).get("profile", {})))
+    def safe(r):
+        return has_deliverable_source(r) and not (modern(r) and
+            (r.quality_evidence.get("merge_protected") or
+             r.quality_evidence.get("policy_result", {}).get("action") == "technical"))
+    deliverable = [r for r in ordered if safe(r)]
     kept = [r for r in deliverable if r.decision.override is True]
     available = [r for r in deliverable if r.decision.override is not False
-                 and r.quality_evidence[KEY].get('representative_eligible', True)]
+                 and r.quality_evidence[KEY].get('representative_eligible', True)
+                 and (not modern(r) or r.quality_evidence.get("policy_result", {}).get("action") == "keep")]
     rep = next(iter(kept or available), None)
     clean = len(deliverable) == len(ordered) and all(
         not r.quality_evidence.get("merge_protected") and
@@ -137,6 +145,8 @@ def resolve_set(records):
         for r in ordered)
     group_name = min((r.asset.path.stem for r in ordered), key=lambda name: (name.casefold(), name))
     exception = None
+    if len(kept) > 1 and any(modern(r) for r in kept):
+        clean = False
     if len(kept) > 1 and not clean:
         exception = 'MULTIPLE_KEPT'
     elif rep is None:

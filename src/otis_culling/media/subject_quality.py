@@ -152,7 +152,8 @@ def measure_subject_quality(record, rgb=None):
 
 def modern_subject_quality(settings):
     policy = getattr(settings, "decision_policy", None) or {}
-    return getattr(settings, "workflow_version", 2) == 3 and (policy.get("version") or 0) >= 1
+    from ..otis_profiles import policy_schema
+    return getattr(settings, "workflow_version", 2) == 3 and bool(policy_schema(policy))
 
 
 def measured_blur_faces(record, settings):

@@ -44,13 +44,14 @@ def test_bilateral_reject_requires_valid_subject_and_both_scores(tmp_path):
     assert disposition(record) == "keep"
 
 
-def test_review_outranks_reject_and_protections_precede_rules(tmp_path):
+@pytest.mark.parametrize("schema,expected", [(0,"review"),(1,"reject")])
+def test_rule_precedence_and_protections(tmp_path,schema,expected):
     record = photo(tmp_path, ["EYES_CLOSED", "EYE_UNCERTAIN"])
     record.face_evidence["face_observations"] = [face()]
-    opts = settings()
+    opts = snapshot_settings(CullingSettings(workflow_version=3),factory_snapshot("automatic",policy_version=schema))
     opts.decision_policy["rules"]["EYE_UNCERTAIN"]["action"] = "review"
     evaluate(record, opts)
-    assert needs_review(record)
+    assert disposition(record) == expected
     assert len(record.quality_evidence["policy_result"]["rules"]) == 2
     record.quality_evidence["merge_protected"] = True
     assert disposition(record) == "review"
@@ -85,9 +86,10 @@ def test_dark_histogram_exact_threshold_and_old_missing_data(tmp_path):
     assert "DARK_IMAGE" in row.quality_evidence["policy_result"]["needs_reanalysis"]
 
 
-def test_storage_keeps_snapshot_and_counts_only_semantic_outcomes(tmp_path):
+@pytest.mark.parametrize("schema", [0,1])
+def test_storage_keeps_snapshot_and_counts_only_semantic_outcomes(tmp_path,schema):
     row = photo(tmp_path, ["FACE_CHECK_UNAVAILABLE"])
-    opts = settings()
+    opts = snapshot_settings(CullingSettings(workflow_version=3),factory_snapshot("automatic",policy_version=schema))
     evaluate(row, opts)
     assert disposition(row) == "technical"
     catalog = SessionCatalog(tmp_path / "catalog.sqlite")
@@ -100,7 +102,11 @@ def test_storage_keeps_snapshot_and_counts_only_semantic_outcomes(tmp_path):
     saved.decision.set_manual(True)
     catalog.update_decisions(run.run_id, [saved], manual_review=True)
     entry, (saved,), _ = catalog.load_run_snapshot(run.run_id)
-    assert entry.kept == 1 and saved.quality_evidence["policy_result"]["final_reason"] == "MANUAL"
+    assert saved.decision.override is True
+    if schema == 0:
+        assert entry.kept == 1 and saved.quality_evidence["policy_result"]["final_reason"] == "MANUAL"
+    else:
+        assert entry.kept == 0 and disposition(saved) == "technical"
     catalog.close()
 
 

@@ -6,9 +6,9 @@ from otis_culling.otis_profiles import (ALL_MODES, MODE_LABELS, MODES, PARAMS, R
                                         factory_snapshot)
 
 
-def test_two_visible_modes_and_new_params():
-    assert list(MODES) == ["automatic", "less_review"]
-    assert MODE_LABELS["cautious"] == "Thận trọng (cũ)" and "cautious" in ALL_MODES
+def test_three_visible_modes_and_new_params():
+    assert list(MODES) == ["automatic", "less_review", "cautious"]
+    assert MODE_LABELS["cautious"] == "Thận trọng" and "cautious" in ALL_MODES
     assert PARAMS["review_quota_percent"] == 10 and PARAMS["burst_gap_s"] == 2.0
     assert PARAMS["keep_wide_and_close"] is False and PARAMS["allow_group_turned_away"] is True
     assert PARAMS["allow_posed_closed_eyes"] is True and PARAMS["dark_warning_enabled"] is True
@@ -18,9 +18,10 @@ def test_two_visible_modes_and_new_params():
 def test_factory_actions():
     auto = factory_snapshot("automatic")["rules"]
     assert {k for k, r in auto.items() if r["action"] == "reject"} == {
-        "EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "CONFIRMED_DUPLICATE", "SAME_MOMENT"}
+        "EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "CONFIRMED_DUPLICATE", "SAME_MOMENT", "EDGE_INTRUDER"}
     assert auto["TURNED_AWAY"]["action"] == "review" and auto["SIMILAR_REVIEW"]["action"] == "review"
-    assert auto["EDGE_INTRUDER"]["action"] == "keep"
+    assert auto["EDGE_INTRUDER"]["action"] == "reject"
+    assert factory_snapshot("automatic", policy_version=0)["rules"]["EDGE_INTRUDER"]["action"] == "keep"
     less = factory_snapshot("less_review")["rules"]
     assert less["MOTION_BLUR"]["action"] == "review" and less["DARK_IMAGE"]["action"] == "review"
     assert factory_snapshot("cautious")["mode"] == "cautious"

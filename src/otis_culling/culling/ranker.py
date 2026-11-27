@@ -54,6 +54,8 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
     person_sets = {}
     already_rejected = {r.asset.asset_id for r in members
                         if not r.decision.auto_keep and "GROUP_WAS_KEPT" not in r.decision.reason_codes}
+    from ..otis_profiles import policy_schema
+    modern = bool(policy_schema(settings.decision_policy))
     for rec in members:
         faces = [f for f in rec.face_evidence.get("face_observations", ())
                  if f.get("validity") == "VALID" and f.get("significance") != "BACKGROUND"]
@@ -72,6 +74,11 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
                 visibility[rec.asset.asset_id] = sum(
                     f.get("visibility", {}).get(k) == "UNCERTAIN"
                     for f in faces for k in ("left_eye", "right_eye", "mouth"))
+        if modern:
+            result = rec.quality_evidence.get("policy_result", {})
+            if (result.get("action") in {"reject","review","technical"} or rec.decision.override is False
+                    or rec.quality_evidence.get("merge_protected")):
+                already_rejected.add(rec.asset.asset_id)
         signals[rec.asset.asset_id] = rank_signals(rec, faces)
         person_sets[rec.asset.asset_id] = frozenset(f.get("scene_person_id") for f in faces)
         scores = [f["normalized_face_blur"] for f in faces if _valid(f.get("normalized_face_blur"))]

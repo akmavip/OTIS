@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, REJECTABLE, RULES, ProfileStore,
-    factory_snapshot, snapshot_settings,
+    factory_snapshot, snapshot_settings, policy_schema,
 )
 from ..storage.transactions import atomic_write
 
@@ -30,6 +30,7 @@ NUMERIC = {
     "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
     "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
     "review_quota_percent": ("Hạn mức Duyệt", 5, 15, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt."),
+    "edge_reject_min_area": ("Diện tích thân lọt khung", .01, 1., .01, "", "Chỉ xét loại khi có đủ bằng chứng người ngoài nhóm và cản khung."),
     "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
 }
 TOGGLES = {"dark_warning_enabled": "Đo vùng tối",
@@ -141,7 +142,7 @@ class ProfileController:
         if self.store.personal_enabled():
             selected = self.snapshot()
         else:
-            selected = factory_snapshot("automatic")
+            selected = factory_snapshot("standard")
             selected["name"] = "Lọc tiêu chuẩn"
             settings = replace(settings, learn_preferences=False, studio_pitch_deg=None)
         return snapshot_settings(settings, selected)
@@ -392,6 +393,13 @@ class ProfileEditor(QDialog):
 
     def fill(self, snapshot):
         self.loading = True
+        for key, w in self.inputs.items():
+            w.setEnabled(key in snapshot["params"])
+            if key not in snapshot["params"] and key == "edge_reject_min_area":
+                w.setValue(PARAMS[key])
+        for key, controls in self.rule_inputs.items():
+            for control in controls:
+                control.setEnabled(key in snapshot["rules"])
         for key, value in snapshot["params"].items():
             w = self.inputs.get(key)
             if w is None:
@@ -410,7 +418,7 @@ class ProfileEditor(QDialog):
             check.setChecked(values["enabled"])
             choose(action, values["action"])
             choose(fallback, values["fallback"])
-            base = factory_snapshot(snapshot["mode"])["rules"][key]
+            base = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot))["rules"][key]
             for control, field in ((action, "action"), (fallback, "fallback")):
                 control.setToolTip("OTIS: " + ACTIONS[base[field]] + " · Đã lưu: " + ACTIONS[self.original["rules"][key][field]])
         self.loading = False
@@ -419,9 +427,13 @@ class ProfileEditor(QDialog):
     def draft(self):
         snapshot = deepcopy(self.original)
         for key, w in self.inputs.items():
+            if key not in snapshot["params"]:
+                continue
             snapshot["params"][key] = (w.currentData() if isinstance(w, QComboBox) else
                                        w.isChecked() if isinstance(w,QCheckBox) else w.value())
         for key, (check, act, fallback) in self.rule_inputs.items():
+            if key not in snapshot["rules"]:
+                continue
             snapshot["rules"][key] = dict(enabled=check.isChecked(), action=act.currentData(), fallback=fallback.currentData())
         return snapshot
 
@@ -441,7 +453,7 @@ class ProfileEditor(QDialog):
             self.impact.setText("Thử trên phiên đang xem để tính số ảnh đổi nhóm.")
 
     def reset(self):
-        self.fill(factory_snapshot(self.modes.currentData()))
+        self.fill(factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original)))
 
     def persist(self, snapshot, title, *, new=False, default=False):
         name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new else snapshot["name"])

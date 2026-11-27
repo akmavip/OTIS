@@ -140,6 +140,9 @@ def _clean_spare(decision, quality):
 
 
 def visible_override(record):
+    from .otis_profiles import policy_schema
+    if policy_schema(record.quality_evidence.get("policy_result", {}).get("profile")):
+        return record.decision.override
     if record.decision.override is True and _clean_spare(record.decision, record.quality_evidence):
         return None
     return record.decision.override
@@ -153,6 +156,16 @@ def policy_disposition(status, decision, quality):
         return "technical", "STALE_SOURCE"
     if "PAIR_CONFLICT" in decision.issues:
         return "source", "PAIR_CONFLICT"
+    modern = result.get("profile", {}).get("policy_version") == 1 and result.get("profile", {}).get("version", 0) >= 1
+    if modern:
+        if result["action"] == "technical":
+            return result["action"], result["winning"]
+        if decision.override is not None:
+            return ("keep" if decision.override else "reject"), "MANUAL"
+        if quality.get("merge_protected"):
+            return "review", "MERGE_SOURCE"
+        if result["action"] == "reject":
+            return result["action"], result["winning"]
     if decision.override is not False and _clean_spare(decision, quality):
         reason = "SAME_MOMENT" if quality["burst_v3"]["state"] == "MOMENT" else "CONFIRMED_DUPLICATE"
         return "reject", reason

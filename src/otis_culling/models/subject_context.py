@@ -63,6 +63,10 @@ def select_context(record, intent, scope):
              and _valid_box(f.get("face_region"))]
     roles = record.quality_evidence.get("subject_policy", {}).get("roles", {})
     evidence = record.quality_evidence.get("subject_roles_v5", {})
+    # Role classification marks a transient peripheral candidate only in an
+    # eligible natural scene. Never use this for an explicit all-person scope.
+    deferred = {k for k,v in evidence.items() if "TRANSIENT_PERIPHERAL_DETECTION" in v.get("supporting_signals", ())} if scope != "all" else set()
+    faces = [f for f in faces if f["face_id"] not in deferred]
     bodies = []
     row = _standing_row(faces)
     selected = []
@@ -70,7 +74,7 @@ def select_context(record, intent, scope):
     body_faces = {}
     for i, body in enumerate(record.quality_evidence.get("variant_observation", {}).get("people", [])):
         key = f"body-{i}"
-        if not _valid_box(body.get("region")) or roles.get(key) == "BACKGROUND" or evidence.get(key, {}).get("role") in {"BACKGROUND","PICTURED"}:
+        if key in deferred or not _valid_box(body.get("region")) or roles.get(key) == "BACKGROUND" or evidence.get(key, {}).get("role") in {"BACKGROUND","PICTURED"}:
             continue
         idx = body.get("face_index")
         face = observations[idx] if type(idx) is int and 0 <= idx < len(observations) else None
@@ -115,6 +119,8 @@ def select_context(record, intent, scope):
         if not body_ids and faces:
             scores = [_prominence(f) for f in faces]
             selected = [f for f, score in zip(faces, scores) if score >= .72 * max(scores)]
+    if deferred and not nominated:
+        selected.extend(f for f in faces if "PERSISTENT_CENTRAL_PARTICIPANT" in evidence.get(f["face_id"], {}).get("supporting_signals", ()))
     chosen = {f["face_id"] for f in selected}
     return {"face_ids": [f["face_id"] for f in observations if f["face_id"] in chosen],
             "body_ids": body_ids, "unmeasured_body_ids": [key for key in body_ids if not body_faces[key]],

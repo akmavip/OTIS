@@ -351,10 +351,10 @@ def mark_posed_closed(tracks, records):
                     first["posed_closed"] = second["posed_closed"] = True
 
 
-def assign_auto_roles(record, scene_members=()):
+def assign_auto_roles(record, scene_members=(), *, contextual=False):
     """Derive display significance from V5 role evidence, not image sharpness."""
     from .subject_roles_v5 import classify_subject_roles
-    evidence = classify_subject_roles(record, scene_members)
+    evidence = classify_subject_roles(record, scene_members, contextual=contextual)
     record.quality_evidence["subject_roles_v5"] = evidence
     manual = record.quality_evidence.get("subject_policy", {}).get("roles", {})
     for face in _face_list(record):
@@ -374,13 +374,16 @@ def analyze_scene_subjects(scene_members, settings):
     for track in tracks.values():
         _measure_track(track, len(scene_members))
     mark_posed_closed(tracks, scene_members)
-    for row in scene_members:
-        assign_auto_roles(row, scene_members)
     snapshot = getattr(settings, "decision_policy", None)
     params = (snapshot or {}).get("params", {})
     default_intent = {"group_camera": "GROUP", "posed": "PORTRAIT"}.get(params.get("scene_intent"), "NATURAL")
+    from ..otis_profiles import policy_schema
     for row in scene_members:
         intent = row.quality_evidence.get("subject_policy", {}).get("intent", default_intent)
+        contextual = (bool(policy_schema(snapshot)) and intent in {"NATURAL","REPORTAGE"}
+                      and params.get("subject_scope","primary") == "primary"
+                      and not row.quality_evidence.get("merge_protected"))
+        assign_auto_roles(row, scene_members, contextual=contextual)
         row.quality_evidence["effective_scene_intent"] = intent
         if snapshot:
             row.quality_evidence["subject_context"] = select_context(row, intent, params.get("subject_scope", "primary"))

@@ -2,6 +2,7 @@
 from math import isfinite
 
 from ..analysis import blur_threshold
+from ..otis_profiles import policy_schema
 from ..models.face_observations import scene_eye_status, selected_subjects
 
 
@@ -116,6 +117,30 @@ def _context_supports(code, record, settings, intent):
     return False
 
 
+def evidence_unknown(record, settings=None):
+    quality = record.quality_evidence
+    if quality.get("raw_evidence_v5", {}).get("state") in {"FAILED", "NOT_APPLICABLE"}:
+        return False
+    context = quality.get("subject_context")
+    if context is None:
+        return False
+    from ..media.subject_quality import measure_subject_quality
+    view = measure_subject_quality(record)
+    aligned = set(context.get("coordinated_face_ids", ()))
+    for key, item in view["subjects"].items():
+        if item["kind"] == "body":
+            if key in context.get("unmeasured_body_ids", ()) and item["eyes"]["state"] != "NOT_APPLICABLE":
+                return True
+            continue
+        if key in aligned:
+            continue
+        if (settings is None or settings.blur_sensitivity) and item["focus"]["state"] == "UNKNOWN":
+            return True
+        if (settings is None or settings.eye_sensitivity) and item["eyes"]["state"] == "UNKNOWN":
+            return True
+    return False
+
+
 def _image_rules(record, settings, params):
     quality, issues = record.quality_evidence, record.decision.issues
     missing = set()
@@ -163,9 +188,13 @@ def evaluate(record, settings):
     quality = record.quality_evidence
     params = policy.get("params", {})
     rules = policy["rules"]
+    modern = bool(policy_schema(policy))
     missing = _image_rules(record, settings, params) if record.status == "OK" else set()
     from ..core import _REVIEW_WARNINGS
     triggered = record.decision.issues.intersection(_REVIEW_WARNINGS) | missing
+    if modern and policy["mode"] == "cautious" and evidence_unknown(record, settings):
+        triggered.add("EVIDENCE_UNKNOWN")
+    model_failed = modern and quality.get("raw_evidence_v5", {}).get("state") == "FAILED"
     relation = quality.get("burst_v3", {})
     if (relation.get("state") == "REVIEW" or relation.get("row_pose_alternative")
             or quality.get("subject_context", {}).get("eye_alternative")):
@@ -192,6 +221,13 @@ def evaluate(record, settings):
     for code in sorted(triggered):
         rule = rules.get(code, {"action":"reject"} if code == "CONFIRMED_DUPLICATE" else {})
         sufficient = code not in missing and _context_supports(code, record, settings, intent)
+        if modern and code == "EDGE_INTRUDER":
+            from ..models.edge_evidence import confirmed_intruder
+            confirmed_edge = confirmed_intruder(record, settings)
+            sufficient = confirmed_edge
+            if policy["mode"] == "cautious" and not confirmed_edge:
+                sufficient = any(e.get("version") == 1 and e.get("status") == "SUSPECT"
+                                 for e in quality.get("edge_regions", ()) if isinstance(e, dict))
         if code == "MOTION_BLUR":
             limit = blur_threshold(settings.blur_sensitivity)
             shown = [f for f in record.face_evidence.get("face_observations", ())
@@ -226,16 +262,21 @@ def evaluate(record, settings):
         applies = not group_only or intent == "GROUP"
         if not applies:
             action = rule.get("fallback", "keep")
-        if action == "reject" and (not sufficient or code not in {
+        allowed_reject = {
                 "EYES_CLOSED", "BLUR", "POSSIBLE_OUTSIDER", "CONFIRMED_DUPLICATE", "SAME_MOMENT",
-                "MOTION_BLUR", "DARK_IMAGE"}):
+                "MOTION_BLUR", "DARK_IMAGE"}
+        if modern and code == "EDGE_INTRUDER" and confirmed_edge:
+            allowed_reject.add("EDGE_INTRUDER")
+        if action == "reject" and (not sufficient or code not in allowed_reject):
             action = "keep"
         if action not in {"keep", "review", "reject", "technical"}:
             action = "review"
         entries.append(dict(code=code, action=action, sufficient=sufficient, applies=applies, enabled=rule.get("enabled", True)))
     active = [r for r in entries if r["enabled"] and r["code"] not in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}]
     meaningful = [r for r in active if r["action"] != "keep" or r["sufficient"] and r["applies"]]
-    winner = max(meaningful, key=lambda r: {"keep":0, "reject":1, "review":2, "technical":3}[r["action"]], default=None)
+    precedence = ({"keep":0,"review":1,"reject":2,"technical":3} if modern
+                  else {"keep":0,"reject":1,"review":2,"technical":3})
+    winner = max(meaningful, key=lambda r: precedence[r["action"]], default=None)
     action = winner["action"] if winner else "keep"
     winning = winner["code"] if winner else "NO_ISSUE"
     if action == "keep" and quality.get("subject_context", {}).get("coordinated_motion"):
@@ -243,10 +284,17 @@ def evaluate(record, settings):
     elif winner is None and active:
         winning = "NO_CONFIRMED_DEFECT"
     band = quality.get("review_quota", {}).get("band")
+    raw_action, raw_winning = action, winning
+    if modern and band == "CAPPED" and action == "review":
+        from .review_quota import protects_review
+        if not protects_review(record, entries):
+            action, winning = "keep", "SUSPECT_OUTSIDE_QUOTA"
     if action == "keep" and band == "REJECT":
         action, winning = "reject", "SUSPECT_REJECT"
     elif action == "keep" and band == "REVIEW":
         action, winning = "review", "SUSPECT_REVIEW"
+    if model_failed:
+        action, winning = "technical", "FACE_CHECK_UNAVAILABLE"
     if "STALE_MEASUREMENTS" in missing:
         action, winning = "technical", "STALE_MEASUREMENTS"
     # A manual change of representative can change which relation applies to a spare.
@@ -264,15 +312,15 @@ def evaluate(record, settings):
                 _valid_subject(f) and finite(f.get("normalized_face_blur")) and f["normalized_face_blur"] >= threshold
                 for f in subjects)):
         positive.append("SHARP_SUBJECT")
-    if band == "OUTSIDE":
+    if band in {"OUTSIDE", "CAPPED"} and action == "keep":
         positive.append("SUSPECT_OUTSIDE_QUOTA")
     if params.get("allow_posed_closed_eyes", True) and any(f.get("posed_closed") for f in subjects):
         positive.append("POSED_CLOSED_EYES")
 
     quality["policy_result"] = dict(positive_signs=positive,
-        action=action, winning=winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
+        action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),
-        profile={k:policy.get(k) for k in ("id","version","name","mode")})
+        profile={k:policy.get(k) for k in ("id","version","name","mode","policy_version")})
     from ..core import policy_disposition
     final, reason = policy_disposition(record.status, record.decision, quality)
     quality["policy_result"].update(final_action=final, final_reason=reason)

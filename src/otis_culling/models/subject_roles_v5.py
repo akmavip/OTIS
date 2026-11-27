@@ -28,7 +28,7 @@ def _near(a, b):
             and abs(ax-bx) <= 2.8*b[2] and abs(ay-by) <= 1.15*b[3])
 
 
-def classify_subject_roles(record, scene_members=()):
+def classify_subject_roles(record, scene_members=(), *, contextual=False):
     """Never infer a print from blur, lack of pose or a stationary track.
 
     Face and body identity/geometry stay intact. A role is derived on every
@@ -130,4 +130,43 @@ def classify_subject_roles(record, scene_members=()):
             result[key] = _evidence(f_role,"Theo li?n k?t v?ng m?t.",["BODY_HEAD_LINK"],b.get("region"),"MEDIUM")
         else:
             result[key] = _evidence("UNKNOWN","Ch?a ?? b?ng ch?ng vai tr? th?n.",[],b.get("region"),"LOW")
+    # Resolve a competing foreground detection only from independent scene
+    # attendance AND separated side geometry. Invalid landmarks alone never
+    # demote a face. This remains a candidate, not a confirmed outside role.
+    if contextual and not row and not any(v in {"PINNED", "SUBJECT"} for v in manual.values()):
+        from .edge_evidence import EDGE_BAND, FACE_WARN_AREA
+        anchors = []
+        for key, f in eligible.items():
+            seen = f.get("attendance", ())
+            box = f["face_region"]
+            if (f.get("validity") == "VALID" and f.get("match_confidence") == "HIGH"
+                    and len(seen) == 2 and seen[0] == seen[1] and seen[0] >= 2
+                    and .16 <= _center(box)[0] <= .84):
+                anchors.append((key, box, seen[1]))
+        peripheral = []
+        for key, f in eligible.items():
+            box = f["face_region"]
+            seen = f.get("attendance", ())
+            cx, _ = _center(box)
+            if (f.get("validity") == "VALID" or f.get("measurement") != "DETECTION_ONLY"
+                    or len(seen) != 2 or seen[0] >= seen[1]
+                    or min(box[0], 1-box[0]-box[2]) > EDGE_BAND
+                    or box[2]*box[3] < FACE_WARN_AREA or .18 < cx < .82):
+                continue
+            separated = [a for a in anchors if a[2] == seen[1] and
+                         abs(cx-_center(a[1])[0]) >= .20 and
+                         max(0.,box[0]-a[1][0]-a[1][2],a[1][0]-box[0]-box[2]) >= .08]
+            if anchors and len(separated) == len(anchors):
+                peripheral.append(key)
+        if peripheral:
+            for key, box, _ in anchors:
+                result[key] = _evidence("PRIMARY", "Stable central participant in the scene.",
+                                        ["PERSISTENT_CENTRAL_PARTICIPANT"], box)
+            for key in peripheral:
+                result[key] = _evidence("UNKNOWN", "Separate transient edge detection; evaluate intrusion separately.",
+                                        ["TRANSIENT_PERIPHERAL_DETECTION"], faces[key]["face_region"], "MEDIUM")
+                for body_id, face_id in links.items():
+                    if face_id == key:
+                        result[body_id] = _evidence("UNKNOWN", "Body linked to transient edge detection.",
+                                                   ["TRANSIENT_PERIPHERAL_DETECTION"], people[body_id].get("region"), "MEDIUM")
     return result
