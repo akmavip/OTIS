@@ -938,14 +938,14 @@ class PhotoDetailDialog(DetailOverlay):
         self._pending_verified = self._pending_peer = None
         self._peer_timer.stop()
         self._fit_resize.stop()
+        self._workspace_timer.stop()
         self.panel.setEnabled(False)
         if self._verified_worker is not None:
             self._verified_worker.requestInterruption()
         self._cancel_prefetch()
-        # Remove the owner/child filters while the native widgets are alive.
+        # Remove the local filters while the native widgets are alive.
         from shiboken6 import isValid
-        watched = [self._workspace, *self._blank, *self._preview_viewports,
-                   self.image_label, self.peer_image]
+        watched = [*self._blank, *self._preview_viewports, self.image_label, self.peer_image]
         for widget in watched:
             if widget is not None and isValid(widget):
                 widget.removeEventFilter(self)

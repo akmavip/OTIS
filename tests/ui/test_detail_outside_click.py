@@ -222,6 +222,34 @@ def test_detail_from_small_compare_window_covers_full_gallery(qtbot, tmp_path):
     assert QApplication.activeModalWidget() is compare
 
 
+def test_detail_follows_workspace_without_filtering_its_native_events(qtbot, tmp_path, monkeypatch):
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    owner.resize(1000, 700)
+    owner.show()
+
+    def reject_workspace_filter(_observer):
+        raise AssertionError("detail must not install a native event filter on the workspace")
+
+    monkeypatch.setattr(owner, "installEventFilter", reject_workspace_filter)
+    dialog = PhotoDetailDialog([photo(tmp_path)], start_asset_id="a", parent=owner)
+    qtbot.addWidget(dialog)
+    dialog.open()
+    qtbot.waitUntil(lambda: QApplication.activeModalWidget() is dialog)
+
+    def overlays_workspace():
+        return (dialog.size() == owner.size()
+                and dialog.mapToGlobal(QPoint(0, 0)) == owner.mapToGlobal(QPoint(0, 0)))
+
+    qtbot.waitUntil(overlays_workspace)
+    owner.resize(1100, 740)
+    owner.move(owner.pos() + QPoint(24, 16))
+    qtbot.waitUntil(overlays_workspace)
+    dialog.reject()
+    qtbot.waitUntil(lambda: not dialog.isVisible())
+    assert not dialog._workspace_timer.isActive()
+
+
 def test_return_to_opening_photo_after_scrolling_grid_and_list(qtbot, tmp_path):
     from dataclasses import replace
     from PySide6.QtWidgets import QAbstractItemView

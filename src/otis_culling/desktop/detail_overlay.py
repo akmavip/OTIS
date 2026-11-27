@@ -122,11 +122,14 @@ class DetailOverlay(QDialog):
         self._frame.setContentsMargins(0, 0, 0, 0)
         self._frame.addWidget(self.panel)
         self._blank = [self, self.panel]
+        self._workspace_bounds = None
+        self._workspace_timer = QTimer(self)
+        self._workspace_timer.setInterval(40)
+        self._workspace_timer.timeout.connect(self._fit_workspace)
         if owner is not None:
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.setWindowModality(Qt.WindowModality.WindowModal)
-            self._workspace.installEventFilter(self)
         self.finished.connect(self._restore_origin)
 
     def watch_background(self, *widgets):
@@ -135,10 +138,15 @@ class DetailOverlay(QDialog):
             surface.installEventFilter(self)
 
     def _fit_workspace(self):
-        if self._owner is None:
+        if self._workspace is None or not isValid(self._workspace):
+            self._workspace_timer.stop()
             return
         size = self._workspace.size()
-        self.setGeometry(QRect(self._workspace.mapToGlobal(QPoint()), size))
+        bounds = QRect(self._workspace.mapToGlobal(QPoint()), size)
+        if bounds == self._workspace_bounds:
+            return
+        self._workspace_bounds = bounds
+        self.setGeometry(bounds)
         # Leave the surrounding workspace visible and available for dismissal.
         dx = max(12, (size.width() - min(1100, round(size.width() * .78))) // 2)
         dy = max(12, (size.height() - min(760, round(size.height() * .86))) // 2)
@@ -147,7 +155,15 @@ class DetailOverlay(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._fit_workspace()
+        if self._workspace is not None:
+            self._workspace_bounds = None
+            # Observe owner geometry without borrowing its native QEvent wrappers.
+            self._workspace_timer.start()
+            self._fit_workspace()
+
+    def hideEvent(self, event):
+        self._workspace_timer.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         if self._owner is None:
@@ -157,9 +173,6 @@ class DetailOverlay(QDialog):
         painter.end()
 
     def eventFilter(self, watched, event):
-        if watched is self._workspace and event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
-            if self.isVisible():
-                self._fit_workspace()
         if (watched in self._blank and event.type() in (_PRESS, _DOUBLE)
                 and event.button() == Qt.MouseButton.LeftButton):
             hit = self.childAt(self.mapFromGlobal(event.globalPosition().toPoint()))
