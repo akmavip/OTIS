@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 
 from .. import __version__
@@ -16,6 +17,9 @@ _RETRY_PREFIXES = (
     "VARIANT_MODEL_UNAVAILABLE", "VARIANT_EVIDENCE_FAILED", "MODEL_EMBEDDING_FAILED",
     "MODEL_UNAVAILABLE", "IMAGE_READ_FAILED", "METRICS_CACHE_STALE_REANALYZE",
 )
+_OBSERVATION_MAX_ROWS = 10_000
+_OBSERVATION_MAX_BYTES = 512 * 1024 * 1024
+_OBSERVATION_KEY = re.compile("[0-9a-f]{64}")
 
 
 def retryable_analysis(record: PhotoAnalysis) -> bool:
@@ -101,6 +105,12 @@ class AnalysisCheckpointStore:
             payload_sha256 TEXT NOT NULL, PRIMARY KEY(analysis_key, asset_id))""")
         self.connection.execute("""CREATE TABLE IF NOT EXISTS group_vectors(
             source_sha TEXT, model TEXT, vector BLOB NOT NULL, PRIMARY KEY(source_sha,model))""")
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS raw_observations_v1(
+            observation_key TEXT PRIMARY KEY, payload BLOB NOT NULL,
+            payload_sha256 TEXT NOT NULL, payload_bytes INTEGER NOT NULL,
+            last_access INTEGER NOT NULL)""")
+        self.connection.execute("""CREATE INDEX IF NOT EXISTS raw_observations_v1_access
+            ON raw_observations_v1(last_access, observation_key)""")
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             old = self.connection.execute(
@@ -133,6 +143,100 @@ class AnalysisCheckpointStore:
         self.connection.execute(
             "INSERT OR REPLACE INTO analysis_checkpoints VALUES (?,?,?,?)",
             (self.key, record.asset.asset_id, payload, sha256(payload.encode()).hexdigest()))
+
+    def get_observation(self, key, asset, fingerprints):
+        """Read through the current raw schema and verified source family."""
+        from .raw_observation import restore_raw_observation
+
+        return restore_raw_observation(self._get_observation_payload(key), asset, fingerprints)
+
+    def put_observation(self, key, record, *, pinned_keys=(), should_cancel=None):
+        """Persist a successful measurement without retaining its decision."""
+        from .raw_observation import encode_raw_observation
+
+        if should_cancel and should_cancel():
+            return False
+        return self._put_observation_payload(key, encode_raw_observation(record), pinned_keys=pinned_keys,
+                                             should_cancel=should_cancel)
+
+    def _get_observation_payload(self, key):
+        if not isinstance(key, str) or not _OBSERVATION_KEY.fullmatch(key):
+            return None
+        row = self.connection.execute(
+            "SELECT payload,payload_sha256,payload_bytes FROM raw_observations_v1 "
+            "WHERE observation_key=? AND payload_bytes<=? AND payload_bytes=length(payload)",
+            (key, _OBSERVATION_MAX_BYTES),
+        ).fetchone()
+        if row is None:
+            return None
+        payload, digest, size = row
+        if (not isinstance(payload, bytes) or size != len(payload) or size > _OBSERVATION_MAX_BYTES
+                or sha256(key.encode("ascii") + payload).hexdigest() != digest):
+            return None
+        try:
+            value = json.loads(payload.decode("utf-8"))
+            if not isinstance(value, dict) or not value or _json(value).encode("utf-8") != payload:
+                return None
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            return None
+        self.connection.execute(
+            "UPDATE raw_observations_v1 SET last_access=(SELECT COALESCE(MAX(last_access),0)+1 "
+            "FROM raw_observations_v1) WHERE observation_key=? AND payload_sha256=?",
+            (key, digest),
+        )
+        return value
+
+    def _put_observation_payload(self, key, value, *, pinned_keys=(), should_cancel=None):
+        if not isinstance(key, str) or not _OBSERVATION_KEY.fullmatch(key) or not isinstance(value, dict) or not value:
+            return False
+        if should_cancel and should_cancel():
+            return False
+        try:
+            payload = _json(value).encode("utf-8")
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            return False
+        size = len(payload)
+        if size > _OBSERVATION_MAX_BYTES or _OBSERVATION_MAX_ROWS < 1:
+            return False
+        digest = sha256(key.encode("ascii") + payload).hexdigest()
+        protected = {*pinned_keys, key}
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(
+                "INSERT OR REPLACE INTO raw_observations_v1 "
+                "(observation_key,payload,payload_sha256,payload_bytes,last_access) "
+                "VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_access),0)+1 FROM raw_observations_v1))",
+                (key, payload, digest, size),
+            )
+            rows, total = db.execute(
+                "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM raw_observations_v1"
+            ).fetchone()
+            victims = []
+            if rows > _OBSERVATION_MAX_ROWS or total > _OBSERVATION_MAX_BYTES:
+                for old_key, old_size in db.execute(
+                    "SELECT observation_key,payload_bytes FROM raw_observations_v1 ORDER BY last_access,observation_key"
+                ):
+                    if old_key in protected:
+                        continue
+                    victims.append((old_key,))
+                    rows -= 1
+                    total -= old_size
+                    if rows <= _OBSERVATION_MAX_ROWS and total <= _OBSERVATION_MAX_BYTES:
+                        break
+            if (rows > _OBSERVATION_MAX_ROWS or total > _OBSERVATION_MAX_BYTES
+                    or (should_cancel and should_cancel())):
+                db.rollback()
+                return False
+            db.executemany("DELETE FROM raw_observations_v1 WHERE observation_key=?", victims)
+            if should_cancel and should_cancel():
+                db.rollback()
+                return False
+            db.commit()
+            return True
+        except BaseException:
+            db.rollback()
+            raise
 
     def get_vector(self, digest, model):
         import numpy as np

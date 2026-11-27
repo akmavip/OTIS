@@ -134,3 +134,22 @@ def test_rebuild_standard_cautious_decisions_from_raw(measured, monkeypatch):
         assert actual.eye_status == expected.eye_status
         for field in ("policy_result", "subject_context", "edge_intruder", "burst_v3"):
             assert actual.quality_evidence.get(field) == expected.quality_evidence.get(field)
+
+
+def test_store_rejects_changed_family_and_never_publishes_failed_record(measured, tmp_path):
+    from hashlib import sha256
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    db = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+    key = sha256(b"test-measurement-identity").hexdigest()
+    old = measured.source_fingerprints
+    with AnalysisCheckpointStore(db, tmp_path, None, CullingSettings(workflow_version=3), "test") as store:
+        assert store.put_observation(key, measured)
+        assert store.get_observation(key, measured.asset, old).asset == measured.asset
+        measured.status = "UNREADABLE"
+        assert not store.put_observation(key, measured)
+        assert store.get_observation(key, measured.asset, old).status == "OK"
+        sidecar = measured.asset.companions[0]
+        sidecar.write_bytes(b"modified")
+        current = capture_source_fingerprints((measured.asset.path, sidecar))
+        assert store.get_observation(key, measured.asset, current) is None
