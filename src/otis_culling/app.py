@@ -1011,12 +1011,18 @@ class MainWindow(QMainWindow):
         self._history_stale_ids = set()
         self._resume_available = False
         self._transfer_dialog = None
+        from .desktop.background_tasks import TaskManager, Toast
+        self.task_manager = TaskManager(self.session_catalog.connection, self)
+        self.task_manager.taskFinished.connect(self._task_finished)
+        self.task_manager.notificationWarning.connect(self._notification_warning)
+        self._close_after_tasks = False
 
         from .desktop.otis_shell import build_shell
         from .desktop.otis_actions import install_actions
         from .desktop.general_settings import install_general_settings
         from .desktop.accessibility import configure_review_accessibility
         side, global_header_layout = build_shell(self)
+        self.notification_toast = Toast(self)
         self.grid.thumbnailNeeded.connect(self._request_source_card)
         install_actions(self, side)
         configure_review_accessibility(self)
@@ -1433,6 +1439,9 @@ class MainWindow(QMainWindow):
                 run_settings = replace(run_settings, source_mode=source_mode)
             if not any(roots):
                 return
+            if self.task_manager.conflicts_read(roots):
+                self.status_label.setText("Nguồn đang có tác vụ ghi file. Hãy thử lại sau.")
+                return
             try:
                 self.source_folder, self.raw_folder = tuple(
                     self._validated_source(path) if path is not None else None for path in roots
@@ -1824,6 +1833,9 @@ class MainWindow(QMainWindow):
         self._refresh_counters(summary_note="")
         self.grid.viewport().update()
         timing.mark("DONE_SHOWN")
+        if self.launch_workflow_version >= 3 and self._active_catalog_run_id:
+            self._task_finished(self.task_manager.notify(kind="analysis", status="COMMITTED",
+                                                        run_id=self._active_catalog_run_id))
 
     def _make_error_dialog(self):
         from .desktop.errors_page import ErrorDialog
@@ -2433,6 +2445,9 @@ class MainWindow(QMainWindow):
             self.last_error = f"SESSION_OPEN_FAILED:{type(exc).__name__}:{exc}"
             self.status_label.setText("Không mở được phiên đã lưu. Nguồn hiện tại được giữ lại.")
             return
+        if self.task_manager.conflicts_read((entry.source_root, entry.raw_root)):
+            self.status_label.setText("Nguồn đang có tác vụ ghi file. Hãy thử lại sau.")
+            return
         self._discard_analysis_events()
         if self.launch_workflow_version >= 3:
             self.set_show_filter_results(False)
@@ -2556,6 +2571,8 @@ class MainWindow(QMainWindow):
         )
 
     def _verified_reclassification(self, draft):
+        if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
+            raise ValueError("Nguồn đang có tác vụ ghi file.")
         if self._active_workers():
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất trước khi áp dụng cài đặt.")
         from .desktop.reclassification_worker import ReclassificationWorker
@@ -2607,6 +2624,7 @@ class MainWindow(QMainWindow):
         return updated
 
     def refilter_saved_run(self) -> bool:
+        run_id = self._active_catalog_run_id
         draft = replace(self.settings, learn_preferences=self.session_store.load_settings().learn_preferences)
         draft = self.profiles.configure_run(draft)
         draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
@@ -2616,6 +2634,9 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Không lọc lại nhanh được ({exc}). Đang phân tích lại.")
             return False
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
+        if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
+                and self._active_catalog_run_id == run_id):
+            self._task_finished(self.task_manager.notify(kind="refilter", status="COMMITTED", run_id=run_id))
         return True
 
     def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None):
@@ -2689,10 +2710,9 @@ class MainWindow(QMainWindow):
             return
         dialog = TransferPlanDialog(
             source_root=None, records=[], app_data_dir=self.session_store.root,
-            return_album=scope, parent=self)
-        self._transfer_dialog = dialog
-        dialog.exec()
-        self.otis_actions.refresh_recovery()
+            return_album=scope, parent=self,
+            task_manager=self.task_manager if self.launch_workflow_version >= 3 else None)
+        self._exec_transfer_dialog(dialog)
 
     def open_transfer(self):
         if not self.analysis_finished or (self.source_folder is None and self.raw_folder is None):
@@ -2710,10 +2730,73 @@ class MainWindow(QMainWindow):
             records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
             settings=self.settings,
             parent=self,
+            task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,
         )
+        self._exec_transfer_dialog(dialog)
+
+    def _exec_transfer_dialog(self, dialog):
         self._transfer_dialog = dialog
-        dialog.exec()
-        self.otis_actions.refresh_recovery()
+        try:
+            dialog.exec()
+        finally:
+            self._transfer_dialog = None
+            dialog.deleteLater()
+            if not self._close_pending:
+                self.otis_actions.refresh_recovery()
+
+    @Slot(str)
+    def _notification_warning(self, message):
+        if not self._close_pending:
+            self.status_label.setText("Không lưu được thông báo: " + message)
+
+    @Slot(dict)
+    def _task_finished(self, event):
+        from .desktop.background_tasks import notification_text
+        self.notification_bell.refresh()
+        if not self._close_pending:
+            self.notification_toast.show_notice(notification_text(event),
+                                                lambda row=dict(event): self._activate_notification(row))
+            self.otis_actions.refresh_recovery()
+        elif self._close_after_tasks:
+            self._complete_shutdown_if_idle()
+
+    @Slot(dict)
+    def _activate_notification(self, event):
+        if self._close_pending:
+            return
+        if event.get("id") is not None:
+            self.task_manager.mark_read(event["id"])
+        self.notification_bell.refresh()
+        if event.get("status") != "COMMITTED":
+            self.status_label.setText("Tác vụ chưa hoàn tất. Mở Khôi phục để kiểm tra.")
+            return
+        if event.get("kind") == "copy":
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            from .transfers.preflight import _reject_reparse
+            dest = event.get("dest")
+            try:
+                if not dest:
+                    raise ValueError("MISSING_DEST")
+                path = Path(dest)
+                _reject_reparse(path)
+                if not path.is_dir():
+                    raise ValueError("MISSING_DEST")
+            except (OSError, ValueError):
+                self.status_label.setText("Thư mục đích không còn.")
+                return
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                self.status_label.setText("Không thể mở thư mục đích.")
+        elif event.get("kind") in ("analysis", "refilter"):
+            try:
+                entry = self.session_catalog._entry(event.get("run_id"))
+            except ValueError:
+                self.status_label.setText("Phiên này không còn trong lịch sử.")
+                return
+            if any(p is not None and not p.is_dir() for p in (entry.source_root, entry.raw_root)):
+                self.status_label.setText("Thiếu nguồn ảnh của phiên. Hãy nối lại trong lịch sử.")
+                return
+            self.reopen_history_entry(entry)
 
     def _current_transfer_records(self, run_id):
         if (not run_id or self._active_catalog_run_id != run_id or not self.analysis_finished):
@@ -2787,7 +2870,8 @@ class MainWindow(QMainWindow):
 
     def _complete_shutdown_if_idle(self):
         """Re-enter close only when every worker has finished in its own thread."""
-        if self._close_pending and not self._active_workers(include_source_card=True):
+        if (self._close_pending and not self.task_manager.running()
+                and not self._active_workers(include_source_card=True)):
             self._shutdown_poll.stop()
             self.close()
 
@@ -2795,20 +2879,33 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "_compact_layout"):
             self._compact_layout.update_width(event.size().width())
+        if hasattr(self, "notification_toast") and self.notification_toast.isVisible():
+            self.notification_toast.reposition()
 
     def closeEvent(self, event):
         self._close_pending = True
+        self.task_manager.stop_accepting()
+        copying = self.task_manager.running()
+        if copying:
+            self._close_after_tasks = True
+            self.notification_toast.show_notice("COPY đang chạy nền. Ứng dụng sẽ đóng khi COPY xong.")
+        else:
+            self.notification_toast.dismiss()
         self._cancel_live_preview()
         if self._live_detail_dialog is not None:
             self._live_detail_dialog.reject()
         self._source_refresh_timer.stop()
         self._live_render_timer.stop()
         workers = self._active_workers(include_source_card=True)
-        if workers:
+        if workers or copying:
             # Closing while an image/model is being processed must not leave
             # the PyInstaller child running behind a blocking QMessageBox.
             self._close_pending = True
             for worker in workers:
+                dialog = self._transfer_dialog
+                if (getattr(dialog, "_recovery_reservation", None) is not None
+                        and worker is getattr(dialog, "copy_worker", None)):
+                    continue
                 if hasattr(worker, "cancel_token"):
                     worker.cancel_token.cancel()
                 worker.requestInterruption()

@@ -180,6 +180,11 @@ def make_header(window, outer):
     else:
         header.addWidget(wordmark)  # the legacy header has no icon, so it keeps the name
     header.addStretch()
+    from .background_tasks import NotificationBell
+    window.notification_bell = NotificationBell(window.task_manager, window)
+    window.notification_bell.activated.connect(window._activate_notification)
+    window.notification_bell.setVisible(window.launch_workflow_version >= 3)
+    header.addWidget(window.notification_bell)
     outer.addWidget(frame)
     return header
 

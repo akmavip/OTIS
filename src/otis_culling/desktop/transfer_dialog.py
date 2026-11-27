@@ -190,7 +190,8 @@ class TransferPlanDialog(QDialog):
     def __init__(self, *, source_root: Path | None, records: Sequence[PhotoAnalysis],
                  app_data_dir: Path, raw_root: Path | None = None, run_id: str | None = None,
                  records_provider: Callable | None = None, settings=None, parent=None,
-                 return_album: tuple[Path, Path | None] | None = None):
+                 return_album: tuple[Path, Path | None] | None = None,
+                 task_manager=None):
         super().__init__(parent)
         self.source_root=Path(source_root) if source_root is not None else None
         self.raw_root=Path(raw_root) if raw_root is not None else None
@@ -198,6 +199,8 @@ class TransferPlanDialog(QDialog):
                                if settings is not None and settings.source_mode == "RAW_ONLY"
                                else self.source_root)
         self.return_album = return_album
+        self.task_manager = task_manager
+        self._recovery_reservation = None
         self.records=list(records)
         self.records_provider = records_provider
         self.run_id = run_id
@@ -551,16 +554,41 @@ class TransferPlanDialog(QDialog):
             self._refresh_recovery()
             self.summary_label.setText("Giao dịch đã thay đổi. Hãy xem lại kế hoạch trước khi xác nhận.")
             return False
+        if self.task_manager is not None:
+            reservation = "recovery-" + plan.tx_id
+            if not self.task_manager.reserve_recovery(reservation, plan):
+                self.summary_label.setText("Đang có tác vụ xung đột với nguồn hoặc thư mục đích.")
+                return False
+            self._recovery_reservation = reservation
         self.plan = None
         self.confirm_button.setEnabled(False)
         self.recovery_result = None
         self._recovery_plan = plan
         self._set_transfer_busy(True)
-        self.copy_worker = RecoveryWorker(self.move_service, plan, resume, self)
-        self.copy_worker.completed.connect(self._recovery_done)
-        self.copy_worker.start()
+        try:
+            self.copy_worker = RecoveryWorker(self.move_service, plan, resume, self)
+            self.copy_worker.completed.connect(self._recovery_done)
+            self.copy_worker.finished.connect(self._recovery_finished, Qt.ConnectionType.QueuedConnection)
+            self.copy_worker.start()
+        except Exception as exc:
+            if self.copy_worker is None or not self.copy_worker.isRunning():
+                self._release_recovery()
+                self._set_transfer_busy(False)
+                self.summary_label.setText(str(exc))
+                return False
+            raise
         self.summary_label.setText("Đang xác minh và khôi phục giao dịch…")
         return True
+
+    def _release_recovery(self):
+        if self._recovery_reservation is not None:
+            self.task_manager.release_recovery(self._recovery_reservation)
+            self._recovery_reservation = None
+
+    @Slot()
+    def _recovery_finished(self):
+        if self.sender() is self.copy_worker and not self.copy_worker.isRunning():
+            self._release_recovery()
 
     @Slot(object)
     def _recovery_done(self, outcome):
@@ -688,6 +716,15 @@ class TransferPlanDialog(QDialog):
         )
         if answer!=QMessageBox.StandardButton.Yes or not self._decision_matches(plan):
             return False
+        if self.task_manager is not None:
+            job = self.task_manager.submit_copy(plan, self.app_data_dir / "transfer_journals",
+                                                run_id=self.run_id)
+            if job is None:
+                self.summary_label.setText("Đang có tác vụ xung đột với nguồn hoặc thư mục đích.")
+                return False
+            self.plan = None
+            self.accept()
+            return True
         self.confirm_button.setEnabled(False)
         self._set_transfer_busy(True)
         self.summary_label.setText("Đang sao chép và xác minh SHA-256…")
@@ -729,7 +766,7 @@ class TransferPlanDialog(QDialog):
         self.open_folder_button.setVisible(self.open_folder_button.isEnabled())
 
     def closeEvent(self,event):
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
             event.ignore()
             self.summary_label.setText(
                 "COPY đang chạy, cần hoàn tất hoặc dừng ở điểm an toàn."
@@ -738,7 +775,7 @@ class TransferPlanDialog(QDialog):
         super().closeEvent(event)
 
     def reject(self):
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
             return
         self.plan=None
         super().reject()

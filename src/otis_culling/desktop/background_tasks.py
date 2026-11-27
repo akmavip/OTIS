@@ -290,3 +290,114 @@ class TaskManager(QObject):
         except sqlite3.Error as exc:
             LOG.exception("Notification mark-read failed")
             self.notificationWarning.emit(str(exc))
+
+
+# Widgets consume only notification snapshots, never mutable transfer settings.
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QFrame, QLabel, QMenu, QToolButton, QVBoxLayout
+
+
+def notification_text(event):
+    kind, status = event.get("kind"), event.get("status")
+    if kind == "copy":
+        if status == "COMMITTED":
+            dest = event.get("dest") or ""
+            return f"Đã COPY {event.get('copied', 0)} tệp → {Path(dest).name or dest}"
+        return f"COPY chưa xong: {status}. Mở Khôi phục để kiểm tra."
+    if kind == "refilter":
+        return "Đã lọc lại từ dữ liệu đã lưu." if status == "COMMITTED" else f"Lọc lại: {status}"
+    if kind == "analysis":
+        return "Đã phân tích và lưu kết quả." if status == "COMMITTED" else f"Phân tích: {status}"
+    return f"{kind}: {status}"
+
+
+class Toast(QFrame):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("otisTaskToast")
+        self.setStyleSheet(
+            "QFrame#otisTaskToast {background:#202a35; border:1px solid #8e7750; border-radius:7px;}"
+            "QLabel {color:#e5e9ef; background:transparent;}"
+        )
+        self.label = QLabel(self)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setWordWrap(True)
+        self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.addWidget(self.label)
+        self._callback = None
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(4000)
+        self.timer.timeout.connect(self.dismiss)
+        self.hide()
+
+    def reposition(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setFixedWidth(max(1, min(360, parent.width() - 32)))
+        self.adjustSize()
+        self.move(max(0, parent.width() - self.width() - 16),
+                  max(0, parent.height() - self.height() - 16))
+
+    def show_notice(self, message, callback=None):
+        self._callback = callback
+        self.label.setText(message)
+        self.setAccessibleName(message)
+        self.reposition()
+        self.show()
+        self.raise_()
+        self.timer.start()
+
+    def dismiss(self):
+        self.timer.stop()
+        self._callback = None
+        self.hide()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            callback = self._callback
+            self.dismiss()
+            if callback is not None:
+                callback()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class NotificationBell(QToolButton):
+    activated = Signal(dict)
+
+    def __init__(self, tasks, parent=None):
+        super().__init__(parent)
+        self.tasks = tasks
+        self.setObjectName("otisNotificationBell")
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setMenu(QMenu(self))
+        self.menu().aboutToShow.connect(self._populate)
+        self.refresh()
+
+    def refresh(self):
+        count = self.tasks.unread_count()
+        self.setText(f"🔔 {count}")
+        self.setAccessibleName(f"Thông báo: {count} chưa đọc")
+
+    def _populate(self):
+        menu = self.menu()
+        menu.clear()
+        notices = self.tasks.notifications(20)
+        if not notices:
+            action = QAction("Chưa có thông báo", menu)
+            action.setEnabled(False)
+            menu.addAction(action)
+            return
+        for event in notices:
+            action = QAction(notification_text(event), menu)
+            font = action.font()
+            font.setBold(not event["read"])
+            action.setFont(font)
+            action.triggered.connect(lambda checked=False, row=event: self.activated.emit(row))
+            menu.addAction(action)
