@@ -361,7 +361,7 @@ def make_sourcebar(window, layout):
 
 
 class GalleryFilterControls:
-    """Create filter choices once. Refresh only the numbers for the selected category."""
+    """Maintain stable section headings and rank choices by the selected category counts."""
 
     def __init__(self, window):
         from .review_filters import HIDDEN_CODES, HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS, SIGN_ALIASES
@@ -405,11 +405,65 @@ class GalleryFilterControls:
         self.labels[key] = label
         self.picker.addItem(f"{label} · 0", key)
 
+    def _reindex_choices(self):
+        self.positions = {
+            self.picker.itemData(i): i for i in range(self.picker.count())
+            if self.picker.itemData(i) is not None
+        }
+
+    def _reorder(self, counts):
+        """Keep headings fixed, selected key stable and each section independently sorted."""
+        picker = self.picker
+        selected = picker.currentData()
+        blocked = picker.blockSignals(True)
+        try:
+            row = 1
+            while row < picker.count():
+                if picker.itemData(row) is not None:
+                    row += 1
+                    continue
+                start = end = row + 1
+                while end < picker.count() and picker.itemData(end) is not None:
+                    end += 1
+                keys = [picker.itemData(i) for i in range(start, end)]
+                ordered = sorted(keys, key=lambda k: (-counts[k], self.labels[k]))
+                if ordered != keys:
+                    # Only data rows move. Never remove or recreate section headings.
+                    for i in range(end - 1, start - 1, -1):
+                        picker.removeItem(i)
+                    for offset, key in enumerate(ordered):
+                        picker.insertItem(start + offset, f"{self.labels[key]} \u00b7 {counts[key]}", key)
+                row = end
+            self._reindex_choices()
+            index = picker.findData(selected)
+            if index >= 0:
+                picker.setCurrentIndex(index)
+        finally:
+            picker.blockSignals(blocked)
+
     def refresh(self, category, index):
-        # Also preserve optional evidence codes from imported or newer catalogs.
-        for key in sorted(index.extra_keys - self.positions.keys()):
-            kind, code = key.split("/", 1)
-            self._add_choice(key, ("Lý do · " if kind == "why" else "Dấu hiệu · ") + code)
+        # Insert imported evidence codes into their own section, not the final section.
+        extra = sorted(index.extra_keys - self.positions.keys())
+        if extra:
+            picker = self.picker
+            selected = picker.currentData()
+            blocked = picker.blockSignals(True)
+            try:
+                for key in extra:
+                    kind, code = key.split("/", 1)
+                    label = ("L\u00fd do \u00b7 " if kind == "why" else "D\u1ea5u hi\u1ec7u \u00b7 ") + code
+                    row = picker.count()
+                    if kind == "why":
+                        headings = [i for i in range(1, picker.count()) if picker.itemData(i) is None]
+                        row = headings[1]
+                    self.labels[key] = label
+                    picker.insertItem(row, f"{label} \u00b7 0", key)
+                self._reindex_choices()
+                selected_index = picker.findData(selected)
+                if selected_index >= 0:
+                    picker.setCurrentIndex(selected_index)
+            finally:
+                picker.blockSignals(blocked)
         if self.category != category:
             for key, owner in self.chip_categories.items():
                 self.buttons[key].setVisible(category == owner)
@@ -432,6 +486,7 @@ class GalleryFilterControls:
                     button.setToolTip(title)
                 button.setText(f"{text} {count}")
                 button.setAccessibleName(title)
+        self._reorder(counts)
 
 
 def make_toolbar(window, layout):
