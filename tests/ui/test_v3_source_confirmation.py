@@ -1,13 +1,17 @@
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
+import pytest
 from PIL import Image
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 from otis_culling.app import MainWindow
-from otis_culling.models import isolated_face
+from otis_culling.culling import merge_review
+from otis_culling.sources.fingerprints import capture_source_fingerprints
+from otis_culling.models import health, isolated_face
 from otis_culling.sources.scanner import SourceScanner
 
 
@@ -37,6 +41,17 @@ def setup(qtbot, tmp_path, monkeypatch):
 
 def test_separate_source_confirmation_once_cancel_and_history(qtbot, tmp_path, monkeypatch):
     w, jpg, raw = setup(qtbot, tmp_path, monkeypatch)
+    Image.new("RGB", (96, 80), (15, 15, 15)).save(jpg / "b.jpg")
+    paths = (jpg / "a.jpg", jpg / "b.jpg", raw / "a.xmp")
+    source_before = capture_source_fingerprints(paths)
+    calls = []
+
+    def analyze(self, rgb):
+        calls.append(rgb.shape)
+        return {"eye_status": "UNKNOWN", "face_count": 0, "issues": []}
+
+    monkeypatch.setattr(NoFaces, "analyze", analyze)
+    monkeypatch.setattr(health, "check_model_health", lambda settings, *, probe: [])
     w.mode.setCurrentIndex(2)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: "")
     w._browse()
@@ -56,19 +71,153 @@ def test_separate_source_confirmation_once_cancel_and_history(qtbot, tmp_path, m
     w.analyze_button.click()
     w.start_analysis()
     assert w._analysis_worker is worker
-    qtbot.waitUntil(lambda: w.analysis_finished, timeout=20000)
-    entries = w.session_catalog.list_runs()
-    assert len(entries) == 1
-    assert w.model.analyses[0].asset.companions == (raw / "a.xmp",)
+    qtbot.waitUntil(lambda: w.analysis_finished and not w._active_workers(), timeout=20000)
+    entry, = w.session_catalog.list_runs()
+    primary, donor = sorted(w.model.analyses, key=lambda row: row.asset.path.name)
+    assert primary.asset.companions == (raw / "a.xmp",)
+    assert w.set_manual_choice(primary.asset.asset_id, False) == 1
+    # A previously pinned donor is stored independently of any face assignment.
+    donor.quality_evidence.update({merge_review.EXTERNAL: True, merge_review.PROTECT: True})
+    prior_revision = donor.decision.revision
+    donor.decision.revision += 1
+    w.session_catalog.update_decisions(entry.run_id, [donor],
+                                       expected_revisions={donor.asset.asset_id: prior_revision},
+                                       persist_analysis=True)
     generation = w._live_generation
-    w.reopen_history_entry(entries[0])
+    w.reopen_history_entry(entry)
     qtbot.waitUntil(lambda: not w._history_loading and not w._active_workers(), timeout=10000)
-    assert len(w.session_catalog.list_runs()) == 1
+    assert [row.run_id for row in w.session_catalog.list_runs()] == [entry.run_id]
     assert w._live_generation == generation + 1 and w._history_active
     assert w.rescan_button.isVisible() and w.rescan_button.isEnabled()
+    saved_before = {r.asset.asset_id: r for r in w.session_catalog.load_run(entry.run_id)}
+    assert saved_before[donor.asset.asset_id].quality_evidence['exposure']['low_luma_fraction'] >= .85
+
+    inference_before = tuple(calls)
+    assert inference_before
+    configure = w.profiles.configure_run
+    monkeypatch.setattr(
+        w.profiles, "configure_run",
+        lambda settings: replace(configure(settings), dark_warning_enabled=True),
+    )
     w.rescan_button.click()
-    qtbot.waitUntil(lambda: w.analysis_finished, timeout=20000)
-    assert len(w.session_catalog.list_runs()) == 2
+    assert w.analysis_finished and w._active_catalog_run_id == entry.run_id
+    assert [row.run_id for row in w.session_catalog.list_runs()] == [entry.run_id]
+    assert tuple(calls) == inference_before
+    _, records, settings = w.session_catalog.load_run_snapshot(entry.run_id)
+    saved = {r.asset.asset_id: r for r in records}
+    assert settings.dark_warning_enabled
+    assert "DARK_IMAGE" in saved[donor.asset.asset_id].decision.issues
+    assert saved[primary.asset.asset_id].decision.override is False
+    assert saved[primary.asset.asset_id].asset.companions == (raw / "a.xmp",)
+    assert saved[donor.asset.asset_id].quality_evidence[merge_review.PROTECT] is True
+    assert saved[donor.asset.asset_id].quality_evidence[merge_review.EXTERNAL] is True
+    for asset_id, row in saved.items():
+        assert row.decision.revision == saved_before[asset_id].decision.revision + 1
+        assert row.source_fingerprints == saved_before[asset_id].source_fingerprints
+    assert capture_source_fingerprints(paths) == source_before
+
+
+def test_invalid_saved_family_refuses_refilter_and_reanalyzes(qtbot, tmp_path, monkeypatch):
+    w, jpg, raw = setup(qtbot, tmp_path, monkeypatch)
+    calls = []
+
+    def analyze(self, rgb):
+        calls.append(rgb.shape)
+        return {"eye_status": "UNKNOWN", "face_count": 0, "issues": []}
+
+    monkeypatch.setattr(NoFaces, "analyze", analyze)
+    w.mode.setCurrentIndex(2)
+    w.set_source_folder(jpg)
+    w.set_raw_folder(raw)
+    w.analyze_button.click()
+    qtbot.waitUntil(lambda: w.analysis_finished and not w._active_workers(), timeout=20000)
+    run_id = w._active_catalog_run_id
+    [before] = w.session_catalog.load_run(run_id)
+    paths = (jpg / "a.jpg", raw / "a.xmp")
+    paths[1].write_text("revision", encoding="utf-8")
+    edited_fixture = capture_source_fingerprints(paths)
+    inference_before = tuple(calls)
+
+    assert w.refilter_saved_run() is False
+    assert w._active_catalog_run_id == run_id
+    assert tuple(calls) == inference_before
+    [unchanged] = w.session_catalog.load_run(run_id)
+    assert unchanged.source_fingerprints == before.source_fingerprints
+    assert unchanged.quality_evidence == before.quality_evidence
+    assert unchanged.decision == before.decision
+
+    w.rescan_button.click()
+    qtbot.waitUntil(lambda: w.analysis_finished and not w._active_workers(), timeout=20000)
+    assert w._active_catalog_run_id != run_id
+    assert {r.run_id for r in w.session_catalog.list_runs()} == {run_id, w._active_catalog_run_id}
+    assert len(calls) > len(inference_before)
+    [updated] = w.session_catalog.load_run(w._active_catalog_run_id)
+    assert updated.source_fingerprints == edited_fixture
+    assert capture_source_fingerprints(paths) == edited_fixture
+
+
+@pytest.mark.parametrize("failure", ["cancel", "catalog"])
+def test_refilter_cancel_or_catalog_failure_keeps_active_run(qtbot, tmp_path, monkeypatch, failure):
+    import sqlite3
+    from otis_culling.desktop.evidence_validation_dialog import EvidenceValidationDialog
+
+    w, jpg, raw = setup(qtbot, tmp_path, monkeypatch)
+    monkeypatch.setattr(NoFaces, "analyze",
+                        lambda self, rgb: {"eye_status": "UNKNOWN", "face_count": 0, "issues": []})
+    monkeypatch.setattr(health, "check_model_health", lambda settings, *, probe: [])
+    w.set_source_folder(jpg)
+    w.analyze_button.click()
+    qtbot.waitUntil(lambda: w.analysis_finished and not w._active_workers(), timeout=20000)
+    run_id = w._active_catalog_run_id
+    [before] = w.session_catalog.load_run(run_id)
+    started = []
+    monkeypatch.setattr(w, "start_analysis", lambda: started.append(True))
+
+    if failure == "cancel":
+        def cancel_dialog():
+            dialog = next(widget for widget in QApplication.topLevelWidgets()
+                          if isinstance(widget, EvidenceValidationDialog) and widget.isVisible())
+            dialog.cancel_button.click()
+
+        QTimer.singleShot(0, cancel_dialog)
+    else:
+        original = w.session_catalog.update_decisions
+
+        def fail_after_write(*args, **kwargs):
+            original(*args, **kwargs)
+            raise sqlite3.OperationalError("test rollback")
+
+        monkeypatch.setattr(w.session_catalog, "update_decisions", fail_after_write)
+    w.rescan_button.click()
+    assert started == []
+    assert w.analysis_finished and w._active_catalog_run_id == run_id
+    [saved] = w.session_catalog.load_run(run_id)
+    assert saved.decision == before.decision
+    assert saved.quality_evidence == before.quality_evidence
+
+
+def test_missing_required_model_refuses_refilter_without_a_probe(qtbot, tmp_path, monkeypatch):
+    w, jpg, raw = setup(qtbot, tmp_path, monkeypatch)
+    monkeypatch.setattr(NoFaces, "analyze",
+                        lambda self, rgb: {"eye_status": "UNKNOWN", "face_count": 0, "issues": []})
+    w.set_source_folder(jpg)
+    w.analyze_button.click()
+    qtbot.waitUntil(lambda: w.analysis_finished and not w._active_workers(), timeout=20000)
+    run_id = w._active_catalog_run_id
+    probes = []
+
+    def missing_hand(settings, *, probe):
+        probes.append(probe)
+        return [{"name": "hand", "status": "MISSING", "required": True}]
+
+    monkeypatch.setattr(health, "check_model_health", missing_hand)
+    [before] = w.session_catalog.load_run(run_id)
+    assert w.refilter_saved_run() is False
+    assert probes == [False]
+    assert w._active_catalog_run_id == run_id
+    [saved] = w.session_catalog.load_run(run_id)
+    assert saved.decision == before.decision
+    assert saved.quality_evidence == before.quality_evidence
 
 
 def test_review_before_manifest_and_next_source_does_not_interrupt(qtbot, tmp_path, monkeypatch):

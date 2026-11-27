@@ -708,7 +708,7 @@ class GalleryActions(QObject):
         if self.can_analyze():
             fast = (w.analysis_finished and w._active_catalog_run_id is not None and w.launch_workflow_version >= 3
                     and w._selected_source_matches_run() and len(w._preview_assets) == len(w.model.analyses))
-            if not (fast and w.refilter_saved_run()):
+            if not fast or w.refilter_saved_run() is False:
                 w.start_analysis()
         self._refresh_gates()
 

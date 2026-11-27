@@ -36,15 +36,18 @@ class ReclassificationWorker(QThread):
     failed = Signal(str)
     cancelled = Signal()
 
-    def __init__(self, records, *, settings=None, model_paths=None, parent=None):
+    def __init__(self, records, *, settings=None, model_paths=None,
+                 require_current_evidence=False, parent=None):
         super().__init__(parent)
         self._records = tuple(_snapshot_record(record) for record in records)
         self._settings = deepcopy(settings)
         self._model_paths = tuple(model_paths) if model_paths is not None else None
+        self._require_current_evidence = require_current_evidence
         self.cancel_token = CancelToken()
         self.contexts = None
         self.updated_records = None
         self.error = None
+        self.evidence_unavailable = False
         self.finished.connect(self._publish_outcome, Qt.ConnectionType.QueuedConnection)
 
     def cancel(self):
@@ -71,6 +74,8 @@ class ReclassificationWorker(QThread):
                 self._records, face_path=face_path, blink_path=blink_path,
                 should_cancel=self._should_cancel,
             )
+            if self._require_current_evidence and not self._should_cancel():
+                self._check_current_evidence()
             if self._settings is not None and not self._should_cancel():
                 self.updated_records = CachedReclassifier().reclassify(
                     self._records, self._settings, contexts=self.contexts, should_cancel=self._should_cancel
@@ -85,6 +90,21 @@ class ReclassificationWorker(QThread):
                 self.cancel_token.cancel()
             self._records = ()
             self._settings = None
+
+    def _check_current_evidence(self):
+        if any(
+            not self.contexts[record.asset.asset_id].matches(record)
+            or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics
+            for record in self._records
+        ):
+            self.evidence_unavailable = True
+            raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")
+        from ..models.health import blocking_problems, check_model_health, runtime_problems
+
+        health = check_model_health(self._settings, probe=False)
+        if blocking_problems(health) or runtime_problems(self._records, health):
+            self.evidence_unavailable = True
+            raise ValueError("Thiếu dữ liệu hợp lệ từ mô hình bắt buộc.")
 
     @Slot()
     def _publish_outcome(self):

@@ -365,6 +365,10 @@ class HistoryPreviewWorker(QThread):
                 self.stale.emit(record.asset.asset_id)
 
 
+class SavedEvidenceUnavailable(ValueError):
+    """The current run needs fresh analysis instead of reclassification."""
+
+
 class AnalysisWorker(QThread):
     found = Signal(int)
     manifest = Signal(object, object)
@@ -2767,7 +2771,7 @@ class MainWindow(QMainWindow):
             "Bấm Phân tích để cập nhật kết quả."
         )
 
-    def _verified_reclassification(self, draft):
+    def _verified_reclassification(self, draft, *, require_current_evidence=False):
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
@@ -2785,7 +2789,10 @@ class MainWindow(QMainWindow):
             )
 
         expected = identity()
-        worker = ReclassificationWorker(self.model.analyses, settings=draft, parent=self)
+        worker = ReclassificationWorker(
+            self.model.analyses, settings=draft, parent=self,
+            require_current_evidence=require_current_evidence,
+        )
         self._settings_worker = worker
         dialog = EvidenceValidationDialog(worker, self)
         loop = QEventLoop(self)
@@ -2806,6 +2813,7 @@ class MainWindow(QMainWindow):
         # terminal signal even when a parent window is hidden during shutdown.
         loop.exec()
         updated = worker.updated_records
+        evidence_unavailable = worker.evidence_unavailable
         worker.updated_records = None
         worker.contexts = None
         self._settings_worker = None
@@ -2816,30 +2824,41 @@ class MainWindow(QMainWindow):
             raise ValueError("Ứng dụng đang đóng; chưa áp dụng cài đặt.")
         if "cancelled" in outcome:
             raise ValueError("Đã hủy kiểm tra dữ liệu; chưa áp dụng cài đặt.")
+        if evidence_unavailable:
+            raise SavedEvidenceUnavailable(str(outcome["failed"]))
         if "failed" in outcome or updated is None:
             raise ValueError("Không thể kiểm tra dữ liệu: " + str(outcome.get("failed") or "Không có kết quả."))
         if identity() != expected:
             raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
         return updated
 
-    def refilter_saved_run(self) -> bool:
+    def refilter_saved_run(self) -> bool | None:
+        """Return False for fresh analysis, None when the action was aborted."""
         run_id = self._active_catalog_run_id
+        if run_id is None or not self.analysis_finished or not self.model.analyses:
+            return False
         draft = replace(self.settings, learn_preferences=self.session_store.load_settings().learn_preferences)
         draft = self.profiles.configure_run(draft)
         draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
         try:
-            self._commit_settings(draft, reclassify=True)
-        except (ValueError, OSError, sqlite3.Error) as exc:
-            self.status_label.setText(f"Không lọc lại nhanh được ({exc}). Đang phân tích lại.")
+            self._commit_settings(draft, reclassify=True, require_current_evidence=True)
+        except SavedEvidenceUnavailable as exc:
+            self.status_label.setText(f"Cần phân tích lại. {exc}")
             return False
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status_label.setText(f"Chưa lưu kết quả lọc lại. {exc}")
+            return None
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
         if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
                 and self._active_catalog_run_id == run_id):
             self._task_finished(self.task_manager.notify(kind="refilter", status="COMMITTED", run_id=run_id))
         return True
 
-    def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None):
+    def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None,
+                         require_current_evidence=False):
         scope_changed = draft.recursive_scan != self.settings.recursive_scan
+        if scope_changed and require_current_evidence:
+            raise SavedEvidenceUnavailable("Phạm vi quét đã thay đổi.")
         if scope_changed and self._active_workers():
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất trước khi đổi phạm vi quét.")
         selected = {r.asset.asset_id for i in self.grid.selectedIndexes()
@@ -2847,7 +2866,8 @@ class MainWindow(QMainWindow):
         updated = None
         revisions = {r.asset.asset_id: r.decision.revision for r in self.model.analyses}
         if reclassify and not scope_changed:
-            updated = self._verified_reclassification(draft)
+            updated = (self._verified_reclassification(draft, require_current_evidence=True)
+                       if require_current_evidence else self._verified_reclassification(draft))
             for record in updated:
                 prior = self.model.find(record.asset.asset_id)
                 # A new verified policy/evidence snapshot invalidates concurrent
