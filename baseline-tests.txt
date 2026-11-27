@@ -1,0 +1,40 @@
+............................sssssss..................................... [  7%]
+........................................................................ [ 15%]
+......................................s.....ss.................s........ [ 22%]
+........................................................................ [ 30%]
+......s......................................................s.......... [ 38%]
+........................................................................ [ 45%]
+........................................................................ [ 53%]
+........................................................................ [ 61%]
+........................................................................ [ 68%]
+........................................................................ [ 76%]
+........................................................................ [ 83%]
+..................................................................ss.... [ 91%]
+........................................................................ [ 99%]
+........                                                                 [100%]
+============================== warnings summary ===============================
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+tests/packaging/test_otis_brand.py::test_windows_brand_contains_small_and_large_icons
+  %USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING\tests\packaging\test_otis_brand.py:13: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+    pixels = list(icon.ico.getimage((size, size)).convert("RGB").getdata())
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [6] tests\integration\test_cc0_camera_raw_decode.py:31: CC0 camera fixture not downloaded on this machine
+SKIPPED [1] tests\integration\test_cc0_raw_family_scanner.py:16: CC0 RAW fixtures not available
+SKIPPED [1] tests\integration\test_raw_family_camera_matrix.py:32: No permissioned camera RAW fixtures; accuracy/support NOT VERIFIED
+SKIPPED [1] tests\integration\test_real_face_blur_public_fixture.py:25: Optional public-domain face fixture unavailable
+SKIPPED [1] tests\integration\test_real_raw_camera_e2e.py:25: CC0 official CR3 fixture unavailable
+SKIPPED [1] tests\integration\test_research_face_inference.py:21: Official local model not installed
+SKIPPED [1] tests\integration\test_transfer_safety_boundaries.py:235: No separate test volume configured
+SKIPPED [1] tests\integration\test_v3_semantic_hair_native.py:22: Set the public astronaut fixture path and both pinned local face models.
+SKIPPED [1] tests\unit\test_safe_source_paths.py:33: NTFS case-insensitive directory cannot contain both case variants
+SKIPPED [1] tests\unit\test_safe_source_paths.py:48: Creating symbolic links is restricted on this Windows account
+929 passed, 15 skipped, 9 warnings in 231.61s (0:03:51)
