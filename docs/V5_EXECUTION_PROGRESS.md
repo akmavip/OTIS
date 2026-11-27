@@ -289,3 +289,14 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - Worker dùng SHA-256 của đủ ảnh chính và tệp đi kèm, chữ ký provider/model/preprocess đã preflight, và cấu hình ảnh hưởng đến phép đo. Một cache hit dựng lại phân loại và nhóm theo cài đặt hiện tại. Lượt warm tường minh đợi manifest đầy đủ trước khi tra cache. Nếu bằng chứng nạp ở pha tạm có thành viên nguồn mới, luồng phân tích kiểm tra lại theo bộ tệp hoàn chỉnh. Tùy chọn force_cold bỏ qua cache đo thô, checkpoint retry và vector lưu từ lượt trước.
 - g07-runtime-warm-red và g07-runtime-stream-family-red tái hiện lỗi thiếu nhánh cache và lookup thêm trên bộ tệp chưa đầy đủ. g07-runtime-late-companion-verified 1 PASS và g07-runtime-cache-regression-verified 124 PASS, cả hai actual exit 0, 0 PID tồn dư và cùng source digest [private-digest].
 - Fixture tổng hợp xác minh late companion, cold/warm, đổi ID/đường dẫn, đổi nội dung companion giữ nguyên kích thước/mtime và đổi model digest. Chưa chạy 844; benchmark trên album và kiểm thử Windows native vẫn mở.
+
+## Task 1.7 - Phân biệt nhắm mắt và bằng chứng pose thiếu joint
+
+- Đọc variant-pairs.json g04-approved-preset-comparison-verified: 15/19 cặp SAME đề xuất đã có ORB và correspondence nhưng unresolved; 13/15 không ghi region change. Artifact cũ chưa lưu coverage_gaps hoặc phép đo thô, nên không quy nguyên nhân cho từng cặp ảnh thật.
+- Tái hiện tổng hợp hai lỗi. OPEN/CLOSED thông thường bỏ cả EAR và eyeSquint, vẫn đo nụ cười, xoay/ngẩng đầu và nhắm mắt có chủ ý. Joint còn nhìn thấy xác lập cận dưới của chênh lệch; chỉ xác nhận DISTINCT với vùng ảnh đo độc lập, joint thiếu vẫn chặn REPLACEABLE. Giữ nguyên mọi ngưỡng và preset.
+- g04-evidence-corrections-red 3 FAIL, 12 PASS. g04-evidence-corrections-verified 91 PASS actual exit 0. Chưa chạy lại 41 ảnh, chưa xác nhận cải thiện thực tế. Mặc định hiện hành và balanced giữ nguyên.
+
+## Task 5.6 - Khôi phục luồng mở thư mục trên candidate cũ
+
+- native-rev2-one-jpeg-folder-recovery dùng EXE riêng d83cc5f SHA-256 92af6ac51a4609b5d7842b625b3a854bb2dfb622dc3535912d37a4d882ea6072 với profile QA mới và một JPEG tổng hợp. Chọn đúng source qua SelectionItemPattern, xác nhận qua native IDOK của hộp thoại cùng PID và đọc lại chính xác đường dẫn trước Phân tích.
+- PASS actual exit 0 sau 23.703s, bốn PID được theo dõi thoát 0, SQLite có đúng một ảnh OK đúng SHA-256 sau đóng, fixture/EXE giữ hash. Đây là chẩn đoán một JPEG trên build cũ; E2E đầy đủ, candidate build mới và hai scale cho các luồng khác vẫn mở.

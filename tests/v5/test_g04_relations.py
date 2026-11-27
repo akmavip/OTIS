@@ -118,3 +118,40 @@ def test_audit_records_which_measurement_could_not_support_pair(tmp_path):
     assert gaps["body"]["missing_joints"] == ["16"]
     assert gaps["face"]["image"] == "UNKNOWN"
     assert gaps["face"]["image_reason"] == "insufficient_visible_roi"
+
+
+@pytest.mark.parametrize("squint", [.75, None])
+def test_ordinary_eye_closure_does_not_create_an_unobserved_variant(tmp_path, squint):
+    a, b = measured_photo(tmp_path, "a.jpg"), measured_photo(tmp_path, "b.jpg")
+    eyes = b.face_evidence["face_observations"][0]
+    eyes.update(eye_status="CLOSED", left_ear=.04, right_ear=.05, squint=squint)
+    b.decision.issues.add("EYES_CLOSED")
+
+    assert assess(a, b, pair_geometry()).verdict == "REPLACEABLE"
+    changed_roi = {"status": "MEASURED", "corr": .75, "tail": 36., "exposure_delta": 2.}
+    assert assess(a, b, pair_geometry(face=changed_roi)).verdict == "AMBIGUOUS"
+
+    for independent_change in ({"smile": .75}, {"pitch": 28.}):
+        original = {metric: eyes[metric] for metric in independent_change}
+        eyes.update(independent_change)
+        assert assess(a, b, pair_geometry(face=changed_roi)).verdict == "DISTINCT"
+        eyes.update(original)
+    eyes["posed_closed"] = True
+    assert assess(a, b, pair_geometry(face=changed_roi)).verdict == "DISTINCT"
+
+
+def test_observed_body_change_survives_an_unrelated_missing_joint(tmp_path):
+    a, b = measured_photo(tmp_path, "a.jpg"), measured_photo(tmp_path, "b.jpg")
+    pose = b.quality_evidence["variant_observation"]["people"][0]["pose"]
+    pose.pop("16")
+    pose["13"] = [-.6, 1.4]
+    changed_roi = {"status": "MEASURED", "corr": .75, "tail": 36., "exposure_delta": 2.}
+
+    evidence = assess(a, b, pair_geometry(body=changed_roi))
+    assert evidence.verdict == "DISTINCT"
+    gap = next(row for row in evidence.coverage_gaps if row["region"] == "body")
+    assert gap["missing_joints"] == ["16"]
+    assert assess(a, b, pair_geometry()).verdict == "AMBIGUOUS"
+
+    pose["13"] = [-.6, .8]
+    assert assess(a, b, pair_geometry()).verdict == "AMBIGUOUS"

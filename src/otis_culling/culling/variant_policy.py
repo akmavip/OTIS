@@ -146,7 +146,9 @@ def _signals(left, right):
     poses = (body_a.get("pose", {}), body_b.get("pose", {}))
     joints = {key:_vector_distance(poses[0].get(key), poses[1].get(key)) for key in _BODY_JOINTS}
     missing_joints = [key for key, distance in joints.items() if distance is None]
-    body = {"body":max(joints.values()) if not missing_joints else None}
+    # The observed maximum is a lower bound when some joints are missing.
+    observed = (distance for distance in joints.values() if distance is not None)
+    body = {"body": max(observed, default=None)}
     channels = {"body": body}
     for side in ("left", "right"):
         a, b = body_a.get("hands", {}).get(side), body_b.get("hands", {}).get(side)
@@ -157,8 +159,10 @@ def _signals(left, right):
     posed_a, posed_b = (bool(current.get("posed_closed")) for current in (face_a, face_b))
     if posed_a != posed_b:
         face["posed_closed"] = True
+    # The eyeSquint score can also describe the ordinary lid closure itself.
+    ordinary_eye_change = different_eyes and not (posed_a or posed_b)
     for key in _FACE_METRICS:
-        if key.endswith("_ear") and different_eyes and not (posed_a or posed_b):
+        if ordinary_eye_change and key in {"left_ear", "right_ear", "squint"}:
             continue
         a, b = face_a.get(key), face_b.get(key)
         face[key] = abs(a - b) if _number(a) and _number(b) else None
@@ -231,16 +235,17 @@ def assess_meaningful_change(a, b, settings, *, geometry=None):
                     visuals.add(region)
             elif local == "CHANGED":
                 changes.append(dict(subject=identity, region=region, metrics=[], image=local))
-            if local != "ALIGNED" or uncertain:
+            incomplete_body = region == "body" and bool(missing_joints)
+            if local != "ALIGNED" or uncertain or incomplete_body:
                 detail_reason = ("roi_missing" if not isinstance(roi, dict) else
                                  "exposure_or_invalid_metrics" if roi.get("status") == "MEASURED" and local == "UNKNOWN"
                                  else roi.get("reason", local))
                 gap = dict(subject=identity, region=region, metrics=uncertain,
                            image=local, image_reason=detail_reason)
-                if region == "body" and missing_joints:
+                if incomplete_body:
                     gap["missing_joints"] = missing_joints
                 coverage_gaps.append(gap)
-            unresolved |= bool(uncertain) or local != "ALIGNED" or bool(exceeded)
+            unresolved |= bool(uncertain or exceeded) or local != "ALIGNED" or incomplete_body
         if visuals or len(domains) >= 2:
             return PairEvidence("DISTINCT", "corroborated_subject_change", family, "verified_geometry",
                                 geometry_summary, match, tuple(changes), tuple(detail_loss), tuple(coverage_gaps))
