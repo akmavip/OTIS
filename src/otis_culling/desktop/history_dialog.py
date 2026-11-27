@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,QFileDialog,QHBoxLayout,QLabel,QListWidget,QMessageBox,
     QPushButton,QVBoxLayout
@@ -25,6 +26,8 @@ class HistoryDialog(QDialog):
         layout=QVBoxLayout(self)
         layout.addWidget(QLabel("Các phiên đã phân tích (chỉ xóa lịch sử, không xóa ảnh gốc)"))
         self.runs_list=QListWidget()
+        self.runs_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.runs_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.runs_list,1)
         buttons=QHBoxLayout()
         self.open_button=QPushButton("Mở lại nguồn")
@@ -38,6 +41,9 @@ class HistoryDialog(QDialog):
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.forget_button)
         buttons.addWidget(self.relink_button)
+        self.copy_path_button = QPushButton("Sao chép đường dẫn")
+        self.copy_path_button.clicked.connect(self.copy_selected_path)
+        buttons.addWidget(self.copy_path_button)
         buttons.addStretch()
         buttons.addWidget(self.close_button)
         layout.addLayout(buttons)
@@ -62,20 +68,31 @@ class HistoryDialog(QDialog):
                 (entry.source_root is not None and not entry.source_root.is_dir()) or
                 (entry.raw_root is not None and not entry.raw_root.is_dir())
             )
-            label=("Thiếu nguồn · " if missing else "") + (
-                f"{entry.created_at_utc[:16]} | {entry.total} ảnh | "
-                f"Đạt {entry.kept} · Lỗi {entry.rejected} · Cần duyệt {entry.review_count} | "
-                f"{entry.source_root or entry.raw_root}"
+            root = entry.source_root or entry.raw_root
+            name = (root.name or str(root)) if root is not None else "(không rõ nguồn)"
+            label = ("Thiếu nguồn · " if missing else "") + (
+                f"{name} · {entry.created_at_utc[:16]} · {entry.total} ảnh · "
+                f"Đạt {entry.kept} · Lỗi {entry.rejected} · Cần duyệt {entry.review_count}"
             )
             from PySide6.QtWidgets import QListWidgetItem
             item=QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole,entry.run_id)
+            item.setToolTip(str(root) if root is not None else "")
             self.runs_list.addItem(item)
         available = bool(self.runs_list.count())
         self.organization_button.setEnabled(available)
         self.preferences_button.setEnabled(available)
+        self.copy_path_button.setEnabled(available)
         if available:
             self.runs_list.setCurrentRow(0)
+
+    def copy_selected_path(self) -> bool:
+        entry = self.current_entry()
+        root = entry and (entry.source_root or entry.raw_root)
+        if root is None:
+            return False
+        QGuiApplication.clipboard().setText(str(root))
+        return True
 
     def open_organization(self):
         from .organization_dialog import MultiRootOrganizationDialog
