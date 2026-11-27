@@ -254,3 +254,15 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - Kiểm soát một biến với OPENCV_OPENCL_RUNTIME=disabled chỉ trong process QA. OpenCV 5.1.0 haveOpenCL/useOpenCL từ True/True thành False/False. g07-controlled-no-opencl PASS exit tự nhiên 0/52.500s, 24 kết quả. diagnostic-opencl-parity.json không thấy khác biệt status/outcome/final_reason/set/rep/source family/edge giữa ảnh ra trước treo và ảnh ra CPU. Win default được chọn trước import cv2; giữ override env được đặt rõ ràng.
 - RED g07-opencv-runtime-red thất bại đúng mặc định cũ. GREEN g07-opencv-runtime-regression 90 PASS exit 0, gồm fresh interpreter, cooperative model shutdown, preview/detail, history, G5 và ROI. Không đặt env thử nghiệm trong g07-product-cpu-clean-exit: PASS exit tự nhiên 0/50.344s, analysis 45.618s, 24 đủ số, cùng set/reason/representative, không PID còn lại.
 - Task 4.4 blocker thoát dưới tải trên tập 24 đã xử lý và xác minh trên source Windows. Bench 844 và native candidate E2E mới vẫn mở. Tiếp tục pending pair D10, raw observation storage/codec và làm rõ coverage G4 qua nhãn/đo kiểm, không chạy 844 trước freeze.
+
+## Task 4.1 - Payload raw observation và replay có xác minh nguồn
+
+- Base d93e749. Codec allowlist giữ số đo raw của ảnh, mặt, pose/tay, semantic và ROI. Khôi phục dùng fresh asset và decision theo SHA-256 của ảnh chính cùng tất cả companion. Từ chối nguồn lỗi/retry, thiếu ROI bắt buộc, payload sai schema và trạng thái chỉnh sửa lẫn vào raw. Không chép khóa tay, nhóm/rank, kết quả policy, merge, vai trò hay eye verdict từ phiên cũ.
+- RED g07-raw-observation-codec-red 2 FAIL đúng module chưa có. GREEN g07-raw-observation-codec-green1 24 PASS. Regression g07-raw-observation-codec-regression2 54 PASS exit 0. Lượt regression1 exit 4 do chọn nhầm tên file test.
+- g07-raw-observation-24-replay2 PASS actual exit 0. Copy riêng cơ sở dữ liệu checkpoint đã lưu từ g07-product-cpu-clean-exit, xác minh lại SHA 24 source family, round-trip 24/24, 0 inference. So lại replay Standard và Cautious qua cùng reclassifier: 0 khác biệt ở decision, eye status, policy result, burst, subject context và edge evidence. DB/WAL gốc giữ SHA. Replay1 đã dừng trước đọc vì phát hiện WAL; replay2 snapshot cả DB/WAL.
+- Đây là codec độc lập. Production scan chưa đọc/ghi namespace mới, chưa có force_cold end-to-end hay phép đo cold/warm trên 844.
+
+## Đối chiếu bằng chứng hiện có của G2 và G3
+
+- g07-product-cpu-clean-exit dùng đúng membership của g02-picture-subset, hoàn tất 24 ảnh rồi thoát tự nhiên. Vẫn thiếu bằng chứng đủ mạnh cho nhãn PICTURED, đặc biệt ảnh in toàn thân và người thật đứng yên được owner xác nhận.
+- Snapshot g05-early-real-body-mask có một ROI EYES_CLOSED của face-0 hợp lệ/được chọn trên sample_013, box [0.49486301, 0.39383562, 0.02853881, 0.04794521] khớp box face đã đo. EDGE_INTRUDER giữ quyền quyết định cuối. 24 ảnh G2 và 20 đối chứng G2.1 không có ROI lỗi chủ thể phát sinh trong policy. Đây là đối chiếu ảnh thật đã đo, chưa xác nhận G3 về BLUR, exposure/motion/occlusion hay native overlay.

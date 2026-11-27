@@ -1,0 +1,136 @@
+from copy import deepcopy
+from dataclasses import replace
+import json
+
+from PIL import Image
+import pytest
+
+from otis_culling.core import CullingSettings, PhotoAsset
+from otis_culling.engine import analyze_asset
+from otis_culling.sources.fingerprints import capture_source_fingerprints
+
+
+@pytest.fixture
+def measured(tmp_path, monkeypatch):
+    path = tmp_path / "original.jpg"
+    Image.new("RGB", (168, 144), (70, 110, 150)).save(path)
+    sidecar = path.with_suffix(".xmp")
+    sidecar.write_text("original", encoding="utf-8")
+    asset = PhotoAsset("old", path, tmp_path, path.name, companions=(sidecar,))
+    box = [.22, .25, .54, .48]
+
+    class FaceProvider:
+        review_only = True
+
+        def analyze(self, rgb):
+            return {
+                "schema_version": "face-observations-v1", "face_count": 1,
+                "face_regions": [box], "eye_status": "OPEN",
+                "face_observations": [{
+                    "face_id": "face-0", "face_region": box, "validity": "VALID",
+                    "face_width_px": 91, "left_ear": .22, "right_ear": .24,
+                    "left_blink_score": .11, "right_blink_score": .12,
+                    "normalized_face_blur": .09, "eye_status": "OPEN",
+                    "visibility_measured": {"left_eye": "CLEAR", "right_eye": "CLEAR"},
+                    "visibility": {"left_eye": "CLEAR", "right_eye": "CLEAR"},
+                    "significance": "SUBJECT", "eye_gaze_measured": "CAMERA",
+                }],
+            }
+
+    def measure_variant(record, rgb, *, should_cancel=None):
+        from otis_culling.models.variant_landmarks import _summary
+
+        record.quality_evidence["variant_observation"] = {
+            "version": 1, "status": "MEASURED", "people": [],
+            "size": [rgb.shape[1], rgb.shape[0]], "frame": _summary(rgb),
+        }
+
+    monkeypatch.setattr("otis_culling.models.variant_landmarks.measure_variants", measure_variant)
+    return analyze_asset(asset, CullingSettings(workflow_version=3), face_analyzer=FaceProvider())
+
+
+def test_raw_observation_remaps_verified_family_and_drops_derived_state(measured, tmp_path):
+    from otis_culling.storage.raw_observation import encode_raw_observation, restore_raw_observation
+
+    measured.decision.set_manual(False)
+    measured.decision.group_id = "old-group"
+    measured.decision.machine_rank = 3
+    measured.quality_evidence.update(policy_result={}, burst_v3={}, merge_state={}, subject_policy={})
+    measured.quality_evidence["global_blur"].update(status="SUSPECTED", issue_code="BLUR")
+    face = measured.face_evidence["face_observations"][0]
+    face.update(track_id="old-track", manual_obstruction="LEFT_HAIR", significance="PINNED")
+    face["visibility"]["left_eye"] = "UNCERTAIN"
+
+    payload = json.loads(json.dumps(encode_raw_observation(measured), allow_nan=False))
+    saved = json.dumps(payload)
+    for key in ("policy_result", "burst_v3", "merge_state", "subject_policy", "track_id",
+                "manual_obstruction", "significance", "eye_status", "old-group", "issue_code"):
+        assert key not in saved
+
+    new_path = tmp_path / "renamed.jpg"
+    new_path.write_bytes(measured.asset.path.read_bytes())
+    new_sidecar = new_path.with_suffix(".xmp")
+    new_sidecar.write_bytes(measured.asset.companions[0].read_bytes())
+    fresh_asset = replace(measured.asset, asset_id="fresh", path=new_path, relative_path=new_path.name,
+                          companions=(new_sidecar,), captured_at=1234)
+    fingerprints = capture_source_fingerprints((new_path, new_sidecar))
+    restored = restore_raw_observation(payload, fresh_asset, fingerprints)
+    assert restored.asset == fresh_asset
+    assert restored.source_fingerprints == fingerprints
+    assert restored.decision.asset_id == "fresh" and restored.decision.override is None
+    assert restored.decision.group_id is None and restored.decision.machine_rank is None
+    assert restored.decision.issues == set()
+    assert restored.phash == measured.phash and restored.color_signature == measured.color_signature
+    assert restored.face_count == measured.face_count and restored.eye_status == "UNKNOWN"
+    restored_face = restored.face_evidence["face_observations"][0]
+    assert restored_face["visibility"]["left_eye"] == "CLEAR"
+    assert restored_face["left_blink_score"] == face["left_blink_score"]
+    assert restored.quality_evidence["subject_quality_raw_v5"]["regions"]["face-0"]["exposure"] == (
+        measured.quality_evidence["subject_quality_raw_v5"]["regions"]["face-0"]["exposure"]
+    )
+    assert restore_raw_observation(payload, fresh_asset, {str(new_path): fingerprints[str(new_path)]}) is None
+    new_sidecar.write_text("modified", encoding="utf-8")
+    assert restore_raw_observation(payload, fresh_asset,
+                                   capture_source_fingerprints((new_path, new_sidecar))) is None
+
+
+def test_raw_codec_missing_or_failed_measurements_are_cache_misses(measured):
+    from otis_culling.storage.raw_observation import encode_raw_observation, restore_raw_observation
+
+    payload = encode_raw_observation(measured)
+    incomplete = deepcopy(payload)
+    del incomplete["quality"]["subject_quality_raw_v5"]["regions"]["face-0"]
+    assert restore_raw_observation(incomplete, measured.asset, measured.source_fingerprints) is None
+    stale = deepcopy(payload)
+    stale["face"]["face_observations"][0]["manual_obstruction"] = "LEFT_HAIR"
+    assert restore_raw_observation(stale, measured.asset, measured.source_fingerprints) is None
+    stale = deepcopy(payload)
+    stale["quality"]["subject_quality_raw_v5"]["regions"]["face-0"]["occlusion"]["manual_obstruction"] = "LEFT_HAIR"
+    assert restore_raw_observation(stale, measured.asset, measured.source_fingerprints) is None
+    measured.diagnostics.append("BODY_EDGE_MASK_FAILED:INFERENCE_ERROR")
+    assert encode_raw_observation(measured) is None
+
+
+def test_rebuild_standard_cautious_decisions_from_raw(measured, monkeypatch):
+    from otis_culling.domain.evidence_v5 import validate_observation
+    from otis_culling.otis_profiles import factory_snapshot, snapshot_settings
+    from otis_culling.storage.raw_observation import encode_raw_observation, restore_raw_observation
+    from otis_culling.workflows.reclassify import CachedReclassifier
+
+    recovered = restore_raw_observation(
+        encode_raw_observation(measured), measured.asset, measured.source_fingerprints,
+    )
+    recovered.quality_evidence["raw_evidence_v5"] = validate_observation(recovered)
+
+    def unexpected_inference(*args, **kwargs):
+        pytest.fail("Rebuilding a raw observation called the landmark model")
+
+    monkeypatch.setattr("otis_culling.models.variant_landmarks.measure_variants", unexpected_inference)
+    for mode in ("standard", "cautious"):
+        settings = snapshot_settings(CullingSettings(workflow_version=3), factory_snapshot(mode))
+        [expected] = CachedReclassifier().reclassify([measured], settings)
+        [actual] = CachedReclassifier().reclassify([recovered], settings)
+        assert actual.decision == expected.decision
+        assert actual.eye_status == expected.eye_status
+        for field in ("policy_result", "subject_context", "edge_intruder", "burst_v3"):
+            assert actual.quality_evidence.get(field) == expected.quality_evidence.get(field)
