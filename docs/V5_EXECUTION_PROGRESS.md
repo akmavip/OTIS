@@ -328,3 +328,13 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - tools/eval/reopen_time.py chỉ dùng clone profile của Standard cold có receipt, identity và SHA khớp. Trong tiến trình Qt mới, đo từ reopen tới đúng run/generation, đợi thumbnail thực sự vẽ, chọn một ảnh đang thấy bằng QTest rồi đo đóng worker/catalog. Xác minh parent profile giữ nguyên và không khởi động analysis. Mục tiêu dưới 3s chỉ đánh giá trên clone của album 844 đã freeze.
 - g12-history-reopen-perf-red 2 FAIL/7 ERROR vì thiếu tool. g12-history-reopen-perf-verified 34 PASS actual exit 0, gồm 9 ca tool và hai tiến trình mới cho synthetic viewport/chặn ảnh stale. g12-history-reopen-view-regression 15 PASS actual exit 0. Lượt combined scratch trước đó gặp 0xC0000409, lưu là non-PASS; official chạy thành hai tiến trình QA riêng. Chưa xác minh chỉ tiêu 844.
+
+## Task 5.3 - Đo lại tập G4 sau sửa eyeSquint và joint
+
+- g04-post-correction-focused-41 PASS actual exit 0 trong 85.625s, đúng 41 ảnh đã duyệt, đo một lượt 68.958s và replay ba preset không inference. Báo cáo chất lượng NOT_VERIFIED với 0 nhãn owner. Strict/balanced/compact vẫn 1/19 SAME một keeper và 0/9 DIFFERENT gộp; reference v0 13/19 và 1/9.
+- Balanced có 15 SAME AMBIGUOUS đã đo geometry và correspondence, 2 thiếu correspondence, 2 REPLACEABLE. Coverage mới có 13 body gap với ROI pixels đã khớp; thiếu joint 13 ở 12 quan sát và joint 15 ở 7. Trong bốn cặp trọng điểm, chỉ sample_014/76 replaceable và còn một keeper; sample_002/25 thiếu correspondence; sample_015/53 và sample_009/93 thiếu bằng chứng action. Không hạ ngưỡng hoặc đổi mặc định. Không đo lại lần nữa chỉ để lấy số.
+
+## Task 5.1/5.6 - Luồng tích hợp G11 và native COPY đầu tiên
+
+- g11-e2e-synthetic-verified-first 3 PASS. g11-e2e-source-verified 57 PASS actual exit 0. Qt phân tích ba JPEG tổng hợp và XMP khác root với model adapter fixture, ghim đúng A/B, undo/redo, refilter cùng run_id không thêm inference, reopen đã vẽ, thực thi COPY thật qua TaskManager và đối chiếu đúng tệp/byte, đóng worker. Kiểm cả stale XMP và model trước refilter. Scratch sandbox chặn file I/O COPY; Windows QA chính thức chạy được.
+- native-v5-0cfc89d-copy-jpeg-100 PASS actual exit 0 trong 27.625s, candidate 0cfc89d. Một JPEG tổng hợp KEEP đã COPY qua UIA, journal COMMITTED, kiểm SHA nguồn/đích sau khi đóng. Đây là một luồng, chưa đủ full-acceptance hoặc thay đổi trạng thái release.
