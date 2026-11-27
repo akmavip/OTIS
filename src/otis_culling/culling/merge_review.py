@@ -444,8 +444,19 @@ def export_plan(path, records):
 
 
 def merge_partners(records, record):
-    scene = record.quality_evidence.get("burst_v3", {}).get("scene_id")
-    if not record.quality_evidence.get(PROTECT) or not scene:
+    """Return the exact active retouch plan's sources, with its base first."""
+    if not record.quality_evidence.get(PROTECT):
         return []
-    return [r for r in records if r is not record and r.quality_evidence.get(PROTECT)
-            and r.quality_evidence.get("burst_v3", {}).get("scene_id") == scene]
+    asset_id = record.asset.asset_id
+    for row in records:
+        plan = row.quality_evidence.get(PLAN)
+        if not plan:
+            continue
+        ids = plan_ids(plan)
+        if asset_id not in ids:
+            continue
+        partners = [source for source in records if source.asset.asset_id != asset_id
+                    and source.asset.asset_id in ids and source.quality_evidence.get(PROTECT)]
+        partners.sort(key=lambda source: source.asset.asset_id != plan["base"])
+        return partners
+    return []

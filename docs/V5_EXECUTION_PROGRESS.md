@@ -189,3 +189,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - Bảng strict/balanced/compact và tỉ lệ near đúng spec. Bằng chứng affine ảnh upright: ORB trước, tối đa một SIFT fallback, bounded keypoints, RANSAC, inlier/reprojection, overlap hai chiều, framing protection và cancel. Chưa nối vào membership hoặc quyết định ảnh.
 - RED rev2-independent-red (26 FAIL tổng, trong đó 10 G4). GREEN rev2-independent-green (97 PASS, gồm 10 G4 và hồi quy burst/moment/rank/G5). Review độc lập và kiểm tra OpenCV pinned trên fixture ảnh tổng hợp.
 - BLOCKED: đối sánh chủ thể/ROI đã căn chỉnh, policy hợp nhất, audit đối xứng, complete-link mới và preset thực tế còn thiếu. sample_013 thiếu BODY CONFIRMED. Balanced giữ như đã duyệt. Task 1.8 và freeze chất lượng chưa đạt.
+
+## Task 2.1 - Tra cứu đối tác nguồn ghép theo kế hoạch đã lưu
+
+- Kế hoạch retouch xác định đúng thành viên nguồn ghép; ảnh cùng cảnh hoặc pin độc lập không bị đưa vào thao tác review theo nhóm. Đổi fixture legacy thành kế hoạch có assignment thật, thêm ca không có assignment.
+- RED rev2-independent-red (2 FAIL G6). GREEN rev2-independent-green (97 PASS tổng); rev2-merge-scope-regression (29 PASS exit 0, 13.219s) gồm retouch, undo/bulk, detail comparison và review queue.
+- BLOCKED: tạo cặp thủ công mới, UI, persistence hai chiều và undo/redo của thao tác Giữ cả 2 vẫn chưa nghiệm thu. Không coi ledger này là G6 PASS.
