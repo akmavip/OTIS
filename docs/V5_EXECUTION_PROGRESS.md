@@ -277,3 +277,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - raw_observations_v1 dùng cùng DB, checksum ràng buộc key + UTF-8 payload và strict canonical JSON. LRU bền qua reopen, tối đa 10.000 hàng hoặc 512 MiB payload; giữ những key caller đang pin. Upsert/eviction cùng giao dịch. Quá giới hạn, hủy và lỗi write rollback. Checkpoint retry và vector cache giữ API cũ.
 - g07-observation-store-official-red xác nhận 11 ca store thiếu namespace/API. g07-observation-store-final 69 PASS actual exit 0, gồm cache sang context mới, ghi/đọc qua codec thật, sửa companion, không lưu technical failure, LRU/checksum, UTF-8 và cancellation. Task còn wiring nhánh production/force_cold, metrics và parity end-to-end; chưa chạy 844.
+
+## Task 1.8 - Tích hợp vai trò, ROI, nhóm và quota
+
+- g11-core-integration-verified 157 PASS actual exit 0. Fixture tổng hợp gọi DuplicateService.apply_groups, role/subject/edge và rank/quota thật. Chỉ inject verdict cặp để tạo liên kết A–B/B–C cùng cặp A–C khác. Kiểm tra complete-link, một ảnh đại diện sạch, BODY edge REJECT, PRIMARY BLUR REJECT với ROI đúng, hai nguồn ghép khóa giữ và Standard cấp đúng 1/10 lượt review yếu. Lượt đầu fixture chỉ có mắt không đủ tín hiệu nên không phát sinh ưu tiên; fixture cuối thêm tín hiệu cạnh SUSPECT có ROI và giữ assertion quota.
+- Bảy regression từ full suite/baseline vẫn mở. Bốn biến thể representative có lock đúng nhưng fixture thiếu face evidence nên TECHNICAL; một test D19 giữ QPersistentModelIndex qua reorder hiện bỏ/chèn hàng; một test relink bấm nút đã disable trước khi nguồn biến mất; một fake face detector chỉ có hai trả lời trong khi pipeline có pass toàn khung thứ ba. Giữ nguyên các test này và verdict full-suite trước.
+- Kết quả tập trung xác minh các ràng buộc policy khi verdict cặp đã đo, còn mục tiêu thực trên 41 ảnh và owner labels ở Task 1.7, ảnh in/ROI và native E2E. Task 1.8/5.1 chưa đủ freeze.
