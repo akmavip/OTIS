@@ -6,7 +6,7 @@ from collections import OrderedDict
 from math import isfinite
 from numbers import Real
 from PySide6.QtCore import (
-    QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent
+    QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
 )
 from PySide6.QtGui import (
     QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent
@@ -503,7 +503,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         grid = self.parent()
         if grid.display_mode == "GRID" and index.isValid():
             # QListView wraps when a cell's right edge reaches its layout boundary.
-            width = max(1, grid.viewport().width() - 1)
+            width = grid.gallery_layout_width()
             target = max(80, self.card_width - (self.CARD_W - self.IMAGE_HEIGHT))
             size = grid.gallery_rows.size(index.row(), index.model().rowCount(), width, target)
             return QSize(size[0], size[1] + self.status_height() + 4)
@@ -784,6 +784,11 @@ class PhotoGrid(QListView):
         self._pressed_action = None
         self._hover_row: int | None = None
         self.card_delegate = PhotoCardDelegate(self)
+        self._gallery_width = None
+        self._gallery_resize_timer = QTimer(self)
+        self._gallery_resize_timer.setSingleShot(True)
+        self._gallery_resize_timer.setInterval(100)
+        self._gallery_resize_timer.timeout.connect(self._commit_gallery_resize)
         self.gallery_rows = GalleryRows(
             lambda row: preview_ratio(model.get(model.index(row, 0))),
             self.card_delegate.minimum_image_height,
@@ -797,7 +802,8 @@ class PhotoGrid(QListView):
         self.setFlow(QListView.Flow.LeftToRight)
         self.setWrapping(True)
         self.setMovement(QListView.Movement.Static)
-        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setResizeMode(QListView.ResizeMode.Fixed)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setUniformItemSizes(False)
         self.setGridSize(QSize())
         self.setSpacing(0)
@@ -816,6 +822,34 @@ class PhotoGrid(QListView):
             "QScrollBar::handle:vertical {background:#434751; border-radius:4px;}"
         )
         self.doubleClicked.connect(self._double_click)
+
+    def gallery_layout_width(self):
+        # A reserved scrollbar makes the width independent of how many rows fit.
+        if self._gallery_width is None:
+            self._gallery_width = max(1, self.viewport().width() - 1)
+        return self._gallery_width
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        timer = getattr(self, "_gallery_resize_timer", None)
+        if timer is not None and self.display_mode == "GRID":
+            width = max(1, self.viewport().width() - 1)
+            if self._gallery_width is None:
+                self._gallery_width = width
+            elif width != self._gallery_width:
+                timer.start()
+            else:
+                timer.stop()
+
+    def _commit_gallery_resize(self):
+        if self.display_mode != "GRID":
+            return
+        width = max(1, self.viewport().width() - 1)
+        if width == self._gallery_width:
+            return
+        self._gallery_width = width
+        self.doItemsLayout()
+        self.viewport().update()
 
     def _gallery_rows_changing(self, parent, first, last):
         self.gallery_rows.invalidate(first)
@@ -861,7 +895,12 @@ class PhotoGrid(QListView):
         """Three native QListView layouts share one virtual model."""
         if mode not in ("GRID", "LARGE", "LIST"):
             raise ValueError("INVALID_VIEW_MODE")
+        self._gallery_resize_timer.stop()
         self.display_mode = mode
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn if mode == "GRID" else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setResizeMode(QListView.ResizeMode.Fixed if mode == "GRID" else QListView.ResizeMode.Adjust)
+        self._gallery_width = None
         self.setUniformItemSizes(mode != "GRID")
         self.setSpacing(0 if mode == "GRID" else 4)
         if mode == "LIST":
@@ -898,6 +937,9 @@ class PhotoGrid(QListView):
             return
         width = max(130, min(420, int(width)))
         height = round(width * 1.18)
+        self._gallery_resize_timer.stop()
+        if self.display_mode == "GRID":
+            self._gallery_width = max(1, self.viewport().width() - 1)
         self.card_delegate.set_card_size(width, height)
         self.setGridSize(QSize() if self.display_mode == "GRID" else QSize(width, self.card_delegate.card_height))
         self.doItemsLayout()
