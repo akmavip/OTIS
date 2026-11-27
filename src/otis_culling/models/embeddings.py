@@ -128,13 +128,14 @@ def saved_pair(a, b):
 
 
 class CandidateVerifier:
-    def __init__(self, adapters, *, store=None, should_cancel=None):
+    def __init__(self, adapters, *, store=None, should_cancel=None, read_vectors=True):
         self.adapters = adapters
         self.store = store
         self.should_cancel = should_cancel
+        self.read_vectors = read_vectors
 
     @classmethod
-    def configured(cls, *, store=None, should_cancel=None, cached_only=False):
+    def configured(cls, *, store=None, should_cancel=None, cached_only=False, read_vectors=True):
         mode = group_mode()
         if mode not in ("dino", "dino-clip"):
             return None
@@ -146,7 +147,7 @@ class CandidateVerifier:
             if verifier is None:
                 adapters = [EmbeddingAdapter(pilot_path(k), k, pilot_path("pca") if k == "dino" else None)
                             for k in kinds]
-                verifier = cls(adapters, store=store, should_cancel=should_cancel)
+                verifier = cls(adapters, store=store, should_cancel=should_cancel, read_vectors=read_vectors)
             if cached_only:
                 profile = [model.identity for model in verifier.adapters]
                 return (all(profile) and a.quality_evidence.get("group_embedding_profile") == profile
@@ -163,7 +164,7 @@ class CandidateVerifier:
             return evidence[model.identity]
         code = model.failure
         if code is None:
-            cached = self.store.get_vector(digest, model.identity) if self.store and digest else None
+            cached = self.store.get_vector(digest, model.identity) if self.read_vectors and self.store and digest else None
             if cached is None:
                 try:
                     png = rec.thumbnail_png

@@ -1,6 +1,8 @@
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 import json
+import os
 
 from PIL import Image
 import pytest
@@ -11,18 +13,20 @@ from otis_culling.sources.fingerprints import capture_source_fingerprints
 
 
 @pytest.fixture
-def measured(tmp_path, monkeypatch):
+def observation_inputs(tmp_path, monkeypatch):
     path = tmp_path / "original.jpg"
     Image.new("RGB", (168, 144), (70, 110, 150)).save(path)
     sidecar = path.with_suffix(".xmp")
     sidecar.write_text("original", encoding="utf-8")
     asset = PhotoAsset("old", path, tmp_path, path.name, companions=(sidecar,))
     box = [.22, .25, .54, .48]
+    calls = Counter()
 
     class FaceProvider:
         review_only = True
 
         def analyze(self, rgb):
+            calls["face"] += 1
             return {
                 "schema_version": "face-observations-v1", "face_count": 1,
                 "face_regions": [box], "eye_status": "OPEN",
@@ -40,13 +44,20 @@ def measured(tmp_path, monkeypatch):
     def measure_variant(record, rgb, *, should_cancel=None):
         from otis_culling.models.variant_landmarks import _summary
 
+        calls["variant"] += 1
         record.quality_evidence["variant_observation"] = {
             "version": 1, "status": "MEASURED", "people": [],
             "size": [rgb.shape[1], rgb.shape[0]], "frame": _summary(rgb),
         }
 
     monkeypatch.setattr("otis_culling.models.variant_landmarks.measure_variants", measure_variant)
-    return analyze_asset(asset, CullingSettings(workflow_version=3), face_analyzer=FaceProvider())
+    return asset, FaceProvider(), calls
+
+
+@pytest.fixture
+def measured(observation_inputs):
+    asset, provider, _ = observation_inputs
+    return analyze_asset(asset, CullingSettings(workflow_version=3), face_analyzer=provider)
 
 
 def test_raw_observation_remaps_verified_family_and_drops_derived_state(measured, tmp_path):
@@ -153,3 +164,88 @@ def test_store_rejects_changed_family_and_never_publishes_failed_record(measured
         sidecar.write_bytes(b"modified")
         current = capture_source_fingerprints((measured.asset.path, sidecar))
         assert store.get_observation(key, measured.asset, current) is None
+
+
+TEST_SIGNATURE = dict(raw_schema=1, provider="test-CPU", models={"face": "a" * 64},
+                      preprocess={"face": "test-v1"}, settings={})
+
+
+def test_normal_folder_scan_reuses_measurement_and_force_cold_bypasses_it(observation_inputs, tmp_path):
+    from otis_culling.engine import analyze_folder
+    from otis_culling.otis_profiles import factory_snapshot, snapshot_settings
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    asset, provider, calls = observation_inputs
+    standard = snapshot_settings(CullingSettings(workflow_version=3), factory_snapshot("standard"))
+    cautious = snapshot_settings(CullingSettings(workflow_version=3), factory_snapshot("cautious"))
+    cache = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+
+    def scan(config, source, *, cold=False, signature=TEST_SIGNATURE):
+        with AnalysisCheckpointStore(cache, tmp_path, None, config, "test",
+                                     measurement_signature=signature) as store:
+            [row] = analyze_folder(tmp_path, config, face_analyzer=provider, assets_override=[source],
+                                   checkpoint_store=store, force_cold=cold, resume_cached=cold)
+            return row
+
+    original = scan(standard, asset, cold=True)
+    assert calls == {"face": 1, "variant": 1}
+    warm = scan(standard, asset)
+    assert calls == {"face": 1, "variant": 1}
+    assert warm.decision == original.decision and warm.thumbnail_png == original.thumbnail_png
+    for field in ("policy_result", "subject_context", "edge_regions", "burst_v3", "quota_report"):
+        assert warm.quality_evidence.get(field) == original.quality_evidence.get(field)
+
+    relocated = tmp_path / "relocated.jpg"
+    companion = relocated.with_suffix(".xmp")
+    relocated.write_bytes(asset.path.read_bytes())
+    companion.write_bytes(asset.companions[0].read_bytes())
+    fresh = replace(asset, asset_id="new", path=relocated, relative_path=relocated.name,
+                    companions=(companion,), captured_at=123.)
+    reused = scan(cautious, fresh)
+    assert calls == {"face": 1, "variant": 1}
+    assert reused.decision.asset_id == "new" and reused.asset.captured_at == 123.
+    assert set(reused.source_fingerprints) == {str(relocated), str(companion)}
+
+    old_stat = companion.stat()
+    companion.write_bytes(b"modified")  # Same size and same mtime as the saved companion.
+    os.utime(companion, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    scan(cautious, fresh)
+    assert calls == {"face": 2, "variant": 2}
+    scan(cautious, fresh, signature={**TEST_SIGNATURE, "models": {"face": "b" * 64}})
+    assert calls == {"face": 3, "variant": 3}
+    scan(cautious, fresh, cold=True)
+    assert calls == {"face": 4, "variant": 4}
+
+
+def test_stream_warm_waits_for_complete_family_and_reads_one_raw_row(observation_inputs, tmp_path, monkeypatch):
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+    from otis_culling.workflows.stream_analysis import analyze_stream, source_roots
+
+    asset, provider, calls = observation_inputs
+    companion = asset.companions[0]
+    companion.unlink()
+    roots = source_roots(tmp_path, None, "JPG_PLUS_RAW")
+    settings = CullingSettings(workflow_version=3)
+    cache = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+    with AnalysisCheckpointStore(cache, tmp_path, None, settings, "test",
+                                 measurement_signature=TEST_SIGNATURE) as store:
+        [old] = analyze_stream(roots, settings, checkpoint_store=store, face_analyzer=provider)
+        assert old.asset.companions == () and calls["face"] == 1
+        companion.write_bytes(b"new companion")
+        # The first batch is just the JPEG. A normal streaming hit for that
+        # provisional family must be superseded when the XMP is discovered.
+        [changed] = analyze_stream(roots, settings, checkpoint_store=store, face_analyzer=provider)
+        assert changed.asset.companions == (companion,) and calls["face"] == 2
+        lookups = []
+        get = store.get_observation
+
+        def observed(key, current, fingerprints):
+            lookups.append(current.companions)
+            return get(key, current, fingerprints)
+
+        monkeypatch.setattr(store, "get_observation", observed)
+        [warm] = analyze_stream(roots, settings, checkpoint_store=store, face_analyzer=provider,
+                                resume_cached=True)
+        assert lookups == [(companion,)] and calls == {"face": 2, "variant": 2}
+        assert warm.source_fingerprints == changed.source_fingerprints
+        assert warm.decision == changed.decision

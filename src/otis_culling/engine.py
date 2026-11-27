@@ -12,6 +12,7 @@ from io import BytesIO
 from typing import Callable, Sequence
 from copy import deepcopy
 import json
+import sqlite3
 import numpy as np
 from PIL import Image
 
@@ -87,6 +88,74 @@ def _analyzed_asset(asset: PhotoAsset, frame_width: int, frame_height: int) -> P
     return replace(asset, width=frame_width, height=frame_height, source_dimensions_known=False)
 
 
+def _refresh_source_metadata(asset, fingerprints, frame_size, workflow_version):
+    measured = _analyzed_asset(asset, *frame_size)
+    if workflow_version < 3 or asset.timestamp_confidence == "PROVIDED":
+        return measured
+    timestamp = fingerprints[str(asset.path)]["mtime_ns"] / 1_000_000_000
+    if asset.media_type == "RAW":
+        return replace(measured, captured_at=timestamp)
+    from .sources.exif import inspect_jpeg
+
+    header = inspect_jpeg(asset.path, timestamp)
+    return replace(measured, is_readable=True, captured_at=header.captured_at_utc.timestamp(),
+                   timestamp_confidence=header.timestamp_confidence)
+
+
+def _apply_frame_warnings(record, settings):
+    from .media.motion_blur import is_motion_blur
+    from .media.pose_warning import classify_tilt
+
+    quality = record.quality_evidence
+    if settings.blur_sensitivity and is_motion_blur(quality.get("motion_blur")):
+        record.decision.issues.add("MOTION_BLUR")
+    tilt = classify_tilt(quality["frame_tilt"]["measured_degrees"], enabled=settings.tilt_enabled,
+                         threshold_deg=settings.intentional_tilt_deg)
+    for code, diagnostic in (
+        (tilt.issue_code, "FRAME_TILT_REVIEW_ONLY"),
+        (quality["exposure"]["warning_code"], "EXPOSURE_WARNING_ONLY"),
+        ((quality["global_blur"] or {}).get("issue_code"), "GLOBAL_BLUR_REVIEW_ONLY"),
+    ):
+        if code:
+            record.decision.issues.add(code)
+            record.diagnostics.append(diagnostic)
+
+
+def _rebuild_raw_classification(record, settings):
+    from .media.global_blur import GlobalBlurObservation, classify_global_blur
+    from .media.quality_metrics import FaceBlurObservation, classify_face_blur
+    from .models.face_observations import classify_face_observations
+
+    quality = record.quality_evidence
+    exposure = quality["exposure"]
+    exposure.update(warning_code="DARK_IMAGE" if settings.dark_warning_enabled and
+                    exposure["low_luma_fraction"] >= .85 else None, auto_reject=False)
+    quality["global_blur"] = asdict(classify_global_blur(
+        GlobalBlurObservation(**quality["global_blur"]), settings.blur_sensitivity))
+    quality["subject_quality_raw_v5"]["object_quality"]["focus"] = deepcopy(quality["global_blur"])
+    _apply_frame_warnings(record, settings)
+
+    faces = record.face_evidence["face_observations"]
+    for face in faces:
+        face["significance"] = "SUBJECT"
+        if "eye_gaze_measured" in face and any(
+            face["visibility"].get(side) != "CLEAR" for side in ("left_eye", "right_eye")
+        ):
+            face["eye_gaze"] = "UNKNOWN"
+    classified = classify_face_observations(faces, settings)
+    record.face_evidence.update(classified)
+    record.eye_status = classified["eye_status"]
+    record.decision.issues.update(classified["issues"])
+    quality["face_blur"] = asdict(classify_face_blur([
+        FaceBlurObservation(face["face_id"], face.get("normalized_face_blur")) for face in faces
+    ], settings.blur_sensitivity))
+    if record.decision.issues.intersection({"BLUR", "EYES_CLOSED"}):
+        if record.face_evidence.get("review_only"):
+            record.diagnostics.append("MODEL_REVIEW_ONLY_NO_AUTO_REJECT")
+        else:
+            record.decision.auto_keep = False
+
+
 def _same_burst(a: PhotoAnalysis, b: PhotoAnalysis, max_seconds: int = 10) -> bool:
     if a.phash is None or b.phash is None or a.color_signature is None or b.color_signature is None:
         return False
@@ -110,22 +179,55 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 
 
 def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
-                  resume_cached=False, prior=None):
+                  resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True):
     """Score one logical asset. Late sidecars only require new member fingerprints."""
     from .storage.analysis_checkpoints import retryable_analysis
     record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset_id=asset.asset_id))
     # Cached and failed reads have no fresh pixel measurements. Preserve raw ROI evidence on replay.
     rgb = None
+    observation_key = None
+    publish_measured = False
+    family = (asset.path, *asset.companions)
+    from .diagnostics import timing
+
     try:
-        record.source_fingerprints = capture_source_fingerprints(
-            (asset.path, *asset.companions), should_cancel=should_cancel
-        )
+        record.source_fingerprints = capture_source_fingerprints(family, should_cancel=should_cancel)
+        fingerprints = record.source_fingerprints
+        from_raw = raw_reused is not None and asset.asset_id in raw_reused
         cached = prior
-        if cached is None and resume_cached and checkpoint_store:
+        if cached is not None and from_raw and cached.source_fingerprints != fingerprints:
+            cached = None
+        if checkpoint_store is not None:
+            key_for = getattr(checkpoint_store, "observation_key_for", None)
+            if key_for is not None:
+                observation_key = key_for(asset, fingerprints, opts)
+        prior_matches = (cached is not None and cached.status == "OK" and cached.asset.path == asset.path
+                         and cached.source_fingerprints.get(str(asset.path)) == fingerprints[str(asset.path)])
+        raw = None
+        if observation_key is not None and not force_cold and not prior_matches:
+            try:
+                raw = checkpoint_store.get_observation(observation_key, asset, fingerprints)
+                timing.mark("RAW_OBSERVATION_LOOKUP", hit=raw is not None)
+            except sqlite3.Error as exc:
+                timing.mark("RAW_OBSERVATION_LOOKUP", hit=False, error=type(exc).__name__)
+        if (raw is None and observation_key is None and cached is None
+                and resume_cached and not force_cold and checkpoint_store and not from_raw):
             cached = checkpoint_store.get(asset.asset_id)
-        if (cached is not None and cached.status == "OK"
+        if raw is not None:
+            record = raw
+            frame_size = record.quality_evidence["variant_observation"]["size"]
+            record.asset = _refresh_source_metadata(asset, fingerprints, frame_size, opts.workflow_version)
+            # Use the cold thumbnail pixel path so later embeddings are comparable.
+            record.thumbnail_png = _make_thumbnail(load_rgb(asset.path))
+            if capture_source_fingerprints(family, should_cancel) != fingerprints:
+                raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            _rebuild_raw_classification(record, opts)
+            if raw_reused is not None:
+                raw_reused.add(asset.asset_id)
+        elif (cached is not None and cached.status == "OK"
                 and (prior is not None or not retryable_analysis(cached))
                 and cached.asset.path == asset.path
+                and (cached is prior or observation_key is None or cached.source_fingerprints == fingerprints)
                 and (cached.source_fingerprints.get(str(asset.path)) == record.source_fingerprints[str(asset.path)]
                      if opts.workflow_version >= 3 else
                      cached.source_fingerprints == record.source_fingerprints
@@ -144,19 +246,13 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                                        source_dimensions_known=True)
             else:
                 record.asset = _analyzed_asset(asset, cached.asset.width, cached.asset.height)
+            publish_measured = cached is prior and not from_raw
         else:
+            if raw_reused is not None:
+                raw_reused.discard(asset.asset_id)
             rgb = load_rgb(asset.path)
-            record.asset = _analyzed_asset(asset, rgb.shape[1], rgb.shape[0])
-            if opts.workflow_version >= 3 and asset.timestamp_confidence != "PROVIDED":
-                timestamp = record.source_fingerprints[str(asset.path)]["mtime_ns"] / 1_000_000_000
-                if asset.media_type == "RAW":
-                    record.asset = replace(record.asset, captured_at=timestamp)
-                else:
-                    from .sources.exif import inspect_jpeg
-                    header = inspect_jpeg(asset.path, timestamp)
-                    record.asset = replace(record.asset, is_readable=True,
-                                           captured_at=header.captured_at_utc.timestamp(),
-                                           timestamp_confidence=header.timestamp_confidence)
+            record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
+                                                    opts.workflow_version)
             record.phash = compute_phash256(rgb)
             record.sharpness = global_sharpness(rgb)
             record.thumbnail_png = _make_thumbnail(rgb)
@@ -171,25 +267,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             record.quality_evidence = json.loads(json.dumps(asdict(metrics), allow_nan=False))
             if opts.workflow_version >= 3:
                 record.quality_evidence["glare_fraction"] = glare_fraction(rgb)
-                from .media.motion_blur import is_motion_blur, measure_motion_blur
+                from .media.motion_blur import measure_motion_blur
                 record.quality_evidence["motion_blur"] = measure_motion_blur(rgb)
-                if opts.blur_sensitivity and is_motion_blur(record.quality_evidence["motion_blur"]):
-                    record.decision.issues.add("MOTION_BLUR")
-            from .media.pose_warning import classify_tilt
-            frame_tilt = classify_tilt(
-                metrics.frame_tilt.measured_degrees,
-                enabled=opts.tilt_enabled,
-                threshold_deg=opts.intentional_tilt_deg,
-            )
-            if frame_tilt.issue_code:
-                record.decision.issues.add(frame_tilt.issue_code)
-                record.diagnostics.append("FRAME_TILT_REVIEW_ONLY")
-            if metrics.exposure.warning_code:
-                record.decision.issues.add(metrics.exposure.warning_code)
-                record.diagnostics.append('EXPOSURE_WARNING_ONLY')
-            if metrics.global_blur and metrics.global_blur.issue_code:
-                record.decision.issues.add(metrics.global_blur.issue_code)
-                record.diagnostics.append('GLOBAL_BLUR_REVIEW_ONLY')
+            _apply_frame_warnings(record, opts)
             # Eye model is never silently assumed available. A future licensed
             # adapter may provide measured per-face signals and scores here.
             if face_analyzer is not None:
@@ -238,9 +318,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             if opts.workflow_version >= 3:
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.
-                after = capture_source_fingerprints((asset.path,), should_cancel)
-                if after[str(asset.path)] != record.source_fingerprints[str(asset.path)]:
+                verify = family if observation_key is not None and publish_raw else (asset.path,)
+                after = capture_source_fingerprints(verify, should_cancel)
+                if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            publish_measured = True
     except FingerprintCancelled:
         raise
     except UnsupportedRawPreview as exc:
@@ -272,13 +354,21 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     if opts.workflow_version == 3 and opts.decision_policy:
         from .culling.decision_policy import evaluate
         evaluate(record, opts)
+    if observation_key is not None and publish_raw and publish_measured and record.status == "OK":
+        try:
+            stored = checkpoint_store.put_observation(observation_key, record, should_cancel=should_cancel)
+            timing.mark("RAW_OBSERVATION_STORE", stored=stored)
+        except sqlite3.Error as exc:
+            timing.mark("RAW_OBSERVATION_STORE", stored=False, error=type(exc).__name__)
     return record
 
 
-def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None):
+def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None,
+                    *, force_cold=False):
     from .culling.groups import DuplicateService
     from .models.embeddings import CandidateVerifier
-    verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel)
+    verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel,
+                                             read_vectors=not force_cold)
                 if opts.duplicate_sensitivity > 0 else None)
     DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress).apply_groups(results, opts)
 
@@ -294,6 +384,7 @@ def analyze_folder(
     assets_override: Sequence[PhotoAsset] | None = None,
     checkpoint_store: object | None = None,
     resume_cached: bool = False,
+    force_cold: bool = False,
     on_live_groups: Callable[[list[PhotoAnalysis]], None] | None = None,
     on_group_progress: Callable[[int, int], None] | None = None,
 ) -> list[PhotoAnalysis]:
@@ -313,7 +404,7 @@ def analyze_folder(
     else:
         assets = scan_folder(source_root, mode=opts.source_mode, recursive=opts.recursive_scan)
     results: list[PhotoAnalysis] = []
-    if checkpoint_store is not None and not resume_cached:
+    if checkpoint_store is not None and (force_cold or not resume_cached):
         checkpoint_store.clear()
     for i, asset in enumerate(assets, start=1):
         if should_cancel is not None and should_cancel():
@@ -321,7 +412,7 @@ def analyze_folder(
         try:
             record = analyze_asset(asset, opts, face_analyzer=face_analyzer,
                                    should_cancel=should_cancel, checkpoint_store=checkpoint_store,
-                                   resume_cached=resume_cached)
+                                   resume_cached=resume_cached, force_cold=force_cold)
         except FingerprintCancelled:
             return results
         if should_cancel is not None and should_cancel():
@@ -344,7 +435,8 @@ def analyze_folder(
     if should_cancel is not None and should_cancel():
         return results
     try:
-        finalize_groups(results, opts, checkpoint_store, should_cancel, on_group_progress)
+        finalize_groups(results, opts, checkpoint_store, should_cancel, on_group_progress,
+                        force_cold=force_cold)
     except FingerprintCancelled:
         pass
     return results

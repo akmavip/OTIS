@@ -395,6 +395,7 @@ class AnalysisWorker(QThread):
         self.source_roots = None
         self.checkpoint_path = None
         self.resume_cached = False
+        self.force_cold = False
         self.cpu_fallback = False
         self.model_health_provider = None
         self.model_health = []
@@ -471,7 +472,9 @@ class AnalysisWorker(QThread):
             # providers. The fallback identity remains in each new observation.
             from .models.pilot_assets import blink_signature, pilot_path, verified_pilot_file, REFERENCE_FILES
             locator = REFERENCE_FILES["yunet"][1] if verified_pilot_file(pilot_path("yunet"), "yunet") else None
-            provider_id = json.dumps((signature(face_path), blink_signature(blink_path), locator))
+            face_identity = signature(face_path)
+            blink_identity = blink_signature(blink_path)
+            provider_id = json.dumps((face_identity, blink_identity, locator))
             if self.cpu_fallback:
                 from .models.bundled import bundled_face_model
                 face_path, blink_path = bundled_face_model(), None
@@ -492,9 +495,16 @@ class AnalysisWorker(QThread):
                 return
             if self.checkpoint_path is not None:
                 from .storage.analysis_checkpoints import AnalysisCheckpointStore
+                from .storage.observation_cache import production_measurement_signature
+
                 roots = self.source_roots or (self.folder, None)
+                raw_signature = (
+                    production_measurement_signature(self.model_health, face_identity=face_identity,
+                                                     blink_identity=blink_identity)
+                    if self.settings.workflow_version == 3 and not self.cpu_fallback else None
+                )
                 checkpoint = AnalysisCheckpointStore(
-                    self.checkpoint_path, *roots, self.settings, provider_id)
+                    self.checkpoint_path, *roots, self.settings, provider_id, measurement_signature=raw_signature)
             analyzer = IsolatedFaceAnalyzer(
                 face_path, blink_path, self.settings,
                 should_cancel=self.should_cancel,
@@ -503,7 +513,7 @@ class AnalysisWorker(QThread):
                 on_progress=self.progress.emit,
                 on_photo=lambda record, i, n: self.photo.emit(record),
                 should_cancel=self.should_cancel, face_analyzer=analyzer,
-                checkpoint_store=checkpoint, resume_cached=self.resume_cached,
+                checkpoint_store=checkpoint, resume_cached=self.resume_cached, force_cold=self.force_cold,
                 on_live_groups=self.groups.emit, on_group_progress=self.grouping.emit,
             )
             if self.settings.workflow_version >= 3 and self.assets_override is None:
@@ -1431,7 +1441,7 @@ class MainWindow(QMainWindow):
                 return False
         return True
 
-    def start_analysis(self, *, resume_cached=False, cpu_fallback=False, retry_current=False):
+    def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False):
         streaming = self.launch_workflow_version >= 3
         if self._close_pending or (self._analysis_worker is not None and self._analysis_worker.isRunning()):
             return
@@ -1510,6 +1520,7 @@ class MainWindow(QMainWindow):
         self._analysis_worker.model_health_provider = self._model_health_provider
         self._analysis_worker.checkpoint_path = self.session_store.root / "analysis-checkpoints.db"
         self._analysis_worker.resume_cached = resume_cached
+        self._analysis_worker.force_cold = force_cold
         self._analysis_worker.cpu_fallback = cpu_fallback
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation

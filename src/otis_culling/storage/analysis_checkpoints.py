@@ -64,7 +64,8 @@ def _decode(payload):
 
 class AnalysisCheckpointStore:
     """A connection owned by its calling worker, never a shared GUI connection."""
-    def __init__(self, path: Path, source_root, raw_root, settings, provider_id: str):
+    def __init__(self, path: Path, source_root, raw_root, settings, provider_id: str, *, measurement_signature=None):
+        self._measurement_signature = measurement_signature
         path = Path(path).resolve()
         roots = [Path(root).resolve() if root is not None else None
                  for root in (source_root, raw_root)]
@@ -126,6 +127,10 @@ class AnalysisCheckpointStore:
             self.connection.close()
             raise
 
+    @property
+    def raw_observations_configured(self):
+        return self._measurement_signature is not None
+
     def get(self, asset_id):
         row = self.connection.execute(
             "SELECT payload_json,payload_sha256 FROM analysis_checkpoints "
@@ -149,6 +154,20 @@ class AnalysisCheckpointStore:
         from .raw_observation import restore_raw_observation
 
         return restore_raw_observation(self._get_observation_payload(key), asset, fingerprints)
+
+    def observation_key_for(self, asset, fingerprints, settings):
+        if not self.raw_observations_configured or settings.workflow_version != 3 or asset.pair_conflict:
+            return None
+        from ..analysis import RAW_EXTENSIONS
+        from .observation_cache import observation_key
+
+        decoder = asset.path.suffix.lower()
+        signature = {**self._measurement_signature, "settings": {
+            **self._measurement_signature["settings"],
+            "raw_decoder": decoder if decoder in RAW_EXTENSIONS else None,
+            "full_source_histogram": bool(settings.decision_policy),
+        }}
+        return observation_key(fingerprints, signature, family=(asset.path, *asset.companions))
 
     def put_observation(self, key, record, *, pinned_keys=(), should_cancel=None):
         """Persist a successful measurement without retaining its decision."""

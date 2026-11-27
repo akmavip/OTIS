@@ -257,7 +257,7 @@ def dispatch(window, args, wait):
         return "COMPLETE" if window.refilter_saved_run() else "NEEDS_INFERENCE"
     configure_mode(window, args.mode)
     window.set_source_folder(args.folder)
-    window.start_analysis(resume_cached=args.run_kind == "warm")
+    window.start_analysis(resume_cached=args.run_kind == "warm", force_cold=args.run_kind == "cold")
     if wait(lambda: window.analysis_finished and not window._active_workers(include_source_card=True), "analysis"):
         return "COMPLETE"
     return "FAILED" if window.last_error else "ANALYSIS_TIMEOUT"
@@ -363,6 +363,7 @@ class Measurements:
         ):
             self.watch(stack, owner, name, category)
         self.watch(stack, AnalysisCheckpointStore, "get", "cache_lookup", cache=True)
+        self.watch(stack, AnalysisCheckpointStore, "get_observation", "cache_lookup_raw", cache=True)
 
     def result(self, rows):
         return {"calls": dict(self.calls), "seconds": dict(self.seconds),

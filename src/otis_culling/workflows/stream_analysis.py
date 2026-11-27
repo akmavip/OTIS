@@ -77,17 +77,22 @@ def scan_events(scanner, roots, options, should_cancel):
 
 
 def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
-                   resume_cached=False, should_cancel=lambda: False, on_found=None,
+                   resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
                    scanner=None, on_group_progress=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
     options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
-    if checkpoint_store is not None and not resume_cached:
+    if checkpoint_store is not None and (force_cold or not resume_cached):
         checkpoint_store.clear()
+    # A deliberate warm pass needs complete families before measuring a cache
+    # miss. Discovery/progress still stream on the ordinary fresh-scan path.
+    warm_manifest = (resume_cached and not force_cold
+                     and getattr(checkpoint_store, "raw_observations_configured", False))
     by_stem = defaultdict(list)
     records = {}
     recent = deque(maxlen=128)
     published = set()
+    raw_reused = set()
     family_counts = {}
     found = 0
 
@@ -100,7 +105,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
         # invalidates visual evidence, whereas a new RAW/XMP only updates its family.
         row = analyze_asset(asset, settings, prior=prior, face_analyzer=face_analyzer,
                             should_cancel=should_cancel, checkpoint_store=checkpoint_store,
-                            resume_cached=resume_cached)
+                            resume_cached=resume_cached, force_cold=force_cold,
+                            raw_reused=raw_reused, publish_raw=final)
         if should_cancel():
             raise FingerprintCancelled()
         # The worker already durably wrote the prior row. Compare the complete
@@ -141,6 +147,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     family_counts[key] = count
                 if on_found:
                     on_found(found)
+                if warm_manifest:
+                    continue
                 for key, report in paired:
                     for asset in to_legacy_assets(report, roots):
                         # In JPG+RAW a RAW discovered first may belong to a JPG
@@ -167,7 +175,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 ordered = [records[a.asset_id] for a in manifest]
                 from ..diagnostics import timing
                 timing.mark("FINALIZE_START", photos=len(ordered))
-                finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress)
+                finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
+                                force_cold=force_cold)
                 timing.mark("FINALIZE_END")
                 return ordered
     except FingerprintCancelled:

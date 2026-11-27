@@ -192,7 +192,7 @@ def test_dispatch_modes_without_inference(kind):
         assert rf.dispatch(w,a,lambda condition,phase:condition()) == "NEEDS_INFERENCE"
         assert not any(c[0]=="start" for c in w.calls)
     else:
-        assert starts == [("start",{"resume_cached": kind=="warm"})]
+        assert starts == [("start", {"resume_cached": kind == "warm", "force_cold": kind == "cold"})]
         assert ("personal",False) in w.calls
 
 
