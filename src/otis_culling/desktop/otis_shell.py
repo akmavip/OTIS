@@ -3,7 +3,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QDir, QEvent, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -658,10 +658,15 @@ class ShellState(QObject):
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.sync)
-        for control in (window.pause_button, window.resume_button, window.cancel_button,
-                        window.analyze_button):
-            control.installEventFilter(self)
-        window.live_lanes.installEventFilter(self)
+        # Native QEvent wrappers in this filter reproducibly crashed Qt during
+        # repeated window/worker lifetimes. Observe only the five cheap flags
+        # in the GUI thread; model/layout work happens only when they change.
+        self._closed = False
+        self._state_signature = None
+        self._state_timer = QTimer(self)
+        self._state_timer.setInterval(40)
+        self._state_timer.timeout.connect(self._observe_state)
+        self._state_timer.start()
         window.model.modelReset.connect(self.filters)
         window.model.modelReset.connect(self.selection)
         window.model.modelReset.connect(self.schedule)
@@ -672,18 +677,27 @@ class ShellState(QObject):
         window.path_entry.textChanged.connect(self.schedule)
 
     def schedule(self, *_):
-        self.timer.start(0)
+        if not self._closed:
+            self.timer.start(0)
 
-    def eventFilter(self, widget, event):
-        if event.type() == QEvent.Type.EnabledChange or (
-            widget is self.window.live_lanes and event.type() in (
-                QEvent.Type.ShowToParent, QEvent.Type.HideToParent
-            )
-        ):
-            self.schedule()
-        return False
+    def _flags(self):
+        w = self.window
+        return (w.pause_button.isEnabled(), w.resume_button.isEnabled(),
+                w.cancel_button.isEnabled(), w.analyze_button.isEnabled(),
+                w.live_lanes.isHidden())
+
+    def _observe_state(self):
+        if not self._closed and self._flags() != self._state_signature:
+            self.sync()
+
+    def shutdown(self):
+        self._closed = True
+        self.timer.stop()
+        self._state_timer.stop()
 
     def filters(self):
+        if self._closed:
+            return
         w = self.window
         for key, control in (("ALL", w.all_btn), ("REVIEW", w.review_btn), ("REJECT", w.rej_btn), ("KEEP", w.keep_btn)):
             control.setChecked(w.model.active_filter == key)
@@ -695,6 +709,8 @@ class ShellState(QObject):
                                  (w.launch_workflow_version < 3 or w.model.active_filter != "ALL"))
 
     def view(self, mode):
+        if self._closed:
+            return
         w = self.window
         for name, control in (("GRID", w.view_grid_btn), ("LARGE", w.view_large_btn), ("LIST", w.view_list_btn)):
             control.setChecked(mode == name)
@@ -705,12 +721,16 @@ class ShellState(QObject):
             w.thumb_slider.blockSignals(previous)
 
     def selection(self, *_):
+        if self._closed:
+            return
         w = self.window
         count = len(w.grid.selectedIndexes())
         w.selected_count.setText(f"Đã chọn {count} ảnh")
         w.batch_bar.setVisible(count > 0 and w.live_lanes.isHidden())
 
     def empty(self, *_):
+        if self._closed:
+            return
         w = self.window
         hidden = w.model.rowCount() > 0 or not w.live_lanes.isHidden()
         w.empty_panel.setVisible(not hidden)
@@ -733,6 +753,9 @@ class ShellState(QObject):
         w.empty_hint.setText(hint)
 
     def sync(self):
+        if self._closed:
+            return
+        self._state_signature = self._flags()
         w = self.window
         jpg, raw = w._selected_source_roots()
         has_source = jpg is not None or raw is not None or w._active_source_folder() is not None
@@ -762,6 +785,8 @@ class ShellState(QObject):
         self.empty()
 
     def counts(self, total, kept, rejected, review):
+        if self._closed:
+            return
         from .merge_review import update_merge_button
         w = self.window
         update_merge_button(w)

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from time import perf_counter
 
 from PIL import Image, ImageCms, ImageOps
 
@@ -46,14 +47,24 @@ class ThumbnailService:
                     size=size,
                     exif_orientation=orientation,
                     icc_hash=icc_hash,
-                    decoder_version=decoder_version,
+                    decoder_version=decoder_version + ':preview-decode-v2',
                 )
                 cached = self.cache.get(key)
                 if cached is not None:
                     return ThumbnailResult(key, cached, True)
                 if cancel is not None and cancel.is_cancelled():
                     return ThumbnailResult(key, None, False, "CANCELLED")
+                # Scale at the JPEG decoder, not after allocating the entire
+                # original. This path is display-only; scoring and source ROI
+                # refinement still use their original pixel contract.
+                started = perf_counter()
+                if image.format == "JPEG" and max(image.size) > size:
+                    scale = size / max(image.size)
+                    image.draft(image.mode, tuple(max(1, round(v * scale)) for v in image.size))
+                decoded_pixels = image.width * image.height
                 image = ImageOps.exif_transpose(image)
+                if cancel is not None and cancel.is_cancelled():
+                    return ThumbnailResult(key, None, False, "CANCELLED")
                 if icc:
                     try:
                         origin = ImageCms.ImageCmsProfile(BytesIO(icc))
@@ -67,11 +78,17 @@ class ThumbnailService:
                 output = BytesIO()
                 image.save(output, format="PNG")
                 blob = output.getvalue()
+                from ..diagnostics import timing
+                timing.mark("THUMBNAIL_DECODE", elapsed_ms=(perf_counter()-started)*1000,
+                            decoded_pixels=decoded_pixels, output_bytes=len(blob))
+            if cancel is not None and cancel.is_cancelled():
+                return ThumbnailResult(key, None, False, "CANCELLED")
             # A source replaced mid-decode must not populate a stale cache.
             after = source.stat()
             if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
                 return ThumbnailResult(key, None, False, "SOURCE_CHANGED_DURING_DECODE")
-            self.cache.put(key, blob)
+            if not self.cache.put(key, blob, cancel=cancel):
+                return ThumbnailResult(key, None, False, 'CANCELLED')
             return ThumbnailResult(key, blob, False)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
             return ThumbnailResult(None, None, False,

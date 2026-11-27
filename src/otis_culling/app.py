@@ -3064,6 +3064,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._close_pending = True
+        self._shell_state.shutdown()
+        self.otis_actions.gate_timer.stop()
+        self.otis_actions.model_update.stop()
         self._cancel_history_loading()
         self.task_manager.stop_accepting()
         copying = self.task_manager.running()

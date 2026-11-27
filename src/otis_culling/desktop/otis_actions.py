@@ -511,7 +511,7 @@ class GalleryActions(QObject):
         self.refresh()
 
     def _queue_model_update(self, *_):
-        if self.window.analysis_finished and not self.model_update.isActive():
+        if not self.window._close_pending and self.window.analysis_finished and not self.model_update.isActive():
             self.model_update.start()
 
     def _idle(self):
