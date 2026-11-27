@@ -78,8 +78,10 @@ class AnalysisCheckpointStore:
                    "phash_algorithm": "phash256-dct64x64-16x16-little-v1",
                    "settings": analysis_settings, "provider": provider_id}
         if getattr(settings, "workflow_version", 2) >= 3:
+            from ..models.body_edge_mask import VERSION as BODY_EDGE_MASK_VERSION
             from ..models.variant_landmarks import model_identity
             context["variant_model"] = model_identity()
+            context["body_edge_mask_version"] = BODY_EDGE_MASK_VERSION
             from ..models.face_parsing import model_fingerprint, model_path
             from ..models.installed import file_identity
             from ..models.pilot_assets import pilot_identity

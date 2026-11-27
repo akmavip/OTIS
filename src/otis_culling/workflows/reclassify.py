@@ -66,6 +66,7 @@ class CachedReclassifier:
             source_changed = context is not None and not context.source_matches(record)
             model_changed = context is not None and not context.model_matches(record)
             if source_changed or model_changed:
+                record.quality_evidence.get("variant_observation", {}).pop("body_edge_mask", None)
                 record.decision.issues.difference_update(self.FACE_ISSUES)
                 record.eye_status = "UNKNOWN"
                 record.face_count = 0

@@ -97,17 +97,28 @@ def build_reclassification_contexts(
         from ..models.pilot_assets import pilot_path, verified_pilot_file, REFERENCE_FILES
         if verified_pilot_file(pilot_path("yunet"), "yunet"):
             locator_identity = REFERENCE_FILES["yunet"][1]
+    from ..models.body_edge_mask import VERSION as BODY_EDGE_MASK_VERSION
+
+    def body_mask(record):
+        return record.quality_evidence.get("variant_observation", {}).get("body_edge_mask")
+
     parser_digest = None
-    if any(f.get("parser_sha256") for r in records for f in r.face_evidence.get("face_observations", ())):
+    if (any(body_mask(record) is not None for record in records)
+            or any(f.get("parser_sha256") for r in records for f in r.face_evidence.get("face_observations", ()))):
         from ..models.face_parsing import model_fingerprint
         parser_digest = model_fingerprint()
     contexts = {}
     for record in records:
         if should_cancel is not None and should_cancel():
             raise FingerprintCancelled()
+        mask = body_mask(record)
+        mask_matches = (mask is None or (isinstance(mask, dict) and parser_digest is not None
+                                         and type(mask.get("version")) is int
+                                         and mask["version"] == BODY_EDGE_MASK_VERSION
+                                         and mask.get("model_sha256") == parser_digest))
         contexts[record.asset.asset_id] = EvidenceContext(
             source_valid=source_matches_saved(record, should_cancel=should_cancel),
-            model_valid=(_model_matches(record, face_signature, blink_signature)
+            model_valid=(mask_matches and _model_matches(record, face_signature, blink_signature)
                          and record.face_evidence.get("locator_sha256") in (None, locator_identity)
                          and all(f.get("parser_sha256") in (None, parser_digest)
                                  for f in record.face_evidence.get("face_observations", ()))),

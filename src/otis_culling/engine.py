@@ -234,7 +234,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 record.eye_status = "UNAVAILABLE"
             if getattr(opts, "workflow_version", 2) >= 3:
                 from .models.variant_landmarks import measure_variants
-                measure_variants(record, rgb)
+                measure_variants(record, rgb, should_cancel=should_cancel)
             if opts.workflow_version >= 3:
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.

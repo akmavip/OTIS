@@ -385,7 +385,7 @@ def use_synthetic_measurements(stack):
         def close(self):
             pass
 
-    def no_pose(record, rgb):
+    def no_pose(record, rgb, *, should_cancel=None):
         record.quality_evidence["variant_observation"] = dict(
             version=1, status="UNKNOWN", people=[], size=[rgb.shape[1], rgb.shape[0]],
         )

@@ -252,3 +252,23 @@ def test_verified_preview_rejects_companion_changed_during_decode_with_same_meta
     assert verified_source_preview(record, change_companion_after_decode) == (False, None)
     assert record.source_fingerprints == saved, "Validation must not rebind old measurements"
     assert companion.read_bytes() == b"!" * len(original)
+
+
+@pytest.mark.parametrize("variation", ["current", "missing_model", "different_model", "older_schema"])
+def test_saved_body_mask_requires_current_parser_and_schema(tmp_path, monkeypatch, variation):
+    from otis_culling.models import face_parsing
+    from otis_culling.models.body_edge_mask import VERSION
+
+    face, digest = fixture_model(tmp_path, "face.task")
+    record = fixture_record(tmp_path, digest)
+    mask = dict(version=VERSION if variation != "older_schema" else VERSION - 1,
+                model_sha256=face_parsing.MODEL_SHA256, matches=[])
+    record.quality_evidence["variant_observation"] = {"body_edge_mask": mask}
+    parser_hash = {"missing_model": None, "different_model": "0" * 64}.get(
+        variation, face_parsing.MODEL_SHA256)
+    monkeypatch.setattr(face_parsing, "model_fingerprint", lambda: parser_hash)
+    contexts = build_reclassification_contexts([record], face_path=face)
+    assert contexts["id"].model_matches(record) is (variation == "current")
+    result = updated(record, contexts)
+    assert ("body_edge_mask" in result.quality_evidence["variant_observation"]) is (variation == "current")
+    assert record.quality_evidence["variant_observation"]["body_edge_mask"] == mask

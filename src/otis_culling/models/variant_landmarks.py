@@ -201,13 +201,29 @@ class VariantAnalyzer:
             return dict(version=1,status='UNKNOWN',people=[],diagnostic='VARIANT_EVIDENCE_FAILED:'+type(exc).__name__)
 
 
-def measure_variants(record, rgb):
+def measure_variants(record, rgb, *, should_cancel=None):
     ident = model_identity()
     if getattr(_worker,'identity',None) != ident:
         close_variant_worker()
         _worker.analyzer = VariantAnalyzer()
         _worker.identity = ident
     observation = _worker.analyzer.measure(record,rgb)
+    from .body_edge_mask import match_body_edge_components, needs_body_edge_mask
+    if needs_body_edge_mask(observation):
+        if should_cancel is not None and should_cancel():
+            from ..sources.fingerprints import FingerprintCancelled
+            raise FingerprintCancelled()
+        from .face_parsing import FaceParser
+        if getattr(_worker, "body_edge_parser", None) is None:
+            _worker.body_edge_parser = FaceParser()
+        try:
+            labels = _worker.body_edge_parser.frame_labels(rgb)
+            if labels is not None:
+                observation["body_edge_mask"] = match_body_edge_components(labels, observation["people"])
+            elif _worker.body_edge_parser.status == "INFERENCE_ERROR":
+                record.diagnostics.append("BODY_EDGE_MASK_FAILED:INFERENCE_ERROR")
+        except (ValueError, RuntimeError, cv2.error) as exc:
+            record.diagnostics.append("BODY_EDGE_MASK_FAILED:" + type(exc).__name__)
     record.quality_evidence['variant_observation'] = observation
     if observation.get('diagnostic'):
         record.diagnostics.append(observation['diagnostic'])
@@ -219,3 +235,4 @@ def close_variant_worker():
         analyzer.close()
         del _worker.analyzer
     _worker.identity = None
+    _worker.body_edge_parser = None

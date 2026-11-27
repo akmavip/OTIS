@@ -10,8 +10,10 @@ from PIL import Image
 from .installed import model_directory
 
 MODEL_NAME = "selfie_multiclass.onnx"
+MODEL_SIZE = 16454560
 MODEL_SHA256 = "35ec1ecd9ee7f85073c99c00020b7f6751b69506eeacf683bc8665f6117f85b0"
 LABELS = ("background", "hair", "body_skin", "face_skin", "clothes", "accessory")
+MIN_BIOLOGICAL_FRACTION = .05
 
 
 def model_path():
@@ -21,7 +23,7 @@ def model_path():
 def model_fingerprint(path=None):
     file = Path(path) if path is not None else model_path()
     try:
-        if file.is_file() and file.stat().st_size == 16454560:
+        if file.is_file() and file.stat().st_size == MODEL_SIZE:
             with file.open("rb") as stream:
                 return sha256(stream.read()).hexdigest()
     except OSError:
@@ -34,6 +36,28 @@ def _tile_box(box, size):
     x, y, w, h = box
     return (max(0, int(W*(x-.65*w))), max(0, int(H*(y-.60*h))),
             min(W, int(W*(x+1.65*w))), min(H, int(H*(y+1.8*h))))
+
+
+def _frame_labels(rgb, session):
+    """Read the pinned six-class model on an upright frame at its native size."""
+    if rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8 or not rgb.size:
+        raise ValueError("expected upright uint8 RGB")
+    ins, outs = session.get_inputs(), session.get_outputs()
+    if (len(ins) != 1 or len(outs) != 1 or ins[0].type != "tensor(float)"
+            or outs[0].type != "tensor(float)" or list(ins[0].shape) != [1, 256, 256, 3]
+            or list(outs[0].shape) != [1, 256, 256, 6]):
+        raise ValueError("unsupported parser schema")
+    image = Image.fromarray(rgb).resize((256, 256), Image.Resampling.BILINEAR)
+    pixels = np.asarray(image, np.float32)[None] / 255
+    values = np.asarray(session.run([outs[0].name], {ins[0].name: pixels})[0])
+    if values.shape != (1, 256, 256, 6) or not np.isfinite(values).all():
+        raise ValueError("invalid parser output schema")
+    values = values[0]
+    probability = np.exp(values - values.max(axis=2, keepdims=True))
+    probability /= probability.sum(axis=2, keepdims=True)
+    labels = probability.argmax(axis=2).astype(np.uint8)
+    labels[probability.max(axis=2) < .75] = 0
+    return labels
 
 
 def region_fractions(logits, regions, tile, size):
@@ -78,18 +102,31 @@ class FaceParser:
             file = Path(path) if path is not None else model_path()
             if not file.is_file():
                 return
-            if model_fingerprint(file) != MODEL_SHA256:
+            with file.open("rb") as stream:
+                data = stream.read(MODEL_SIZE + 1)
+            if len(data) != MODEL_SIZE or sha256(data).hexdigest() != MODEL_SHA256:
                 self.status = "DIGEST_MISMATCH"
                 return
             import onnxruntime as ort
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1
             options.inter_op_num_threads = 1
-            self.session = ort.InferenceSession(str(file), options, providers=["CPUExecutionProvider"])
+            self.session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
             self.status = "READY"
         except Exception:
             # Optional native runtimes expose provider errors through platform-specific classes.
             self.status = "MODEL_ERROR"
+
+    def frame_labels(self, rgb):
+        if self.session is None:
+            return None
+        try:
+            return _frame_labels(rgb, self.session)
+        except Exception:
+            # Provider failures are optional evidence failures, not unreadable photos.
+            self.status = "INFERENCE_ERROR"
+            self.session = None
+            return None
 
     def analyze(self, rgb, face):
         if self.session is None:

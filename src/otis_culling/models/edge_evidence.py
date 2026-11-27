@@ -149,6 +149,11 @@ def collect_edge_evidence(record, faces=None, bodies=None, settings=None):
         if box is not None and _distance(box)<=EDGE_BAND+EPS and _area(box)>=BODY_WARN_AREA-EPS:
             role=_outside_role(fid or key,box,body_anchors or face_anchors,outsiders)
             cut=_pose_cut(body,box)
+            if measured and not blocked and role and not cut:
+                from .body_edge_mask import body_mask_intrusion
+                signal = body_mask_intrusion(pose, bodies, i, box, [*face_anchors, *body_anchors])
+                if signal is not None:
+                    cut.append(signal)
             # A substantial overlapping foreground body is independent intrusion
             # evidence only when outsider role was already established separately.
             for aid,anchor in body_anchors:

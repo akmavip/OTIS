@@ -16,30 +16,13 @@ from PIL import Image, ImageDraw
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools import qa_v5 as qa
 from tools.eval.run_folder import folder_members
-from otis_culling.models.face_parsing import FaceParser, LABELS, MODEL_SHA256
+from otis_culling.models.face_parsing import FaceParser, LABELS, MIN_BIOLOGICAL_FRACTION, MODEL_SHA256, _frame_labels
 
 
 def _labels(rgb, parser):
     if parser.status!="READY" or parser.session is None:
         raise ValueError("verified parser unavailable")
-    if rgb.ndim!=3 or rgb.shape[2]!=3 or rgb.dtype!=np.uint8 or not rgb.size:
-        raise ValueError("expected upright uint8 RGB")
-    session=parser.session
-    ins,outs=session.get_inputs(),session.get_outputs()
-    if (len(ins)!=1 or len(outs)!=1 or ins[0].type!="tensor(float)"
-            or outs[0].type!="tensor(float)" or
-            list(ins[0].shape)!=[1,256,256,3] or list(outs[0].shape)!=[1,256,256,6]):
-        raise ValueError("unsupported parser schema")
-    pixels=np.asarray(Image.fromarray(rgb).resize((256,256),Image.Resampling.BILINEAR),np.float32)[None]/255
-    values=np.asarray(session.run([outs[0].name],{ins[0].name:pixels})[0])
-    if values.shape!=(1,256,256,6) or not np.isfinite(values).all():
-        raise ValueError("invalid parser output schema")
-    values=values[0]
-    prob=np.exp(values-values.max(axis=2,keepdims=True))
-    prob/=prob.sum(axis=2,keepdims=True)
-    labels=prob.argmax(axis=2).astype(np.uint8)
-    labels[prob.max(axis=2)<.75]=0
-    return labels
+    return _frame_labels(rgb, parser.session)
 
 
 def probe_edge_segments(rgb, parser, subject_boxes, *, overlay=None):
@@ -77,7 +60,7 @@ def probe_edge_segments(rgb, parser, subject_boxes, *, overlay=None):
         association=("UNKNOWN" if not anchors.any() else "ASSOCIATED" if overlap>=.10
                      else "AMBIGUOUS" if overlap>0 else "SEPARATE")
         biological=float(sum(counts[1:4])/area)
-        quality=("INSUFFICIENT_HUMAN_EVIDENCE" if biological<.05
+        quality=("INSUFFICIENT_HUMAN_EVIDENCE" if biological<MIN_BIOLOGICAL_FRACTION
                  else "NEEDS_CORROBORATION")
         entries.append(dict(component_id=component,mask_area=area/(h*w),
                             bbox=[x/w,y/h,bw/w,bh/h],edge_distance=distance,
