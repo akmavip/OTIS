@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from ..engine import PhotoAnalysis
 from .otis_progress import ProgressStrip
 
-PREVIEW_SIZE = (480, 360)
+PREVIEW_SIZE = (160, 120)
 
 
 class LiveLanePanel(QWidget):
@@ -26,8 +26,11 @@ class LiveLanePanel(QWidget):
               'DUPLICATE': 'Gần giống'}
     _ACCENTS = {'BLUR': '#ed7f89', 'EYES_CLOSED': '#d68fbb', 'DUPLICATE': '#d0af69'}
 
-    def __init__(self, parent=None, *, max_visible_group: int = 4, max_recent_records: int = 512):
+    def __init__(self, parent=None, *, max_visible_group: int = 4, max_recent_records: int = 512,
+                 deferred: bool = False):
         super().__init__(parent)
+        self.deferred = bool(deferred)
+        self._dirty = False
         self.max_visible_group = max(1, int(max_visible_group))
         self.max_recent_records = max(16, int(max_recent_records))
         self.selected_lane = 'ANY'
@@ -210,6 +213,7 @@ class LiveLanePanel(QWidget):
         self.speed_label.setText(f"{rate:.1f}".replace(".", ",") + " ảnh/giây · " + rest)
 
     def start(self, run_id: str, generation: int, *, keep_counts: bool = False):
+        self._dirty = False
         self.run_id = str(run_id)
         self.generation = int(generation)
         self._records.clear()
@@ -220,6 +224,7 @@ class LiveLanePanel(QWidget):
         self._pictures.clear()
         self._hovered_asset_id = self._preview_asset_id = self._latest_asset_id = None
         self.selected_lane = 'ANY'
+        self.set_speed(None, None)
         for value in self.stage_values.values():
             value.setText('—')
         self._refresh()
@@ -232,7 +237,7 @@ class LiveLanePanel(QWidget):
         self._remember(record)
         while len(self._records) > self.max_recent_records:
             del self._records[next(iter(self._records))]
-        self._refresh()
+        self._changed()
         return True
 
     def load_results(self, records, *, run_id: str, generation: int) -> bool:
@@ -243,8 +248,19 @@ class LiveLanePanel(QWidget):
             self._remember(item)
         recent = deque(records, maxlen=self.max_recent_records)
         self._records = {item.asset.asset_id: item for item in recent}
-        self._refresh()
+        self._changed()
         return True
+
+    def _changed(self):
+        if self.deferred:
+            self._dirty = True
+        else:
+            self._refresh()
+
+    def flush(self):
+        """Publish the latest bounded lane contents once, when due."""
+        if self._dirty:
+            self._refresh()
 
     def select_lane(self, code: str):
         if code not in self._LANES:
@@ -259,6 +275,7 @@ class LiveLanePanel(QWidget):
         self.photo_list.setFocus()
 
     def _refresh(self):
+        self._dirty = False
         lanes = {key: [] for key in self._LANES}
         group_sizes = Counter()
         for rec in self._records.values():
@@ -390,7 +407,7 @@ class LiveLanePanel(QWidget):
         return picture is not None
 
     def hover_photo(self, asset_id: str) -> bool:
-        if asset_id not in self._visible_ids:
+        if asset_id not in self._visible_ids or asset_id not in self._records:
             return False
         self._hovered_asset_id = asset_id
         available = self._display(asset_id, missing='Đang tải ảnh xem trước…')
@@ -404,7 +421,8 @@ class LiveLanePanel(QWidget):
     def accept_thumbnail(self, asset_id: str, png: bytes | None, *, run_id: str,
                          generation: int, message: str = 'Không có ảnh xem trước') -> bool:
         if (self.run_id != run_id or self.generation != generation
-                or self._hovered_asset_id != asset_id or asset_id not in self._visible_ids):
+                or self._hovered_asset_id != asset_id or asset_id not in self._visible_ids
+                or asset_id not in self._records):
             return False
         record = self._records[asset_id]
         previous = record.thumbnail_png
@@ -420,7 +438,7 @@ class LiveLanePanel(QWidget):
         return True
 
     def open_photo(self, asset_id: str) -> bool:
-        if asset_id not in self._visible_ids:
+        if asset_id not in self._visible_ids or asset_id not in self._records:
             return False
         self.openRequested.emit(asset_id)
         return True

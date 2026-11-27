@@ -7,7 +7,7 @@ from PySide6.QtCore import QByteArray, QDir, QEvent, QModelIndex, QObject, QPers
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedLayout, QTreeView,
     QVBoxLayout, QWidget,
 )
@@ -482,6 +482,11 @@ def make_toolbar(window, layout):
     evidence.addWidget(window.context_count)
     evidence.addStretch()
     bar.addStretch()
+    window.show_results_toggle = QCheckBox("Hiện kết quả lọc")
+    window.show_results_toggle.setChecked(window.launch_workflow_version < 3)
+    window.show_results_toggle.setToolTip("Chỉ đổi hiển thị, không đổi kết quả phân tích")
+    window.show_results_toggle.toggled.connect(window.set_show_filter_results)
+    bar.addWidget(window.show_results_toggle)
     window.thumb_slider = QSlider(Qt.Orientation.Horizontal)
     window.thumb_slider.setRange(130, 420)
     window.thumb_slider.setValue(194)
@@ -518,7 +523,7 @@ def make_progress(window, layout):
         control.setEnabled(False)
         progress.addWidget(control)
     layout.addWidget(window.progress_panel)
-    window.live_lanes = LiveLanePanel(window)
+    window.live_lanes = LiveLanePanel(window, deferred=window.launch_workflow_version >= 3)
     window.live_lanes.setVisible(False)
     window.live_lanes.laneSelected.connect(window.set_issue_filter)
     window.live_lanes.thumbnailRequested.connect(window._request_live_thumbnail)
@@ -533,6 +538,7 @@ def make_gallery(window, layout):
     stack.setStackingMode(QStackedLayout.StackingMode.StackAll)
     stack.setContentsMargins(0, 0, 0, 0)
     window.grid = PhotoGrid(window.model)
+    window.grid.set_show_results(window.launch_workflow_version < 3)
     window.grid.keepRequested.connect(window.toggle_keep)
     window.grid.manualDecisionRequested.connect(window.set_manual_choice)
     window.grid.openRequested.connect(window.open_photo)

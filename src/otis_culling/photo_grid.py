@@ -396,6 +396,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
     def badge_layout(self, item_rect: QRect, issues):
         """Use the same text and box positions for painting, mouse and help."""
+        if not self.parent().show_results:
+            return ()
         badges = issue_badges(issues)
         if not badges:
             return ()
@@ -491,6 +493,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         if item is None:
             return
         grid = self.parent()
+        results = grid.show_results
         if (item.status == "PENDING" and not item.thumbnail_png
                 and grid.viewport().rect().intersects(option.rect)):
             grid.thumbnailNeeded.emit(item.asset)
@@ -517,7 +520,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 )
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                 painter.drawImage(QRectF(target), image)
-                if grid.display_mode == "GRID" and displayed_outcome(item) is False:
+                if results and grid.display_mode == "GRID" and displayed_outcome(item) is False:
                     painter.fillRect(target, QColor(0, 0, 0, 92))
             else:
                 painter.setPen(QColor("#FFFFFF" if high_contrast else "#8792a0"))
@@ -560,6 +563,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
             colors = {"giu": "#2cc692", "xam": "#526070", "canh_bao": "#e39f4c"}
             # Selection/focus rings must never fill over the thumbnail.
             painter.setBrush(Qt.BrushStyle.NoBrush)
+            if not results:
+                border_type = None
             if border_type or hovered:
                 painter.setPen(QPen(QColor(colors.get(border_type,"#3c414c")), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
@@ -574,7 +579,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             face_issues = set(item.decision.issues).intersection(
                 {"BLUR", "EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN"}
             )
-            if face_issues and item.face_regions and target is not None:
+            if results and face_issues and item.face_regions and target is not None:
                 face_color = issue_badges(face_issues)[0].color
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor(face_color), 2))
@@ -596,7 +601,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 card_label = f"{prefix} #{item.decision.machine_rank}"
             if item.asset.asset_id in index.model().context_ids:
                 card_label = "Ảnh đối chiếu"
-            if card_label and not list_mode:
+            if results and card_label and not list_mode:
                 tag = self.status_rect(option.rect, card_label)
                 painter.setBrush(QColor("#000000" if high_contrast else "#40321e" if review else "#214037"))
                 painter.setPen(QColor("#ffffff" if high_contrast else "#f4c27d" if review else "#82f0bd"))
@@ -642,7 +647,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
             if list_mode:
                 return
-            painter.setPen(QColor("#c3c6d1") if outcome is not False else QColor("#737c86"))
+            painter.setPen(QColor("#c3c6d1") if not results or outcome is not False else QColor("#737c86"))
             painter.setFont(QFont("Segoe UI", 9))
             caption = QRect(bounds.x() + 8, bounds.bottom() - 31,
                             bounds.width() - 16, 24)
@@ -658,6 +663,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                         card_relation = f"Chọn từ nhóm {rel['group_name']} · {rel['duplicate_count'] + 1} ảnh"
                     else:
                         card_relation = "Đã giữ " + rel["representative_name"]
+                if not results:
+                    card_relation = "Ảnh cùng nhóm"
+                    painter.setPen(QColor("#a6afbd"))
                 label = painter.fontMetrics().elidedText(card_relation, Qt.TextElideMode.ElideRight, group_box.width())
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
                 painter.setFont(QFont("Segoe UI", 9))
@@ -679,6 +687,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
         decision = ("Ảnh đối chiếu" if item.asset.asset_id in self.parent().model().context_ids
                     else decision_label(item))
+        results = self.parent().show_results
+        if not results:
+            decision = ""
         status = columns["decision"]
         provenance = ""
         if visible_override(item) is True:
@@ -690,14 +701,15 @@ class PhotoCardDelegate(QStyledItemDelegate):
             status.moveTop(bounds.center().y() - status.height() // 2)
         for rect, text, point_size, color in (
             (columns["filename"], item.asset.path.name, 9, "#d8dde5"),
-            (columns["group"], _group_label(item), 8, "#a6afbd"),
+            (columns["group"], _group_label(item) if results else
+              ("Ảnh cùng nhóm" if item.decision.group_id else ""), 8, "#a6afbd"),
             (status, decision, 8, {"Giữ lại": "#82d2ac", "Cần duyệt": "#f4c27d"}.get(decision, "#acb5c2")),
         ):
             painter.setFont(QFont("Segoe UI", point_size))
             painter.setPen(QColor("#ffffff" if high_contrast else color))
             label = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, rect.width())
             painter.drawText(rect, align, label)
-        if provenance and not interactive:
+        if results and provenance and not interactive:
             tag = QRect(status.x(), columns["keep"].y(), status.width(), 20)
             painter.setPen(QColor("#ffffff" if high_contrast else "#82d2ac"))
             painter.setBrush(QColor("#22352e"))
@@ -726,6 +738,7 @@ class PhotoGrid(QListView):
         super().__init__(parent)
         self.setModel(model)
         self.display_mode = "GRID"
+        self.show_results = True
         self._pressed_action = None
         self._hover_row: int | None = None
         self.card_delegate = PhotoCardDelegate(self)
@@ -830,6 +843,13 @@ class PhotoGrid(QListView):
     def clearSelection(self):
         self._selected_asset_ids.clear()
         super().clearSelection()
+
+    def set_show_results(self, shown: bool):
+        """Toggle presentation without resetting the model or requesting source pixels."""
+        shown = bool(shown)
+        if self.show_results != shown:
+            self.show_results = shown
+            self.viewport().update()
 
     def set_thumbnail_size(self, width: int):
         if self.display_mode == "LIST":
@@ -946,7 +966,7 @@ class PhotoGrid(QListView):
             zone = controls["group"] if self.display_mode == "LIST" else self.card_delegate.scene_caption_rect(self.visualRect(index))
             if zone.contains(pos):
                 return "group"
-        if (record.decision.group_id is not None and not relation_label(record) and
+        if (self.show_results and record.decision.group_id is not None and not relation_label(record) and
                 record.decision.machine_rank is not None and
                 (controls["group"] if self.display_mode == "LIST" else
                  self.card_delegate.status_rect(self.visualRect(index),
