@@ -774,6 +774,7 @@ class PhotoGrid(QListView):
     historyViewportPainted = Signal(int, object)
     displayModeChanged = Signal(str)
     keepRequested = Signal(str)
+    keepOnlyRequested = Signal(str)
     openRequested = Signal(str)
     groupRequested = Signal(str)
     manualDecisionRequested = Signal(str,bool)
@@ -781,6 +782,7 @@ class PhotoGrid(QListView):
 
     def __init__(self, model: PhotoListModel, parent=None):
         super().__init__(parent)
+        self.keep_only_keyboard = False
         self.setModel(model)
         self.display_mode = "GRID"
         self._history_generation = None
@@ -1006,7 +1008,9 @@ class PhotoGrid(QListView):
                 return
             if record is not None and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 if not event.isAutoRepeat():
-                    signal = self.keepRequested if key == Qt.Key.Key_Space else self.openRequested
+                    signal = self.openRequested
+                    if key == Qt.Key.Key_Space:
+                        signal = self.keepOnlyRequested if self.keep_only_keyboard else self.keepRequested
                     signal.emit(record.asset.asset_id)
                 event.accept()
                 return

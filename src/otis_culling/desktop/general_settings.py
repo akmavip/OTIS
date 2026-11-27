@@ -341,10 +341,11 @@ class GeneralSettingsDialog(QDialog):
         for title, key in (('Hoàn tác', QKeySequence.StandardKey.Undo), ('Làm lại', QKeySequence.StandardKey.Redo)):
             keys = QKeySequence.keyBindings(key)
             card.row(title, [_label(' / '.join(seq.toString(QKeySequence.SequenceFormat.NativeText) for seq in keys))])
+        space_label = ('Giữ ảnh đang chọn' if self.review.launch_workflow_version >= 3 else 'Đổi quyết định giữ ảnh')
         for title, keys in (('Đóng hộp thoại hoặc bỏ chọn trong lưới', 'Esc'),
                             ('Ảnh trước / ảnh sau ở chế độ xem lớn', '← / →'),
                             ('Di chuyển trong danh sách ảnh', '← ↑ ↓ →'),
-                            ('Mở ảnh đang chọn', 'Enter'), ('Đổi quyết định giữ ảnh', 'Space'),
+                            ('Mở ảnh đang chọn', 'Enter'), (space_label, 'Space'),
                             ('Mở thao tác cho ảnh đang chọn', 'Menu / Shift+F10')):
             card.row(title, [_label(keys)])
 

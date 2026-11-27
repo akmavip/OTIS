@@ -2031,6 +2031,18 @@ class MainWindow(QMainWindow):
         return self._record_review([record, *partners], keep)
 
     @Slot(str)
+    def keep_photo(self, asset_id: str) -> int:
+        if self._history_loading or self._close_pending:
+            return 0
+        record = self.model.find(asset_id)
+        if record is None:
+            return 0
+        from .desktop.issue_presentation import displayed_outcome
+        if displayed_outcome(record) is True:
+            return 0
+        return self.set_manual_choice(asset_id, True) or 0
+
+    @Slot(str)
     def toggle_keep(self, asset_id: str):
         record = self.model.find(asset_id)
         if record is None:
@@ -2385,8 +2397,22 @@ class MainWindow(QMainWindow):
         live = (self._live_run_id is not None and not self.analysis_finished
                 and self.live_lanes.run_id == self._live_run_id
                 and self.live_lanes.generation == self._live_generation)
+        modern = self.launch_workflow_version >= 3
+        queue = None
+        if modern and self.model.active_filter == "REVIEW":
+            queue = tuple(r.asset.asset_id for r in items if r.status == "OK" and needs_review(r)
+                          and r.quality_evidence.get("burst_v3", {}).get("state") != "PROVISIONAL")
+        save_choice = self.set_manual_choice
+        if modern:
+            scope = (self._live_generation, self.source_folder, self.raw_folder, self.settings.source_mode)
+            def save_choice(key, keep):
+                if (self._close_pending or scope !=
+                        (self._live_generation, self.source_folder, self.raw_folder, self.settings.source_mode)):
+                    return 0
+                return self.set_manual_choice(key, keep)
         dialog = PhotoDetailDialog(
-            items, start_asset_id=asset_id, on_set_decision=self.set_manual_choice, review_model=self.model,
+            items, start_asset_id=asset_id, on_set_decision=save_choice, review_model=self.model,
+            keep_only_keyboard=modern, review_queue=queue,
             focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live,
             enable_prefetch=self.launch_workflow_version >= 3, parent=self
         )

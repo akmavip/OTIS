@@ -113,6 +113,8 @@ class PhotoDetailDialog(DetailOverlay):
                  focus_issue: str | None = None, show_details=False,
                  require_source_verification: bool = False,
                  enable_prefetch: bool = False,
+                 keep_only_keyboard: bool = False,
+                 review_queue=None,
                  parent=None):
         super().__init__(parent, start_asset_id)
         self._related_order = review_model is None or review_model.related_order
@@ -129,6 +131,9 @@ class PhotoDetailDialog(DetailOverlay):
         self._source_stale = False
         self._pressed_choice = None
         self.on_set_decision = on_set_decision
+        self._keep_only_keyboard = bool(keep_only_keyboard)
+        self._review_queue = None if review_queue is None else tuple(review_queue)
+        self._choice_busy = False
         self.current_zoom = 1.0
         self._fit_scale = True
         self._preview_pixmap = QPixmap()
@@ -317,6 +322,11 @@ class PhotoDetailDialog(DetailOverlay):
 
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, activated=self.previous_photo)
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, activated=self.next_photo)
+        if self._keep_only_keyboard:
+            self._space_keep = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+            self._space_keep.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self._space_keep.setAutoRepeat(False)
+            self._space_keep.activated.connect(self._keep_from_keyboard)
         self.watch_background(self.scroll.viewport(), self.peer_scroll.viewport(), self.evidence_panel)
         if review_model is not None:
             review_model.dataChanged.connect(self._rows_updated)
@@ -889,6 +899,11 @@ class PhotoDetailDialog(DetailOverlay):
 
     def keyPressEvent(self, event):
         """Support arrow navigation when the dialog itself owns keyboard focus."""
+        if self._keep_only_keyboard and event.key() == Qt.Key.Key_Space and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            if not event.isAutoRepeat():
+                self._keep_from_keyboard()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Left:
             self.previous_photo()
             event.accept()
@@ -951,9 +966,56 @@ class PhotoDetailDialog(DetailOverlay):
         self.technical_label.setVisible(checked)
         self.technical_toggle.setText("Chi tiết kỹ thuật ▾" if checked else "Chi tiết kỹ thuật ▸")
 
+    def _lookup_choice_record(self, asset_id):
+        if self._review_model is not None:
+            return self._review_model.find(asset_id)
+        return next((r for r in self.records if r.asset.asset_id == asset_id), None)
+
+    def _keep_from_keyboard(self):
+        self._pressed_choice = None
+        record = self._lookup_choice_record(self.active_asset_id)
+        if record is not None and displayed_outcome(record) is not True:
+            self._choose(True)
+
+    def _choose_v5(self, asset_id, keep):
+        if self._choice_busy or self._close_pending or self._source_stale or asset_id != self.active_asset_id:
+            return
+        row = self._lookup_choice_record(asset_id)
+        if row is None or row.status not in ("OK", "PENDING") or self.on_set_decision is None:
+            return
+        if row.decision.override is keep and displayed_outcome(row) is keep:
+            return
+        self._choice_busy = True
+        try:
+            changed = self.on_set_decision(asset_id, keep)
+        finally:
+            self._choice_busy = False
+        if not isinstance(changed, int) or changed <= 0 or self._close_pending or self.active_asset_id != asset_id:
+            return
+        if self._review_model is None:
+            self.refresh_current()
+        if self._review_queue is None or asset_id not in self._review_queue:
+            return
+        from .review_order import next_unresolved_id
+        next_id = next_unresolved_id(self._review_queue, asset_id, self._lookup_choice_record)
+        if next_id is None:
+            self.reject()
+            return
+        if next_id not in self._positions:
+            following = self._lookup_choice_record(next_id)
+            if following is None:
+                return
+            self.append_scene_records([following])
+        self.index = self._positions[next_id]
+        self.current_zoom = 1.0
+        self._render()
+
     def _choose(self, keep):
         asset_id, keep = self._pressed_choice or (self.active_asset_id, keep)
         self._pressed_choice = None
+        if self._keep_only_keyboard:
+            self._choose_v5(asset_id, keep)
+            return
         if self.on_set_decision is not None:
             self.on_set_decision(asset_id, keep)
         elif self.on_toggle is not None:

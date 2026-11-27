@@ -84,6 +84,7 @@ class LargeReview(QWidget):
         self.active_asset_id = None
         self._previous_mode = "GRID"
         self._active = False
+        self._choice_busy = False
         self.setObjectName("otisLargeReview")
         self.setAccessibleName("Xem lớn")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -173,6 +174,12 @@ class LargeReview(QWidget):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(lambda step=delta: self.navigate(step))
+
+        if window.launch_workflow_version >= 3:
+            self._space_keep = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+            self._space_keep.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self._space_keep.setAutoRepeat(False)
+            self._space_keep.activated.connect(self._keep_from_keyboard)
 
         model = window.model
         model.modelReset.connect(self.refresh)
@@ -323,6 +330,11 @@ class LargeReview(QWidget):
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            if self.review.launch_workflow_version >= 3 and event.key() == Qt.Key.Key_Space:
+                if not event.isAutoRepeat():
+                    self._keep_from_keyboard()
+                event.accept()
+                return
             if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
                 self.navigate(1 if event.key() == Qt.Key.Key_Right else -1)
                 event.accept()
@@ -344,7 +356,48 @@ class LargeReview(QWidget):
         if index.isValid():
             self.review.grid.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Toggle)
 
+    def _keep_from_keyboard(self):
+        record = self.review.model.find(self.active_asset_id)
+        if record is not None and displayed_outcome(record) is not True:
+            self._decide(True)
+
+    def _decide_v5(self, keep):
+        if self._choice_busy or not self._active:
+            return
+        model = self.review.model
+        anchor = self.active_asset_id
+        record = model.find(anchor)
+        if (record is None or record.status not in ("OK", "PENDING")
+                or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
+            return
+        if displayed_outcome(record) is keep and record.decision.override is keep:
+            return
+        queue = None
+        if model.active_filter == "REVIEW":
+            queue = tuple(row.asset.asset_id for i in range(model.rowCount())
+                          if (row := model.get(model.index(i, 0))) is not None
+                          and row.status == "OK" and needs_review(row))
+        self._choice_busy = True
+        try:
+            changed = self.review.set_manual_choice(anchor, keep)
+        finally:
+            self._choice_busy = False
+        if not isinstance(changed, int) or changed <= 0 or not self._active:
+            return
+        if queue is not None and anchor in queue:
+            from .review_order import next_unresolved_id
+            following = next_unresolved_id(queue, anchor, model.find)
+            if following is None:
+                self.exit_large()
+                return
+            if model.visible_index(following).isValid():
+                self.active_asset_id = following
+                self.refresh()
+
     def _decide(self, keep):
+        if getattr(self.review, "launch_workflow_version", 2) >= 3:
+            self._decide_v5(keep)
+            return
         model = self.review.model
         index = model.visible_index(self.active_asset_id)
         record = model.get(model.index(index.row(), 0)) if index.isValid() else None

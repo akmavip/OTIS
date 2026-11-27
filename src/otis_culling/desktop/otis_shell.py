@@ -600,6 +600,8 @@ def make_gallery(window, layout):
     window.grid = PhotoGrid(window.model)
     window.grid.set_show_results(window.launch_workflow_version < 3)
     window.grid.keepRequested.connect(window.toggle_keep)
+    window.grid.keep_only_keyboard = window.launch_workflow_version >= 3
+    window.grid.keepOnlyRequested.connect(window.keep_photo)
     window.grid.manualDecisionRequested.connect(window.set_manual_choice)
     window.grid.openRequested.connect(window.open_photo)
     window.grid.groupRequested.connect(window.open_group_review)

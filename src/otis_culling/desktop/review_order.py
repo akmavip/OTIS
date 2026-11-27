@@ -77,6 +77,18 @@ def review_order(records, accept=lambda record: True, *, include_context=True):
         groups.extend(ordered)
     return [by_id[k] for k in groups], context
 
+def next_unresolved_id(queue, anchor_id, lookup):
+    """Follow the original ID queue after a committed decision, without wrapping."""
+    queue=tuple(queue)
+    if anchor_id not in queue:
+        return None
+    for key in queue[queue.index(anchor_id)+1:]:
+        row=lookup(key)
+        if row is not None and row.status=="OK" and needs_review(row):
+            if row.quality_evidence.get("burst_v3", {}).get("state")!="PROVISIONAL":
+                return key
+    return None
+
 
 def first_ready_review(records):
     for record in sorted(records, key=capture_key):
