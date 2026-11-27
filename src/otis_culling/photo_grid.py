@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import OrderedDict
+from math import isfinite
+from numbers import Real
 from PySide6.QtCore import (
     QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent
 )
@@ -21,6 +23,33 @@ from .ui import original_removed_image, source_border_kind
 from .desktop.issue_presentation import (
     ISSUE_ORDER, ISSUE_MEANINGS, decision_label, displayed_outcome, dominant_issue, issue_badges, measured_face_rectangles,
 )
+
+
+def _valid_region_box(box):
+    return (isinstance(box, (list, tuple)) and len(box) == 4
+            and all(isinstance(v, Real) and not isinstance(v, bool) and isfinite(v) for v in box)
+            and box[2] > 0 and box[3] > 0)
+
+
+def defect_face_regions(item, face_issues) -> list:
+    """A new policy owns affected subjects; legacy snapshots retain their original ROI."""
+    evidence = item.quality_evidence
+    if "policy_result" not in evidence:
+        return item.face_regions
+    policy = evidence.get("policy_result")
+    if not isinstance(policy, dict):
+        return []
+    return [region["box"] for region in (policy.get("subject_regions") or [])
+            if isinstance(region, dict) and region.get("code") in face_issues
+            and _valid_region_box(region.get("box"))]
+
+
+def edge_boxes(item) -> list:
+    """Display typed measured edge boxes only for an actual edge warning/defect."""
+    if "EDGE_INTRUDER" not in item.decision.issues:
+        return []
+    return [region["box"] for region in (item.quality_evidence.get("edge_regions") or [])
+            if isinstance(region, dict) and _valid_region_box(region.get("box"))]
 
 
 def _group_label(record):
@@ -579,15 +608,28 @@ class PhotoCardDelegate(QStyledItemDelegate):
             face_issues = set(item.decision.issues).intersection(
                 {"BLUR", "EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN"}
             )
-            if results and face_issues and item.face_regions and target is not None:
+            regions = defect_face_regions(item, face_issues) if results else []
+            if face_issues and regions and target is not None:
                 face_color = issue_badges(face_issues)[0].color
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor(face_color), 2))
                 for x, y, width, height in measured_face_rectangles(
-                    issues=face_issues, face_regions=item.face_regions,
+                    issues=face_issues, face_regions=regions,
                     bounds=(target.x(), target.y(), target.width(), target.height())
                 ):
                     painter.drawRect(QRectF(x, y, width, height))
+            if results and target is not None:
+                boxes = edge_boxes(item)
+                if boxes:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor("#D99758"), 2, Qt.PenStyle.DashLine))
+                    for x, y, width, height in boxes:
+                        rect = QRectF(target.x() + x * target.width(),
+                                      target.y() + y * target.height(),
+                                      width * target.width(), height * target.height())
+                        clipped = rect.intersected(QRectF(target))
+                        if not clipped.isEmpty():
+                            painter.drawRect(clipped)
             named_relation = relation_label(item) if item.decision.group_id else ''
             card_label = ""
             if review:

@@ -123,3 +123,7 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 ## Task 2.2 - G8 filter choice order (D19)
 - g08-order-red 2 FAIL: static alphabetical order and imported reason appended to wrong section. g08-order-green 2 PASS. Sort independently by descending category count and label tie-break, preserve ANY and disabled section headings, imported reason/tag placement and selected key; update index positions, no selection activation. Static self-review against task contract.
 - g08-order-regression 12 PASS exit0, all named regression files, no owned children. No policy/model changes; G5/native lifecycle gate held.
+
+## Task 2.3 - G8 precise defect region rendering (D20)
+- RED g08-regions-red exit2 missing helpers. GREEN g08-regions-green 2 PASS. Policy snapshots draw only measured affected face ROIs for current issue; missing/invalid new-policy ROIs do not trigger all-face fallback. Legacy snapshots preserve original face regions. Edge boxes require EDGE_INTRUDER and finite numeric positive-size geometry, dashed orange clipped to actual image target. OFF hides all overlays. No classifier, threshold, decision or inference changes.
+- Static self-review validated finite/type guards and preserved letterbox mapping. g08-regions-regression 19 PASS exit0 including specified UI files and render toggle tests, no owned children. Actual 4617 remains BODY SUSPECT; this is display-only, not G5 acceptance. Independent reviewer unavailable.
