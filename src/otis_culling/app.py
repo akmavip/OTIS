@@ -387,6 +387,9 @@ class AnalysisWorker(QThread):
         self.checkpoint_path = None
         self.resume_cached = False
         self.cpu_fallback = False
+        self.model_health_provider = None
+        self.model_health = []
+        self.runtime_model_problems = []
         self.run_generation = None
         self._outcome_emitted = False
         self.cancel_token = CancelToken()
@@ -465,6 +468,19 @@ class AnalysisWorker(QThread):
                 face_path, blink_path = bundled_face_model(), None
                 if face_path is None:
                     raise RuntimeError("CPU_FALLBACK_UNAVAILABLE: không có mô hình CPU đã xác minh")
+            # The analysis worker owns the preflight phase and all native
+            # resources. No discovery, checkpoint or image inference starts
+            # until the required models have passed.
+            from .models.health import (worker_health_provider, blocking_problems, runtime_problems,
+                                        check_model_health, identity_problems)
+            provider = self.model_health_provider or worker_health_provider
+            self.model_health = provider(self.settings, cpu_fallback=self.cpu_fallback,
+                                         should_cancel=self.should_cancel)
+            failures = blocking_problems(self.model_health)
+            if failures:
+                raise RuntimeError("MODEL_HEALTH_BLOCKED:" + json.dumps(failures, ensure_ascii=False))
+            if self.should_cancel():
+                return
             if self.checkpoint_path is not None:
                 from .storage.analysis_checkpoints import AnalysisCheckpointStore
                 roots = self.source_roots or (self.folder, None)
@@ -491,6 +507,12 @@ class AnalysisWorker(QThread):
             else:
                 results = analyze_folder(self.folder, self.settings,
                                          assets_override=self.assets_override, **callbacks)
+            self.runtime_model_problems = runtime_problems(results, self.model_health)
+            if self.model_health and not self.should_cancel():
+                current = check_model_health(self.settings, probe=False, cpu_fallback=self.cpu_fallback)
+                self.runtime_model_problems.extend(identity_problems(self.model_health, current))
+            if self.runtime_model_problems and not self.should_cancel():
+                raise RuntimeError("MODEL_RUNTIME_FAILED:" + json.dumps(self.runtime_model_problems[:20], ensure_ascii=False))
             if not self.isInterruptionRequested():
                 from .diagnostics import timing
                 timing.mark("WORKER_RESULTS", photos=len(results))
@@ -918,8 +940,9 @@ class SettingsDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2):
+    def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2, model_health_provider=None):
         super().__init__()
+        self._model_health_provider = model_health_provider
         ensure_windows_fonts()
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 900)
@@ -1446,6 +1469,7 @@ class MainWindow(QMainWindow):
             self.source_folder or self.raw_folder,
             self.settings, None if streaming else list(self._preview_assets), self
         )
+        self._analysis_worker.model_health_provider = self._model_health_provider
         self._analysis_worker.checkpoint_path = self.session_store.root / "analysis-checkpoints.db"
         self._analysis_worker.resume_cached = resume_cached
         self._analysis_worker.cpu_fallback = cpu_fallback

@@ -20,6 +20,11 @@ def pilot_path(kind):
     return model_directory() / REFERENCE_FILES[kind][0]
 
 
+def configured_group_mode():
+    """V5 health requires the shipped default even if its file is missing."""
+    return os.environ.get("OTIS_CULLING_GROUP_MODE", "dino").casefold()
+
+
 def group_mode():
     mode = os.environ.get("OTIS_CULLING_GROUP_MODE")
     if mode is not None:

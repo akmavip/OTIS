@@ -273,13 +273,18 @@ def terminal_status(status, rows, members, *, closed):
     return "COMPLETE"
 
 
-def validate_result(result, campaign, identity):
+def validate_result(result, campaign, identity, *, require_model_health=False):
     """Independently check the final payload before the watchdog issues PASS."""
     try:
         data = qa.load_campaign(campaign)
         qa.validate_campaign_membership(data)
         folder = regular_path(result["folder"])
         members = folder_members(Path(campaign), data, folder)
+        if require_model_health:
+            from otis_culling.models.health import validate_health_receipt
+            if (not validate_health_receipt(result.get("model_health"), data["model_manifest"])
+                    or result.get("runtime_model_problems") != []):
+                return False
         return (result.get("schema_version") == 1
                 and result.get("identity") == identity
                 and result.get("membership_digest") == qa.json_digest(sorted(members.items()))
@@ -305,25 +310,31 @@ class Measurements:
         self.seconds = Counter()
         self.providers = set()
         self.lock = threading.Lock()
+        self.local = threading.local()
 
     def watch(self, stack, owner, name, category, *, cache=False):
         original = getattr(owner, name)
         @wraps(original)
         def measured(*args, **kwargs):
             start = time.perf_counter()
+            previous = getattr(self.local, "probing", False)
+            if category == "preflight":
+                self.local.probing = True
+            key = ("probe_" + category if previous and category.startswith("inference_") else category)
             try:
                 result = original(*args, **kwargs)
                 with self.lock:
                     if cache:
                         self.calls["cache_hit" if result is not None else "cache_miss"] += 1
                     session = getattr(args[0], "session", None) if args else None
-                    if category.startswith("inference_") and session is not None:
+                    if category.startswith("inference_") and hasattr(session, "get_providers"):
                         self.providers.update(session.get_providers())
                 return result
             finally:
                 with self.lock:
-                    self.calls[category] += 1
-                    self.seconds[category] += time.perf_counter() - start
+                    self.calls[key] += 1
+                    self.seconds[key] += time.perf_counter() - start
+                self.local.probing = previous
         stack.enter_context(patch.object(owner, name, measured))
 
     def install(self, stack):
@@ -331,6 +342,7 @@ class Measurements:
         from otis_culling.face import LocalFaceAnalyzer
         from otis_culling.storage.session_catalog import SessionCatalog
         from otis_culling.app import MainWindow
+        from otis_culling.models import health
         from otis_culling.models.isolated_face import IsolatedFaceAnalyzer
         from otis_culling.models.embeddings import EmbeddingAdapter
         from otis_culling.models.face_parsing import FaceParser
@@ -338,6 +350,7 @@ class Measurements:
         from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
         from otis_culling.workflows import stream_analysis
         for owner, name, category in (
+            (health, "worker_health_provider", "preflight"),
             (engine, "load_rgb", "decode"), (engine, "capture_source_fingerprints", "hash"),
             (IsolatedFaceAnalyzer, "analyze", "inference_face"),
             (EmbeddingAdapter, "embed", "inference_embedding"), (FaceParser, "analyze", "inference_parser"),
@@ -371,6 +384,7 @@ def evaluate(args, profile):
     window.show()
     measure = Measurements()
     rows, settings, catalog_id = [], None, None
+    model_health, runtime_model_problems = [], []
     status, error, closed = "FAILED", None, False
     analysis_seconds = 0.
     def wait(condition, phase, seconds=2400):
@@ -402,6 +416,11 @@ def evaluate(args, profile):
             error = f"{type(exc).__name__}: {exc}"
             status = "FAILED"
         finally:
+            worker = getattr(window, "_analysis_worker", None)
+            model_health = getattr(worker, "model_health", []) if worker else []
+            runtime_model_problems = getattr(worker, "runtime_model_problems", []) if worker else []
+            if args.run_kind == "reclassify":
+                model_health = args.parent_result.get("model_health", [])
             closing = time.perf_counter()
             window.close()
             deadline = closing + 30
@@ -433,6 +452,7 @@ def evaluate(args, profile):
             clean_close=closed, analysis_seconds=analysis_seconds, seconds=analysis_seconds,
             exit_seconds=time.perf_counter()-closing, total_seconds=time.perf_counter()-started,
             model_providers=counts["providers"], measurements=counts,
+            model_health=model_health, runtime_model_problems=runtime_model_problems,
             inference_calls=counts["inference_calls"], cache_hits=counts["cache_hits"], cache_misses=counts["cache_misses"])
     else:
         result = dict(folder=str(args.folder), seconds=analysis_seconds, rows=rows,

@@ -170,6 +170,7 @@ class LocalFaceAnalyzer:
         self._parser = None
         self._session = None
         self._blink_input_name = None
+        self._blink_failure = None
         self.error: str | None = None
 
     def _ensure(self):
@@ -194,6 +195,7 @@ class LocalFaceAnalyzer:
                     )
                     self._blink_input_name = self._session.get_inputs()[0].name
                 except Exception as exc:
+                    self._blink_failure = f"BLINK_LOAD_FAILED:{type(exc).__name__}"
                     logger.warning("BlinkCNN optional model failed: %s", exc)
         except Exception as exc:
             self.available = False
@@ -212,10 +214,12 @@ class LocalFaceAnalyzer:
                 y = self._session.run(None, {self._blink_input_name: crop})[0]
                 values = np.asarray(y)
                 if values.size != 1 or not np.isfinite(values).all():
+                    self._blink_failure = "BLINK_OUTPUT_SCHEMA"
                     return None
                 outputs.append(float(values.item()))
             return outputs
         except Exception as exc:
+            self._blink_failure = f"BLINK_INFERENCE_FAILED:{type(exc).__name__}"
             logger.warning("BlinkCNN crop/inference unavailable: %s", exc)
             return None
 
@@ -389,6 +393,18 @@ class LocalFaceAnalyzer:
         return result
 
     def analyze(self, rgb: np.ndarray) -> dict:
+        result = self._analyze(rgb)
+        if self.settings.workflow_version >= 3:
+            result["provider_health"] = {
+                "face": "OK" if self.available and self._detector is not None and not self.error else "FACE_INFERENCE_FAILED",
+                "blink": (self._blink_failure or ("OK" if self._session is not None else "BLINK_UNAVAILABLE")),
+                "yunet": (getattr(self._locator, "failure", None) or "OK") if self._locator is not None else "YUNET_UNAVAILABLE",
+                "parser": ("OK" if getattr(self._parser, "status", None) == "READY"
+                           else getattr(self._parser, "status", "NOT_APPLICABLE")),
+            }
+        return result
+
+    def _analyze(self, rgb: np.ndarray) -> dict:
         """Return observed per-photo evidence; missing model is never zero score."""
         if not self.available:
             return {"eye_status": "UNAVAILABLE", "issues": [], "face_count": 0, "face_regions": [],

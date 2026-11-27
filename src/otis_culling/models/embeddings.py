@@ -188,6 +188,8 @@ class CandidateVerifier:
             if cached is not None:
                 evidence[model.identity] = cached
                 return cached
+        if code and code.startswith("MODEL_"):
+            rec.quality_evidence.setdefault("embedding_health", {})[model.kind] = code
         if code and code not in rec.diagnostics:
             rec.diagnostics.append(code)
         return None

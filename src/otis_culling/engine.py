@@ -262,6 +262,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         if asset.pair_conflict:
             record.decision.issues.add("PAIR_CONFLICT")
             record.diagnostics.append("PAIR_CONFLICT")
+    if opts.workflow_version >= 3:
+        from .domain.evidence_v5 import validate_observation
+        record.quality_evidence["raw_evidence_v5"] = validate_observation(record)
     if opts.workflow_version == 3 and opts.decision_policy:
         from .culling.decision_policy import evaluate
         evaluate(record, opts)

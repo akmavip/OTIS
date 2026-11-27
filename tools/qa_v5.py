@@ -304,6 +304,8 @@ def prepare_run(campaign, name, *, reuse=None, unit=False, native=False):
         model_dir = run / "empty-models"
         model_dir.mkdir()
     env["OTIS_CULLING_MODELS"] = str(model_dir)
+    if not unit:
+        env["OTIS_CULLING_GROUP_MODE"] = "dino"
     if native:
         env.pop("QT_QPA_PLATFORM", None)
     else:
@@ -562,16 +564,30 @@ def finalize_receipt(receipt, run, campaign, data, identity, provenance, *, pyte
             result = read_json(result_path)
             receipt.update(catalog_run_id=result.get("catalog_run_id"),
                            result_sha256=digest(result_path), settings=result.get("settings"),
-                           result_status=result.get("completion_status"))
+                           result_status=result.get("completion_status"),
+                           model_health=result.get("model_health"),
+                           runtime_model_problems=result.get("runtime_model_problems"))
             valid = result.get("completion_status") == "COMPLETE"
             if valid and require_photo_result:
                 sys.path.insert(0, str(REPO))
                 from tools.eval.run_folder import validate_result
-                valid = validate_result(result, Path(campaign), identity)
+                valid = validate_result(result, Path(campaign), identity, require_model_health=True)
             if receipt["pass"] and not valid:
                 receipt.update(status="INCOMPLETE", **{"pass": False})
                 receipt["diagnostic"] += "; invalid photo result contract"
         except (OSError, ValueError):
+            receipt.update(status="INCOMPLETE", **{"pass": False})
+    probe_path = run / "model_health.json"
+    if probe_path.is_file():
+        try:
+            entries = read_json(probe_path)
+            receipt.update(model_health=entries, model_health_sha256=digest(probe_path))
+            sys.path.insert(0, str(REPO / "src"))
+            from otis_culling.models.health import validate_health_receipt
+            if receipt["pass"] and not validate_health_receipt(entries, data["model_manifest"]):
+                receipt.update(status="INCOMPLETE", **{"pass": False})
+                receipt["diagnostic"] += "; invalid model probe payload"
+        except (OSError, ValueError, TypeError, ImportError):
             receipt.update(status="INCOMPLETE", **{"pass": False})
     receipt["profile_digest"] = tree_digest(run / "profile") if receipt["pass"] else None
     atomic_json(run / "receipt.json", receipt)

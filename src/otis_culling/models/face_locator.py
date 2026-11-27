@@ -7,6 +7,7 @@ from .pilot_assets import pilot_path, verified_pilot_file
 class FaceLocator:
     def __init__(self, score_threshold: float = .85):
         self.model = None
+        self.failure = "YUNET_UNAVAILABLE"
         path = pilot_path("yunet")
         if verified_pilot_file(path, "yunet"):
             import cv2
@@ -17,8 +18,10 @@ class FaceLocator:
                 weights = np.frombuffer(path.read_bytes(), np.uint8)
                 self.model = cv2.FaceDetectorYN.create(
                     "onnx", weights, np.empty(0, np.uint8), (320, 320), score_threshold)
-            except (cv2.error, OSError):
+                self.failure = None
+            except (cv2.error, OSError) as exc:
                 self.model = None
+                self.failure = f"YUNET_LOAD_FAILED:{type(exc).__name__}"
 
     def locate(self, rgb):
         if self.model is None:
@@ -32,7 +35,8 @@ class FaceLocator:
         try:
             self.model.setInputSize((w,h))
             _, detections = self.model.detect(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-        except cv2.error:
+        except cv2.error as exc:
+            self.failure = f"YUNET_INFERENCE_FAILED:{type(exc).__name__}"
             return []
         boxes = []
         if detections is not None:
