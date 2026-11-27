@@ -323,3 +323,8 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - rev2-source-full-0cfc89d INCOMPLETE sau 121.031s do PermissionError ở lần thay heartbeat JSON. Không JUnit và không coi exit null là lỗi sản phẩm. File heartbeat.json.partial của tick 120s tồn tại còn bản trước ở tick 110s; QA đã thu dọn đúng cây PID.
 - g00-atomic-heartbeat-sharing-red tái hiện WinError 5 bằng Win32 handle đọc heartbeat không có FILE_SHARE_DELETE. Ghi JSON vẫn fsync và atomic replace; retry tối đa 0.95s chỉ với Windows access/sharing/lock violation. g00-atomic-heartbeat-sharing-verified 57 PASS actual exit 0. Tiếp tục source suite dùng lại đúng inventory và OUT_OF_SCOPE, giữ riêng receipt thất bại.
+
+## Task 5.4 - Đo lần vẽ và thao tác đầu tiên khi mở lịch sử
+
+- tools/eval/reopen_time.py chỉ dùng clone profile của Standard cold có receipt, identity và SHA khớp. Trong tiến trình Qt mới, đo từ reopen tới đúng run/generation, đợi thumbnail thực sự vẽ, chọn một ảnh đang thấy bằng QTest rồi đo đóng worker/catalog. Xác minh parent profile giữ nguyên và không khởi động analysis. Mục tiêu dưới 3s chỉ đánh giá trên clone của album 844 đã freeze.
+- g12-history-reopen-perf-red 2 FAIL/7 ERROR vì thiếu tool. g12-history-reopen-perf-verified 34 PASS actual exit 0, gồm 9 ca tool và hai tiến trình mới cho synthetic viewport/chặn ảnh stale. g12-history-reopen-view-regression 15 PASS actual exit 0. Lượt combined scratch trước đó gặp 0xC0000409, lưu là non-PASS; official chạy thành hai tiến trình QA riêng. Chưa xác minh chỉ tiêu 844.
