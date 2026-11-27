@@ -169,7 +169,7 @@ def overall_eye_status(statuses, *, fallback="UNKNOWN"):
 
 
 def selected_subjects(observations, scope, subject_ids=None):
-    candidates = [f for f in observations if f.get("significance") != "BACKGROUND"]
+    candidates = [f for f in observations if f.get("significance") not in {"BACKGROUND","PICTURED"}]
     if subject_ids is not None:
         return [f for f in candidates if f.get("face_id") in subject_ids]
     if scope != "primary" or not candidates:

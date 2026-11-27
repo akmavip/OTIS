@@ -54,17 +54,15 @@ def _prominence(face):
     score = sqrt(box[2] * box[3]) / (1 + hypot(x-.5, y-.45))
     seen, total = face.get("attendance") or (0, 1)
     score *= 1 + .22 * seen / max(1, total)
-    sharpness = face.get("normalized_face_blur")
-    if type(sharpness) in (int, float) and sharpness >= .052:
-        score *= 1.10
     return score
 
 
 def select_context(record, intent, scope):
     observations = record.face_evidence.get("face_observations", [])
-    faces = [f for f in observations if f.get("significance") not in {"BACKGROUND", "POSSIBLE_OUTSIDER"}
+    faces = [f for f in observations if f.get("significance") not in {"BACKGROUND", "PICTURED", "POSSIBLE_OUTSIDER"}
              and _valid_box(f.get("face_region"))]
     roles = record.quality_evidence.get("subject_policy", {}).get("roles", {})
+    evidence = record.quality_evidence.get("subject_roles_v5", {})
     bodies = []
     row = _standing_row(faces)
     selected = []
@@ -72,11 +70,11 @@ def select_context(record, intent, scope):
     body_faces = {}
     for i, body in enumerate(record.quality_evidence.get("variant_observation", {}).get("people", [])):
         key = f"body-{i}"
-        if not _valid_box(body.get("region")) or roles.get(key) == "BACKGROUND":
+        if not _valid_box(body.get("region")) or roles.get(key) == "BACKGROUND" or evidence.get(key, {}).get("role") in {"BACKGROUND","PICTURED"}:
             continue
         idx = body.get("face_index")
         face = observations[idx] if type(idx) is int and 0 <= idx < len(observations) else None
-        if face is not None and face.get("significance") == "BACKGROUND":
+        if face is not None and face.get("significance") in {"BACKGROUND","PICTURED"}:
             continue
         bodies.append((key, body))
         body_faces[key] = [face] if face is not None and face in faces else _head_matches(body, faces)

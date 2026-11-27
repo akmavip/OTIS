@@ -320,39 +320,56 @@ class LocalFaceAnalyzer:
         return item, face_box, blur
 
     def _face_hits(self, data):
-        """YuNet boxes first, then landmarks on each square crop (workflow 3)."""
+        """Bound YuNet crop calls and make one full-frame pass for missed people."""
         import mediapipe as mp
         from .models.face_locator import FaceLocator
+        from .models.spatial_group import _overlap, _valid_box
         height, width = data.shape[:2]
         if self._locator is None:
             self._locator = FaceLocator(score_threshold=LOCATOR_SCORE)
-        boxes = [list(b) for b in self._locator.locate(data) if b[2] * width >= MIN_FACE_PX]
-        if not boxes:
-            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=data))
-            hits = []
-            for i, landmarks in enumerate(result.face_landmarks):
-                pts = [(float(p.x * width), float(p.y * height)) for p in landmarks]
-                blend = ({c.category_name: float(c.score) for c in result.face_blendshapes[i]}
-                         if result.face_blendshapes and i < len(result.face_blendshapes) else {})
-                matrix = (np.asarray(result.facial_transformation_matrixes[i]).reshape(4, 4)
-                          if result.facial_transformation_matrixes and i < len(result.facial_transformation_matrixes) else None)
-                hits.append((pts, blend, matrix))
-            return hits, []
+        boxes = [list(b) for b in self._locator.locate(data) if _valid_box(b) and b[2]*width >= MIN_FACE_PX]
+        boxes = sorted(boxes, key=lambda b: (-b[2]*b[3], b[0], b[1]))[:12]
+        def extract(result, k, pts):
+            blend = ({c.category_name: float(c.score) for c in result.face_blendshapes[k]}
+                     if result.face_blendshapes and k < len(result.face_blendshapes) else {})
+            matrix = (np.asarray(result.facial_transformation_matrixes[k]).reshape(4,4)
+                      if result.facial_transformation_matrixes and k < len(result.facial_transformation_matrixes) else None)
+            return pts, blend, matrix
+        def box_for(pts):
+            x0 = max(0., min(p[0] for p in pts)/width)
+            y0 = max(0., min(p[1] for p in pts)/height)
+            x1 = min(1., max(p[0] for p in pts)/width)
+            y1 = min(1., max(p[1] for p in pts)/height)
+            return [x0,y0,x1-x0,y1-y0]
+        def same(a,b):
+            # Reject containment of unrelated very different-sized regions.
+            return (_valid_box(a) and _valid_box(b) and _overlap(a,b) >= .65
+                    and .45 <= (a[2]*a[3])/(b[2]*b[3]) <= 2.22)
         hits, missing = [], []
+        measured_boxes = []
+        def add(hit):
+            if not hit[0]:
+                return
+            region = box_for(hit[0])
+            if _valid_box(region) and not any(same(region, prev) for prev in measured_boxes):
+                hits.append(hit)
+                measured_boxes.append(region)
         for box in boxes:
-            left, top, side = square_crop(box, width, height)
-            crop = extract_square(data, left, top, side)
-            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
-            sets = [[(float(p.x), float(p.y)) for p in landmarks] for landmarks in result.face_landmarks]
+            if any(same(box,prev) for prev in measured_boxes):
+                continue
+            left, top, side = square_crop(box,width,height)
+            crop = extract_square(data,left,top,side)
+            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=crop))
+            sets = [[(float(p.x),float(p.y)) for p in lm] for lm in result.face_landmarks]
             k = pick_center(sets)
             if k is None:
                 missing.append(box)
-                continue
-            blend = ({c.category_name: float(c.score) for c in result.face_blendshapes[k]}
-                     if result.face_blendshapes and k < len(result.face_blendshapes) else {})
-            matrix = (np.asarray(result.facial_transformation_matrixes[k]).reshape(4, 4)
-                      if result.facial_transformation_matrixes and k < len(result.facial_transformation_matrixes) else None)
-            hits.append((to_frame(sets[k], left, top, side), blend, matrix))
+            else:
+                add(extract(result,k,to_frame(sets[k],left,top,side)))
+        result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=data))
+        for k,lm in enumerate(result.face_landmarks):
+            add(extract(result,k,[(float(p.x*width),float(p.y*height)) for p in lm]))
+        missing = [b for b in missing if not any(same(b,prev) for prev in measured_boxes)]
         return hits, missing
 
     def _analyze_v3(self, data, rgb, width, height):

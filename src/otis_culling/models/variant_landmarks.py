@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .installed import file_identity, model_directory
+from .spatial_group import _valid_box
 
 MODELS = {'pose_landmarker_lite.task':'59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a',
           'hand_landmarker.task':'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1'}
@@ -110,7 +111,7 @@ class VariantAnalyzer:
             ay = sum(p[1] for p in anchors) / len(anchors)
             for i, face in enumerate(faces):
                 box = face.get('face_region')
-                if not box or face.get('validity') != 'VALID':
+                if not _valid_box(box):
                     continue
                 x, y, w, h = box
                 cx, cy = x + w / 2, y + h / 2
@@ -124,7 +125,11 @@ class VariantAnalyzer:
         region = [*lo,*span]
         return dict(center=(center/[width,height]).round(5).tolist(), shoulder_px=float(shoulder),
                     head=head.round(5).tolist() if head is not None else None, region=[round(float(x),5) for x in region],
-                    face_index=best, back_view=not any(i in visible for i in (0, 2, 5)),
+                    face_index=best, orientation=("FRONT_SUPPORTED" if best is not None and
+                                 faces[best].get("validity") == "VALID" and faces[best].get("head_direction") == "FRONT"
+                                 else "UNKNOWN"),
+                    head_visible_indices=sorted(visible.intersection(range(11))),
+                    back_view=not any(i in visible for i in (0, 2, 5)),  # legacy raw visibility flag, not orientation
                     pose={str(i):((pts[i]-center)/shoulder).round(4).tolist() for i in (0,11,12,13,14,15,16,23,24,25,26,27,28) if i in visible},
                     wrists={s:xy[j].round(5).tolist() for s,j in [('left',15),('right',16)] if j in visible},hands={})
 

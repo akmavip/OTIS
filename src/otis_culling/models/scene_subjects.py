@@ -241,7 +241,7 @@ def _subject_warnings(record, settings):
     unmeasured = context.get("unmeasured_body_ids", ())
     if len(selected) + len(unmeasured) >= 3:
         turned = [f for f in faces if id(f) in selected and type(f.get("yaw")) in (int, float) and isfinite(f["yaw"]) and abs(f["yaw"]) >= 70]
-        turned += [b for i, b in enumerate(bodies) if f"body-{i}" in context.get("body_ids", ()) and b.get("back_view") is True]
+        turned += [b for i, b in enumerate(bodies) if f"body-{i}" in context.get("body_ids", ()) and b.get("orientation") == "BACK_SUPPORTED"]
         if turned:
             issues.add("TURNED_AWAY")
             record.quality_evidence["turned_away_note"] = (
@@ -369,41 +369,20 @@ def mark_posed_closed(tracks, records):
                     first["posed_closed"] = second["posed_closed"] = True
 
 
-def assign_auto_roles(record):
-    """Small, soft or static-picture faces are background; the rest stay subjects (S1, G2)."""
-    faces = _face_list(record)
-    roles = record.quality_evidence.get("subject_policy", {}).get("roles", {})
-    auto = [(i, f) for i, f in enumerate(faces)
-            if f.get("face_region") and roles.get(f.get("face_id")) not in {"PINNED", "SUBJECT", "BACKGROUND"}]
-    if not auto:
-        return
-
-    def number(value):
-        return type(value) in (int, float) and isfinite(value)
-
-    max_w = max(f["face_region"][2] for _, f in auto)
-    blurs = [f["normalized_face_blur"] for _, f in auto if number(f.get("normalized_face_blur"))]
-    best = max(blurs) if blurs else None
-    bodies = record.quality_evidence.get("variant_observation", {}).get("people", [])
-    for index, face in auto:
-        cx, cy = _center(face["face_region"])
-        has_body = False
-        for body in bodies:
-            region = body.get("region")
-            if body.get("face_index") == index or (
-                    region and region[0] <= cx <= region[0] + region[2] and region[1] <= cy <= region[1] + region[3]):
-                has_body = True
-                break
-        attendance = face.get("attendance") or [0]
-        spread = face.get("track_center_spread")
-        static = (not has_body) and attendance[0] >= 3 and spread is not None and spread < 0.005
-        face["static_picture"] = static
-        blur = face.get("normalized_face_blur")
-        if static or face["face_region"][2] < 0.5 * max_w or (
-                best is not None and number(blur) and blur < 0.6 * best):
-            face["significance"] = "BACKGROUND"
-        else:
-            face["significance"] = "SUBJECT"
+def assign_auto_roles(record, scene_members=()):
+    """Derive display significance from V5 role evidence, not image sharpness."""
+    from .subject_roles_v5 import classify_subject_roles
+    evidence = classify_subject_roles(record, scene_members)
+    record.quality_evidence["subject_roles_v5"] = evidence
+    manual = record.quality_evidence.get("subject_policy", {}).get("roles", {})
+    for face in _face_list(record):
+        key = face["face_id"]
+        face.pop("static_picture", None)
+        role = evidence[key]["role"]
+        mark = manual.get(key)
+        face["significance"] = (mark if mark in {"SUBJECT","PINNED","BACKGROUND"}
+                                else "SUBJECT" if role in {"PRIMARY","SECONDARY"}
+                                else role)
 
 
 def analyze_scene_subjects(scene_members, settings):
@@ -414,7 +393,7 @@ def analyze_scene_subjects(scene_members, settings):
         _measure_track(track, len(scene_members))
     mark_posed_closed(tracks, scene_members)
     for row in scene_members:
-        assign_auto_roles(row)
+        assign_auto_roles(row, scene_members)
     snapshot = getattr(settings, "decision_policy", None)
     params = (snapshot or {}).get("params", {})
     default_intent = {"group_camera": "GROUP", "posed": "PORTRAIT"}.get(params.get("scene_intent"), "NATURAL")
@@ -436,7 +415,7 @@ def analyze_scene_subjects(scene_members, settings):
                  and all(face.get("visibility", {}).get(k) == "CLEAR" for k in REGIONS)]
         for row, face in track:
             face.pop("comparison_asset_id", None)
-            if clear and face["significance"] != "BACKGROUND" and (row, face) not in clear:
+            if clear and face["significance"] not in {"BACKGROUND","PICTURED"} and (row, face) not in clear:
                 other, _ = min(clear, key=lambda p: (abs(p[0].asset.captured_at - row.asset.captured_at),
                                                      p[0].asset.asset_id))
                 face["comparison_asset_id"] = other.asset.asset_id
