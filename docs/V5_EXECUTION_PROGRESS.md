@@ -30,3 +30,26 @@ Live EXE SHA256: [private-digest].
 - [x] Wrapper code + tests committed 482abb9. Actual production campaign collect-only PASS exit 0, 1018 nodes (not executed).
 - [x] OUT_OF_SCOPE.json: 11 exact node IDs for external real images/RAW. Synthetic native-worker tests remain eligible.
 - [ ] Fresh QA selfcheck and baseline execution with actual exit and receipts.
+
+## Task 0.3 / 0.5 parallel checkpoint (baseline in progress)
+- [x] qa-selfcheck on production campaign: PASS exit 0, actual wrapper receipt.
+- [!] baseline attempt 1: INCOMPLETE, no exit/JUnit/final receipt. Desktop Commander returned process 19000 at 15s, then read_process_output No session found; heartbeat froze at 10.297s, log 4 tests, all recorded QA PIDs absent at 22:35. Not attributed to Qt crash. All partial artifacts preserved.
+- [x] Transport hypothesis tested: synchronous 22s shell completed; detached 25s Start-Process synthetic probe survived session return, stdout probe-finished, PID absent afterward. No policy change or bypass; actual QA wrapper still owns deadline/process tree. baseline-retry1 launched at 22:36:50 by Start-Process; PID 22248. Follow its exact receipt and never treat launcher exit as test pass. No product source edits during run.
+- [x] Task 0.5: eval/dot4-1.json sha256 [private-digest], 844 unique exact resolved paths, KEEP 404, REJECT 389, REVIEW 51, 1559.6989018999957 s. LIMITED historical provenance (no model/commit/settings or per-photo digests). BASELINE_844.md created in campaign; no repeat inference.
+- [x] labels.csv generated with 151 blank label rows; pairs/controls/pictured/real_faces CSV templates created. Ground truth, owner review, role/ROI/preset and subset selection pending; NOT VERIFIED, not inferred from old verdicts. Balanced remains as specified.
+- [ ] Baseline completion and 0.4 tools. 0.5 labeling can continue independently.
+
+## Task 0.3 - baseline execution finished, NOT PASS
+# Windows baseline - NOT PASS
+
+Product base 360ae67, test harness HEAD 8ad8355, fresh campaign [private-id].
+Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37. PASS nodes 1001; FAIL 2; SKIP 4; missing 0; duplicate 0. See BASELINE_REPORT.json for exact IDs and receipt paths (runs/<name>/receipt.json).
+- First full run INCOMPLETE due lost DC session (baseline/heartbeat.json, no receipt).
+- Full retry baseline-retry1 actual exit 3221225477 (0xC0000005) after 201.422s; Qt6Widgets.dll v6.9.3.0; ShellState.eventFilter line 612 during source_scan_diagnostics_retry. Fresh single node PASS, file-order repro CRASH on sixth node, same stack. Event Viewer offsets 0x113c4/0x58be7.
+- Batch20 actual CRASH in detail_dialog.py:653 eventFilter during test_empty_lane_and_photo_open_keep_live_phase_and_counts_advancing. Exact test alone and 8-node file PASS. All 88 missing recovered through disjoint split receipts (24,19,21,16 plus 8). Native crash history remains unresolved.
+- Batch29 settings catalog transaction: QMenu.addAction unexpectedly yielded QStandardItem; alone PASS. Source confirmation history rescan expected second catalog run, got one; alone FAIL (baseline-fail-source-alone). Relevant lifecycle/review/history tasks must fix or block release. No app source edits during baseline.
+- Skipped nodes not counted PASS; read JUnit and report for reasons. 11 external-photo fixture nodes excluded by exact ID only.
+- No photo inference on approved 844 album. No claim baseline green.
+
+- Task 0.5: 151 blank gold labels, AI proposals 19 SAME / 9 DIFFERENT, 20 controls, 4 framed portrait examples; exact subset selections saved labels/ai_proposals/SUBSET_SELECTIONS.json. Owner labels and full-body printed case not verified. Balanced retained.
+- Task 0.4 RED: tests/v5/test_g00_run_folder.py, 9 failed as expected (missing contract APIs), receipt g00-run-folder-red. Next implement only QA tooling.
