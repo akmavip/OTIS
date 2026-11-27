@@ -49,8 +49,11 @@ def policy_schema(policy):
     return 1 if policy and policy.get("policy_version") == 1 and policy.get("version", 0) >= 1 else 0
 
 
-def factory_snapshot(mode="less_review", *, policy_version=1):
-    if mode not in ALL_MODES or policy_version not in (0, 1) or (mode == "standard" and policy_version == 0):
+def factory_snapshot(mode="less_review", *, policy_version=1, variant_policy_version=0):
+    if (mode not in ALL_MODES or policy_version not in (0, 1)
+            or (mode == "standard" and policy_version == 0)
+            or type(variant_policy_version) is not int or variant_policy_version not in (0, 1)
+            or variant_policy_version > policy_version):
         raise ValueError("Chế độ lọc không hợp lệ.")
     rules = {}
     for key in RULES:
@@ -76,10 +79,15 @@ def factory_snapshot(mode="less_review", *, policy_version=1):
     params = dict(PARAMS)
     if policy_version == 0:
         params.pop("edge_reject_min_area")
-    return {"id": FACTORY, "version": 1, "policy_version": policy_version,
+    if variant_policy_version == 1:
+        params["burst_gap_s"] = 3.0
+    result = {"id": FACTORY, "version": 1, "policy_version": policy_version,
             "quota_strategy": ({"standard":"hard","cautious":"none"}.get(mode,"soft")
                                if policy_version == 1 else "soft"),
             "name": "OTIS mặc định", "mode": mode, "params": params, "rules": rules}
+    if variant_policy_version == 1:
+        result["variant_policy_version"] = variant_policy_version
+    return result
 
 
 def snapshot_settings(settings, snapshot):
@@ -140,7 +148,8 @@ class ProfileStore:
         if row is None:
             raise ValueError("Gu đã bị xóa. Hãy chọn lại.")
         overrides = json.loads(row[2])
-        snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0))
+        snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0),
+                                    variant_policy_version=overrides.get("variant_policy_version", 0))
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
@@ -153,7 +162,8 @@ class ProfileStore:
         if not name or name.casefold() == "otis mặc định".casefold():
             raise ValueError("Nhập tên riêng cho gu.")
         schema = policy_schema(draft)
-        template = factory_snapshot(draft["mode"], policy_version=schema)
+        variant_version = draft.get("variant_policy_version", 0)
+        template = factory_snapshot(draft["mode"], policy_version=schema, variant_policy_version=variant_version)
         changes = {"policy_version": schema,
                    "params": {k: v for k, v in draft["params"].items() if template["params"][k] != v},
                    "rules": {}}
@@ -161,6 +171,8 @@ class ProfileStore:
             delta = {k: v for k, v in rule.items() if v != template["rules"][key][k]}
             if delta:
                 changes["rules"][key] = delta
+        if variant_version:
+            changes["variant_policy_version"] = variant_version
         identifier = draft["id"]
         with atomic_write(self.db):
             # Keep overrides matching this mode's defaults if inherited from a different mode.

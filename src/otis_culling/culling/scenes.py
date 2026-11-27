@@ -210,12 +210,33 @@ def stage_related_choices(records, staged):
     return list(changes.values())
 
 
+def _variant_pair_finding(evidence):
+    if evidence.verdict == "EXACT":
+        return PairFinding("CONFIRMED", "Các tệp nguồn giống từng byte.", basis="source")
+    if evidence.verdict == "REPLACEABLE":
+        return PairFinding("MOMENT", "Đã đối sánh chủ thể và hành động trên ảnh nguồn.",
+                           basis="verified_variant")
+    if evidence.verdict == "DISTINCT":
+        region = evidence.changed_regions[0]["region"] if evidence.changed_regions else "frame"
+        return PairFinding("VARIANT", "Có thay đổi trên chủ thể được chứng cứ độc lập xác nhận.",
+                           region, basis="action_conflict")
+    if evidence.family_status == "SOURCE_CONFLICT":
+        return PairFinding("REVIEW", "Ảnh chính giống nhau nhưng bộ tệp nguồn khác nhau.",
+                           basis="source_conflict")
+    return PairFinding("REVIEW", "Chưa đủ bằng chứng xác định hai ảnh cùng khoảnh khắc.")
+
+
 def refresh_scene_variants(records, settings, *, should_cancel=None):
     from .ranker import rank_group
     from .groups import DuplicateGroup
     from .moments import STYLES, compare_moment
     from .decision_policy import evaluate
+    from .variant_pair import GeometryBudget, PairAudit, measure_variant_pair, variant_policy_enabled
+    from .variant_policy import PairEvidence, family_status
     style = (settings.decision_policy or {}).get('params', {}).get('moment_style', 'off')
+    unified = variant_policy_enabled(settings)
+    audit = PairAudit() if unified else None
+    budget = GeometryBudget() if unified else None
     clusters = []
     comparisons = defaultdict(dict)
     reasons = {}
@@ -229,6 +250,8 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                    variant_id=_id('V', [r.asset.asset_id]), reason='', region='frame', peer_id=None)
         for key in ('group_name', 'single_clean_pick', 'mixed_moment', 'family', 'comparisons', 'basis', 'kind', 'representative_eligible', 'review_conflict', 'row_pose_alternative'):
             rel.pop(key, None)
+        rel.pop("pair_evidence", None)
+        rel.pop("pair_evidence_version", None)
         r.decision.issues.difference_update({'DUPLICATE', 'SAME_MOMENT'})
         r.decision.machine_rank = None
         r.decision.auto_keep = rel['original_auto_keep']
@@ -236,13 +259,17 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
             rel.update(state='PROTECTED', reason='Ảnh nền hoặc ảnh cho mặt được giữ riêng để ghép.')
             r.decision.auto_keep = True
             continue
-        digest = family_digest(r)
+        digest = family_digest(r) if not unified or family_status(r, r) == "EXACT" else None
         families[(digest if digest is not None else r.asset.asset_id)].append(r)
     ordered_families = list(families.values())
     if style in STYLES:
         ordered_families.sort(key=lambda f: (f[0].asset.captured_at, f[0].asset.asset_id))
     for family in ordered_families:
         a = family[0]
+        if audit is not None:
+            for other in family[1:]:
+                audit.add(a.asset.asset_id, other.asset.asset_id,
+                          PairEvidence("EXACT", "source_family_exact", "EXACT", "source"))
         placed = False
         compared = 0
         for existing in (reversed(clusters) if style in STYLES else clusters):
@@ -258,11 +285,16 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                     raise FingerprintCancelled()
                 b = other_family[0]
                 compared += 1
-                finding = compare_variants(a, b)
-                if style in STYLES:
-                    finding = compare_moment(a, b, style, finding)
-                    from .burst import burst_moment
-                    finding = burst_moment(a, b, finding, settings)
+                if audit is not None:
+                    evidence = measure_variant_pair(a, b, settings, budget=budget, should_cancel=should_cancel)
+                    audit.add(a.asset.asset_id, b.asset.asset_id, evidence)
+                    finding = _variant_pair_finding(evidence)
+                else:
+                    finding = compare_variants(a, b)
+                    if style in STYLES:
+                        finding = compare_moment(a, b, style, finding)
+                        from .burst import burst_moment
+                        finding = burst_moment(a, b, finding, settings)
                 if finding.state not in {'CONFIRMED', 'MOMENT'}:
                     for left, right in ((a,b),(b,a)):
                         old = reasons.get(left.asset.asset_id)
@@ -343,6 +375,10 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                 evaluate(r, settings)
         confirmed.append(DuplicateGroup(set_id, ids, tuple(r.asset.asset_id for r in members if record_outcome(r) is True),
                                         'otis-moment-v1' if mixed_moment else 'otis-confirmed-v3', tuple(order), ranked))
+    if audit is not None:
+        for record in records:
+            record.quality_evidence[KEY].update(
+                pair_evidence_version=1, pair_evidence=audit.by_asset.get(record.asset.asset_id, {}))
     if settings.decision_policy:
         for record in records:
             if not record.quality_evidence[KEY].get('set_id'):

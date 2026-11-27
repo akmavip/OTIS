@@ -8,7 +8,7 @@ import numpy as np
 
 from .variants import PairFinding, _face, _identity, _vector_distance
 
-EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time"})
+EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant"})
 ZOOM_WINDOW_S = 10.0
 WRIST = (.6, .9)
 YAW = (25., 37.5)
