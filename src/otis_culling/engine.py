@@ -114,6 +114,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     """Score one logical asset. Late sidecars only require new member fingerprints."""
     from .storage.analysis_checkpoints import retryable_analysis
     record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset_id=asset.asset_id))
+    # Cached and failed reads have no fresh pixel measurements. Preserve raw ROI evidence on replay.
+    rgb = None
     try:
         record.source_fingerprints = capture_source_fingerprints(
             (asset.path, *asset.companions), should_cancel=should_cancel
@@ -266,7 +268,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         from .domain.evidence_v5 import validate_observation
         from .media.subject_quality import measure_subject_quality
         record.quality_evidence["raw_evidence_v5"] = validate_observation(record)
-        measure_subject_quality(record, rgb)
+        measure_subject_quality(record, rgb if record.status == "OK" else None)
     if opts.workflow_version == 3 and opts.decision_policy:
         from .culling.decision_policy import evaluate
         evaluate(record, opts)

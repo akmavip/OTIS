@@ -517,16 +517,76 @@ class SessionCatalog:
             raise ValueError("RUN_NOT_FOUND")
         return entry
 
+    @staticmethod
+    def load_run_snapshot_readonly(db_path: Path, run_id: str, *, should_cancel=None):
+        """Read one consistent WAL snapshot on a worker, without migrations or writes."""
+        from ..sources.fingerprints import FingerprintCancelled
+        uri = Path(db_path).resolve(strict=True).as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=5.0)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA query_only=ON")
+            if should_cancel is not None:
+                db.set_progress_handler(lambda: int(should_cancel()), 1000)
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM session_catalog WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                raise ValueError("RUN_NOT_FOUND")
+            entry = SessionEntry(
+                run_id=row["run_id"],
+                source_root=Path(row["source_root"]) if row["source_root"] else None,
+                raw_root=Path(row["raw_root"]) if row["raw_root"] else None,
+                source_mode=row["source_mode"], total=int(row["total"]),
+                kept=int(row["kept"]), rejected=int(row["rejected"]),
+                created_at_utc=row["created_at_utc"], review_count=int(row["review_count"]),
+            )
+            encoded = row["settings_json"]
+            settings = None
+            if encoded is not None:
+                validated = validate_settings(json.loads(encoded))
+                settings = CullingSettings(**{
+                    name: getattr(validated, name)
+                    for name in CullingSettings.__dataclass_fields__
+                })
+            version, face_enabled = _review_settings(encoded)
+            records = SessionCatalog._restore_run_rows(
+                db, entry, version, face_enabled, should_cancel=should_cancel)
+            if records and len(records) != entry.total:
+                raise ValueError("SESSION_SNAPSHOT_INCOMPLETE")
+            if row["review_dirty"] and len(records) == entry.total:
+                counts = [_counts(r.status, r.decision, r.quality_evidence, r.workflow_version)
+                          for r in records]
+                entry = replace(entry, kept=sum(c[0] for c in counts),
+                                rejected=sum(c[1] for c in counts),
+                                review_count=sum(c[2] for c in counts))
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled()
+            db.execute("COMMIT")
+            return entry, records, settings
+        except sqlite3.OperationalError:
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled() from None
+            raise
+        finally:
+            db.close()
+
     def load_run(self,run_id:str)->tuple[PhotoAnalysis,...]:
         entry=self._entry(run_id)
-        roots={"JPG":entry.source_root,"RAW":entry.raw_root}
         run_version, face_enabled = self._run_review_settings(run_id)
-        rows=self.connection.execute(
+        return self._restore_run_rows(self.connection, entry, run_version, face_enabled)
+
+    @staticmethod
+    def _restore_run_rows(db, entry, run_version, face_enabled, *, should_cancel=None):
+        from ..sources.fingerprints import FingerprintCancelled
+        roots={"JPG":entry.source_root,"RAW":entry.raw_root}
+        rows=db.execute(
             "SELECT payload_json FROM run_photo_snapshots "
-            "WHERE run_id=? ORDER BY asset_id",(run_id,)
-        ).fetchall()
+            "WHERE run_id=? ORDER BY asset_id",(entry.run_id,)
+        )
         restored=[]
         for row in rows:
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled()
             obj=json.loads(row["payload_json"])
             primary=obj["primary"]
             root=roots.get(primary["role"])

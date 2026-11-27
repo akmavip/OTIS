@@ -40,6 +40,7 @@ from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
 from .desktop.review_controller import ReviewHistory
 from .desktop.progress_page import LiveProgressController
+from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWorker
 from .workflows.events import RunPhase
 from .storage.session_catalog import SessionCatalog
 from .storage.transactions import atomic_write
@@ -944,6 +945,8 @@ class SettingsDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
+    history_ready = Signal(str, int)
+
     def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2, model_health_provider=None):
         super().__init__()
         self._model_health_provider = model_health_provider
@@ -1008,6 +1011,13 @@ class MainWindow(QMainWindow):
         self._live_preview_request = 0
         self._live_detail_dialog = None
         self._history_active = False
+        self._history_load_worker = None
+        self._history_pending_entry = None
+        self._history_generation = 0
+        self._history_loading = False
+        self._history_demand = ()
+        self._history_terminal = set()
+        self._history_ready_emitted = False
         self._history_stale_ids = set()
         self._resume_available = False
         self._transfer_dialog = None
@@ -1024,6 +1034,7 @@ class MainWindow(QMainWindow):
         side, global_header_layout = build_shell(self)
         self.notification_toast = Toast(self)
         self.grid.thumbnailNeeded.connect(self._request_source_card)
+        self.grid.historyViewportPainted.connect(self._history_viewport_painted, Qt.ConnectionType.QueuedConnection)
         install_actions(self, side)
         configure_review_accessibility(self)
         install_general_settings(self, global_header_layout)
@@ -1168,6 +1179,8 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Không truy cập được thư mục đã chọn.")
             self._refresh_raw_source_label()
             return
+        if self._history_loading:
+            self._cancel_history_loading()
         if role == "RAW":
             self._selected_raw = selected
             if self.mode.currentIndex() != 2:
@@ -1422,7 +1435,7 @@ class MainWindow(QMainWindow):
                               or not self.preview_complete or not self._preview_assets):
             return
         if streaming:
-            if self.cancel_button.isEnabled() or self._active_workers():
+            if self._history_loading or self.cancel_button.isEnabled() or self._active_workers():
                 return
             run_settings = self.settings
             if retry_current:
@@ -1470,8 +1483,7 @@ class MainWindow(QMainWindow):
         self._resume_available = False
         self._active_catalog_run_id = None
         self._history_active = False
-        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
-            self._history_preview_worker.requestInterruption()
+        self._cancel_history_loading()
         self.transfer_button.setEnabled(False)
         self.live_analyzed_count = 0
         self.analyze_button.setEnabled(False)
@@ -2004,6 +2016,8 @@ class MainWindow(QMainWindow):
         self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
 
     def set_manual_choice(self, asset_id: str, keep: bool):
+        if self._history_loading:
+            return 0
         record = self.model.find(asset_id)
         if record is None:
             return
@@ -2048,6 +2062,8 @@ class MainWindow(QMainWindow):
             self.status_label.setText(note)
 
     def open_group_review(self, group_id: str | None = None):
+        if self._history_loading:
+            return
         from .desktop.group_review import GroupReviewDialog
         if not isinstance(group_id, str):
             group_id = None
@@ -2198,6 +2214,8 @@ class MainWindow(QMainWindow):
         return self._commit_review(record_changes)
 
     def _commit_review(self, operation) -> int:
+        if self._history_loading:
+            return 0
         staged = []
         revisions = {}
         try:
@@ -2352,6 +2370,8 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def open_photo(self, asset_id: str, *, focus_issue: str | None = None, show_details=False):
+        if self._history_loading:
+            return
         record = self.model.find(asset_id)
         if record is None:
             return
@@ -2392,6 +2412,7 @@ class MainWindow(QMainWindow):
                 "Đang có thao tác xử lý; hãy dừng và hoàn tất trước khi quay lại."
             )
             return False
+        self._cancel_history_loading()
         self._discard_analysis_events()
         self._history_active=False
         if hasattr(self, "profiles"):
@@ -2420,8 +2441,12 @@ class MainWindow(QMainWindow):
         self._refresh_counters()
         return True
 
+    def _other_history_workers(self):
+        return [w for w in self._active_workers() if w not in (self._history_load_worker, self._history_preview_worker)]
+
     def open_history(self):
-        if self._active_workers():
+        workers = self._other_history_workers() if self.launch_workflow_version >= 3 else self._active_workers()
+        if workers:
             self.status_label.setText("Đợi tác vụ hiện tại kết thúc trước khi mở lịch sử.")
             return
         from .desktop.history_dialog import HistoryDialog
@@ -2435,6 +2460,17 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def reopen_history_entry(self, entry):
+        if self.launch_workflow_version >= 3:
+            if self._close_pending or self._other_history_workers():
+                return
+            self._cancel_history_loading()
+            self._history_loading = True
+            self._history_pending_entry = entry
+            self.grid.set_history_loading(True)
+            self.status_label.setText("Đang mở kết quả đã lưu...")
+            self.otis_actions._refresh_gates()
+            self._start_history_load()
+            return
         if self._active_workers():
             self.status_label.setText("Đợi tác vụ hiện tại kết thúc trước khi mở lịch sử.")
             return
@@ -2446,8 +2482,13 @@ class MainWindow(QMainWindow):
             self.last_error = f"SESSION_OPEN_FAILED:{type(exc).__name__}:{exc}"
             self.status_label.setText("Không mở được phiên đã lưu. Nguồn hiện tại được giữ lại.")
             return
+        self._apply_history_snapshot(entry, records, saved_settings)
+
+    def _apply_history_snapshot(self, entry, records, saved_settings):
         if self.task_manager.conflicts_read((entry.source_root, entry.raw_root)):
             self.status_label.setText("Nguồn đang có tác vụ ghi file. Hãy thử lại sau.")
+            self._cancel_history_loading()
+            self.otis_actions._refresh_gates()
             return
         self._discard_analysis_events()
         if self.launch_workflow_version >= 3:
@@ -2485,6 +2526,7 @@ class MainWindow(QMainWindow):
         if not records:
             if self.launch_workflow_version >= 3:
                 self._history_active = False
+                self._cancel_history_loading()
                 self._active_catalog_run_id = None
                 self._resume_available = False
                 self.model.replace([], reset_filters=True)
@@ -2506,7 +2548,8 @@ class MainWindow(QMainWindow):
                 "Phiên cũ không có dữ liệu ảnh lưu; đã quét lại nguồn."
             )
             return
-        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
+        if (self.launch_workflow_version < 3 and self._history_preview_worker is not None
+                and self._history_preview_worker.isRunning()):
             self.status_label.setText("Đang khôi phục ảnh trước đó.")
             return
         self._history_active = True
@@ -2522,12 +2565,139 @@ class MainWindow(QMainWindow):
         self.phase_label.setText("Đã mở lại kết quả lưu trữ")
         self.analyze_button.setEnabled(True)
         self._refresh_counters(summary_note="")
+        if self.launch_workflow_version >= 3:
+            self._history_ready_emitted = False
+            self._history_terminal.clear()
+            self._history_demand = ()
+            self.grid.scrollToTop()
+            self.grid.set_history_tracking(self._history_generation)
+            self.status_label.setText("Đang tải ảnh xem trước...")
+            self.otis_actions._refresh_gates()
+            return
         self._history_preview_worker = HistoryPreviewWorker(records, self)
         self._history_preview_worker.photo.connect(self._history_photo)
         self._history_preview_worker.stale.connect(self._history_stale)
         self._history_preview_worker.start()
         if self.launch_workflow_version >= 3:
             self.otis_actions._refresh_gates()
+
+    def _cancel_history_loading(self):
+        self._history_generation += 1
+        self._history_pending_entry = None
+        self._history_loading = False
+        self._history_demand = ()
+        self._history_terminal.clear()
+        self._history_ready_emitted = False
+        self.grid.set_history_tracking(None)
+        self.grid.set_history_loading(False)
+        for worker in (self._history_load_worker, self._history_preview_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+
+    def _start_history_load(self):
+        if self._close_pending or self._history_load_worker is not None:
+            return
+        entry = self._history_pending_entry
+        if entry is None:
+            return
+        self._history_pending_entry = None
+        worker = HistoryLoadWorker(entry.run_id, self.session_catalog.db_path,
+                                   self._history_generation, self)
+        self._history_load_worker = worker
+        worker.finished.connect(self._history_metadata_finished, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _history_metadata_finished(self):
+        worker = self.sender()
+        if worker is not self._history_load_worker:
+            return
+        self._history_load_worker = None
+        try:
+            if self._close_pending or worker.generation != self._history_generation:
+                return
+            if worker.snapshot is None:
+                self._history_loading = False
+                self.grid.set_history_loading(False)
+                self.last_error = "SESSION_OPEN_FAILED:" + str(worker.error)
+                self.status_label.setText("Không mở được phiên đã lưu. Nguồn hiện tại được giữ lại.")
+                if self._history_active:
+                    self._history_ready_emitted = True
+                    self.grid.set_history_tracking(self._history_generation)
+                self.otis_actions._refresh_gates()
+                return
+            self.last_error = None
+            from .diagnostics import timing
+            timing.mark("HISTORY_METADATA", elapsed_ms=worker.elapsed_ms, count=len(worker.snapshot[1]))
+            self._apply_history_snapshot(*worker.snapshot)
+        finally:
+            worker.deleteLater()
+            self._start_history_load()
+
+    @Slot(int, object)
+    def _history_viewport_painted(self, generation, painted):
+        if (self._close_pending or generation != self._history_generation or not self._history_active
+                or self._history_load_worker is not None or self._history_pending_entry is not None):
+            return
+        # Partial repaint events can contain only changed cards. Use current
+        # visible geometry to verify readiness across the whole viewport.
+        painted_pixels = dict(painted)
+        asset_ids = tuple(painted_pixels)
+        self._history_demand = asset_ids
+        if not self._history_ready_emitted:
+            self._history_demand = self.grid.history_visible_ids()
+        missing = [key for key in self._history_demand
+                   if key not in self._history_terminal
+                   and (row := self.model.find(key)) is not None and not row.thumbnail_png]
+        if missing:
+            self._start_history_batch(missing)
+        elif not self._history_ready_emitted and (asset_ids or self.model.rowCount() == 0):
+            if any(key not in painted_pixels or (key not in self._history_terminal and not painted_pixels[key])
+                   for key in self._history_demand):
+                self.grid.viewport().update()
+                return
+            self._history_ready_emitted = True
+            self._history_loading = False
+            self.grid.set_history_loading(False)
+            self._refresh_counters(summary_note="")
+            if self._history_stale_ids:
+                self.status_label.setText(f"{len(self._history_stale_ids)} ảnh trong lịch sử đã đổi hoặc không đọc được. Bấm Phân tích để cập nhật.")
+            self.history_ready.emit(self._active_catalog_run_id, generation)
+            from .diagnostics import timing
+            timing.mark("HISTORY_READY", run_id=self._active_catalog_run_id)
+
+    def _start_history_batch(self, missing):
+        if self._close_pending or self._history_preview_worker is not None:
+            return
+        rows = [self.model.find(key) for key in missing[:HistoryThumbnailWorker.MAX_BATCH]]
+        worker = HistoryThumbnailWorker(self._active_catalog_run_id, self._history_generation,
+                                        rows, self)
+        self._history_preview_worker = worker
+        worker.finished.connect(self._history_batch_finished, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _history_batch_finished(self):
+        worker = self.sender()
+        if worker is not self._history_preview_worker:
+            return
+        try:
+            if (not self._close_pending and self._history_active
+                    and worker.generation == self._history_generation
+                    and worker.run_id == self._active_catalog_run_id):
+                for key, status, png in worker.results:
+                    if status == "READY":
+                        self._history_photo(key, png)
+                    else:
+                        self._history_terminal.add(key)
+                        if status == "STALE":
+                            self._history_stale(key)
+        finally:
+            self._history_preview_worker = None
+            worker.deleteLater()
+            if not self._close_pending:
+                self.grid.viewport().update()
+                self.otis_actions._refresh_gates()
 
     @Slot(str,bytes)
     def _history_photo(self, asset_id: str, png: bytes):
@@ -2572,6 +2742,8 @@ class MainWindow(QMainWindow):
         )
 
     def _verified_reclassification(self, draft):
+        if self._history_loading:
+            raise ValueError('HISTORY_LOADING')
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
             raise ValueError("Nguồn đang có tác vụ ghi file.")
         if self._active_workers():
@@ -2716,6 +2888,8 @@ class MainWindow(QMainWindow):
         self._exec_transfer_dialog(dialog)
 
     def open_transfer(self):
+        if self._history_loading:
+            return
         if not self.analysis_finished or (self.source_folder is None and self.raw_folder is None):
             self._transfer_blocked()
             return
@@ -2857,8 +3031,10 @@ class MainWindow(QMainWindow):
         transfer = getattr(self._transfer_dialog, "copy_worker", None)
         if transfer is not None and transfer.isRunning():
             workers.append(transfer)
+        if self._history_load_worker is not None:
+            workers.append(self._history_load_worker)
         history = self._history_preview_worker
-        if history is not None and history.isRunning():
+        if history is not None and (isinstance(history, HistoryThumbnailWorker) or history.isRunning()):
             workers.append(history)
         # A dismissed viewer remains owned until its queued finish slots run.
         # isRunning() alone would miss a native return before GUI delivery.
@@ -2888,6 +3064,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._close_pending = True
+        self._cancel_history_loading()
         self.task_manager.stop_accepting()
         copying = self.task_manager.running()
         if copying:

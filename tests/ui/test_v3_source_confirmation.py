@@ -62,7 +62,7 @@ def test_separate_source_confirmation_once_cancel_and_history(qtbot, tmp_path, m
     assert w.model.analyses[0].asset.companions == (raw / "a.xmp",)
     generation = w._live_generation
     w.reopen_history_entry(entries[0])
-    qtbot.waitUntil(lambda: not w._active_workers(), timeout=10000)
+    qtbot.waitUntil(lambda: not w._history_loading and not w._active_workers(), timeout=10000)
     assert len(w.session_catalog.list_runs()) == 1
     assert w._live_generation == generation + 1 and w._history_active
     assert w.rescan_button.isVisible() and w.rescan_button.isEnabled()
@@ -213,6 +213,7 @@ def test_legacy_history_without_snapshots_waits_for_analyze(qtbot, tmp_path, mon
     w, jpg, raw = setup(qtbot, tmp_path, monkeypatch)
     entry = w.session_catalog.record_run(jpg, None, source_mode="JPG_PLUS_RAW", records=[])
     w.reopen_history_entry(entry)
+    qtbot.waitUntil(lambda: not w._history_loading and not w._active_workers(), timeout=10000)
     assert w._analysis_worker is None and w._preview_worker is None
     assert w.path_entry.text() == str(jpg)
     assert w.analyze_button.isEnabled()

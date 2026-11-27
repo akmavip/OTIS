@@ -171,8 +171,9 @@ def test_manual_retoucher_pin_reject_undo_and_redo_are_atomic(tmp_path, qtbot, r
     with pytest.raises(ValueError):
         merge.export_plan(archive, after)
     assert not archive.exists()
+    w.show()
     w.reopen_history_entry(cat._entry(entry.run_id))
-    qtbot.waitUntil(lambda: not w._active_workers(), timeout=5000)
+    qtbot.waitUntil(lambda: not w._history_loading and not w._active_workers(), timeout=10000)
     w.undo_review()
     restored = saved()
     assert merge.current_plan(restored) == plan

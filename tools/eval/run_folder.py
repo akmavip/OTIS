@@ -248,7 +248,8 @@ def dispatch(window, args, wait):
         if entry is None:
             return "NEEDS_INFERENCE"
         window.reopen_history_entry(entry)
-        if not wait(lambda: not window._active_workers(include_source_card=True), "history"):
+        if not wait(lambda: not getattr(window, "_history_loading", False)
+                    and not window._active_workers(include_source_card=True), "history"):
             return "NEEDS_INFERENCE"
         if window.last_error or window._active_catalog_run_id != run_id or window._history_stale_ids:
             return "NEEDS_INFERENCE"

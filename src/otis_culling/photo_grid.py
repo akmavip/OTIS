@@ -11,7 +11,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent
 )
-from PySide6.QtWidgets import QListView, QStyledItemDelegate, QStyle, QMenu
+from PySide6.QtWidgets import QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
 from .desktop.review_order import capture_key, review_order
 from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
@@ -559,6 +559,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     "UNREADABLE": "Không đọc được",
                 }.get(item.status, "Không có ảnh xem trước")
                 painter.drawText(inner, Qt.AlignmentFlag.AlignCenter, "—" if list_mode else placeholder)
+            if grid._history_paint_ids is not None and grid.viewport().rect().intersects(option.rect):
+                grid._history_paint_ids.append((item.asset.asset_id, not image.isNull()))
 
             owner = self.parent()
             hovered = (bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -769,6 +771,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
 class PhotoGrid(QListView):
     thumbnailNeeded = Signal(object)
+    historyViewportPainted = Signal(int, object)
     displayModeChanged = Signal(str)
     keepRequested = Signal(str)
     openRequested = Signal(str)
@@ -780,6 +783,12 @@ class PhotoGrid(QListView):
         super().__init__(parent)
         self.setModel(model)
         self.display_mode = "GRID"
+        self._history_generation = None
+        self._history_paint_ids = None
+        self._history_banner = QLabel("Đang mở kết quả đã lưu...", self.viewport())
+        self._history_banner.setStyleSheet("background:#222b39;color:white;padding:8px;border-radius:4px")
+        self._history_banner.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._history_banner.hide()
         self.show_results = True
         self._pressed_action = None
         self._hover_row: int | None = None
@@ -822,6 +831,38 @@ class PhotoGrid(QListView):
             "QScrollBar::handle:vertical {background:#434751; border-radius:4px;}"
         )
         self.doubleClicked.connect(self._double_click)
+
+    def set_history_tracking(self, generation):
+        self._history_generation = generation
+        self.viewport().update()
+
+    def set_history_loading(self, loading):
+        self.setEnabled(not loading)
+        if loading:
+            self._history_banner.adjustSize()
+            self._history_banner.move(8, 8)
+            self._history_banner.raise_()
+            self._history_banner.show()
+        else:
+            self._history_banner.hide()
+
+    def history_visible_ids(self):
+        # Layout has already executed when called from the queued paint slot.
+        viewport = self.viewport().rect()
+        return tuple(self.model().get(index).asset.asset_id
+                     for row in range(self.model().rowCount())
+                     if self.visualRect(index := self.model().index(row, 0)).intersects(viewport))
+
+    def paintEvent(self, event):
+        generation = self._history_generation
+        self._history_paint_ids = [] if generation is not None else None
+        try:
+            super().paintEvent(event)
+            ids = tuple(dict.fromkeys(self._history_paint_ids or ()))
+        finally:
+            self._history_paint_ids = None
+        if generation is not None:
+            self.historyViewportPainted.emit(generation, ids)
 
     def gallery_layout_width(self):
         # A reserved scrollbar makes the width independent of how many rows fit.

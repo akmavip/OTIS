@@ -516,7 +516,7 @@ class GalleryActions(QObject):
 
     def _idle(self):
         w = self.window
-        return not (w._close_pending or w._source_refresh_timer.isActive() or w._active_workers())
+        return not (w._close_pending or w._history_loading or w._source_refresh_timer.isActive() or w._active_workers())
 
     def _has_preview(self):
         w = self.window
@@ -593,7 +593,7 @@ class GalleryActions(QObject):
             if isinstance(worker, QThread) and worker not in self.watched_workers:
                 self.watched_workers.add(worker)
                 worker.finished.connect(self._refresh_gates)
-        idle = not workers and not w._source_refresh_timer.isActive()
+        idle = not workers and not w._history_loading and not w._source_refresh_timer.isActive()
         if w.launch_workflow_version >= 3:
             available = w._has_selected_sources() and idle
             w.analyze_button.setEnabled(available)
@@ -613,7 +613,7 @@ class GalleryActions(QObject):
         w.transfer_button.setAccessibleDescription(reason)
         w.transfer_button.setEnabled(idle and count > 0 and not stale and self._has_saved_run())
         w.recovery_button.setEnabled(idle)
-        self.history_card.setEnabled(idle)
+        self.history_card.setEnabled(not w._other_history_workers() if w.launch_workflow_version >= 3 else idle)
 
     def prepare_menu(self):
         self.refresh()
