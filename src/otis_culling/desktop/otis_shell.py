@@ -177,7 +177,8 @@ def make_header(window, outer):
         logo.setAccessibleName("OTIS_CULLING")
         logo.setPixmap(application_icon().pixmap(34, 34))
         header.addWidget(logo)
-    header.addWidget(wordmark)
+    else:
+        header.addWidget(wordmark)  # the legacy header has no icon, so it keeps the name
     header.addStretch()
     outer.addWidget(frame)
     return header
