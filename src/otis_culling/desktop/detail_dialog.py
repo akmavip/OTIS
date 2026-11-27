@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QEvent, QRectF, QSize, QSignalBlocker, Qt, QThread, QTimer, Slot
+from PySide6.QtCore import QEvent, QRectF, QSize, QSignalBlocker, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget
@@ -58,8 +58,52 @@ class _VerifiedDetailWorker(QThread):
             pass
 
 
+PREFETCH_COUNT = 3
+
+
+class _PrefetchWorker(QThread):
+    """Fill only the bounded disk cache; never publish decoded pixels to a widget."""
+
+    def __init__(self, records, generation, parent):
+        super().__init__(parent)
+        self.setObjectName("photoDetailPrefetch")
+        self.generation = generation
+        self.records = tuple(
+            replace(record, asset=replace(record.asset),
+                    source_fingerprints=deepcopy(record.source_fingerprints))
+            for record in records
+        )
+        self.completed_ids = []
+
+    def is_cancelled(self):
+        return self.isInterruptionRequested()
+
+    def run(self):
+        # Private RAM cache, shared atomic disk files. One service for this batch.
+        thumbnails = ThumbnailService()
+        for record in self.records:
+            if self.is_cancelled():
+                return
+            def decode(digest):
+                return thumbnails.get(record.asset, size=1600,
+                                      decoder_version="verified-detail-v1:" + digest,
+                                      cancel=self).png
+            try:
+                fresh, png = verified_source_preview(record, decode, should_cancel=self.is_cancelled)
+            except FingerprintCancelled:
+                return
+            except (OSError, ValueError):
+                continue
+            if self.is_cancelled():
+                return
+            if fresh and png:
+                self.completed_ids.append(record.asset.asset_id)
+        thumbnails.cache.clear_memory()
+
+
 class PhotoDetailDialog(DetailOverlay):
     """Zoom / Fit / previous / next; all images are locally decoded <=1600px."""
+    workersDrained = Signal()
 
     def __init__(self, records: Sequence[PhotoAnalysis], *,
                  start_asset_id: str,
@@ -68,6 +112,7 @@ class PhotoDetailDialog(DetailOverlay):
                  review_model=None,
                  focus_issue: str | None = None, show_details=False,
                  require_source_verification: bool = False,
+                 enable_prefetch: bool = False,
                  parent=None):
         super().__init__(parent, start_asset_id)
         self._related_order = review_model is None or review_model.related_order
@@ -104,6 +149,10 @@ class PhotoDetailDialog(DetailOverlay):
         self._peer_timer.setSingleShot(True)
         self._peer_timer.timeout.connect(self._start_verified_frame)
         self._close_pending = False
+        self._workers_drained = False
+        self._enable_prefetch = bool(enable_prefetch)
+        self._prefetch_worker: _PrefetchWorker | None = None
+        self._prefetch_attempted_generation = None
         self._evidence_frame = QImage()
         self._evidence_regions: list[tuple[str, tuple[float, float, float, float]]] = []
         self._evidence_asset_id: str | None = None
@@ -163,8 +212,9 @@ class PhotoDetailDialog(DetailOverlay):
         self._fit_resize = QTimer(self)
         self._fit_resize.setSingleShot(True)
         self._fit_resize.timeout.connect(self._render_preview)
-        self.scroll.viewport().installEventFilter(self)
-        self.peer_scroll.viewport().installEventFilter(self)
+        self._preview_viewports = (self.scroll.viewport(), self.peer_scroll.viewport())
+        for viewport in self._preview_viewports:
+            viewport.installEventFilter(self)
 
         options = QHBoxLayout()
         self.compare_button = QPushButton("So hai ảnh")
@@ -298,6 +348,7 @@ class PhotoDetailDialog(DetailOverlay):
         super().showEvent(event)
         if self._pending_peer is not None:
             self._peer_timer.start(0)
+        self._schedule_prefetch()
 
     @property
     def active_asset_id(self) -> str:
@@ -371,6 +422,8 @@ class PhotoDetailDialog(DetailOverlay):
                 record.source_fingerprints)
 
     def refresh_current(self):
+        if self._close_pending:
+            return
         record = self.records[self.index]
         identity = self._source_identity(record)
         needs_thumbnail = (record.asset.media_type == "RAW" or self._raw_frame.isNull())
@@ -486,6 +539,9 @@ class PhotoDetailDialog(DetailOverlay):
         )
 
     def _render(self):
+        if self._close_pending:
+            return
+        self._cancel_prefetch()
         self._frame_generation += 1
         self._pending_verified = None
         if self._verified_worker is not None and not self._verified_worker.peer:
@@ -501,6 +557,7 @@ class PhotoDetailDialog(DetailOverlay):
             self._start_verified_frame()
             return
         self._show_decoded_frame(rec, self._load_upright(rec))
+        self._schedule_prefetch()
 
     def _clear_frame(self, message: str):
         self._raw_frame = QImage()
@@ -516,9 +573,14 @@ class PhotoDetailDialog(DetailOverlay):
     def _start_verified_frame(self):
         if self._verified_worker is not None or self._close_pending:
             return
+        if self._prefetch_worker is not None:
+            if self._pending_verified is not None or self._pending_peer is not None:
+                self._cancel_prefetch()
+            return
         peer = self._pending_verified is None
         if peer:
             if self._pending_peer is None or not self.isVisible():
+                self._schedule_prefetch()
                 return
             generation, record = self._pending_peer
             self._pending_peer = None
@@ -535,14 +597,12 @@ class PhotoDetailDialog(DetailOverlay):
     @Slot()
     def _verified_frame_ready(self):
         worker = self._verified_worker
-        if worker is None:
+        if worker is None or self.sender() is not worker:
             return
         self._verified_worker = None
         if self._close_pending:
             worker.deleteLater()
-            self._close_pending = False
-            if self.isVisible():
-                super().reject()
+            self._maybe_finish_close()
             return
         if worker.peer:
             if worker.generation == self._peer_generation and not worker.isInterruptionRequested():
@@ -554,7 +614,7 @@ class PhotoDetailDialog(DetailOverlay):
                     self.peer_image.adjustSize()
                 else:
                     self._render_preview()
-        elif worker.generation == self._frame_generation:
+        elif worker.generation == self._frame_generation and not worker.isInterruptionRequested():
             if worker.fresh is False:
                 self._source_stale = True
                 self._clear_frame("Tệp nguồn đã thay đổi hoặc chưa có dấu vân tay xác minh.")
@@ -565,6 +625,65 @@ class PhotoDetailDialog(DetailOverlay):
                 self._show_decoded_frame(self.records[self.index], frame)
         worker.deleteLater()
         self._start_verified_frame()
+
+    def _prefetch_records(self):
+        upcoming = self.records[self.index + 1:self.index + 1 + PREFETCH_COUNT]
+        candidates = list(upcoming)
+        all_records = self.records if self._review_model is None else self._review_model.analyses
+        for row in upcoming:
+            peer = comparison_record(row, self._lookup, all_records, self.focus_issue)
+            if peer is not None:
+                candidates.append(peer)
+        seen = {self.active_asset_id}
+        if self._peer_record is not None and not self.peer_pane.isHidden():
+            seen.add(self._peer_record.asset.asset_id)
+        result = []
+        for row in candidates:
+            key = row.asset.asset_id
+            if key in seen:
+                continue
+            seen.add(key)
+            if (not row.source_fingerprints or row.asset.media_type == "RAW"
+                    or row.quality_evidence.get("source_requires_reanalysis")
+                    or "METRICS_CACHE_STALE_REANALYZE" in row.diagnostics):
+                continue
+            result.append(row)
+        return result[:2 * PREFETCH_COUNT]
+
+    def _schedule_prefetch(self):
+        if (not self._enable_prefetch or self._close_pending or not self.isVisible()
+                or self._verified_worker is not None or self._prefetch_worker is not None
+                or self._pending_verified is not None or self._pending_peer is not None
+                or self._prefetch_attempted_generation == self._frame_generation):
+            return
+        self._prefetch_attempted_generation = self._frame_generation
+        rows = self._prefetch_records()
+        if rows:
+            worker = _PrefetchWorker(rows, self._frame_generation, self)
+            self._prefetch_worker = worker
+            worker.finished.connect(self._prefetch_finished, Qt.ConnectionType.QueuedConnection)
+            worker.start(QThread.Priority.LowPriority)
+
+    def _cancel_prefetch(self):
+        if self._prefetch_worker is not None:
+            self._prefetch_worker.requestInterruption()
+            self._prefetch_attempted_generation = None
+
+    @Slot()
+    def _prefetch_finished(self):
+        worker = self._prefetch_worker
+        if worker is None or self.sender() is not worker:
+            return
+        self._prefetch_worker = None
+        worker.deleteLater()
+        if self._close_pending:
+            self._maybe_finish_close()
+        else:
+            self._start_verified_frame()
+
+    def has_pending_workers(self):
+        # Also covers finished-but-not-yet-delivered queued signals.
+        return self._verified_worker is not None or self._prefetch_worker is not None
 
     def _show_decoded_frame(self, rec: PhotoAnalysis, frame: QImage, *, reuse_pixels=False):
         self._raw_frame = frame
@@ -650,10 +769,12 @@ class PhotoDetailDialog(DetailOverlay):
             self.zoom_label.setText(f"{round(100 * rendered.width() / preview.width())}%")
 
     def eventFilter(self, watched, event):
-        if (event.type() == QEvent.Type.Resize and hasattr(self, "_fit_resize")
-                and watched in (self.scroll.viewport(), self.peer_scroll.viewport()) and self._fit_scale):
+        if getattr(self, "_close_pending", False):
+            return False
+        if (any(watched is viewport for viewport in getattr(self, "_preview_viewports", ()))
+                and event.type() == QEvent.Type.Resize and self._fit_scale):
             self._fit_resize.start(0)
-        if watched in (getattr(self, "image_label", None), getattr(self, "peer_image", None)):
+        if watched is getattr(self, "image_label", None) or watched is getattr(self, "peer_image", None):
             scroll = self.scroll if watched is self.image_label else self.peer_scroll
             kind = event.type()
             if kind == QEvent.Type.Wheel and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -778,27 +899,49 @@ class PhotoDetailDialog(DetailOverlay):
             return
         super().keyPressEvent(event)
 
-    def reject(self):
-        if self._verified_worker is not None:
-            self._close_pending = True
-            self._pending_verified = None
-            self._verified_worker.requestInterruption()
+    def _begin_close(self):
+        if self._close_pending:
             return
-        super().reject()
+        self._close_pending = True
+        self._pending_verified = self._pending_peer = None
+        self._peer_timer.stop()
+        self._fit_resize.stop()
+        self.panel.setEnabled(False)
+        if self._verified_worker is not None:
+            self._verified_worker.requestInterruption()
+        self._cancel_prefetch()
+        # Remove the owner/child filters while the native widgets are alive.
+        from shiboken6 import isValid
+        watched = [self._workspace, *self._blank, *self._preview_viewports,
+                   self.image_label, self.peer_image]
+        for widget in watched:
+            if widget is not None and isValid(widget):
+                widget.removeEventFilter(self)
+
+    def _maybe_finish_close(self):
+        if self._close_pending and not self.has_pending_workers() and not self._workers_drained:
+            self._workers_drained = True
+            if self.isVisible():
+                super().reject()
+            self.workersDrained.emit()
+
+    def reject(self):
+        self._begin_close()
+        self._maybe_finish_close()
 
     def dismiss_background(self):
-        # The caller keeps this object alive until its cancelled verification exits.
-        if self._verified_worker is not None:
-            self._close_pending = True
-            self._pending_verified = None
-            self._verified_worker.requestInterruption()
+        # Modal loop may end before cancellation; app retains us until drained.
+        self._begin_close()
         super().reject()
+        self._maybe_finish_close()
 
     def closeEvent(self, event):
-        if self._verified_worker is not None:
+        if self.has_pending_workers():
             self.reject()
             event.ignore()
             return
+        self._begin_close()
+        self._maybe_finish_close()
         super().closeEvent(event)
 
     def _remember_choice(self, keep):

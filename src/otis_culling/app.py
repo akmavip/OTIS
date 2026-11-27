@@ -2367,7 +2367,8 @@ class MainWindow(QMainWindow):
                 and self.live_lanes.generation == self._live_generation)
         dialog = PhotoDetailDialog(
             items, start_asset_id=asset_id, on_set_decision=self.set_manual_choice, review_model=self.model,
-            focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live, parent=self
+            focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live,
+            enable_prefetch=self.launch_workflow_version >= 3, parent=self
         )
         self.general_settings_dialog.apply_preview_background(dialog)
         previous = self._live_detail_dialog
@@ -2377,11 +2378,11 @@ class MainWindow(QMainWindow):
         finally:
             if self._live_detail_dialog is dialog:
                 self._live_detail_dialog = previous
-            if dialog._verified_worker is None:
+            if not dialog.has_pending_workers():
                 dialog.deleteLater()
             else:
-                # The backdrop can dismiss the viewer while source I/O winds down.
-                dialog._verified_worker.finished.connect(dialog.deleteLater)
+                # Dismissed overlays stay owned until both worker slots drain.
+                dialog.workersDrained.connect(dialog.deleteLater)
                 dialog.reject()
 
     def back_to_home(self) -> bool:
@@ -2859,13 +2860,16 @@ class MainWindow(QMainWindow):
         history = self._history_preview_worker
         if history is not None and history.isRunning():
             workers.append(history)
-        # Dismissed viewers can finish cancelling in the background. Only
-        # shutdown has to wait for those hidden source readers.
-        if include_source_card:
-            detail_workers = self.findChildren(QThread, "photoSourceVerification")
-        else:
-            detail_workers = [getattr(self._live_detail_dialog, "_verified_worker", None)]
-        workers.extend(worker for worker in detail_workers if worker is not None and worker.isRunning())
+        # A dismissed viewer remains owned until its queued finish slots run.
+        # isRunning() alone would miss a native return before GUI delivery.
+        from .desktop.detail_dialog import PhotoDetailDialog
+        dialogs = (self.findChildren(PhotoDetailDialog) if include_source_card
+                   else [self._live_detail_dialog])
+        for dialog in dialogs:
+            for name in ("_verified_worker", "_prefetch_worker"):
+                worker = getattr(dialog, name, None)
+                if worker is not None and worker not in workers:
+                    workers.append(worker)
         return workers
 
     def _complete_shutdown_if_idle(self):
