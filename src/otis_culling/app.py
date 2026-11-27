@@ -2046,6 +2046,84 @@ class MainWindow(QMainWindow):
             return 0
         return self.set_manual_choice(asset_id, True) or 0
 
+    def _merge_pair_identity(self, rows):
+        return (self._active_catalog_run_id, self._live_generation, self.source_folder,
+                self.raw_folder, self.settings.source_mode,
+                tuple((row.decision.revision, row.asset.path, row.asset.companions,
+                       {path: dict(values) for path, values in row.source_fingerprints.items()})
+                      for row in rows))
+
+    def _verify_merge_pair(self, rows):
+        from .culling.scenes import has_deliverable_source
+        from .desktop.reclassification_worker import ReclassificationWorker
+
+        if (self._active_catalog_run_id is None or self._history_loading or self._close_pending
+                or self._settings_worker is not None
+                or any(row is None or not has_deliverable_source(row) for row in rows)):
+            raise ValueError("Chỉ ghim được hai ảnh nguồn hợp lệ của phiên đã lưu.")
+        expected = self._merge_pair_identity(rows)
+        if self.task_manager.conflicts_read(expected[2:4]):
+            raise ValueError("Nguồn đang có tác vụ ghi file.")
+        contexts, _ = self._run_evidence_validation(ReclassificationWorker(rows, parent=self))
+        if contexts is None or not all(contexts[row.asset.asset_id].source_matches(row) for row in rows):
+            raise ValueError("Ảnh nguồn hoặc tệp đi kèm đã thay đổi.")
+        return expected
+
+    def _check_merge_pair_scope(self, rows, expected):
+        if (any(row is None for row in rows) or self._merge_pair_identity(rows) != expected):
+            raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy thử lại.")
+        entry = self.session_catalog._entry(expected[0])
+        if ((entry.source_root, entry.raw_root, entry.source_mode) != expected[2:5]
+                or self.task_manager.conflicts_read(expected[2:4])):
+            raise ValueError("Nguồn phiên ảnh đã thay đổi.")
+
+    def keep_pair_as_merge_sources(self, left_id: str, right_id: str) -> int:
+        """Pin two verified source families in one durable review batch."""
+        from .culling.merge_review import EXTERNAL, PAIR, PROTECT, pending_pair, plan_overlaps
+        from .culling.scenes import has_deliverable_source
+
+        if (left_id == right_id or self._active_catalog_run_id is None or not self.analysis_finished
+                or self._history_loading or self._close_pending or self._settings_worker is not None):
+            return 0
+        pair = sorted((left_id, right_id))
+
+        def current_pair():
+            rows = [self.model.find(key) for key in pair]
+            if any(row is None or not has_deliverable_source(row) for row in rows):
+                raise ValueError("Chỉ ghim được hai ảnh nguồn hợp lệ của phiên đã lưu.")
+            if all(pending_pair(row) == tuple(pair) and row.decision.override is True
+                   and row.quality_evidence.get(PROTECT) for row in rows):
+                return None
+            if (any(row.decision.override is False or any(row.quality_evidence.get(key)
+                    for key in (PAIR, PROTECT, EXTERNAL)) for row in rows)
+                    or plan_overlaps(self.model.analyses, set(pair))):
+                raise ValueError("Ảnh đã thuộc nguồn ghép hoặc đã khóa Bỏ.")
+            return rows
+
+        try:
+            rows = current_pair()
+            if rows is None:
+                return 0
+            expected = self._verify_merge_pair(rows)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status_label.setText(f"Không thể ghim nguồn ghép. {exc}")
+            return 0
+
+        def operation():
+            current = current_pair()
+            if current is None:
+                return []
+            self._check_merge_pair_scope(current, expected)
+            run_id = expected[0]
+            self.review_history.record_many(
+                [(row.asset.asset_id, row.decision.override, True) for row in current],
+                run_id=run_id, legacy_asset_ids=self.model.asset_ids(),
+                merge={"before": dict.fromkeys(pair), "after": dict.fromkeys(pair, pair)},
+            )
+            return [(key, True) for key in pair]
+
+        return self._commit_review(operation)
+
     @Slot(str)
     def toggle_keep(self, asset_id: str):
         record = self.model.find(asset_id)
@@ -2195,13 +2273,21 @@ class MainWindow(QMainWindow):
         return self._record_changes(changes)
 
     def _record_review(self, records, keep: bool) -> int:
+        from .culling.merge_review import merge_partners, pending_pair
+
+        selected_rows = {row.asset.asset_id: row for row in records}
+        for row in records:
+            if pending_pair(row):
+                for other in merge_partners(self.model.analyses, row):
+                    selected_rows[other.asset.asset_id] = other
+        records = selected_rows.values()
         if not keep:
             return self._record_changes([(r.asset.asset_id, r.decision.override, False) for r in records])
         selected = {}
         grouped = {}
         for row in sorted(records, key=lambda r: (r.decision.machine_rank or 10**9, r.asset.asset_id)):
             rel = row.quality_evidence.get("burst_v3", {})
-            if rel.get("single_clean_pick"):
+            if rel.get("single_clean_pick") and not pending_pair(row):
                 from .culling.scenes import has_deliverable_source
                 if not has_deliverable_source(row):
                     self.status_label.setText("Kiểm tra lại tệp nguồn trước khi đổi ảnh được giữ trong nhóm trùng.")
@@ -2230,13 +2316,14 @@ class MainWindow(QMainWindow):
         return self._commit_review(record_changes)
 
     def _commit_review(self, operation) -> int:
-        if self._history_loading:
+        if self._history_loading or self._close_pending:
             return 0
         staged = []
         revisions = {}
         try:
             with atomic_write(self.session_catalog.connection):
                 changes = operation()
+                merge = self.review_history.take_merge()
                 if not changes:
                     return 0
                 if isinstance(changes, tuple):
@@ -2249,17 +2336,23 @@ class MainWindow(QMainWindow):
                     decision = replace(current.decision, override=value,
                                        revision=current.decision.revision + 1)
                     staged.append(replace(current, decision=decision))
-                from .culling.scenes import stage_related_choices
-                staged = stage_related_choices(self.model.analyses, staged)
                 manual_ids = set(revisions)
+                if merge is None:
+                    from .culling.scenes import stage_related_choices
+                    staged = stage_related_choices(self.model.analyses, staged)
+                else:
+                    from .culling.merge_review import apply_merge_state
+                    staged = apply_merge_state(self.model.analyses, staged, merge, self.settings)
                 if self.settings.workflow_version >= 3:
                     from .storage.review_locks import remember_review_lock
                     for rec in staged:
                         if rec.asset.asset_id in manual_ids:
                             remember_review_lock(self.session_catalog.connection, rec,
                                                  (self.source_folder, self.raw_folder))
-                from .culling.merge_review import stage_review_plans
-                staged, plans_changed = stage_review_plans(self.model.analyses, staged, manual_ids, self.settings)
+                plans_changed = merge is not None
+                if merge is None:
+                    from .culling.merge_review import stage_review_plans
+                    staged, plans_changed = stage_review_plans(self.model.analyses, staged, manual_ids, self.settings)
                 for rec in staged:
                     if rec.asset.asset_id not in revisions:
                         revisions[rec.asset.asset_id] = rec.decision.revision
@@ -2270,6 +2363,7 @@ class MainWindow(QMainWindow):
                                                           manual_asset_ids=manual_ids,
                                                           persist_retouch=plans_changed)
         except (sqlite3.Error, OSError, ValueError) as exc:
+            self.review_history.take_merge()
             self.status_label.setText(f"Không thể lưu quyết định. {exc}")
             return 0
 
@@ -2295,9 +2389,26 @@ class MainWindow(QMainWindow):
         ))
 
     def redo_review(self):
-        return self._commit_review(lambda: self.review_history.redo(
-            run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids(),
-        ))
+        if self._history_loading or self._close_pending:
+            return 0
+        scope = dict(run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids())
+        try:
+            pending = self.review_history.pending_merge_redo(**scope)
+            if pending is not None:
+                _, ids = pending
+                expected = self._verify_merge_pair([self.model.find(key) for key in ids])
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            self.status_label.setText(f"Không thể làm lại quyết định. {exc}")
+            return 0
+
+        def operation():
+            if self.review_history.pending_merge_redo(**scope) != pending:
+                raise ValueError("Lịch sử đã thay đổi. Hãy thử lại.")
+            if pending is not None:
+                self._check_merge_pair_scope([self.model.find(key) for key in ids], expected)
+            return self.review_history.redo(**scope)
+
+        return self._commit_review(operation)
 
     def open_issue_evidence(self, asset_id: str, issue: str):
         record = self.model.find(asset_id)
@@ -2407,15 +2518,27 @@ class MainWindow(QMainWindow):
             queue = tuple(r.asset.asset_id for r in items if r.status == "OK" and needs_review(r)
                           and r.quality_evidence.get("burst_v3", {}).get("state") != "PROVISIONAL")
         save_choice = self.set_manual_choice
+        save_pair = None
         if modern:
-            scope = (self._live_generation, self.source_folder, self.raw_folder, self.settings.source_mode)
+            def review_scope():
+                return (self._active_catalog_run_id, self._live_generation, self.source_folder,
+                        self.raw_folder, self.settings.source_mode)
+
+            scope = review_scope()
+
             def save_choice(key, keep):
-                if (self._close_pending or scope !=
-                        (self._live_generation, self.source_folder, self.raw_folder, self.settings.source_mode)):
+                if self._close_pending or scope != review_scope():
                     return 0
                 return self.set_manual_choice(key, keep)
+
+            if self._active_catalog_run_id and self.analysis_finished:
+                def save_pair(left, right):
+                    if self._close_pending or scope != review_scope():
+                        return 0
+                    return self.keep_pair_as_merge_sources(left, right)
         dialog = PhotoDetailDialog(
-            items, start_asset_id=asset_id, on_set_decision=save_choice, review_model=self.model,
+            items, start_asset_id=asset_id, on_set_decision=save_choice, on_keep_pair=save_pair,
+            review_model=self.model,
             keep_only_keyboard=modern, review_queue=queue,
             focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live,
             enable_prefetch=self.launch_workflow_version >= 3, parent=self
@@ -2779,7 +2902,6 @@ class MainWindow(QMainWindow):
         if self._active_workers():
             raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất trước khi áp dụng cài đặt.")
         from .desktop.reclassification_worker import ReclassificationWorker
-        from .desktop.evidence_validation_dialog import EvidenceValidationDialog
 
         def identity():
             return (
@@ -2793,6 +2915,16 @@ class MainWindow(QMainWindow):
             self.model.analyses, settings=draft, parent=self,
             require_current_evidence=require_current_evidence,
         )
+        _, updated = self._run_evidence_validation(worker)
+        if updated is None:
+            raise ValueError("Không thể kiểm tra dữ liệu: Không có kết quả.")
+        if identity() != expected:
+            raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
+        return updated
+
+    def _run_evidence_validation(self, worker):
+        from .desktop.evidence_validation_dialog import EvidenceValidationDialog
+
         self._settings_worker = worker
         dialog = EvidenceValidationDialog(worker, self)
         loop = QEventLoop(self)
@@ -2821,16 +2953,14 @@ class MainWindow(QMainWindow):
         dialog.deleteLater()
         loop.deleteLater()
         if self._close_pending:
-            raise ValueError("Ứng dụng đang đóng; chưa áp dụng cài đặt.")
+            raise ValueError("Ứng dụng đang đóng; chưa lưu thay đổi.")
         if "cancelled" in outcome:
-            raise ValueError("Đã hủy kiểm tra dữ liệu; chưa áp dụng cài đặt.")
+            raise ValueError("Đã hủy kiểm tra dữ liệu; chưa lưu thay đổi.")
         if evidence_unavailable:
             raise SavedEvidenceUnavailable(str(outcome["failed"]))
-        if "failed" in outcome or updated is None:
-            raise ValueError("Không thể kiểm tra dữ liệu: " + str(outcome.get("failed") or "Không có kết quả."))
-        if identity() != expected:
-            raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
-        return updated
+        if "failed" in outcome:
+            raise ValueError("Không thể kiểm tra dữ liệu: " + str(outcome["failed"]))
+        return outcome.get("completed"), updated
 
     def refilter_saved_run(self) -> bool | None:
         """Return False for fresh analysis, None when the action was aborted."""

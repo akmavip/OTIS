@@ -109,6 +109,7 @@ class PhotoDetailDialog(DetailOverlay):
                  start_asset_id: str,
                  on_toggle: Callable[[str], None] | None = None,
                  on_set_decision: Callable[[str, bool], None] | None = None,
+                 on_keep_pair: Callable[[str, str], int] | None = None,
                  review_model=None,
                  focus_issue: str | None = None, show_details=False,
                  require_source_verification: bool = False,
@@ -131,6 +132,8 @@ class PhotoDetailDialog(DetailOverlay):
         self._source_stale = False
         self._pressed_choice = None
         self.on_set_decision = on_set_decision
+        self.on_keep_pair = on_keep_pair
+        self._pressed_pair = None
         self._keep_only_keyboard = bool(keep_only_keyboard)
         self._review_queue = None if review_queue is None else tuple(review_queue)
         self._choice_busy = False
@@ -318,6 +321,13 @@ class PhotoDetailDialog(DetailOverlay):
             control.pressed.connect(lambda value=keep: self._remember_choice(value))
             control.clicked.connect(lambda checked=False, value=keep: self._choose(value))
             footer.addWidget(control)
+        self.keep_pair_button = QPushButton("Giữ cả 2 (Nguồn ghép)")
+        self.keep_pair_button.setAccessibleName(self.keep_pair_button.text())
+        self.keep_pair_button.setAutoDefault(False)
+        self.keep_pair_button.setVisible(False)
+        self.keep_pair_button.pressed.connect(self._remember_pair)
+        self.keep_pair_button.clicked.connect(self._choose_pair)
+        footer.addWidget(self.keep_pair_button)
         layout.addLayout(footer)
 
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, activated=self.previous_photo)
@@ -464,6 +474,13 @@ class PhotoDetailDialog(DetailOverlay):
         self.compare_button.setVisible(peer is not None)
         show = peer is not None and self.compare_button.isChecked()
         self.peer_pane.setVisible(show)
+        current = self.records[self.index]
+        self.keep_pair_button.setVisible(bool(
+            show and self.on_keep_pair is not None and current.status == peer.status == "OK"
+            and not current.quality_evidence.get("merge_protected")
+            and not peer.quality_evidence.get("merge_protected")
+        ))
+        self.keep_pair_button.setEnabled(not self._source_stale)
         self.compare_button.setToolTip("Đặt ảnh đang xem cạnh ảnh liên quan để kiểm tra nét, mắt hoặc dáng. Hai nút Giữ/Bỏ áp dụng cho ảnh đang xem.")
         key = None
         if show:
@@ -959,6 +976,24 @@ class PhotoDetailDialog(DetailOverlay):
         self._maybe_finish_close()
         super().closeEvent(event)
 
+    def _remember_pair(self):
+        peer = self._peer_record
+        self._pressed_pair = (self.active_asset_id, peer.asset.asset_id) if peer else None
+
+    def _choose_pair(self):
+        pair, self._pressed_pair = self._pressed_pair, None
+        peer = self._peer_record
+        if (self._choice_busy or self._close_pending or self._source_stale or self.on_keep_pair is None
+                or self.keep_pair_button.isHidden() or peer is None
+                or pair != (self.active_asset_id, peer.asset.asset_id)):
+            return
+        self._choice_busy = True
+        try:
+            changed = self.on_keep_pair(*pair)
+        finally:
+            self._choice_busy = False
+        self._after_saved_choice(pair[0], changed)
+
     def _remember_choice(self, keep):
         self._pressed_choice = self.active_asset_id, keep
 
@@ -990,6 +1025,9 @@ class PhotoDetailDialog(DetailOverlay):
             changed = self.on_set_decision(asset_id, keep)
         finally:
             self._choice_busy = False
+        self._after_saved_choice(asset_id, changed)
+
+    def _after_saved_choice(self, asset_id, changed):
         if not isinstance(changed, int) or changed <= 0 or self._close_pending or self.active_asset_id != asset_id:
             return
         if self._review_model is None:

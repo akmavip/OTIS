@@ -266,3 +266,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - g07-product-cpu-clean-exit dùng đúng membership của g02-picture-subset, hoàn tất 24 ảnh rồi thoát tự nhiên. Vẫn thiếu bằng chứng đủ mạnh cho nhãn PICTURED, đặc biệt ảnh in toàn thân và người thật đứng yên được owner xác nhận.
 - Snapshot g05-early-real-body-mask có một ROI EYES_CLOSED của face-0 hợp lệ/được chọn trên sample_013, box [0.49486301, 0.39383562, 0.02853881, 0.04794521] khớp box face đã đo. EDGE_INTRUDER giữ quyền quyết định cuối. 24 ảnh G2 và 20 đối chứng G2.1 không có ROI lỗi chủ thể phát sinh trong policy. Đây là đối chiếu ảnh thật đã đo, chưa xác nhận G3 về BLUR, exposure/motion/occlusion hay native overlay.
+
+## Task 2.1 - D10 Giữ cả 2 (Nguồn ghép)
+
+- Nút trong so sánh chi tiết lưu đúng hai ID nguồn ghép trong một giao dịch review, không tạo gán vùng mặt. Worker xác minh SHA của cả hai source family trước lưu và redo. Lúc commit kiểm tra lại phiên/nguồn/generation và revision; ngăn yêu cầu chồng lên cặp/kế hoạch hoặc ghi đè khóa Bỏ. D10 lặp đúng cặp trả 0. ReviewHistory lưu before/after với batch/run, cùng giao dịch ghi override và retouch.
+- Undo/redo, refilter và reopen giữ cặp đối xứng; relink dùng đường dẫn mới đã xác minh. Ghép chỉnh tay có thể dùng đúng hai ảnh trong cặp. Giữ/Bỏ có chủ ý trên ảnh thuộc cặp đã lưu vẫn đi qua quy tắc cặp hiện có; Space khi focus nút so sánh chỉ thao tác lên ảnh đang xem theo luồng D9/D11.
+- RED g06-pending-pair-red (3 FAIL), g06-pending-pair-ui-red2 (2 FAIL, 4 PASS), g06-pending-pair-boundaries-red (2 FAIL, 7 PASS). g06-pending-pair-final 57 PASS actual exit 0 trong 18.89s, 0 PID tồn dư. Có giao dịch rollback, stale hash, redo/relink, xóa run cascade, focus Space và hồi quy ghép G6. Native candidate/Windows UIA chưa chạy lại sau phần này.

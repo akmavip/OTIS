@@ -52,6 +52,15 @@ class ReviewHistory:
             "ON ui_review_history(batch_id,applied)"
         )
         self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS ui_review_merge(
+                batch_id INTEGER PRIMARY KEY,
+                run_id TEXT NOT NULL REFERENCES session_catalog(run_id) ON DELETE CASCADE,
+                before_json TEXT NOT NULL,
+                after_json TEXT NOT NULL
+            )
+        """)
+        self._merge = None
+        self.connection.execute("""
             CREATE TABLE IF NOT EXISTS ui_review_current(
                 asset_id TEXT PRIMARY KEY,
                 override_json TEXT NOT NULL
@@ -156,9 +165,16 @@ class ReviewHistory:
     def record(self, asset_id: str, before: bool | None, after: bool):
         self.record_many([(asset_id, before, after)])
 
+    def take_merge(self):
+        merge, self._merge = self._merge, None
+        return merge
+
     def record_many(self, changes: Iterable[ReviewChange], *, run_id: str | None = None,
-                    legacy_asset_ids: Collection[str] | None = None):
+                    legacy_asset_ids: Collection[str] | None = None, merge: dict | None = None):
+        self._merge = None
         entries = tuple(changes)
+        if merge is not None and not run_id:
+            raise ValueError("MERGE_REVIEW_REQUIRES_SAVED_RUN")
         if not entries:
             raise ValueError("EMPTY_REVIEW_BATCH")
         if len(set(c[0] for c in entries)) != len(entries):
@@ -173,6 +189,10 @@ class ReviewHistory:
                 "SELECT COALESCE(MAX(batch_id),0)+1 FROM ui_review_history"
             ).fetchone()[0])
             superseded = list(self._eligible_batches(False, run_id or "", legacy_asset_ids))
+            db.executemany(
+                "DELETE FROM ui_review_merge WHERE batch_id=?",
+                [(old,) for old in superseded],
+            )
             db.executemany(
                 "DELETE FROM ui_review_history WHERE batch_id=?",
                 [(batch_id,) for batch_id in superseded],
@@ -190,10 +210,23 @@ class ReviewHistory:
                 "override_json=excluded.override_json",
                 [(asset,json.dumps(after)) for asset,_,after in entries]
             )
+            if merge is not None:
+                db.execute(
+                    "INSERT INTO ui_review_merge(batch_id,run_id,before_json,after_json) VALUES(?,?,?,?)",
+                    (batch_id, run_id, json.dumps(merge["before"]), json.dumps(merge["after"])),
+                )
+                self._merge = merge["before"], merge["after"]
 
     def undo(self, *, run_id: str | None = None,
              legacy_asset_ids: Collection[str] | None = None):
         return self._step(undo=True, run_id=run_id, legacy_asset_ids=legacy_asset_ids)
+
+    def pending_merge_redo(self, *, run_id: str, legacy_asset_ids: Collection[str]):
+        batch_id = next(self._eligible_batches(False, run_id, legacy_asset_ids), None)
+        row = self.connection.execute(
+            "SELECT after_json FROM ui_review_merge WHERE batch_id=? AND run_id=?", (batch_id, run_id),
+        ).fetchone()
+        return (batch_id, tuple(sorted(json.loads(row[0])))) if row is not None else None
 
     def redo(self, *, run_id: str | None = None,
              legacy_asset_ids: Collection[str] | None = None):
@@ -217,6 +250,7 @@ class ReviewHistory:
 
     def _step(self, *, undo: bool, run_id: str | None,
               legacy_asset_ids: Collection[str] | None):
+        self._merge = None
         db = self.connection
         with atomic_write(db):
             batch_id = next(self._eligible_batches(undo, run_id, legacy_asset_ids), None)
@@ -242,6 +276,13 @@ class ReviewHistory:
                 "override_json=excluded.override_json",
                 [(asset,json.dumps(value)) for asset,value in values]
             )
+            merge = db.execute(
+                "SELECT before_json,after_json FROM ui_review_merge WHERE batch_id=?",
+                (batch_id,),
+            ).fetchone()
+            if merge is not None:
+                before, after = (json.loads(value) for value in merge)
+                self._merge = (after, before) if undo else (before, after)
             return values[0] if len(values) == 1 else values
 
     def can_undo(self, *, run_id: str | None = None,

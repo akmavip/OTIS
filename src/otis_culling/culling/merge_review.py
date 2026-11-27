@@ -1,7 +1,7 @@
 """Scene-local retouch plans. A face index identifies a crop in ONE frame only."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 from io import BytesIO
 import json
@@ -25,7 +25,51 @@ PROTECT = "merge_protected"
 REQUESTED = "merge_requested_v3"
 EXTERNAL = "merge_independent_pin_v3"
 SCOPE = "merge_scope_v3"
-KEYS = (PLAN, POLICY, PROTECT, REQUESTED, EXTERNAL, SCOPE, "merge_legacy_prior")
+PAIR = "merge_manual_pair_v1"
+KEYS = (PLAN, POLICY, PROTECT, REQUESTED, EXTERNAL, SCOPE, "merge_legacy_prior", PAIR)
+
+
+def pending_pair(record):
+    pair = record.quality_evidence.get(PAIR)
+    if (isinstance(pair, list) and len(pair) == 2 and all(isinstance(key, str) and key for key in pair)
+            and pair[0] < pair[1] and record.asset.asset_id in pair):
+        return tuple(pair)
+    return None
+
+
+def plan_overlaps(records, ids):
+    return any(ids.intersection(plan_ids(plan)) for row in records
+               for field in (PLAN, REQUESTED) if (plan := row.quality_evidence.get(field)))
+
+
+def apply_merge_state(records, staged, merge, settings):
+    before, after = merge
+    changes = {row.asset.asset_id: row for row in staged}
+    current = {row.asset.asset_id: row for row in records}
+    if set(before) != set(after) or set(after) != set(changes) or len(changes) != 2:
+        raise ValueError("Lần chỉnh sửa nguồn ghép không còn hợp lệ.")
+    if plan_overlaps(records, set(changes)):
+        raise ValueError("Ảnh đang thuộc kế hoạch ghép. Hãy sửa kế hoạch trước.")
+    rerank = {}
+    for key, pair in after.items():
+        source = current[key]
+        quality = source.quality_evidence
+        if quality.get(PAIR) != before[key] or quality.get(EXTERNAL):
+            raise ValueError("Nguồn ghép đã thay đổi. Hãy mở lại phiên để làm mới.")
+        if before[key] is None and quality.get(PROTECT):
+            raise ValueError("Ảnh đang được bảo vệ làm nguồn ghép.")
+        row = deepcopy(changes[key])
+        if pair is None:
+            row.quality_evidence.pop(PAIR, None)
+            row.quality_evidence.pop(PROTECT, None)
+        else:
+            row.quality_evidence[PAIR] = list(pair)
+            row.quality_evidence[PROTECT] = True
+        rerank[key] = row
+    include_scene_peers(records, rerank, changes)
+    _refresh_decisions(rerank.values(), settings)
+    return list(rerank.values())
+
 
 
 def valid_rect(rect):
@@ -184,6 +228,15 @@ def apply_plan(records, plan, *, manual):
                 raise ValueError("Ảnh đã khóa Bỏ. Hãy kiểm tra quyết định tay trước khi ghim.")
             seen.add(pair["target_face"])
             protected.add(pair["donor"])
+        if manual:
+            for key in protected:
+                source = by_id[key]
+                if PAIR not in source.quality_evidence:
+                    continue
+                pending = pending_pair(source)
+                if (pending is None or set(pending) != protected
+                        or any(pending_pair(by_id[member]) != pending for member in pending)):
+                    raise ValueError("Kế hoạch phải giữ đúng hai ảnh đã ghim làm nguồn ghép.")
     for rec in records:
         evidence = rec.quality_evidence
         evidence.pop(PLAN, None)
@@ -192,7 +245,7 @@ def apply_plan(records, plan, *, manual):
             evidence.pop(REQUESTED, None)
             evidence.pop(EXTERNAL, None)
             evidence.pop(SCOPE, None)
-        if rec.asset.asset_id in protected:
+        if rec.asset.asset_id in protected or (pending_pair(rec) and rec.decision.override is True):
             evidence[PROTECT] = True
         else:
             evidence.pop(PROTECT, None)
@@ -226,11 +279,17 @@ def protect_complementary_sources(records):
         allowed = {**requested, "assignments": pairs} if pairs and base.decision.override is not False else None
         apply_plan(records, allowed, manual=False)
         return
-    if not active and any(r.quality_evidence.get(PROTECT) or r.quality_evidence.get(EXTERNAL) for r in records):
+    if not active and any(r.quality_evidence.get(PROTECT) or r.quality_evidence.get(EXTERNAL)
+                          or pending_pair(r) for r in records):
         # Independent donor pins do not imply an automatically selected base.
         for r in records:
             q = r.quality_evidence
-            if q.get(PROTECT) or q.get(EXTERNAL):
+            if pending_pair(r):
+                if r.decision.override is True:
+                    q[PROTECT] = True
+                else:
+                    q.pop(PROTECT, None)
+            elif q.get(PROTECT) or q.get(EXTERNAL):
                 if r.decision.override is False:
                     q[EXTERNAL] = True
                     q.pop(PROTECT, None)
@@ -261,8 +320,8 @@ def plan_ids(plan):
     return {plan["base"], *(p["donor"] for p in plan["assignments"])}
 
 
-def manual_scopes(records):
-    """Saved user plans remain addressable when visual grouping is changed."""
+def manual_scopes(records, *, include_pending=True):
+    """Saved user plans and pending pairs remain addressable after regrouping."""
     scopes = {tuple(r.quality_evidence[SCOPE]) for r in records if r.quality_evidence.get(SCOPE)}
     known = {key for scope in scopes for key in scope}
     for r in records:
@@ -270,6 +329,9 @@ def manual_scopes(records):
         plan = q.get(REQUESTED) or q.get(PLAN)
         if q.get(POLICY) and plan and plan["base"] not in known:
             scopes.add(tuple(sorted(plan_ids(plan))))
+    if include_pending:
+        pairs = Counter(pair for r in records if (pair := pending_pair(r)))
+        scopes.update(pair for pair, count in pairs.items() if count == 2)
     return sorted(scopes)
 
 
@@ -277,7 +339,8 @@ def affected_scenes(records, changed_ids):
     """Include ordinary scene groups and manually paired, ungrouped legacy photos."""
     if not changed_ids:
         return
-    saved = {key: ("manual", scope) for scope in manual_scopes(records) for key in scope}
+    saved = {key: ("manual", scope)
+             for scope in manual_scopes(records, include_pending=False) for key in scope}
     groups = defaultdict(list)
     for r in records:
         rel = r.quality_evidence.get("burst_v3", {})
@@ -444,19 +507,20 @@ def export_plan(path, records):
 
 
 def merge_partners(records, record):
-    """Return the exact active retouch plan's sources, with its base first."""
-    if not record.quality_evidence.get(PROTECT):
-        return []
+    """Return only sources of the exact reciprocal pair or active retouch plan."""
     asset_id = record.asset.asset_id
-    for row in records:
-        plan = row.quality_evidence.get(PLAN)
-        if not plan:
-            continue
-        ids = plan_ids(plan)
-        if asset_id not in ids:
-            continue
-        partners = [source for source in records if source.asset.asset_id != asset_id
-                    and source.asset.asset_id in ids and source.quality_evidence.get(PROTECT)]
-        partners.sort(key=lambda source: source.asset.asset_id != plan["base"])
-        return partners
-    return []
+    records = tuple(records)
+    if record.quality_evidence.get(PROTECT):
+        for row in records:
+            plan = row.quality_evidence.get(PLAN)
+            if not plan:
+                continue
+            ids = plan_ids(plan)
+            if asset_id in ids:
+                partners = [source for source in records if source.asset.asset_id != asset_id
+                            and source.asset.asset_id in ids and source.quality_evidence.get(PROTECT)]
+                return sorted(partners, key=lambda source: source.asset.asset_id != plan["base"])
+    pair = pending_pair(record)
+    if pair is None:
+        return []
+    return [row for row in records if row.asset.asset_id != asset_id and pending_pair(row) == pair]
