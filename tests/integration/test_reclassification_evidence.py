@@ -170,13 +170,19 @@ def test_versioned_raw_provenance_controls_saved_reclassification(tmp_path, monk
     assert record.quality_evidence["variant_observation"]["people"]
 
 
-def test_strict_refilter_abstains_on_unsigned_versioned_pose(tmp_path, qtbot, monkeypatch):
+@pytest.mark.parametrize("shape", ["versioned", "older", "partial"])
+def test_strict_refilter_abstains_on_unsigned_pose(tmp_path, qtbot, monkeypatch, shape):
     from otis_culling.models import health
 
     face, face_sha = fixture_model(tmp_path, "face.task")
     record = fixture_record(tmp_path, face_sha)
     record.workflow_version = 3
-    record.quality_evidence["variant_observation"] = {"version": 1, "status": "MEASURED", "people": []}
+    pose = {"status": "MEASURED", "people": []}
+    if shape == "versioned":
+        pose["version"] = 1
+    elif shape == "partial":
+        pose = {"status": "UNKNOWN", "people": [{"region": [.1, .2, .3, .4]}]}
+    record.quality_evidence["variant_observation"] = pose
     monkeypatch.setattr(health, "check_model_health", lambda *args, **kwargs: [])
     worker = ReclassificationWorker(
         [record], settings=CullingSettings(workflow_version=3, duplicate_sensitivity=0),
@@ -186,7 +192,7 @@ def test_strict_refilter_abstains_on_unsigned_versioned_pose(tmp_path, qtbot, mo
         worker.start()
     assert worker.evidence_unavailable
     assert worker.updated_records is None
-    assert record.quality_evidence["variant_observation"]["status"] == "MEASURED"
+    assert record.quality_evidence["variant_observation"] == pose
 
 
 def test_worker_cancellation_is_reported_after_thread_stops(tmp_path, qtbot, monkeypatch):

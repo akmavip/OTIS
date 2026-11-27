@@ -338,3 +338,11 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - g11-e2e-synthetic-verified-first 3 PASS. g11-e2e-source-verified 57 PASS actual exit 0. Qt phân tích ba JPEG tổng hợp và XMP khác root với model adapter fixture, ghim đúng A/B, undo/redo, refilter cùng run_id không thêm inference, reopen đã vẽ, thực thi COPY thật qua TaskManager và đối chiếu đúng tệp/byte, đóng worker. Kiểm cả stale XMP và model trước refilter. Scratch sandbox chặn file I/O COPY; Windows QA chính thức chạy được.
 - native-v5-0cfc89d-copy-jpeg-100 PASS actual exit 0 trong 27.625s, candidate 0cfc89d. Một JPEG tổng hợp KEEP đã COPY qua UIA, journal COMMITTED, kiểm SHA nguồn/đích sau khi đóng. Đây là một luồng, chưa đủ full-acceptance hoặc thay đổi trạng thái release.
+
+## Task 5.1 - Full suite và sửa lỗi chuyển từ live sang phiên lưu
+
+- rev2-source-full-e5fc897 hoàn tất exit 1 sau 293.282s, 1321 PASS, 11 FAIL, 4 SKIP, 11 OUT_OF_SCOPE theo chính xác inventory cũ. Bảy FAIL trùng rev2-source-full, bốn FAIL mới ở detail live/saved và source-confirmation/refilter. Không có crash/hang hay PID còn lại.
+- g11-q2-focus-red tái hiện đúng bốn ca. Single-photo review cho phép giữ thao tác đã nhấn khi cùng analysis generation vừa được cấp run_id; vẫn kiểm tra generation, source và run ID đã có. D10 vẫn chỉ dùng đúng phiên đã lưu. Lọc lại yêu cầu provenance với pose thực sự đã đo hoặc còn dữ liệu chủ thể; snapshot pose UNAVAILABLE không bị xem là chứa pose cũ, nên tiếp tục xác minh model hiện hành/các kiểm tra rollback cũ.
+- g11-q2-focus-green 53 PASS actual exit 0, gồm cả bốn lỗi mới, D10, stale model/XMP và phiên lưu. Không sửa test cũ. Full suite trên bản sửa chưa có receipt, source chưa freeze.
+- Review độc lập xác định snapshot V5 có pose hoặc people với schema cũ vẫn được downstream đọc. g11-unsigned-legacy-pose-red 2 FAIL/1 PASS; áp chữ ký khi có pose thực sự dù không có version. g11-q2-focus-final 68 PASS actual exit 0 gồm bốn lỗi mới, pose unsigned cũ/partial và checkpoint. Phiên chỉ chứa pose UNAVAILABLE và không còn people vẫn qua kiểm tra model hiện hành.
+- Native COPY ở cấu hình 125% trên build 0cfc89d cũng PASS actual exit 0 trong 27.469s. Cả hai scale ghi journal COMMITTED, hash nguồn/đích giống nhau, persisted notification được đối chiếu sau đóng. Candidate chỉ dành cho kiểm thử.

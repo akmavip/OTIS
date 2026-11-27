@@ -2555,19 +2555,23 @@ class MainWindow(QMainWindow):
         save_pair = None
         if modern:
             def review_scope():
-                return (self._active_catalog_run_id, self._live_generation, self.source_folder,
-                        self.raw_folder, self.settings.source_mode)
+                return (self._live_generation, self.source_folder, self.raw_folder, self.settings.source_mode)
 
             scope = review_scope()
+            saved_run = self._active_catalog_run_id
 
             def save_choice(key, keep):
-                if self._close_pending or scope != review_scope():
+                # A live detail can retain its pressed action across the
+                # commit of that same analysis generation to a new run ID.
+                if (self._close_pending or scope != review_scope()
+                        or (saved_run is not None and self._active_catalog_run_id != saved_run)):
                     return 0
                 return self.set_manual_choice(key, keep)
 
-            if self._active_catalog_run_id and self.analysis_finished:
+            if saved_run is not None and self.analysis_finished:
                 def save_pair(left, right):
-                    if self._close_pending or scope != review_scope():
+                    if (self._close_pending or scope != review_scope()
+                            or self._active_catalog_run_id != saved_run):
                         return 0
                     return self.keep_pair_as_merge_sources(left, right)
         dialog = PhotoDetailDialog(

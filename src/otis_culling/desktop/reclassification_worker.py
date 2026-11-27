@@ -93,16 +93,15 @@ class ReclassificationWorker(QThread):
             self._settings = None
 
     def _check_current_evidence(self):
-        if any(
-            not self.contexts[record.asset.asset_id].matches(record)
-            or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics
-            or (record.workflow_version == 3
-                and record.quality_evidence.get("variant_observation", {}).get("version") == 1
-                and SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence)
-            for record in self._records
-        ):
-            self.evidence_unavailable = True
-            raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")
+        for record in self._records:
+            variant = record.quality_evidence.get("variant_observation", {})
+            pose_was_measured = variant.get("status") == "MEASURED" or bool(variant.get("people"))
+            unsigned_pose = (record.workflow_version == 3 and pose_was_measured
+                             and SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence)
+            if (not self.contexts[record.asset.asset_id].matches(record) or unsigned_pose
+                    or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
+                self.evidence_unavailable = True
+                raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")
         from ..models.health import blocking_problems, check_model_health, runtime_problems
 
         health = check_model_health(self._settings, probe=False)
