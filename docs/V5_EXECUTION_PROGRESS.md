@@ -183,3 +183,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - Review độc lập phát hiện cancel/rollback đi nhầm nhánh phân tích lại và thiếu kiểm tra model ngoài face. pa1-refilter-review-red: 3 FAIL, exit 1. pa1-refilter-review-green: 66 PASS exit 0, 20.750s, không còn PID con. JUnit, inventory và receipt trong campaign runs/ cùng tên. Bao phủ source confirmation, fast dispatch, cached/raw/evidence/snapshot replay, transaction/freshness, queue và retouch workflow hiện hữu. Hồi quy nguồn ghép trong PA1 xác minh donor pin độc lập; cặp chính xác mới và retouch đầy đủ qua refilter vẫn thuộc Task 2.1.
 - Kiểm tra Git diff với cr-at-eol cho hai file CRLF hiện hữu. SHA256 EXE đang dùng 156C4890A9B63FBFB0FB5477D80033DC1D97CA6A1985AB56C34A6A3BB3DF9326. pip check sạch.
 - Next: phần độc lập Task 1.7, lifecycle diagnostic Task 4.4, Task 5.5 candidate. G5 sample_013 BODY CONFIRMED vẫn BLOCKED, giữ balanced; không mở full 844.
+
+## Task 1.7 - Ngưỡng G4 và primitive hình học kiểm chứng độc lập
+
+- Bảng strict/balanced/compact và tỉ lệ near đúng spec. Bằng chứng affine ảnh upright: ORB trước, tối đa một SIFT fallback, bounded keypoints, RANSAC, inlier/reprojection, overlap hai chiều, framing protection và cancel. Chưa nối vào membership hoặc quyết định ảnh.
+- RED rev2-independent-red (26 FAIL tổng, trong đó 10 G4). GREEN rev2-independent-green (97 PASS, gồm 10 G4 và hồi quy burst/moment/rank/G5). Review độc lập và kiểm tra OpenCV pinned trên fixture ảnh tổng hợp.
+- BLOCKED: đối sánh chủ thể/ROI đã căn chỉnh, policy hợp nhất, audit đối xứng, complete-link mới và preset thực tế còn thiếu. sample_013 thiếu BODY CONFIRMED. Balanced giữ như đã duyệt. Task 1.8 và freeze chất lượng chưa đạt.
