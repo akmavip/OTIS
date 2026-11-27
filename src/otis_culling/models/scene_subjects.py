@@ -248,34 +248,12 @@ def _subject_warnings(record, settings):
                 "Nhiều người cùng quay — có thể cố ý" if len(turned) >= 2
                 else "Một người quay lệch khi cả nhóm nhìn máy")
 
-    def touches_edge(box):
-        x, y, w, h = box
-        return x < EDGE or y < EDGE or x + w > 1 - EDGE or y + h > 1 - EDGE
-
-    def valid_box(box):
-        return (isinstance(box, (list, tuple)) and len(box) == 4
-                and all(type(v) in (int, float) and isfinite(v) for v in box))
-
-    body_ids = set(context.get("body_ids", ()))
-    for i, body in enumerate(bodies):
-        if f"body-{i}" in body_ids:
-            continue
-        index = body.get("face_index")
-        body_face = faces[index] if type(index) is int and 0 <= index < len(faces) else None
-        region = body.get("region")
-        flagged = []
-        if (valid_box(region) and touches_edge(region) and region[2] * region[3] >= 0.01
-                and not (body_face is not None and body_face.get("significance") in {"SUBJECT", "PINNED"})):
-            flagged.append(region)
-        for hand in (body.get("hands") or {}).values():
-            hand_box = (hand or {}).get("region")
-            if valid_box(hand_box) and touches_edge(hand_box):
-                flagged.append(hand_box)
-        for box in flagged:
-            issues.add("EDGE_INTRUDER")
-            record.quality_evidence["edge_regions"].append({"code": "EDGE_INTRUDER", "region": "body", "box": list(box)})
     evidence = spatial_group(record, settings)
     record.quality_evidence["outsider_group"] = evidence
+    from .edge_evidence import collect_edge_evidence
+    record.quality_evidence["edge_regions"] = collect_edge_evidence(record, faces, bodies, settings)
+    if record.quality_evidence["edge_regions"]:
+        issues.add("EDGE_INTRUDER")
     if evidence["status"] == "CONFIRMED":
         issues.add("POSSIBLE_OUTSIDER")
         for person in subjects(record):

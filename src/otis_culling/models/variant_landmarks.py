@@ -129,6 +129,11 @@ class VariantAnalyzer:
                                  faces[best].get("validity") == "VALID" and faces[best].get("head_direction") == "FRONT"
                                  else "UNKNOWN"),
                     head_visible_indices=sorted(visible.intersection(range(11))),
+                    edge_landmarks=[dict(index=i,point=xy[i].round(6).tolist(),
+                                         visibility=float(p.visibility),presence=float(p.presence))
+                                    for i,p in enumerate(landmarks)
+                                    if p.visibility>=.55 and p.presence>=.55 and np.isfinite(xy[i]).all()
+                                    and np.any((xy[i]<0)|(xy[i]>1))],
                     back_view=not any(i in visible for i in (0, 2, 5)),  # legacy raw visibility flag, not orientation
                     pose={str(i):((pts[i]-center)/shoulder).round(4).tolist() for i in (0,11,12,13,14,15,16,23,24,25,26,27,28) if i in visible},
                     wrists={s:xy[j].round(5).tolist() for s,j in [('left',15),('right',16)] if j in visible},hands={})
