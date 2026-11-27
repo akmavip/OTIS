@@ -694,8 +694,8 @@ class GalleryActions(QObject):
     def reopen_latest(self):
         if not self._idle():
             return
-        entry = self.latest
         self.refresh_history()
+        entry = self.latest
         if entry is None:
             return
         if any(path is not None and not path.is_dir() for path in (entry.source_root, entry.raw_root)):

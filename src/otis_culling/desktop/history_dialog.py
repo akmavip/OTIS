@@ -30,7 +30,7 @@ class HistoryDialog(QDialog):
         self.runs_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.runs_list,1)
         buttons=QHBoxLayout()
-        self.open_button=QPushButton("Mở lại nguồn")
+        self.open_button=QPushButton("Mở kết quả")
         self.open_button.clicked.connect(self.reopen_selected)
         self.forget_button=QPushButton("Bỏ khỏi lịch sử")
         self.forget_button.clicked.connect(self.forget_selected)
@@ -59,6 +59,7 @@ class HistoryDialog(QDialog):
         advanced.addStretch()
         layout.addLayout(advanced)
         self.selected_entry:SessionEntry|None=None
+        self.runs_list.currentItemChanged.connect(self._update_actions)
         self.refresh()
 
     def refresh(self):
@@ -85,6 +86,16 @@ class HistoryDialog(QDialog):
         self.copy_path_button.setEnabled(available)
         if available:
             self.runs_list.setCurrentRow(0)
+        self._update_actions()
+
+    def _update_actions(self, *_):
+        entry = self.current_entry()
+        selected = entry is not None
+        self.open_button.setEnabled(selected)
+        self.forget_button.setEnabled(selected)
+        self.preferences_button.setEnabled(selected)
+        self.copy_path_button.setEnabled(selected and bool(entry.source_root or entry.raw_root))
+        self.relink_button.setEnabled(selected and self.selected_missing_source())
 
     def copy_selected_path(self) -> bool:
         entry = self.current_entry()
