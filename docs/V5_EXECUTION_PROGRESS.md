@@ -300,3 +300,10 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - native-rev2-one-jpeg-folder-recovery dùng EXE riêng d83cc5f SHA-256 92af6ac51a4609b5d7842b625b3a854bb2dfb622dc3535912d37a4d882ea6072 với profile QA mới và một JPEG tổng hợp. Chọn đúng source qua SelectionItemPattern, xác nhận qua native IDOK của hộp thoại cùng PID và đọc lại chính xác đường dẫn trước Phân tích.
 - PASS actual exit 0 sau 23.703s, bốn PID được theo dõi thoát 0, SQLite có đúng một ảnh OK đúng SHA-256 sau đóng, fixture/EXE giữ hash. Đây là chẩn đoán một JPEG trên build cũ; E2E đầy đủ, candidate build mới và hai scale cho các luồng khác vẫn mở.
+
+## Task 4.1 - Xác minh model provenance lúc chạy và khi lọc lại
+
+- Lượt V5 giữ raw rows mới trong SQLite TEMP của worker và chỉ publish nguyên tử sau khi xác minh lại model/provider/preprocess cuối lượt. Lỗi model hoặc hủy trước publish giữ nguyên cache đã xác minh; không thêm DB thứ hai. Chữ ký cũng tham gia exact checkpoint context nơi có hỗ trợ raw cache, để bản ghi retry cũ không được nhận diện nhầm là phép đo hiện tại.
+- Snapshot V5 lưu chữ ký sau postflight. Lọc lại so SHA và cấu hình đã lưu với model hiện tại mà không load/inference; nếu chữ ký lệch thì bỏ bằng chứng pose/ROI/edge cũ và giữ khóa thủ công. Lọc lại nhanh nghiêm ngặt yêu cầu chữ ký với pose V5 có version; lịch sử cũ vẫn mở bình thường.
+- g07-saved-model-provenance-red 5 FAIL do chữ ký chưa được kiểm tra, g07-postflight-staging-red 2 FAIL do ghi chưa được giữ chờ và exact context không đổi, g07-strict-refilter-unsigned-red 1 FAIL do pose chưa ký được chấp nhận. g07-model-provenance-final 101 PASS actual exit 0. Review độc lập xác định ghi raw quá sớm, exact retry của pair conflict và thiếu chữ ký trên phiên cũ; đã thêm regression cho các đường này. Không chạy 844.
+- Review lần hai tái hiện DB chính bị khóa bởi giao dịch TEMP dùng BEGIN IMMEDIATE, receipt g07-temp-shared-writer-red 1 FAIL với database is locked. Ghi TEMP dùng deferred BEGIN, publish dùng hủy không chờ pause trong giao dịch. g07-model-provenance-post-review 104 PASS actual exit 0, gồm writer độc lập, late companion, cancel, model và ổn định worker.

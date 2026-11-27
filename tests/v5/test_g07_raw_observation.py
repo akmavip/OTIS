@@ -166,6 +166,68 @@ def test_store_rejects_changed_family_and_never_publishes_failed_record(measured
         assert store.get_observation(key, measured.asset, current) is None
 
 
+def test_worker_stages_raw_records_until_model_identity_is_confirmed(measured, tmp_path):
+    from hashlib import sha256
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    db = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+    settings = CullingSettings(workflow_version=3)
+    key = sha256(b"model identity pending postflight").hexdigest()
+    old = measured.source_fingerprints
+
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test", defer_observations=True) as worker:
+        assert worker.put_observation(key, measured)
+        assert worker.get_observation(key, measured.asset, old) is None
+        with AnalysisCheckpointStore(db, tmp_path, None, settings, "test") as other:
+            assert other.get_observation(key, measured.asset, old) is None
+        assert not worker.publish_observations(should_cancel=lambda: True)
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test") as other:
+        assert other.get_observation(key, measured.asset, old) is None
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test", defer_observations=True) as worker:
+        assert worker.put_observation(key, measured)
+        assert worker.publish_observations()
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test") as other:
+        assert other.get_observation(key, measured.asset, old).asset == measured.asset
+
+
+def test_private_staging_does_not_reserve_the_shared_database_writer(measured, tmp_path):
+    from hashlib import sha256
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    db = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+    settings = CullingSettings(workflow_version=3)
+    key = sha256(b"private staging lock scope").hexdigest()
+    with (AnalysisCheckpointStore(db, tmp_path, None, settings, "test", defer_observations=True) as worker,
+          AnalysisCheckpointStore(db, tmp_path, None, settings, "test") as other):
+        other.connection.execute("PRAGMA busy_timeout=0")
+        checks = 0
+
+        def check_while_staged():
+            nonlocal checks
+            checks += 1
+            if checks == 3:
+                other.put(measured)
+            return False
+
+        assert worker.put_observation(key, measured, should_cancel=check_while_staged)
+        assert checks == 3 and other.get(measured.asset.asset_id) is not None
+
+
+def test_exact_retry_checkpoint_misses_when_raw_measurement_identity_changes(measured, tmp_path):
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    db = tmp_path.parent / f"{tmp_path.name}-cache" / "checkpoint.db"
+    settings = CullingSettings(workflow_version=3)
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test",
+                                 measurement_signature=TEST_SIGNATURE) as first:
+        first.put(measured)
+        assert first.get(measured.asset.asset_id) is not None
+    changed = {**TEST_SIGNATURE, "preprocess": {"face": "test-v2"}}
+    with AnalysisCheckpointStore(db, tmp_path, None, settings, "test",
+                                 measurement_signature=changed) as current:
+        assert current.get(measured.asset.asset_id) is None
+
+
 TEST_SIGNATURE = dict(raw_schema=1, provider="test-CPU", models={"face": "a" * 64},
                       preprocess={"face": "test-v1"}, settings={})
 

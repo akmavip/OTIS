@@ -12,6 +12,7 @@ import re
 
 _SIGNATURE_FIELDS = ("raw_schema", "provider", "models", "preprocess", "settings")
 _SHA256 = re.compile("[0-9A-Fa-f]{64}")
+SAVED_MEASUREMENT_SIGNATURE = "raw_measurement_signature_v1"
 _RAW_PROVIDERS = {
     "face": "CPU", "blink": "CPUExecutionProvider", "yunet": "OpenCV CPU",
     "pose": "MediaPipe CPU", "hand": "MediaPipe CPU", "parser": "CPUExecutionProvider",

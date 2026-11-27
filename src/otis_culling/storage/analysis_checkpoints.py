@@ -20,6 +20,13 @@ _RETRY_PREFIXES = (
 _OBSERVATION_MAX_ROWS = 10_000
 _OBSERVATION_MAX_BYTES = 512 * 1024 * 1024
 _OBSERVATION_KEY = re.compile("[0-9a-f]{64}")
+_OBSERVATIONS = "raw_observations_v1"
+_PENDING_OBSERVATIONS = "pending_raw_observations"
+_OBSERVATION_COLUMNS = "observation_key,payload,payload_sha256,payload_bytes,last_access"
+_OBSERVATION_SCHEMA = """(
+    observation_key TEXT PRIMARY KEY, payload BLOB NOT NULL,
+    payload_sha256 TEXT NOT NULL, payload_bytes INTEGER NOT NULL,
+    last_access INTEGER NOT NULL)"""
 
 
 def retryable_analysis(record: PhotoAnalysis) -> bool:
@@ -64,8 +71,10 @@ def _decode(payload):
 
 class AnalysisCheckpointStore:
     """A connection owned by its calling worker, never a shared GUI connection."""
-    def __init__(self, path: Path, source_root, raw_root, settings, provider_id: str, *, measurement_signature=None):
+    def __init__(self, path: Path, source_root, raw_root, settings, provider_id: str, *,
+                 measurement_signature=None, defer_observations=False):
         self._measurement_signature = measurement_signature
+        self._observation_writer = _PENDING_OBSERVATIONS if defer_observations else _OBSERVATIONS
         path = Path(path).resolve()
         roots = [Path(root).resolve() if root is not None else None
                  for root in (source_root, raw_root)]
@@ -93,6 +102,8 @@ class AnalysisCheckpointStore:
             parser_path = model_path()
             context["face_parser"] = file_identity(parser_path), model_fingerprint(parser_path)
             context["pilot_models"] = pilot_identity()
+            if measurement_signature is not None:
+                context["measurement_signature"] = measurement_signature
         self.key = sha256(_json(context).encode()).hexdigest()
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path, isolation_level=None, timeout=5)
@@ -106,12 +117,11 @@ class AnalysisCheckpointStore:
             payload_sha256 TEXT NOT NULL, PRIMARY KEY(analysis_key, asset_id))""")
         self.connection.execute("""CREATE TABLE IF NOT EXISTS group_vectors(
             source_sha TEXT, model TEXT, vector BLOB NOT NULL, PRIMARY KEY(source_sha,model))""")
-        self.connection.execute("""CREATE TABLE IF NOT EXISTS raw_observations_v1(
-            observation_key TEXT PRIMARY KEY, payload BLOB NOT NULL,
-            payload_sha256 TEXT NOT NULL, payload_bytes INTEGER NOT NULL,
-            last_access INTEGER NOT NULL)""")
+        self.connection.execute(f"CREATE TABLE IF NOT EXISTS {_OBSERVATIONS}{_OBSERVATION_SCHEMA}")
         self.connection.execute("""CREATE INDEX IF NOT EXISTS raw_observations_v1_access
             ON raw_observations_v1(last_access, observation_key)""")
+        if defer_observations:
+            self.connection.execute(f"CREATE TEMP TABLE {_PENDING_OBSERVATIONS}{_OBSERVATION_SCHEMA}")
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             old = self.connection.execute(
@@ -218,36 +228,65 @@ class AnalysisCheckpointStore:
         if size > _OBSERVATION_MAX_BYTES or _OBSERVATION_MAX_ROWS < 1:
             return False
         digest = sha256(key.encode("ascii") + payload).hexdigest()
-        protected = {*pinned_keys, key}
+        db = self.connection
+        table = self._observation_writer
+        # A TEMP-only write must not reserve the main database's writer.
+        db.execute("BEGIN" if table == _PENDING_OBSERVATIONS else "BEGIN IMMEDIATE")
+        try:
+            db.execute(
+                f"INSERT OR REPLACE INTO {table} ({_OBSERVATION_COLUMNS}) "
+                f"VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_access),0)+1 FROM {table}))",
+                (key, payload, digest, size),
+            )
+            if not self._trim_observations(table, {*pinned_keys, key}) or (should_cancel and should_cancel()):
+                db.rollback()
+                return False
+            db.commit()
+            return True
+        except BaseException:
+            db.rollback()
+            raise
+
+    def _trim_observations(self, table, protected):
+        db = self.connection
+        rows, total = db.execute(
+            f"SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM {table}"
+        ).fetchone()
+        if rows <= _OBSERVATION_MAX_ROWS and total <= _OBSERVATION_MAX_BYTES:
+            return True
+        victims = []
+        for old_key, old_size in db.execute(
+            f"SELECT observation_key,payload_bytes FROM {table} ORDER BY last_access,observation_key"
+        ):
+            if old_key in protected:
+                continue
+            victims.append((old_key,))
+            rows -= 1
+            total -= old_size
+            if rows <= _OBSERVATION_MAX_ROWS and total <= _OBSERVATION_MAX_BYTES:
+                db.executemany(f"DELETE FROM {table} WHERE observation_key=?", victims)
+                return True
+        return False
+
+    def publish_observations(self, *, should_cancel=None):
+        """Publish worker-private rows together after the final model check."""
+        if self._observation_writer != _PENDING_OBSERVATIONS:
+            return True
+        if should_cancel and should_cancel():
+            return False
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
+            offset = db.execute(f"SELECT COALESCE(MAX(last_access),0) FROM {_OBSERVATIONS}").fetchone()[0]
             db.execute(
-                "INSERT OR REPLACE INTO raw_observations_v1 "
-                "(observation_key,payload,payload_sha256,payload_bytes,last_access) "
-                "VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_access),0)+1 FROM raw_observations_v1))",
-                (key, payload, digest, size),
+                f"INSERT OR REPLACE INTO {_OBSERVATIONS} ({_OBSERVATION_COLUMNS}) "
+                f"SELECT observation_key,payload,payload_sha256,payload_bytes,last_access+? FROM {_PENDING_OBSERVATIONS}",
+                (offset,),
             )
-            rows, total = db.execute(
-                "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM raw_observations_v1"
-            ).fetchone()
-            victims = []
-            if rows > _OBSERVATION_MAX_ROWS or total > _OBSERVATION_MAX_BYTES:
-                for old_key, old_size in db.execute(
-                    "SELECT observation_key,payload_bytes FROM raw_observations_v1 ORDER BY last_access,observation_key"
-                ):
-                    if old_key in protected:
-                        continue
-                    victims.append((old_key,))
-                    rows -= 1
-                    total -= old_size
-                    if rows <= _OBSERVATION_MAX_ROWS and total <= _OBSERVATION_MAX_BYTES:
-                        break
-            if (rows > _OBSERVATION_MAX_ROWS or total > _OBSERVATION_MAX_BYTES
-                    or (should_cancel and should_cancel())):
+            if not self._trim_observations(_OBSERVATIONS, set()):
                 db.rollback()
                 return False
-            db.executemany("DELETE FROM raw_observations_v1 WHERE observation_key=?", victims)
+            db.execute(f"DELETE FROM {_PENDING_OBSERVATIONS}")
             if should_cancel and should_cancel():
                 db.rollback()
                 return False

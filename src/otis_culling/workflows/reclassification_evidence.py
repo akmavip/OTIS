@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..core import CullingSettings
 from ..models.pilot_assets import blink_signature as verified_blink_signature
 from ..models.manifest import verify_model_manifest
 from ..sources.fingerprints import FingerprintCancelled, capture_source_fingerprints
+from ..storage.observation_cache import SAVED_MEASUREMENT_SIGNATURE, production_measurement_signature
 from .reclassify import EvidenceContext
 
 
@@ -92,6 +94,16 @@ def build_reclassification_contexts(
         raise FingerprintCancelled()
     face_signature = _verified_signature(face_path)
     blink_signature = verified_blink_signature(blink_path)
+    measurement_signature = None
+    if (face_signature and blink_signature
+            and any(SAVED_MEASUREMENT_SIGNATURE in record.quality_evidence for record in records)):
+        from ..models.health import check_model_health
+
+        # Validation hashes installed bytes without loading any native provider.
+        health = check_model_health(CullingSettings(workflow_version=3, duplicate_sensitivity=0), probe=False)
+        measurement_signature = production_measurement_signature(
+            health, face_identity=":".join(face_signature), blink_identity=blink_signature, require_probe=False,
+        )
     locator_identity = None
     if any(record.face_evidence.get("locator_sha256") for record in records):
         from ..models.pilot_assets import pilot_path, verified_pilot_file, REFERENCE_FILES
@@ -118,6 +130,9 @@ def build_reclassification_contexts(
                                          and mask.get("model_sha256") == parser_digest))
         contexts[record.asset.asset_id] = EvidenceContext(
             source_valid=source_matches_saved(record, should_cancel=should_cancel),
+            measurement_valid=(SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence
+                               or measurement_signature is not None and
+                               measurement_signature == record.quality_evidence[SAVED_MEASUREMENT_SIGNATURE]),
             model_valid=(mask_matches and _model_matches(record, face_signature, blink_signature)
                          and record.face_evidence.get("locator_sha256") in (None, locator_identity)
                          and all(f.get("parser_sha256") in (None, parser_digest)

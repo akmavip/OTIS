@@ -116,6 +116,79 @@ def test_legacy_unversioned_blink_scores_and_missing_source_hash_abstain(tmp_pat
     assert "METRICS_CACHE_STALE_REANALYZE" in updated(record, contexts).diagnostics
 
 
+@pytest.mark.parametrize("changed", ["pose", "hand", "parser", "provider", "preprocess"])
+def test_versioned_raw_provenance_controls_saved_reclassification(tmp_path, monkeypatch, changed):
+    from otis_culling.models import health
+    from otis_culling.models.face_parsing import MODEL_SHA256 as parser_sha
+    from otis_culling.otis_profiles import factory_snapshot, snapshot_settings
+    from otis_culling.storage.observation_cache import production_measurement_signature
+
+    face, face_sha = fixture_model(tmp_path, "face.task")
+    blink, blink_sha = fixture_model(tmp_path, "blink.onnx", payload=b"blink fixture")
+    config = snapshot_settings(CullingSettings(workflow_version=3), factory_snapshot("cautious"))
+    entries = [
+        dict(name=name, status="OK", provider=provider, sha256=digest)
+        for name, provider, digest in (
+            ("face", "CPU", face_sha), ("blink", "CPUExecutionProvider", blink_sha),
+            ("pose", "MediaPipe CPU", "a" * 64), ("hand", "MediaPipe CPU", "b" * 64),
+            ("yunet", "OpenCV CPU", "c" * 64), ("parser", "CPUExecutionProvider", parser_sha),
+        )
+    ]
+    signature = production_measurement_signature(entries, face_identity=face_sha + ":rgb-v1",
+                                                 blink_identity=(blink_sha, "rgb-v1"))
+    assert signature is not None
+    record = fixture_record(tmp_path, face_sha)
+    record.workflow_version = 3
+    record.quality_evidence.update(
+        raw_measurement_signature_v1=signature, merge_protected=True,
+        variant_observation={"status": "MEASURED", "people": [{"region": [.1, .2, .3, .4]}]},
+    )
+    actual = {entry["name"]: {**entry, "provider": None} for entry in entries}
+
+    def verify_without_loading(_settings, *, probe, **_):
+        assert probe is False
+        return list(actual.values())
+
+    monkeypatch.setattr(health, "check_model_health", verify_without_loading)
+    matching = build_reclassification_contexts([record], face_path=face, blink_path=blink)
+    assert matching["id"].matches(record)
+
+    if changed in {"pose", "hand", "parser"}:
+        actual[changed]["sha256"] = "d" * 64
+    elif changed == "provider":
+        signature["provider"]["pose"] = "unknown"
+    else:
+        signature["preprocess"]["body_mask"] = -1
+    contexts = build_reclassification_contexts([record], face_path=face, blink_path=blink)
+    assert contexts["id"].source_matches(record)
+    assert not contexts["id"].model_matches(record)
+    [result] = CachedReclassifier().reclassify([record], config, contexts=contexts)
+    assert "METRICS_CACHE_STALE_REANALYZE" in result.diagnostics
+    assert not result.quality_evidence.get("variant_observation", {}).get("people")
+    assert result.decision.override is False
+    assert result.quality_evidence["merge_protected"] is True
+    assert record.quality_evidence["variant_observation"]["people"]
+
+
+def test_strict_refilter_abstains_on_unsigned_versioned_pose(tmp_path, qtbot, monkeypatch):
+    from otis_culling.models import health
+
+    face, face_sha = fixture_model(tmp_path, "face.task")
+    record = fixture_record(tmp_path, face_sha)
+    record.workflow_version = 3
+    record.quality_evidence["variant_observation"] = {"version": 1, "status": "MEASURED", "people": []}
+    monkeypatch.setattr(health, "check_model_health", lambda *args, **kwargs: [])
+    worker = ReclassificationWorker(
+        [record], settings=CullingSettings(workflow_version=3, duplicate_sensitivity=0),
+        model_paths=(face, None), require_current_evidence=True,
+    )
+    with qtbot.waitSignal(worker.finished, timeout=4000):
+        worker.start()
+    assert worker.evidence_unavailable
+    assert worker.updated_records is None
+    assert record.quality_evidence["variant_observation"]["status"] == "MEASURED"
+
+
 def test_worker_cancellation_is_reported_after_thread_stops(tmp_path, qtbot, monkeypatch):
     from otis_culling.desktop import reclassification_worker as worker_module
 

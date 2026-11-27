@@ -7,6 +7,7 @@ from dataclasses import replace
 from PySide6.QtCore import Qt, QThread, Signal, Slot
 
 from ..sources.fingerprints import FingerprintCancelled
+from ..storage.observation_cache import SAVED_MEASUREMENT_SIGNATURE
 from ..workflows.cancel import CancelToken
 from ..workflows.reclassification_evidence import build_reclassification_contexts
 from ..workflows.reclassify import CachedReclassifier
@@ -95,6 +96,9 @@ class ReclassificationWorker(QThread):
         if any(
             not self.contexts[record.asset.asset_id].matches(record)
             or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics
+            or (record.workflow_version == 3
+                and record.quality_evidence.get("variant_observation", {}).get("version") == 1
+                and SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence)
             for record in self._records
         ):
             self.evidence_unavailable = True

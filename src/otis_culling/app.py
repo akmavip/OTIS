@@ -455,6 +455,7 @@ class AnalysisWorker(QThread):
     def run(self):
         analyzer = None
         checkpoint = None
+        raw_signature = None
         try:
             # The bounded child process owns native inference. Both parent and
             # child verify the model manifest before loading external weights.
@@ -495,7 +496,7 @@ class AnalysisWorker(QThread):
                 return
             if self.checkpoint_path is not None:
                 from .storage.analysis_checkpoints import AnalysisCheckpointStore
-                from .storage.observation_cache import production_measurement_signature
+                from .storage.observation_cache import SAVED_MEASUREMENT_SIGNATURE, production_measurement_signature
 
                 roots = self.source_roots or (self.folder, None)
                 raw_signature = (
@@ -504,7 +505,8 @@ class AnalysisWorker(QThread):
                     if self.settings.workflow_version == 3 and not self.cpu_fallback else None
                 )
                 checkpoint = AnalysisCheckpointStore(
-                    self.checkpoint_path, *roots, self.settings, provider_id, measurement_signature=raw_signature)
+                    self.checkpoint_path, *roots, self.settings, provider_id,
+                    measurement_signature=raw_signature, defer_observations=raw_signature is not None)
             analyzer = IsolatedFaceAnalyzer(
                 face_path, blink_path, self.settings,
                 should_cancel=self.should_cancel,
@@ -530,10 +532,31 @@ class AnalysisWorker(QThread):
             if self.model_health and not self.should_cancel():
                 current = check_model_health(self.settings, probe=False, cpu_fallback=self.cpu_fallback)
                 self.runtime_model_problems.extend(identity_problems(self.model_health, current))
+                if raw_signature is not None:
+                    current_signature = production_measurement_signature(
+                        current, face_identity=face_identity, blink_identity=blink_identity, require_probe=False,
+                    )
+                    if current_signature != raw_signature:
+                        self.runtime_model_problems.append({"reason": "RAW_MEASUREMENT_IDENTITY_CHANGED"})
             if self.runtime_model_problems and not self.should_cancel():
                 raise RuntimeError("MODEL_RUNTIME_FAILED:" + json.dumps(self.runtime_model_problems[:20], ensure_ascii=False))
-            if not self.isInterruptionRequested():
+            if not self.should_cancel():
                 from .diagnostics import timing
+                if raw_signature is not None:
+                    from copy import deepcopy
+
+                    try:
+                        published = checkpoint.publish_observations(
+                            should_cancel=lambda: self.isInterruptionRequested() or self.cancel_token.is_cancelled(),
+                        )
+                        timing.mark("RAW_OBSERVATIONS_POSTFLIGHT", published=published)
+                    except sqlite3.Error as exc:
+                        timing.mark("RAW_OBSERVATIONS_POSTFLIGHT", published=False, error=type(exc).__name__)
+                    if self.should_cancel():
+                        return
+                    for result in results:
+                        if result.status == "OK" and not result.asset.pair_conflict:
+                            result.quality_evidence[SAVED_MEASUREMENT_SIGNATURE] = deepcopy(raw_signature)
                 timing.mark("WORKER_RESULTS", photos=len(results))
                 self._completed_results = results
         except Exception as exc:

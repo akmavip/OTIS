@@ -20,10 +20,11 @@ class EvidenceContext:
     source_fingerprints: dict | None = None
     source_valid: bool = True
     model_valid: bool = True
+    measurement_valid: bool = True
 
     def model_matches(self, record: PhotoAnalysis) -> bool:
         evidence = record.face_evidence
-        return self.model_valid and (
+        return self.model_valid and self.measurement_valid and (
             self.model_sha256 is None or self.model_sha256 == evidence.get("model_sha256")
         ) and (
             self.preprocess_version is None or self.preprocess_version == evidence.get("preprocess_version")
@@ -67,6 +68,17 @@ class CachedReclassifier:
             model_changed = context is not None and not context.model_matches(record)
             if source_changed or model_changed:
                 record.quality_evidence.get("variant_observation", {}).pop("body_edge_mask", None)
+                if context is not None and not context.measurement_valid:
+                    from ..domain.evidence_v5 import VERSION
+
+                    for key in ("variant_observation", "subject_quality_raw_v5", "subject_quality_v5",
+                                "subject_context", "subject_roles_v5", "edge_regions"):
+                        record.quality_evidence.pop(key, None)
+                    record.decision.issues.discard("EDGE_INTRUDER")
+                    record.quality_evidence["raw_evidence_v5"] = dict(
+                        version=VERSION, state="FAILED", measurements={},
+                        diagnostics=["METRICS_CACHE_STALE_REANALYZE"],
+                    )
                 record.decision.issues.difference_update(self.FACE_ISSUES)
                 record.eye_status = "UNKNOWN"
                 record.face_count = 0
