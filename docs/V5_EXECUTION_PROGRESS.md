@@ -201,3 +201,20 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - So sánh theo membership và source family, receipt actual exit/hash/identity, canonical grouping/representative, manual/merge, n_OK, quota, churn, cache và độ phủ nhãn. Baseline lịch sử LIMITED; không suy ra timing có thể so sánh khi thiếu provenance.
 - RED rev2-independent-red (14 FAIL vì thiếu công cụ). GREEN rev2-independent-green (97 PASS tổng, gồm 14 ca comparator và 10 ca evaluator/wrapper liên quan theo inventory). Trace `runs/<name>/receipt.json` và JUnit của campaign gốc.
 - Full 844 chưa được phép theo prerequisite freeze; không có std-cold, cautious-reclassify, std-warm mới. Tiếp tục Task 4.1 độc lập và candidate G12 chỉ để kiểm thử.
+
+## Task 4.1 - Khóa raw observation theo nội dung
+
+- Khóa yêu cầu đầy đủ ảnh chính và companion được xác định trước, SHA-256 hợp lệ, schema/provider/model/preprocess/settings. Đổi đường dẫn hay thứ tự companion không đổi key; đổi bytes cùng size/mtime hoặc đổi thành phần family làm miss. Chưa lưu payload hoặc đọc cache trong production.
+- RED rev2-observation-key-red: 19 FAIL exit 1, module chưa có. GREEN rev2-observation-key-green: 50 PASS actual exit 0, 3.796s, không PID con. Inventory có key, checkpoint, raw/cache reclassify, evidence, persistence, phash và streaming.
+- BLOCKED: namespace SQLite/LRU/checksum, payload allowlist/restore, force_cold và parity chờ hợp đồng raw 1.7. Không dùng raw cache mới cho các ảnh thật.
+
+## Task 4.4 - Chẩn đoán thoát tiến trình bằng ảnh tổng hợp
+
+- Hai lượt độc lập 24 JPEG tổng hợp, offscreen, profile mới, snapshot [private-id]: stub exit tự nhiên 0/17.375s và model pin exit tự nhiên 0/35.375s, nguồn giữ SHA, không PID con. Native comparator 56 adapter calls, chỉ 1 face/parser row, không pose/group. So sánh hạn chế vì khác data, SHA và nhánh evaluator; kết quả chưa giải thích treo ở ảnh thật.
+- Receipts ở %USERPROFILE%/Documents/ChatGPT/Culling-Project/lifecycle-probe/runs/{stub-24,native-24}/receipt.json. Gate g07-clean-exit-real vẫn BLOCKED.
+
+## Task 5.1 / 5.5 - Inventory và nguyên nhân build lần đầu
+
+- rev2-inventory-pa1: collect-only 1176 node IDs exit 0. Chưa phải full candidate verdict.
+- build-candidate-pa1: PyInstaller tạo EXE và archive payload hợp lệ, wrapper FAIL exit 1 tại Authenticode. Tái hiện Windows PowerShell 5 autoload Microsoft.PowerShell.Security của PowerShell 7 theo PSModulePath kế thừa. Bỏ PSModulePath ở process launcher cho path mặc định tái hiện NotSigned exit 0. Không đổi policy hoặc package source. Retry ở dist mới.
+- Next: build riêng từ HEAD chứa các phần đã qua test; G5/G7/D10 và freeze 844 chưa đạt.
