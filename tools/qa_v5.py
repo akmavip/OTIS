@@ -291,6 +291,8 @@ def prepare_run(campaign, name, *, reuse=None, unit=False, native=False):
            if not k.startswith(("OTIS_", "PYTEST_")) and k != "PYTHONHOME"}
     env.update(PYTHONPATH=str(REPO / "src"), PYTHONUTF8="1", PYTHONFAULTHANDLER="1",
                OTIS_QA_CAMPAIGN=str(root), OTIS_QA_RUN=str(run), OTIS_QA_PROFILE=str(profile))
+    if parent:
+        env.update(OTIS_QA_PARENT=reuse, OTIS_QA_PARENT_RECEIPT_SHA256=source["parent_receipt_sha256"])
     for key, path in {"LOCALAPPDATA": profile / "localappdata", "APPDATA": profile / "appdata",
                       "TEMP": run / "temp", "TMP": run / "temp"}.items():
         path.mkdir(exist_ok=True)
@@ -561,8 +563,14 @@ def finalize_receipt(receipt, run, campaign, data, identity, provenance, *, pyte
             receipt.update(catalog_run_id=result.get("catalog_run_id"),
                            result_sha256=digest(result_path), settings=result.get("settings"),
                            result_status=result.get("completion_status"))
-            if receipt["pass"] and result.get("completion_status") != "COMPLETE":
+            valid = result.get("completion_status") == "COMPLETE"
+            if valid and require_photo_result:
+                sys.path.insert(0, str(REPO))
+                from tools.eval.run_folder import validate_result
+                valid = validate_result(result, Path(campaign), identity)
+            if receipt["pass"] and not valid:
                 receipt.update(status="INCOMPLETE", **{"pass": False})
+                receipt["diagnostic"] += "; invalid photo result contract"
         except (OSError, ValueError):
             receipt.update(status="INCOMPLETE", **{"pass": False})
     receipt["profile_digest"] = tree_digest(run / "profile") if receipt["pass"] else None

@@ -53,3 +53,11 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 
 - Task 0.5: 151 blank gold labels, AI proposals 19 SAME / 9 DIFFERENT, 20 controls, 4 framed portrait examples; exact subset selections saved labels/ai_proposals/SUBSET_SELECTIONS.json. Owner labels and full-body printed case not verified. Balanced retained.
 - Task 0.4 RED: tests/v5/test_g00_run_folder.py, 9 failed as expected (missing contract APIs), receipt g00-run-folder-red. Next implement only QA tooling.
+
+## Task 0.4 - QA evaluator implemented; synthetic contract verified
+- [x] RED: g00-run-folder-red 9 failed exit 1, missing API.
+- [x] GREEN: g00-run-folder-green1 collection error (indentation fixed, preserved); g00-run-folder-green2 10 passed exit 0.
+- [x] Static review: wrapper checked only COMPLETE, no independent count/identity/clean-close verification; added review RED (1 failed, 10 passed), then independent payload validation and measurement counters. g00-run-folder-regression: 25 passed in 12.58s, actual exit 0; no old assertions changed.
+- [x] Exact full folder membership hash-only 844. Explicit subset manifests copied with original bytes/mtime: g2_picture 24, g21_three 3, g21_controls 20, g41_pairs 41. AI labels not owner-confirmed. No inference.
+- [x] Cold/clone guards, dispatch, refilter does not start cold on failure, actual exit receipts. Real app/native model verification not yet run; adapter boundary counters not native kernel counts. Model health/schema and force_cold/cache improvements belong to 1.1 and 4.1; native lifecycle still unresolved until relevant tasks.
+- [ ] 1.1 required model health and raw evidence schema (next). Do not rerun 844 baseline.
