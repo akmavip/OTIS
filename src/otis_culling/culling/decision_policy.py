@@ -19,8 +19,12 @@ def _valid_subject(face, min_width=80):
 
 def _affected_subjects(code, record, settings, params):
     context = record.quality_evidence.get("subject_context", {})
-    if code == "BLUR" and context.get("unmeasured_body_ids"):
-        return []
+    if code == "BLUR":
+        from ..media.subject_quality import modern_subject_quality, measured_blur_faces
+        if modern_subject_quality(settings) and "subject_roles_v5" in record.quality_evidence:
+            return measured_blur_faces(record, settings)
+        if context.get("unmeasured_body_ids"):
+            return []
     candidates = selected_subjects(record.face_evidence.get("face_observations", ()),
                                    params.get("subject_scope", "primary"), context.get("face_ids"))
     subjects = [face for face in candidates if face.get("significance") in {"SUBJECT", "PINNED"}]
@@ -203,9 +207,15 @@ def evaluate(record, settings):
         action = rule.get("action" if sufficient else "fallback", "review")
         if code == "TURNED_AWAY" and params.get("allow_group_turned_away", True):
             action = "keep"
-        if (action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"}
-                and not _corroborated_for_rejection(code, record, affected, settings)):
-            action = "review"
+        if action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"}:
+            reject_affected = affected
+            if code == "BLUR":
+                from ..media.subject_quality import modern_subject_quality
+                if modern_subject_quality(settings) and "subject_roles_v5" in quality:
+                    roles = quality["subject_roles_v5"]
+                    reject_affected = [f for f in affected if roles.get(f["face_id"], {}).get("role") == "PRIMARY"]
+            if not reject_affected or not _corroborated_for_rejection(code, record, reject_affected, settings):
+                action = "review"
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
                 "left_ear", "right_ear", "left_blink_score", "right_blink_score", "normalized_face_blur")

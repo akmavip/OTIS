@@ -186,7 +186,11 @@ def _subject_warnings(record, settings):
         if "EYES_CLOSED" in classified["issues"] and closed and all(key in aligned or key in posed for key in closed):
             classified["issues"].remove("EYES_CLOSED")
             classified["eye_status"] = "UNKNOWN"
-        if context.get("unmeasured_body_ids") and "BLUR" in classified["issues"]:
+        from ..media.subject_quality import modern_subject_quality, measured_blur_faces
+        if modern_subject_quality(settings):
+            classified["issues"] = sorted((set(classified["issues"]) - {"BLUR"}) |
+                                          ({"BLUR"} if measured_blur_faces(record, settings) else set()))
+        elif context.get("unmeasured_body_ids") and "BLUR" in classified["issues"]:
             classified["issues"].remove("BLUR")
         record.eye_status = classified["eye_status"]
         record.face_evidence.update(classified)
@@ -399,6 +403,9 @@ def analyze_scene_subjects(scene_members, settings):
                 face["comparison_asset_id"] = other.asset.asset_id
     if snapshot:
         _link_open_eye_alternatives(scene_members, settings)
+    from ..media.subject_quality import subject_quality_summary
+    for row in scene_members:
+        subject_quality_summary(row, settings)
 
 
 def _link_missing_bodies(rows):

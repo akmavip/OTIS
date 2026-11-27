@@ -325,7 +325,7 @@ def test_group_row_includes_the_end_member_and_tracks_coordinated_motion_separat
         {"code":"EYES_CLOSED", "face_id":"face-4", "box":straight[-1]["face_region"]}]
 
 
-def test_unmeasured_member_prevents_rejecting_everyone_for_blur():
+def test_legacy_v0_unmeasured_member_preserves_original_blur_suppression():
     from otis_culling.core import disposition
     from otis_culling.culling.decision_policy import evaluate
     from otis_culling.otis_profiles import factory_snapshot, snapshot_settings
@@ -335,6 +335,7 @@ def test_unmeasured_member_prevents_rejecting_everyone_for_blur():
         {"face_index":0,"region":[.1,.2,.3,.65]},
         {"face_index":None,"region":[.52,.3,.32,.55]}]}
     profile = factory_snapshot("automatic")
+    profile["version"] = 0
     profile["params"]["subject_scope"] = "all"
     cfg = snapshot_settings(CullingSettings(workflow_version=3), profile)
     analyze_scene_subjects([record], cfg)
