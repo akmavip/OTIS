@@ -24,3 +24,9 @@ Live EXE SHA256: [private-digest].
 - [ ] Init reserved production campaign, then verify wrapper itself with fresh collect-only and focused test. G0.3 inventory and external scope exclusions still pending.
 - Remaining integration: run_folder output/actual catalog/model health verification and cold/warm coverage in 0.4/1.1/4.1. No claim that native lifecycle or product tests pass yet.
 - Next: initialize campaign and collect node IDs; no baseline full photo inference.
+
+## Checkpoint: 0.1 complete; 0.2 initial implementation committed; 0.3 inventory
+- [x] Campaign initialized; manifest sha256 [private-id], 844 + 3 photos, 13 model/assets entries. No inference.
+- [x] Wrapper code + tests committed 482abb9. Actual production campaign collect-only PASS exit 0, 1018 nodes (not executed).
+- [x] OUT_OF_SCOPE.json: 11 exact node IDs for external real images/RAW. Synthetic native-worker tests remain eligible.
+- [ ] Fresh QA selfcheck and baseline execution with actual exit and receipts.
