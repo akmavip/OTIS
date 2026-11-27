@@ -52,6 +52,11 @@ def test_separate_source_confirmation_once_cancel_and_history(qtbot, tmp_path, m
 
     monkeypatch.setattr(NoFaces, "analyze", analyze)
     monkeypatch.setattr(health, "check_model_health", lambda settings, *, probe: [])
+    configure = w.profiles.configure_run
+    monkeypatch.setattr(
+        w.profiles, "configure_run",
+        lambda settings: replace(configure(settings), dark_warning_enabled=False),
+    )
     w.mode.setCurrentIndex(2)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: "")
     w._browse()
@@ -91,10 +96,12 @@ def test_separate_source_confirmation_once_cancel_and_history(qtbot, tmp_path, m
     assert w.rescan_button.isVisible() and w.rescan_button.isEnabled()
     saved_before = {r.asset.asset_id: r for r in w.session_catalog.load_run(entry.run_id)}
     assert saved_before[donor.asset.asset_id].quality_evidence['exposure']['low_luma_fraction'] >= .85
+    assert "DARK_IMAGE" not in saved_before[donor.asset.asset_id].decision.issues
+    _, _, previous_settings = w.session_catalog.load_run_snapshot(entry.run_id)
+    assert not previous_settings.dark_warning_enabled
 
     inference_before = tuple(calls)
     assert inference_before
-    configure = w.profiles.configure_run
     monkeypatch.setattr(
         w.profiles, "configure_run",
         lambda settings: replace(configure(settings), dark_warning_enabled=True),

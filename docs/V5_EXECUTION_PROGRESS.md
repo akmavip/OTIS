@@ -218,3 +218,11 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - rev2-inventory-pa1: collect-only 1176 node IDs exit 0. Chưa phải full candidate verdict.
 - build-candidate-pa1: PyInstaller tạo EXE và archive payload hợp lệ, wrapper FAIL exit 1 tại Authenticode. Tái hiện Windows PowerShell 5 autoload Microsoft.PowerShell.Security của PowerShell 7 theo PSModulePath kế thừa. Bỏ PSModulePath ở process launcher cho path mặc định tái hiện NotSigned exit 0. Không đổi policy hoặc package source. Retry ở dist mới.
 - Next: build riêng từ HEAD chứa các phần đã qua test; G5/G7/D10 và freeze 844 chưa đạt.
+
+## Task 5.1, 5.5–5.7 - Candidate xác minh và bàn giao
+
+- Source EXE d83cc5f79eed682bc48c6e0d3527c3f6552c8056. build-candidate-rev2 PASS exit 0, 132.953s, 0 PID con. Candidate SHA-256 92af6ac51a4609b5d7842b625b3a854bb2dfb622dc3535912d37a4d882ea6072, 163405516 byte, Authenticode NotSigned. candidate-provenance.json xác minh 8 sidecar, 5 asset bundled, dependency lock và bản relocated. EXE gốc khớp [private-digest].
+- rev2-source-full: 1209 test đã chạy, 1198 PASS, 7 FAIL, 4 SKIP, thêm 11 exact OUT_OF_SCOPE từ 1220 node. Exit 1/278.031s, không còn PID. rev2-failure-checkpoint-e157 tái hiện toàn bộ 7 FAIL trên snapshot [private-id]. Full suite vẫn FAIL, không sửa các assertion legacy. Task 5.1 quality freeze chưa đạt.
+- PA1 pa1-persisted-result-delta PASS exit 0, 2.937s. Xác nhận thực sự thay đổi DARK_IMAGE giữa hai snapshot giữ nguyên run_id. Commit bàn giao chỉ sửa test và ledger sau source build.
+- Native idle startup + clean close PASS exit 0 cho native-rev2-startup-close (9.625s) và native-rev2-startup-close-125 (9.063s, Qt scale yêu cầu 1.25), đúng EXE, UIA thấy Duyệt thư mục…, cả bootloader và renderer exit 0. One-JPEG native FAIL ở hộp chọn thư mục với UIA, cả hai lượt thoát sạch và giữ SHA fixture. Full native E2E và lifecycle ảnh thật chưa đủ evidence.
+- Báo cáo campaign REPORT.md. handoff-rev2 lưu spec/plan/ledger và receipt tham chiếu. Candidate RELEASE NOT APPROVED. Next: G5/sample_013, G4/D10/raw cache, lifecycle ảnh thật, freeze và ba lượt 844 trong giới hạn.
