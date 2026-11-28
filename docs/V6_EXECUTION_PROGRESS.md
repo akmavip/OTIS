@@ -1,0 +1,78 @@
+# OTIS CULLING V6 — Checkpoint
+
+**Cập nhật:** 29/11/2026, UTC+7. **Plan:** Revision 4. **Trạng thái tổng: IN_PROGRESS.** Owner đã duyệt và ủy quyền thực thi R4 trong chat.
+**Master:** docs/superpowers/plans/2026-11-29-otis-v6-exec/00-README.md. Đây là checkpoint duy nhất, không xóa sau finish.
+
+## Điều chỉnh phạm vi R3 theo owner
+
+Đã rút V6.11 khỏi kế hoạch: không đổi mặc định khoảng cách chụp liên tiếp; không thêm cơ chế tương thích/migration cho thay đổi này. Đã bỏ các nhóm test U4a/U4b, ca biên chuyên biệt và checklist H11. Giữ ID các mục còn lại để không làm lệch tham chiếu; còn11 yêu cầu chức năng và11 mục GUI owner. Gu vẫn cho người dùng chỉnh; kiểm hiệu lực theo V6.10. Chỉ cập nhật tài liệu, chưa triển khai.
+
+## Thống nhất QA ở R4
+
+Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, gồm cả event mô phỏng trong fixture. Không full suite. Manifest06 là nguồn duy nhất; bổ sung exact non-Qt phải qua gate ghi trước chạy. Deadline cố định theo profile: non-Qt/S30s, Qt đơn60s, Q3 đủ4 params180s, build600s; cleanup tối đa15s thêm. Mọi task/final review dùng chung ngân sách issue: hai TIMEOUT hoặc hai lượt thử lại không giải quyết issue thì BLOCKED. Các yêu cầu chức năng, 7 FAIL, phạm vi bỏ V6.11 và GUI owner giữ nguyên. Lượt này chỉ sửa tài liệu, chưa triển khai.
+
+## Checkpoint hiện tại
+
+- Repo: %USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING.
+- HEAD khảo sát: d54b12126627f329a8e94d2aca94ff2b2d35b5af; branch v5/update.
+- Working tree ban đầu sạch. Thay đổi của lượt này chỉ là bộ Markdown plan/spec/checkpoint V6.
+- Chưa tạo/chuyển v6/update, chưa sửa production/test/tool, chưa chạy test/build, chưa commit/push.
+- Đã đọc requirement đính kèm, source/symbol liên quan, cấu trúc plan V5 và 7 failure trong JUnit handoff -r2.
+- Superpowers đã khả dụng; đã dùng writing-plans/executing-plans cùng hướng dẫn TDD/worktree/review/verification để rà R1. Một agent chính, không multi-agent. Chỉ kiểm các symbol/test liên quan Impact Map.
+- R4 đủ để executing-plans triển khai theo Global Constraints LEAN sau owner duyệt. Owner kiểm GUI100%; AI không chạy screenshot/native GUI/scaling. Sáu Qt regression dữ liệu B1/B2/B3 và unit B4 vẫn thuộc phạm vi7 FAIL.
+- scripts/task-start/task-done chưa truy xuất được qua resource; plan dùng bước Task/checkpoint thủ công, không phụ thuộc helper hoặc tạo ledger thứ hai.
+- Việc tiếp theo: owner duyệt R4. Sau duyệt, G0 kiểm Git/môi trường và chuẩn bị launcher QA nhỏ. Không giả định runtime/test/build đã PASS.
+
+## Kết quả review và phạm vi R4
+
+| Finding | Quyết định R4 |
+|---|---|
+| Skill mặc định full suite/reviewer/task-done có thể tăng QA và chạy lặp | Owner overrides rõ: một agent, một self-review, không worktree/full suite; reuse receipt đúng footprint |
+| Tên test tham khảo dễ thành chạy cả file | Chỉ manifest06 là RUN_REQUIRED; các tên khác REFERENCE_ONLY; GUI acceptance do owner; Qt headless đúng6 ca bảo vệ dữ liệu |
+| Brief chưa đủ task/interfaces để execute nhất quán | Master7 Task với Files/Interfaces/checkbox/Expected; chốt tag model, merge entries, COPY helper, settings hiệu lực và progress API |
+| File lớn/dependency chưa rào chặt | Scope theo requirement/symbol; dependency READ_ONLY mặc định; mở rộng phải có bằng chứng và regression cụ thể |
+| Progress còn mơ hồ window/cache/pause/parallel | Active wall clock, window20/dedup/invalidation; origin thật; ETA-- khi thiếu căn cứ; durable-save gate |
+| AI done dễ bị hiểu là GUI đã đạt | CODE/DATA/BUILD/UI riêng; H01–H10 và H12 owner; READY_FOR_OWNER_UI_TEST không phải toàn V6 PASS |
+
+Đây là review tài liệu/source, không phải test mới. B2/B3/B4 vẫn phải tái hiện có timeout khi execute; không kết luận trước chỉ do fixture. Environment/runtime/build được kiểm ởG0/G6. Toàn bộ V6.01–V6.10 và V6.12 và B1–B4 giữ nguyên.
+
+## Requirement → nhóm → bằng chứng
+
+| ID | Nhóm | Trạng thái triển khai | Commit | Test / kết quả |
+|---|---|---|---|---|
+| V6.01 | G1 | PLANNED | — | NOT VERIFIED |
+| V6.02 | G1 | PLANNED | — | NOT VERIFIED |
+| V6.03 / B1 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.04 | G5 | PLANNED | — | NOT VERIFIED |
+| V6.05 / B2 | G3 | PLANNED | — | NOT VERIFIED |
+| V6.06 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.07 | G1 | PLANNED | — | NOT VERIFIED |
+| V6.08 / B3 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.09 | G1 + owner H09 | PLANNED | — | NOT VERIFIED |
+| V6.10 / B4 | G4 | PLANNED | — | NOT VERIFIED |
+| V6.12 | G3 | PLANNED | — | NOT VERIFIED |
+| G0 runner | G0 | CODE_COMPLETE | ca9a1d7 | U0 PASS, actual exit 0, remaining_owned_pids=[] |
+| G6 candidate/handoff | G6 | PLANNED | — | NOT VERIFIED |
+
+## Cách cập nhật sau mỗi nhóm
+
+Task1=G0; Task2=G1; Task3=G2; Task4=G3; Task5=G4; Task6=G5; Task7=G6. Tất cả hiện PLANNED, test/build NOT_RUN; H01–H10 và H12 UI_PENDING_OWNER. GUI pending không chặn AI chuyển task hoặc bàn giao candidate; data FAIL/BLOCKED không được chuyển thành PASS vì owner nhận GUI test.
+
+Chỉ bổ sung một đoạn gồm: nhóm + base/HEAD → file và hành vi đổi → lệnh/receipt và summary → blocker/rủi ro còn lại → commit + normal push → nhóm kế tiếp. Không tạo thêm báo cáo ngày, review receipt và checklist trùng nhau.
+
+Theo mục5 của06, cùng issue có hai TIMEOUT hoặc hai lượt thử lại không giải quyết issue thì BLOCKED, điều kiện nào đến trước áp dụng trước. Ghi signature, các run, giả thuyết/patch, số timeout/lượt thử lại đã dùng, remaining_owned_pids và dependency; không reset khi đổi task hoặc tiếp tục phiên. Cleanup quá15s còn PID thì CLEANUP_BLOCKED; không chạy lại phần phụ thuộc. Tiếp tục việc độc lập, giữ nguyên status thật.
+
+Khi đổi thứ tự, ghi lý do và requirement được chuyển; không thay/xóa scope.
+
+## Giải trình thứ tự ban đầu
+
+G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom history/nguồn/COPY; G4 chốt đường settings chung sau khi có luồng Mở mới để kiểm B2; G5 thêm telemetry sau khi cấu hình ổn định. Thứ tự này giảm sửa chồng app.py và không yêu cầu chạy lại V5.
+
+## Thực thi R4
+
+### Task 1 · G0
+
+- BASE d54b121 → ca9a1d7, normal push origin/v6/update thành công. Tạo nhánh trong repo hiện có, Python 3.12.10 / PySide6 6.9.3.
+- Adapter tools/qa_v6.py và U0 mới. Ruling: dùng chung watchdog V5 và bỏ cleanup lần hai sau TIMEOUT qua Impact Map để giữ ngân sách 15s. R4 plan/spec được đưa lên nhánh cùng launcher để lưu đúng nguồn chuẩn.
+- Supervisor V5 chạy exact node `tests/v6/test_qa_runner.py::test_deadline_stops_owned_tree_only --tb=short`, 30s. Receipts `OTIS_QA_V6/r4-20261129/runs/u0/receipt.json` và `u0-watchdog/receipt.json` (mới nhất sau đổi watchdog): PASS, exit 0, không còn PID. Probe TIMEOUT đúng, tiến trình đối chứng sống.
+- Tiếp theo Task 2 · G1.

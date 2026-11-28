@@ -39,6 +39,7 @@ from .photo_grid import PhotoGrid, PhotoListModel
 from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
 from .desktop.review_controller import ReviewHistory
+from .desktop.switch_control import SwitchControl
 from .desktop.progress_page import LiveProgressController
 from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWorker
 from .workflows.events import RunPhase
@@ -583,28 +584,7 @@ def _button(text: str, on_click=None, secondary=False):
 class SettingsDialog(QDialog):
     """Edit a validated draft and commit it once through the caller's transaction."""
 
-    class _Switch(QCheckBox):
-        """A native checkbox with the compact switch indicator used in the filter form."""
-
-        def __init__(self):
-            super().__init__()
-            self.setFixedSize(34, 22)
-
-        def hitButton(self, pos):
-            return self.rect().contains(pos)
-
-        def paintEvent(self, event):
-            from PySide6.QtGui import QColor, QPainter
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            knob_right = self.isChecked() != (self.layoutDirection() == Qt.LayoutDirection.RightToLeft)
-            painter.setPen(QColor("#efd296" if self.hasFocus() else "#596170"))
-            painter.setBrush(QColor("#8c713d" if self.isChecked() else "#353d48"))
-            painter.drawRoundedRect(1, 2, 31, 17, 8, 8)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#ffe3a9" if self.isChecked() else "#b3bdca"))
-            painter.drawEllipse(17 if knob_right else 4, 5, 11, 11)
-            painter.end()
+    _Switch = SwitchControl
 
     def __init__(self, settings: CullingSettings, parent=None, *, commit=None):
         from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QRadioButton, QSizePolicy, QStackedWidget
@@ -1081,7 +1061,11 @@ class MainWindow(QMainWindow):
         shown = bool(shown)
         if self.show_results_toggle.isChecked() != shown:
             self.show_results_toggle.setChecked(shown)
-        self.grid.set_show_results(shown)
+        if self.grid.show_results != shown:
+            self.grid.set_show_results(shown)
+            self.large_review.refresh()
+            if self._live_detail_dialog is not None:
+                self._live_detail_dialog.set_show_results(shown)
 
     def _active_source_folder(self):
         if self.settings.source_mode == "RAW_ONLY":
@@ -1134,13 +1118,9 @@ class MainWindow(QMainWindow):
             self.set_source_folder(path)
 
     def _tree_clicked(self, index):
-        if self.folder_model.isDir(index):
-            self._select_active_source(Path(self.folder_model.filePath(index)))
-
-    def _tree_activated(self, index):
-        # Legacy trees report both clicked and activated for a double-click.
-        if Path(self.folder_model.filePath(index)) != self._active_source_folder():
-            self._tree_clicked(index)
+        path = self.folder_model.filePath(index)
+        if path and self.folder_model.isDir(index):
+            self._select_active_source(Path(path))
 
     def _source_mode_changed(self, index: int):
         """Switch the source picker mode, preserving an active v3 run."""
@@ -1513,7 +1493,7 @@ class MainWindow(QMainWindow):
             self._found_count = 0
             self.review_now_button.setEnabled(False)
             self._scan_diagnostics = []
-        if self.launch_workflow_version >= 3 and not resume_cached:
+        if not resume_cached:
             self.set_show_filter_results(False)
         self.analysis_finished = False
         self.last_error = None
@@ -2587,7 +2567,8 @@ class MainWindow(QMainWindow):
             items, start_asset_id=asset_id, on_set_decision=save_choice, on_keep_pair=save_pair,
             review_model=self.model,
             keep_only_keyboard=modern, review_queue=queue,
-            focus_issue=focus_issue, show_details=show_details, require_source_verification=self._history_active or live,
+            focus_issue=focus_issue, show_details=show_details, show_results=self.grid.show_results,
+            require_source_verification=self._history_active or live,
             enable_prefetch=self.launch_workflow_version >= 3, parent=self
         )
         self.general_settings_dialog.apply_preview_background(dialog)
@@ -2691,8 +2672,7 @@ class MainWindow(QMainWindow):
             self.otis_actions._refresh_gates()
             return
         self._discard_analysis_events()
-        if self.launch_workflow_version >= 3:
-            self.set_show_filter_results(False)
+        self.set_show_filter_results(False)
         self.live_lanes.setVisible(False)
         self._active_catalog_run_id = entry.run_id
         # These diagnostics describe the current scan, never a different saved run.

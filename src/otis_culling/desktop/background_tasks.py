@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QSize, Qt, Signal, Slot
 
 from ..storage.transactions import atomic_write
 from ..transfers.journal import TornJournal, read_events, validate_transaction_id
@@ -294,8 +294,7 @@ class TaskManager(QObject):
 
 # Widgets consume only notification snapshots, never mutable transfer settings.
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QFrame, QLabel, QMenu, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidgetAction
 
 
 def notification_text(event):
@@ -373,31 +372,97 @@ class NotificationBell(QToolButton):
 
     def __init__(self, tasks, parent=None):
         super().__init__(parent)
+        from .otis_shell import icon
+
         self.tasks = tasks
         self.setObjectName("otisNotificationBell")
+        self.setFixedSize(42, 32)
+        self.setIcon(icon("bell", "#ecd39f"))
+        self.setIconSize(QSize(18, 18))
+        self.setStyleSheet("""
+            QToolButton#otisNotificationBell { background:#20242c; border:1px solid #343b47; border-radius:5px; }
+            QToolButton#otisNotificationBell:hover { background:#2d333d; }
+            QToolButton#otisNotificationBell:focus { border:2px solid #e9cb8a; }
+            QToolButton::menu-indicator { image:none; width:0; }
+        """)
+        self.badge = QLabel(self)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.badge.setStyleSheet(
+            "color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Segoe UI';"
+        )
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.setMenu(QMenu(self))
-        self.menu().aboutToShow.connect(self._populate)
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        menu.setStyleSheet("QMenu {background:#20252d; border:1px solid #39424f; padding:4px 8px;}")
+        self.setMenu(menu)
+        menu.aboutToShow.connect(self._populate)
         self.refresh()
 
     def refresh(self):
         count = self.tasks.unread_count()
-        self.setText(f"🔔 {count}")
-        self.setAccessibleName(f"Thông báo: {count} chưa đọc")
+        self.badge.setText(str(count) if count < 100 else "99+")
+        width = max(13, self.badge.fontMetrics().horizontalAdvance(self.badge.text()) + 5)
+        self.badge.setGeometry(self.width() - width - 1, 1, width, 13)
+        self.badge.setVisible(count > 0)
+        self.setAccessibleName(f"Thông báo, {count} chưa đọc")
+        self.setToolTip(self.accessibleName())
 
     def _populate(self):
         menu = self.menu()
         menu.clear()
+        heading = menu.addSection("Thông báo")
+        heading.setFont(self.font())
         notices = self.tasks.notifications(20)
         if not notices:
-            action = QAction("Chưa có thông báo", menu)
-            action.setEnabled(False)
-            menu.addAction(action)
-            return
+            menu.addAction("Chưa có thông báo").setEnabled(False)
         for event in notices:
-            action = QAction(notification_text(event), menu)
-            font = action.font()
-            font.setBold(not event["read"])
-            action.setFont(font)
-            action.triggered.connect(lambda checked=False, row=event: self.activated.emit(row))
-            menu.addAction(action)
+            self._add_notice(menu, event)
+
+    def _add_notice(self, menu, event):
+        title = {"copy": "Chuyển ảnh Đạt", "refilter": "Lọc lại", "analysis": "Phân tích ảnh"}.get(
+            event.get("kind"), "Tác vụ")
+        content = notification_text(event)
+        path = event.get("dest") or ""
+        try:
+            time = datetime.fromisoformat(event["created_utc"]).astimezone().strftime("%d/%m/%Y %H:%M")
+        except (KeyError, TypeError, ValueError):
+            time = "—"
+        status = "Đã đọc" if event["read"] else "Chưa đọc"
+        button = QPushButton()
+        button.setAccessibleName(f"{title}, {status}")
+        button.setAccessibleDescription("\n".join(filter(None, (content, path, time))))
+        button.setToolTip(button.accessibleDescription())
+        button.setProperty("unread", not event["read"])
+        button.setStyleSheet("""
+            QPushButton {background:#252b34; border:1px solid #35404d; border-radius:5px; margin:4px 0;}
+            QPushButton[unread="true"] {background:#302a20; border-color:#806a43;}
+            QPushButton:hover, QPushButton:focus {border-color:#e9cb8a;}
+            QLabel {color:#e2e7ef; background:transparent; font:12px 'Segoe UI';}
+            QLabel#noticeHeading {font:700 13px 'Segoe UI';}
+            QLabel#noticeTime {color:#b5becb; font:11px 'Segoe UI';}
+        """)
+        layout = QVBoxLayout(button)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(3)
+        for text, role in ((title, "noticeHeading"), (content, ""), (path, ""), (f"{time} · {status}", "noticeTime")):
+            if not text:
+                continue
+            label = QLabel()
+            label.setObjectName(role)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            label.setText(label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, 300))
+            layout.addWidget(label)
+        button.setFixedWidth(328)
+        action = QWidgetAction(menu)
+        action.setText(title)
+        action.setToolTip(button.toolTip())
+        action.setDefaultWidget(button)
+        action.triggered.connect(lambda checked=False: self._open_notice(event))
+        button.clicked.connect(action.trigger)
+        menu.addAction(action)
+
+    def _open_notice(self, event):
+        self.menu().close()
+        self.activated.emit(event)

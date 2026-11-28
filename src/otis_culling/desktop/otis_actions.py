@@ -2,35 +2,24 @@
 from __future__ import annotations
 
 import os
-import sqlite3
-import stat
 from pathlib import Path
 from weakref import WeakSet
 
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
+    QDialog, QDialogButtonBox, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QStyle,
-    QToolButton, QVBoxLayout,
+    QVBoxLayout,
 )
 
 from ..core import record_outcome
-from ..storage.transactions import atomic_write
-from .otis_shell import icon
+from .otis_shell import action
 
 
 SIDEBAR_STYLE = """
-QPushButton#otis-pinned, QPushButton#otis-unpinned, QToolButton#otis-pin-folder {
-    background:transparent; color:#a3afc2; border:1px solid transparent;
-    border-radius:4px; font:11px 'Segoe UI'; padding:3px 7px;
-}
-QPushButton#otis-pinned:checked, QPushButton#otis-unpinned:checked {
-    background:#262d38; color:#dce1e9;
-}
-QToolButton#otis-pin-folder:focus, QPushButton#otis-pinned:focus,
-QPushButton#otis-unpinned:focus, QListWidget#otis-folder-results:focus,
-QPushButton#otis-history-card:focus {border:1px solid #d7b66d;}
+QListWidget#otis-folder-results:focus, QPushButton#otis-history-card:focus
+{border:1px solid #d7b66d;}
 QLineEdit#otis-folder-search {min-height:25px; padding:4px 8px;}
 QListWidget#otis-folder-results {background:#101318; color:#c1c9d5; border:0; font:12px 'Segoe UI';}
 QListWidget#otis-folder-results::item {height:28px; padding:0 5px;}
@@ -42,30 +31,21 @@ QLabel#otis-history-counts {font:11px 'Segoe UI'; color:#a6b5c7;}
 
 
 class FolderResults(QListWidget):
-    """Use the same explicit Enter handling as the native source tree."""
-    openPinnedRequested = Signal()
+    """Confirm a search result with Enter."""
 
-    def __init__(self):
-        super().__init__()
-        self.pinned_mode = False
+    sourceRequested = Signal()
 
     def keyPressEvent(self, event):
-        if self.pinned_mode and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if not event.isAutoRepeat():
-                self.openPinnedRequested.emit()
+                self.sourceRequested.emit()
             event.accept()
             return
         super().keyPressEvent(event)
 
 
 class SourceFolders(QObject):
-    """Keep the live tree and lazily expand pinned directories without scanning photos."""
     PATH_ROLE = Qt.ItemDataRole.UserRole
-    DEPTH_ROLE = PATH_ROLE + 1
-    EXPANDED_ROLE = PATH_ROLE + 2
-    OFFSET_ROLE = PATH_ROLE + 3
-    CHILDREN_ROLE = PATH_ROLE + 4
-    PAGE_SIZE = 200
 
     def __init__(self, window, side):
         super().__init__(window)
@@ -73,131 +53,37 @@ class SourceFolders(QObject):
         side.parentWidget().setStyleSheet(SIDEBAR_STYLE)
         self.tree = window.tree
         self.fs = window.folder_model
-        self.db = window.session_store.connection
         self.catalog_paths = ()
         self.current_roots = ()
         self.current_source = None
-        self.pins = {}
-        self.pinned_only = False
 
         position = side.indexOf(self.tree)
-        tabs = QHBoxLayout()
-        tabs.setSpacing(3)
-        self.group = QButtonGroup(self)
-        self.pinned = QPushButton("Ghim")
-        self.unpinned = QPushButton("Chưa ghim")
-        for button, name, pinned in (
-            (self.pinned, "otis-pinned", True),
-            (self.unpinned, "otis-unpinned", False),
-        ):
-            button.setObjectName(name)
-            button.setCheckable(True)
-            button.setAccessibleName(button.text())
-            self.group.addButton(button)
-            button.clicked.connect(lambda checked, value=pinned: self.set_tab(value))
-            tabs.addWidget(button)
-        self.unpinned.setChecked(True)
-        tabs.addStretch()
-        self.pin = QToolButton()
-        self.pin.setFixedSize(25, 25)
-        self.pin.setObjectName("otis-pin-folder")
-        self.pin.clicked.connect(self.toggle_pin)
-        tabs.addWidget(self.pin)
-        self.open_pin_button = QPushButton("Mở thư mục")
-        self.open_pin_button.clicked.connect(self.open_current_pin)
-        self.open_pin_button.hide()
-        tabs.addWidget(self.open_pin_button)
-        side.insertLayout(position, tabs)
-
         self.search = QLineEdit()
         self.search.setObjectName("otis-folder-search")
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Lọc thư mục")
         self.search.setAccessibleName("Lọc thư mục")
-        side.insertWidget(position + 1, self.search)
+        side.insertWidget(position, self.search)
         self.results = FolderResults()
         self.results.setObjectName("otis-folder-results")
         self.results.setAccessibleName("Thư mục nguồn phù hợp")
         self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.results.itemClicked.connect(self._choose_result)
-        self.results.itemActivated.connect(self._choose_result)
-        self.results.itemDoubleClicked.connect(self.toggle_pin_row)
-        self.results.openPinnedRequested.connect(self.open_current_pin)
-        self.results.currentItemChanged.connect(self._update_pin)
+        self.results.sourceRequested.connect(self._choose_result)
         side.insertWidget(position + 2, self.results, 1)
-        self.empty = QLabel()
+        self.empty = QLabel("Không có thư mục phù hợp.")
         self.empty.setWordWrap(True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignTop)
         side.insertWidget(position + 3, self.empty, 1)
+        self.choose = action("Chọn thư mục", self._confirm)
+        side.insertWidget(position + 4, self.choose)
+        self.tree.selectionModel().currentChanged.connect(self._update_choice)
+        self.results.currentItemChanged.connect(self._update_choice)
         self.search.textChanged.connect(self.render)
         self.fs.directoryLoaded.connect(self._directory_loaded)
-        self._read_pins()
         self.render()
-
-    def _read_pins(self):
-        if self.db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='otis_folder_pins'"
-        ).fetchone():
-            saved = dict(self.db.execute("SELECT path_key, path FROM otis_folder_pins"))
-            changed = self.pins.keys() ^ saved.keys()
-            parents = {Path(saved.get(key) or self.pins[key]).parent for key in changed}
-            self.pins = saved
-            for path in parents:
-                self._hide_pinned_rows(self.fs.index(str(path)))
-
-    @staticmethod
-    def _key(path):
-        return os.path.normcase(str(path))
-
-    def _pin_target(self):
-        if self.pinned_only and self.results.currentItem() is not None:
-            value = self.results.currentItem().data(self.PATH_ROLE)
-            return Path(value) if value else None
-        return self.active_source()
 
     def active_source(self):
         return self.window._selected_source_folder()
-
-    def _update_pin(self, *_):
-        path = self._pin_target()
-        pinned = path is not None and self._key(path) in self.pins
-        label = "Bỏ ghim thư mục" if pinned else "Ghim thư mục đang chọn"
-        self.pin.setIcon(icon("pin", "#d7b66d" if pinned else "#a3afc2"))
-        self.pin.setToolTip(label)
-        self.pin.setAccessibleName(label)
-        self.pin.setEnabled(path is not None)
-        self.open_pin_button.setEnabled(self.pinned_only and self.results.currentItem() is not None)
-
-    def toggle_pin(self):
-        path = self._pin_target()
-        if path is None:
-            return
-        key = self._key(path)
-        adding = key not in self.pins
-        try:
-            with atomic_write(self.db):
-                self.db.execute(
-                    "CREATE TABLE IF NOT EXISTS otis_folder_pins "
-                    "(path_key TEXT PRIMARY KEY, path TEXT NOT NULL)"
-                )
-                if adding:
-                    self.db.execute("INSERT OR IGNORE INTO otis_folder_pins VALUES (?,?)",
-                                    (key, str(path)))
-                else:
-                    self.db.execute("DELETE FROM otis_folder_pins WHERE path_key=?", (key,))
-            self._read_pins()
-        except sqlite3.Error:
-            self.window.status_label.setText("Không thể lưu danh sách thư mục đã ghim.")
-            return
-        self.set_tab(adding)
-
-    def set_tab(self, pinned):
-        self.pinned_only = pinned
-        self.open_pin_button.setVisible(pinned)
-        self.results.pinned_mode = pinned
-        (self.pinned if pinned else self.unpinned).setChecked(True)
-        self._read_pins()
-        self.render()
 
     def set_sources(self, roots):
         source = self.active_source()
@@ -205,27 +91,15 @@ class SourceFolders(QObject):
             return
         self.current_roots = roots
         self.current_source = source
-        if source is not None and source.is_dir():
-            # Follow selections outside the user's home, including removable drives.
-            home = Path.home()
-            root = home if source != home and source.is_relative_to(home) else source.parent
-            current_root = Path(self.fs.filePath(self.tree.rootIndex()))
-            if (self.window.launch_workflow_version < 3 or source == current_root
-                    or not source.is_relative_to(current_root)):
-                self.tree.setRootIndex(self.fs.setRootPath(str(root)))
+        if source is not None:
             current = self.fs.index(str(source))
-            self.tree.setCurrentIndex(current)
-            self.tree.scrollTo(current)
+            if current.isValid():
+                self.tree.setCurrentIndex(current)
+                self.tree.scrollTo(current)
         self.render()
 
-    def _hide_pinned_rows(self, parent):
-        for row in range(self.fs.rowCount(parent)):
-            index = self.fs.index(row, 0, parent)
-            self.tree.setRowHidden(row, parent, self._key(self.fs.filePath(index)) in self.pins)
-
-    def _directory_loaded(self, path):
-        self._hide_pinned_rows(self.fs.index(path))
-        if self.search.text().strip() and not self.pinned_only:
+    def _directory_loaded(self, _path):
+        if self.search.text().strip():
             self.render()
 
     def _search_paths(self):
@@ -235,172 +109,52 @@ class SourceFolders(QObject):
             parent = parent_indexes.pop()
             for row in range(self.fs.rowCount(parent)):
                 index = self.fs.index(row, 0, parent)
-                paths.append(Path(self.fs.filePath(index)))
+                path = self.fs.filePath(index)
+                if path:
+                    paths.append(Path(path))
                 if self.tree.isExpanded(index):
                     parent_indexes.append(index)
         return paths
 
     def render(self, *_):
         query = self.search.text().strip().casefold()
-        listing = bool(query) or self.pinned_only
-        self.tree.setVisible(not listing)
+        self.tree.setVisible(not query)
+        previous = self.results.currentItem()
+        selected = previous.data(self.PATH_ROLE) if previous is not None else self.current_source
         self.results.clear()
-        if listing:
-            paths = (map(Path, self.pins.values()) if self.pinned_only else self._search_paths())
-            unique = {self._key(path): path for path in paths if path}
-            source = self.active_source()
-            for key, path in sorted(unique.items(), key=lambda pair: pair[0]):
-                if not self.pinned_only and key in self.pins:
-                    continue
+        if query:
+            unique = {os.path.normcase(str(path)): path for path in self._search_paths() if path}
+            for key, path in sorted(unique.items()):
                 if query not in str(path).casefold():
                     continue
-                if self.pinned_only:
-                    item = self._pin_item(path, 0)
-                else:
-                    item = QListWidgetItem(self.tree.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon),
-                                           path.name or str(path))
-                    item.setToolTip(str(path))
-                    item.setData(self.PATH_ROLE, str(path))
+                item = QListWidgetItem(self.tree.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon),
+                                       path.name or str(path))
+                item.setToolTip(str(path))
+                item.setData(self.PATH_ROLE, str(path))
                 self.results.addItem(item)
-                if path == source:
+                if selected is not None and os.path.normcase(str(selected)) == key:
                     self.results.setCurrentItem(item)
-        self.results.setVisible(listing and self.results.count() > 0)
-        self.empty.setText("Chưa có thư mục được ghim." if self.pinned_only and not self.pins
-                           else "Không có thư mục phù hợp.")
-        self.empty.setVisible(listing and not self.results.count())
-        self._update_pin()
+        self.results.setVisible(bool(query and self.results.count()))
+        self.empty.setVisible(bool(query and not self.results.count()))
+        self._update_choice()
 
-    def _choose_result(self, item):
-        if not self.pinned_only:
-            self.select(item)
+    def _update_choice(self, *_):
+        self.choose.setEnabled(self.results.currentItem() is not None if self.search.text().strip()
+                               else self.tree.can_confirm())
 
-    @staticmethod
-    def _is_reparse(info):
-        return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-
-    def _pin_caption(self, item):
-        path = Path(item.data(self.PATH_ROLE))
-        mark = "\u25be " if item.data(self.EXPANDED_ROLE) else "\u25b8 "
-        item.setText("    " * item.data(self.DEPTH_ROLE) + mark + (path.name or str(path)))
-
-    def _pin_item(self, path, depth):
-        item = QListWidgetItem(self.tree.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon), "")
-        item.setData(self.PATH_ROLE, str(path))
-        item.setData(self.DEPTH_ROLE, depth)
-        item.setData(self.EXPANDED_ROLE, False)
-        item.setToolTip(str(path))
-        self._pin_caption(item)
-        return item
-
-    def _children(self, path):
-        # Explicitly refuse symlinks/junctions even if is_dir() would follow them.
-        if path.is_symlink() or self._is_reparse(path.lstat()):
-            raise OSError("REPARSE_POINT")
-        children = []
-        with os.scandir(path) as entries:
-            for entry in entries:
-                if entry.name.startswith(".") or entry.is_symlink():
-                    continue
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                if self._is_reparse(entry.stat(follow_symlinks=False)):
-                    continue
-                children.append(entry.path)
-        return sorted(children, key=lambda p: (Path(p).name.casefold(), Path(p).name))
-
-    def _insert_pin_page(self, parent, position, offset):
-        children = parent.data(self.CHILDREN_ROLE) or []
-        depth = parent.data(self.DEPTH_ROLE) + 1
-        end = min(len(children), offset + self.PAGE_SIZE)
-        for value in children[offset:end]:
-            self.results.insertItem(position, self._pin_item(Path(value), depth))
-            position += 1
-        if end < len(children):
-            more = QListWidgetItem("    " * depth + "Xem th\u00eam\u2026")
-            more.setData(self.DEPTH_ROLE, depth)
-            more.setData(self.OFFSET_ROLE, end)
-            self.results.insertItem(position, more)
-
-    def _more_pin_children(self, item):
-        row = self.results.row(item)
-        offset = item.data(self.OFFSET_ROLE)
-        depth = item.data(self.DEPTH_ROLE)
-        if row < 0 or type(offset) is not int or type(depth) is not int:
-            return
-        parent = None
-        for i in range(row - 1, -1, -1):
-            candidate = self.results.item(i)
-            if candidate.data(self.DEPTH_ROLE) == depth - 1:
-                parent = candidate
-                break
-        if parent is None or not parent.data(self.EXPANDED_ROLE):
-            return
-        self.results.takeItem(row)
-        self._insert_pin_page(parent, row, offset)
-        if row < self.results.count():
-            self.results.setCurrentRow(row)
-        self._update_pin()
-
-    def toggle_pin_row(self, item):
-        if not self.pinned_only or item is None:
-            return
-        if item.data(self.PATH_ROLE) is None:
-            self._more_pin_children(item)
-            return
-        row = self.results.row(item)
-        if row < 0:
-            return
-        depth = item.data(self.DEPTH_ROLE)
-        if item.data(self.EXPANDED_ROLE):
-            while row + 1 < self.results.count():
-                following = self.results.item(row + 1)
-                if following.data(self.DEPTH_ROLE) <= depth:
-                    break
-                self.results.takeItem(row + 1)
-            item.setData(self.EXPANDED_ROLE, False)
-            item.setData(self.CHILDREN_ROLE, None)
+    def _confirm(self):
+        if self.search.text().strip():
+            self._choose_result()
         else:
-            path = Path(item.data(self.PATH_ROLE))
-            try:
-                children = self._children(path)
-            except OSError as exc:
-                self.window.status_label.setText(
-                    f"Kh\u00f4ng th\u1ec3 m\u1edf th\u01b0 m\u1ee5c {path}: {exc}")
-                return
-            item.setData(self.CHILDREN_ROLE, children)
-            item.setData(self.EXPANDED_ROLE, True)
-            self._insert_pin_page(item, row + 1, 0)
-        self._pin_caption(item)
-        self._update_pin()
+            self.tree.confirm_selection()
 
-    def open_current_pin(self):
-        if not self.pinned_only:
-            return
-        item = self.results.currentItem()
-        if item is None:
-            return
-        if item.data(self.PATH_ROLE) is None:
-            self._more_pin_children(item)
-        else:
-            self.select(item)
+    def _choose_result(self):
+        self.select(self.results.currentItem())
 
     def select(self, item):
         value = item.data(self.PATH_ROLE) if item is not None else None
-        if not value:
-            return
-        path = Path(value)
-        busy = self.window._active_workers()
-        if self.window.launch_workflow_version >= 3:
-            busy = [w for w in busy if w not in (self.window._analysis_worker, self.window._preview_worker)]
-        if busy or self.window._close_pending:
-            self.window.status_label.setText("Đợi tác vụ hiện tại kết thúc trước khi đổi nguồn.")
-            return
-        if not path.is_dir():
-            self.window.status_label.setText(f"Không tìm thấy thư mục {path}.")
-            return
-        if self.window.launch_workflow_version < 3 and path == self.active_source():
-            return
-        self.window._select_active_source(path)
+        if value:
+            self.window._select_active_source(Path(value))
 
 
 class GalleryActions(QObject):

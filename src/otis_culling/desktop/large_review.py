@@ -271,7 +271,8 @@ class LargeReview(QWidget):
         color = {True: "#7bd2a8", False: "#ed9da1", None: "#b6bfcc"}[outcome]
         if needs_review(record):
             color = "#f4c27d"
-        self.decision.setText(decision_label(record))
+        results = self.review.grid.show_results
+        self.decision.setText(decision_label(record) if results else "")
         self.decision.setStyleSheet(f"color:{color};")
         self.filename.setText(asset.path.name)
         from .photo_actions import label_choices
@@ -294,7 +295,7 @@ class LargeReview(QWidget):
             f'<span style="color:{color}; background-color:#252b34;">&nbsp;{escape(label)}&nbsp;</span>'
             for label, color in labels
         ))
-        self.badges.setVisible(bool(labels))
+        self.badges.setVisible(results and bool(labels))
         self.file_format.setText(asset.path.suffix.lstrip(".").upper() or asset.media_type or "—")
         w, h = asset.width, asset.height
         self.dimensions_heading.setText("Kích thước ảnh" if asset.source_dimensions_known or not (w and h)
@@ -317,7 +318,7 @@ class LargeReview(QWidget):
         else:
             placeholder = {"PENDING": "Chưa có ảnh xem trước", "UNREADABLE": "Không đọc được ảnh",
                            "UNSUPPORTED": "RAW không hỗ trợ"}.get(record.status, "Không có ảnh xem trước")
-        self.preview.set_preview(None if stale else record.thumbnail_png, outcome is False,
+        self.preview.set_preview(None if stale else record.thumbnail_png, results and outcome is False,
                                  asset.path.name, placeholder)
 
     def navigate(self, delta):

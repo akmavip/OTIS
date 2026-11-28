@@ -114,7 +114,7 @@ class PhotoDetailDialog(DetailOverlay):
                  on_set_decision: Callable[[str, bool], None] | None = None,
                  on_keep_pair: Callable[[str, str], int] | None = None,
                  review_model=None,
-                 focus_issue: str | None = None, show_details=False,
+                 focus_issue: str | None = None, show_details=False, show_results=True,
                  require_source_verification: bool = False,
                  enable_prefetch: bool = False,
                  keep_only_keyboard: bool = False,
@@ -132,6 +132,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._source_key = None
         self._raw_frame = QImage()
         self._drawn_evidence = None
+        self._show_results = bool(show_results)
         self._source_stale = False
         self._pressed_choice = None
         self.on_set_decision = on_set_decision
@@ -256,8 +257,10 @@ class PhotoDetailDialog(DetailOverlay):
         evidence_details.addWidget(self.summary)
         self.summary.show()
         self.evidence_button.setChecked(show_details or focus_issue is not None)
-        evidence_area.setVisible(self.evidence_button.isChecked())
-        self.evidence_button.toggled.connect(evidence_area.setVisible)
+        self._evidence_area = evidence_area
+        self.evidence_button.setVisible(self._show_results)
+        evidence_area.setVisible(self._show_results and self.evidence_button.isChecked())
+        self.evidence_button.toggled.connect(lambda checked: evidence_area.setVisible(self._show_results and checked))
         self.evidence_button.toggled.connect(lambda _: self.refresh_current())
 
         self.metadata_label = QLabel()
@@ -725,6 +728,13 @@ class PhotoDetailDialog(DetailOverlay):
         # Also covers finished-but-not-yet-delivered queued signals.
         return self._verified_worker is not None or self._prefetch_worker is not None
 
+    def set_show_results(self, shown):
+        self._show_results = bool(shown)
+        self.evidence_button.setVisible(self._show_results)
+        self._evidence_area.setVisible(self._show_results and self.evidence_button.isChecked())
+        if not self._raw_frame.isNull():
+            self._show_decoded_frame(self.records[self.index], self._raw_frame)
+
     def _show_decoded_frame(self, rec: PhotoAnalysis, frame: QImage, *, reuse_pixels=False):
         self._raw_frame = frame
         if frame.isNull():
@@ -757,7 +767,7 @@ class PhotoDetailDialog(DetailOverlay):
             if specific:
                 regions = specific + regions if self.focus_issue is None else specific
                 relevant.update(rec.decision.issues.intersection(SCENE_CODES))
-        expanded = self.evidence_button.isChecked()
+        expanded = self._show_results and self.evidence_button.isChecked()
         evidence = (frozenset(relevant), tuple(regions), bool(eyes), expanded)
         if reuse_pixels and evidence == self._drawn_evidence:
             return

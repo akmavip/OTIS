@@ -1,25 +1,25 @@
 """Native OTIS review workspace. Commands still use MainWindow's workflow methods."""
 from collections import Counter
 from functools import lru_cache
-from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedLayout, QTreeView,
     QVBoxLayout, QWidget,
 )
 
 from ..photo_grid import PhotoGrid
 from .live_lanes import LiveLanePanel
+from .switch_control import SwitchControl
 
 
 BUTTON_STYLE = """
 QPushButton {
     color:#d5dbe3; background:#20242c; border:1px solid #343b47;
-    border-radius:5px; padding:4px 9px; font:12px 'Segoe UI';
+    border-radius:5px; padding:4px 9px; font:600 12px 'Segoe UI';
 }
 QPushButton:hover { background:#2d333d; border-color:#505866; }
 QPushButton:pressed { background:#171b22; }
@@ -38,7 +38,7 @@ QPushButton#otisNeedsReview {color:#ecc38b; font-weight:600;}
 QPushButton#otisNeedsReview:checked {background:#40321e; border-color:#b28950;}
 QPushButton[otisRole="reject"] {color:#f2a5aa; background:#352128; border-color:#66393f;}
 QPushButton:disabled, QPushButton[otisRole="primary"]:disabled {
-    background:#1a1e24; color:#79818e; border-color:#2e333c;
+    background:#1a1e24; color:#939ca9; border-color:#2e333c;
 }
 QPushButton[otisRole="ghost"]:disabled {background:transparent; border-color:transparent;}
 QPushButton:focus {border:2px solid #e9cb8a;}
@@ -56,7 +56,7 @@ QTreeView::item:selected {background:#30291b; color:#ecd39f;}
 QLabel#otisSideHeading {font:600 13px 'Segoe UI'; color:#dde2e9;}
 QLabel#otisTitle {font:600 21px 'Segoe UI'; color:#f0f1f3;}
 QLabel#otisMuted, QLabel#otisFooterStatus {color:#a6aebc; font:12px 'Segoe UI';}
-QLabel#otisStats {color:#929cab; font:11px 'Segoe UI';}
+QLabel#otisStats {color:#a7b0bd; font:11px 'Segoe UI';}
 QLineEdit, QComboBox {
     background:#1c2027; color:#d6dce5; border:1px solid #343b46;
     border-radius:5px; padding:4px 7px; font:12px 'Segoe UI'; selection-background-color:#705a34;
@@ -96,7 +96,7 @@ _PATHS = {
     "list": "M8 5h13M8 12h13M8 19h13M2 4h2v2H2zM2 11h2v2H2zM2 18h2v2H2z",
     "check": "m5 12 4 4L19 6",
     "close": "m6 6 12 12M6 18 18 6",
-    "pin": "m16 3 5 5-3 1-4 5-1 4-7-7 4-1 5-4zM8 16l-5 5",
+    "bell": "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-9 12a3 3 0 0 0 6 0",
     "forward": "m10 5 7 7-7 7",
     "back": "m14 5-7 7 7 7",
     "play": "m8 4 12 8-12 8z",
@@ -190,59 +190,22 @@ def make_header(window, outer):
 
 
 class SourceTree(QTreeView):
-    """Select a source on a single row click, and expand on a double-click."""
+    """Only an explicit confirmation emits a source directory."""
 
     sourceSelected = Signal(QModelIndex)
 
-    def __init__(self):
-        super().__init__()
-        self._pending_source = QPersistentModelIndex()
-        self._single_click = QTimer(self)
-        self._single_click.setSingleShot(True)
-        self._single_click.setTimerType(Qt.TimerType.PreciseTimer)
-        self._single_click.timeout.connect(self._select_pending)
-        self._double_release = False
+    def can_confirm(self):
+        index = self.currentIndex()
+        return index.isValid() and bool(self.model().filePath(index)) and self.model().isDir(index)
 
-    def _select_pending(self):
-        index = QModelIndex(self._pending_source)
-        self._pending_source = QPersistentModelIndex()
-        if index.isValid():
-            self.sourceSelected.emit(index)
-
-    def mouseReleaseEvent(self, event):
-        super().mouseReleaseEvent(event)
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        if self._double_release:
-            self._double_release = False
-            return
-        point = event.position().toPoint()
-        index = self.indexAt(point)
-        if index.isValid() and self.visualRect(index).contains(point):
-            if self._single_click.isActive():
-                self._select_pending()
-            self._pending_source = QPersistentModelIndex(index)
-            self._single_click.start(QApplication.doubleClickInterval())
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._single_click.stop()
-            self._pending_source = QPersistentModelIndex()
-            self._double_release = True
-            point = event.position().toPoint()
-            index = self.indexAt(point)
-            if index.isValid() and self.visualRect(index).contains(point):
-                if self.model().hasChildren(index):
-                    self.setExpanded(index, not self.isExpanded(index))
-                event.accept()
-                return
-        super().mouseDoubleClickEvent(event)
+    def confirm_selection(self):
+        if self.can_confirm():
+            self.sourceSelected.emit(self.currentIndex())
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            index = self.currentIndex()
-            if index.isValid():
-                self.sourceSelected.emit(index)
+            if not event.isAutoRepeat():
+                self.confirm_selection()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -254,27 +217,22 @@ def make_sidebar(window, body):
     side = QVBoxLayout(sidebar)
     side.setContentsMargins(14, 16, 14, 14)
     side.setSpacing(8)
-    title = QLabel("Thư mục")
+    title = QLabel("This PC")
     title.setObjectName("otisSideHeading")
     side.addWidget(title)
 
     window.folder_model = QFileSystemModel(window)
-    window.folder_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
-    home = str(Path.home())
-    window.folder_model.setRootPath(home)
-    window.tree = SourceTree() if window.launch_workflow_version >= 3 else QTreeView()
+    window.folder_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Drives | QDir.Filter.NoDotAndDotDot)
+    window.folder_model.setRootPath("")
+    window.tree = SourceTree()
     window.tree.setModel(window.folder_model)
-    window.tree.setRootIndex(window.folder_model.index(home))
+    window.tree.setAccessibleName("This PC")
     window.tree.setHeaderHidden(True)
     window.tree.setIndentation(13)
     window.tree.setUniformRowHeights(True)
     for column in (1, 2, 3):
         window.tree.hideColumn(column)
-    if window.launch_workflow_version >= 3:
-        window.tree.sourceSelected.connect(window._tree_clicked)
-    else:
-        window.tree.clicked.connect(window._tree_clicked)
-        window.tree.activated.connect(window._tree_activated)
+    window.tree.sourceSelected.connect(window._tree_clicked)
     side.addWidget(window.tree, 1)
 
     history, history_row = row()
@@ -542,8 +500,7 @@ def make_toolbar(window, layout):
     evidence.addWidget(window.context_count)
     evidence.addStretch()
     bar.addStretch()
-    window.show_results_toggle = QCheckBox("Hiện kết quả lọc")
-    window.show_results_toggle.setChecked(window.launch_workflow_version < 3)
+    window.show_results_toggle = SwitchControl("Hiện kết quả lọc")
     window.show_results_toggle.setToolTip("Chỉ đổi hiển thị, không đổi kết quả phân tích")
     window.show_results_toggle.toggled.connect(window.set_show_filter_results)
     bar.addWidget(window.show_results_toggle)
@@ -598,7 +555,7 @@ def make_gallery(window, layout):
     stack.setStackingMode(QStackedLayout.StackingMode.StackAll)
     stack.setContentsMargins(0, 0, 0, 0)
     window.grid = PhotoGrid(window.model)
-    window.grid.set_show_results(window.launch_workflow_version < 3)
+    window.grid.set_show_results(False)
     window.grid.keepRequested.connect(window.toggle_keep)
     window.grid.keep_only_keyboard = window.launch_workflow_version >= 3
     window.grid.keepOnlyRequested.connect(window.keep_photo)
