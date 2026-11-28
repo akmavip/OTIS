@@ -167,9 +167,10 @@ def _select_visible_photo(grid, visible):
 
 def measure(profile, run_id, source, expected_count, *, timeout_ms):
     """Exercise the production history async load, real paint and a single selection."""
-    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt
     from PySide6.QtWidgets import QApplication
     from otis_culling.app import MainWindow
+    from otis_culling.core import disposition
 
     _validate_catalog(profile, run_id, source, expected_count)
     if QApplication.instance() is not None:
@@ -207,13 +208,27 @@ def measure(profile, run_id, source, expected_count, *, timeout_ms):
             raise RuntimeError(window.last_error or "history failed before viewport ready")
         ready_at, paint = ready[0]
         visible = set(window.grid.history_visible_ids())
+        model = window.model
+        active_filter = model.active_filter
+        # The history snapshot holds every photo; the V3 grid opens on a single
+        # outcome category. Verify the displayed IDs independently of the grid's index.
+        expected_ids = {row.asset.asset_id for row in model.analyses
+                        if active_filter == "ALL" or disposition(row).upper() == active_filter}
+        displayed_count = model.rowCount()
+        displayed_ids = {model.index(i, 0).data(Qt.ItemDataRole.UserRole) for i in range(displayed_count)}
+        projection_matches = (active_filter in {"ALL", "KEEP", "REVIEW", "REJECT"}
+                              and model.issue_filter == "ANY" and displayed_count == len(expected_ids)
+                              and displayed_ids == expected_ids)
+        report.update(backing_row_count=len(model.analyses), displayed_row_count=displayed_count,
+                      expected_displayed_row_count=len(expected_ids), active_filter=active_filter,
+                      projection_matches=projection_matches)
         report.update(ready_generation=generation, viewport_ready_seconds=ready_at - started,
                       visible_card_count=len(visible), painted_card_count=len(visible & paint),
                       viewport_size=[window.grid.viewport().width(), window.grid.viewport().height()])
         if (window._history_loading or not window.grid.isEnabled() or not window.grid.isVisible() or
                 window._active_catalog_run_id != run_id or window._history_generation != generation or
-                window.model.rowCount() != expected_count or not visible or window._history_stale_ids or
-                not visible.issubset(paint)):
+                len(model.analyses) != expected_count or not projection_matches or not visible or
+                window._history_stale_ids or not visible.issubset(displayed_ids & paint)):
             raise RuntimeError("history ready did not include verified painted pixels across the first viewport")
         report["selection_verified"] = _select_visible_photo(window.grid, visible)
         if not report["selection_verified"] or window._analysis_worker is not None:
