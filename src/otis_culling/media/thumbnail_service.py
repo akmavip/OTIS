@@ -39,6 +39,11 @@ class ThumbnailService:
                 orientation = int(image.getexif().get(274, 1))
                 icc = image.info.get("icc_profile") or b""
                 icc_hash = sha256(icc).hexdigest() if icc else ""
+                scaled_decode = image.format in ("JPEG", "MPO") and max(image.size) > size
+                # MPO's primary JPEG frame now uses draft decoding too. A
+                # version change keeps its old full-decode previews distinct.
+                decode_version = ("preview-decode-v3" if scaled_decode and image.format == "MPO"
+                                  else "preview-decode-v2")
                 key = CacheKey(
                     asset_id=str(asset.asset_id),
                     source_path=str(source.resolve()),
@@ -47,7 +52,7 @@ class ThumbnailService:
                     size=size,
                     exif_orientation=orientation,
                     icc_hash=icc_hash,
-                    decoder_version=decoder_version + ':preview-decode-v2',
+                    decoder_version=f"{decoder_version}:{decode_version}",
                 )
                 cached = self.cache.get(key)
                 if cached is not None:
@@ -58,7 +63,7 @@ class ThumbnailService:
                 # original. This path is display-only; scoring and source ROI
                 # refinement still use their original pixel contract.
                 started = perf_counter()
-                if image.format == "JPEG" and max(image.size) > size:
+                if scaled_decode:
                     scale = size / max(image.size)
                     image.draft(image.mode, tuple(max(1, round(v * scale)) for v in image.size))
                 decoded_pixels = image.width * image.height
@@ -76,7 +81,11 @@ class ThumbnailService:
                     image = image.convert("RGB")
                 image.thumbnail((size, size), Image.Resampling.LANCZOS)
                 output = BytesIO()
-                image.save(output, format="PNG")
+                if size == 1600:
+                    # Keep detail pixels lossless while shortening cold opens.
+                    image.save(output, format="PNG", compress_level=3)
+                else:
+                    image.save(output, format="PNG")
                 blob = output.getvalue()
                 from ..diagnostics import timing
                 timing.mark("THUMBNAIL_DECODE", elapsed_ms=(perf_counter()-started)*1000,

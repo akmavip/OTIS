@@ -372,3 +372,11 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - `g07-runtime-late-companion-rerun-efe2c28` ghi 1 PASS khi XMP xuất hiện muộn. Lượt phân tích nhận ra nhóm tệp đã đổi. Lượt dùng cache đợi đủ nhóm, chỉ tra một bản ghi và không chạy thêm phép đo.
 - `g07-runtime-cache-regression-rerun-efe2c28` ghi 135 PASS với đúng danh sách ca hồi quy G7 đã dùng trên 797e906. Cả hai lượt đều exit 0 và không còn PID con. Receipt và JUnit nằm trong thư mục `runs` của campaign QA V5.
 - Chưa chạy album 844 ảnh. SHA-256 của EXE đang dùng vẫn là `[private-digest]`.
+
+## Task 4.4/5.4 - Giải mã preview MPO có giới hạn và đo tới lần vẽ thật
+
+- Qt trên Windows mở bản sao hồ sơ Standard đã đóng của 20 ảnh được duyệt. Cả 20 tệp có đuôi JPG và bộ giải mã nhận diện là MPO. QTest đo từ thao tác mở hoặc nhấn nút tới sự kiện vẽ ảnh có pixel. Xác nhận đúng SHA, cache hit/miss thật, cả hai khóa đã prefetch trước khi chuyển cặp, không khởi động phân tích và catalog giữ nguyên.
+- `g07-bounded-mpo-preview-red` chứng minh bản cũ giải mã đủ 33.554.432 pixel cho MPO tổng hợp 8192×4096. Preview mới dùng draft trên khung JPEG chính của MPO, đổi riêng khóa cache của MPO đủ lớn sang v3, giữ EXIF/ICC và kết quả phân tích nguồn. Nén PNG mức 3 chỉ cho preview 1600 px. Sáu cặp phép đo nén giữ RGB SHA-256 và tăng kích thước PNG trung vị 3,95%.
+- `g07-preview-final-disk-regression` ghi 50 PASS, gồm cache cũ qua đọc lại từ đĩa, ảnh JPEG/MPO, hủy, worker và preview. `g07-runtime-cache-regression-after-preview` ghi 135 PASS. Hai lượt đều exit 0 với cùng source digest và không còn PID.
+- `g12-detail-paint-mpo-png-final-100` / `-125` hoàn tất exit 0. Ảnh đơn MPO chưa cache giảm p95 từ 692,5/683,0 ms xuống 407,4/409,6 ms (3 ảnh mỗi mức). Cặp đã prefetch đạt p95 178,2/189,6 ms (6 cặp mỗi mức). Hai nút Vừa khung và Thu phóng đều dưới 100 ms p95 (15 lần mỗi nút ở mỗi mức). Ảnh đơn có cache còn vượt mục tiêu 150 ms, p95 229,7/240,0 ms (15 lần mỗi mức).
+- Kết quả là phép đo mã nguồn Qt. Chưa xác minh mốc JPEG thường trên tập này, độ trễ của gói EXE mới hoặc mốc mở lịch sử album 844. EXE đang dùng giữ nguyên.
