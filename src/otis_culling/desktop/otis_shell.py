@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
 
 from ..photo_grid import PhotoGrid
 from .live_lanes import LiveLanePanel
+from .progress_page import progress_value
+from ..workflows.events import RunPhase
 from .switch_control import SwitchControl
 
 
@@ -527,8 +529,8 @@ def make_progress(window, layout):
     window.phase_label.setWordWrap(True)
     progress.addWidget(window.phase_label)
     window.progress_bar = QProgressBar()
-    window.progress_bar.setRange(0, 100)
-    window.progress_bar.setValue(0)
+    window.progress_bar.setRange(0, progress_value(100.))
+    window.progress_bar.setValue(progress_value(0.))
     window.progress_bar.setTextVisible(False)
     window.progress_bar.setFixedHeight(6)
     progress.addWidget(window.progress_bar, 1)
@@ -744,7 +746,9 @@ class ShellState(QObject):
         w.pause_button.setVisible(w.pause_button.isEnabled())
         w.resume_button.setVisible(w.resume_button.isEnabled())
         w.cancel_button.setVisible(analyzing)
-        w.progress_panel.setVisible(analyzing or scanning or w.resume_button.isEnabled())
+        finished = (w.analysis_finished and not w._history_active
+                    and w.live_progress.current_phase == RunPhase.COMPLETE)
+        w.progress_panel.setVisible(analyzing or scanning or w.resume_button.isEnabled() or finished)
         self.empty()
 
     def counts(self, total, kept, rejected, review):

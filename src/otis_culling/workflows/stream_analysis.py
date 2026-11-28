@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from contextlib import nullcontext
 from copy import deepcopy
 from hashlib import sha1
 from pathlib import Path
@@ -13,6 +14,7 @@ from ..engine import analyze_asset, apply_duplicate_groups, finalize_groups
 from ..sources.compat import to_legacy_assets
 from ..sources.fingerprints import FingerprintCancelled
 from ..sources.scanner import ScanOptions, SourceScanner, pair_physical
+from .events import RunPhase
 
 
 def source_roots(jpg_folder, raw_folder, mode):
@@ -29,7 +31,7 @@ def source_roots(jpg_folder, raw_folder, mode):
     return SourceRoots(root(jpg_folder, "JPG"), root(raw_folder, "RAW"), SourceMode(mode))
 
 
-def scan_events(scanner, roots, options, should_cancel):
+def scan_events(scanner, roots, options, should_cancel, progress_clock=None):
     """One enumerator, two waiting batches. Closing the consumer always joins it."""
     queue = Queue(maxsize=2)
     stop = Event()
@@ -50,12 +52,13 @@ def scan_events(scanner, roots, options, should_cancel):
         raise FingerprintCancelled()
 
     def produce():
-        try:
-            report = scanner.scan(roots, options, token, on_batch=lambda batch: put("batch", batch))
-            put("complete", report)
-        except Exception as exc:
-            if not token.is_cancelled():
-                put("error", exc)
+        with progress_clock.participant() if progress_clock is not None else nullcontext():
+            try:
+                report = scanner.scan(roots, options, token, on_batch=lambda batch: put("batch", batch))
+                put("complete", report)
+            except Exception as exc:
+                if not token.is_cancelled():
+                    put("error", exc)
 
     worker = Thread(target=produce, name="OTIS source enumeration")
     worker.start()
@@ -79,7 +82,8 @@ def scan_events(scanner, roots, options, should_cancel):
 def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
                    resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
-                   scanner=None, on_group_progress=None):
+                   scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
+                   progress_clock=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
     options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
     if checkpoint_store is not None and (force_cold or not resume_cached):
@@ -93,6 +97,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
     recent = deque(maxlen=128)
     published = set()
     raw_reused = set()
+    samples = {}
     family_counts = {}
     found = 0
 
@@ -103,10 +108,13 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
             return
         # The final pass verifies every physical member by hash. A changed primary
         # invalidates visual evidence, whereas a new RAW/XMP only updates its family.
+        captured = []
         row = analyze_asset(asset, settings, prior=prior, face_analyzer=face_analyzer,
                             should_cancel=should_cancel, checkpoint_store=checkpoint_store,
                             resume_cached=resume_cached, force_cold=force_cold,
-                            raw_reused=raw_reused, publish_raw=final)
+                            raw_reused=raw_reused, publish_raw=final,
+                            on_sample=captured.append if on_sample is not None else None,
+                            active_time=progress_clock.now if progress_clock is not None else None)
         if should_cancel():
             raise FingerprintCancelled()
         # The worker already durably wrote the prior row. Compare the complete
@@ -114,10 +122,21 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
         if checkpoint_store is not None and row != prior:
             checkpoint_store.put(row)
         records[asset.asset_id] = row
+        sample_changed = False
+        if captured:
+            sample = captured[0]
+            previous = samples.get(asset.asset_id)
+            sample_changed = previous is None or sample[3] != previous[3]
+            if sample_changed:
+                samples[asset.asset_id] = sample
         if not publish:
             return
         first = asset.asset_id not in published
         published.add(asset.asset_id)
+        # A RAW primary can be scored before its canonical membership is known.
+        # Publish its original sample only if the final manifest keeps that ID.
+        if on_sample is not None and (first or sample_changed):
+            on_sample(samples[asset.asset_id])
         changed = first or (row.source_fingerprints, row.status, row.asset) != (
             prior.source_fingerprints, prior.status, prior.asset)
         if changed and on_photo:
@@ -130,7 +149,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 apply_duplicate_groups(snapshots, settings, provisional=True)
                 on_live_groups(snapshots)
 
-    events = scan_events(scanner or SourceScanner(), roots, options, should_cancel)
+    events = scan_events(scanner or SourceScanner(), roots, options, should_cancel, progress_clock)
     try:
         for kind, value in events:
             if kind == "batch":
@@ -162,6 +181,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     for member in by_stem[key]:
                         if member.media_type == "RAW" and member.asset_id not in primary_ids:
                             records.pop(member.asset_id, None)
+                            samples.pop(member.asset_id, None)
             else:
                 by_stem.clear()
                 manifest = to_legacy_assets(value, roots)
@@ -175,6 +195,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 ordered = [records[a.asset_id] for a in manifest]
                 from ..diagnostics import timing
                 timing.mark("FINALIZE_START", photos=len(ordered))
+                if on_phase is not None:
+                    on_phase(RunPhase.GROUPING)
                 finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
                                 force_cold=force_cold)
                 timing.mark("FINALIZE_END")

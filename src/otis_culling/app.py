@@ -11,7 +11,6 @@ import sqlite3
 from dataclasses import replace
 import sys
 import time
-import math
 from hashlib import sha1
 from pathlib import Path
 from threading import Semaphore
@@ -40,16 +39,14 @@ from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
 from .desktop.review_controller import ReviewHistory
 from .desktop.switch_control import SwitchControl
-from .desktop.progress_page import LiveProgressController
+from .desktop.progress_page import LiveProgressController, ProgressCadence, measurement_text, percent_text, progress_value
 from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWorker
-from .workflows.events import RunPhase
+from .workflows.events import ActivePipelineClock, RunPhase
 from .storage.session_catalog import SessionCatalog
 from .storage.transactions import atomic_write
 
 
 _FONT_READY = False
-LIVE_PROGRESS_MS = 2000
-LIVE_STATS_S = 5.0
 
 
 def ensure_windows_fonts():
@@ -377,6 +374,9 @@ class AnalysisWorker(QThread):
     grouping = Signal(int, int)
     photo = Signal(object)
     groups = Signal(object)
+    sample = Signal(object)
+    phase_changed = Signal(str)
+    remaining_origin = Signal(str)
     completed = Signal(object)
     failed = Signal(str)
 
@@ -393,6 +393,7 @@ class AnalysisWorker(QThread):
         if self.settings.workflow_version >= 3 and assets_override is None:
             self.photo.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
             self.groups.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
+            self.sample.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
         self.source_roots = None
         self.checkpoint_path = None
         self.resume_cached = False
@@ -404,6 +405,7 @@ class AnalysisWorker(QThread):
         self.run_generation = None
         self._outcome_emitted = False
         self.cancel_token = CancelToken()
+        self.progress_clock = ActivePipelineClock()
         self._completed_results = None
         self._failure_message = None
         self.finished.connect(self._publish_outcome, Qt.ConnectionType.QueuedConnection)
@@ -450,10 +452,22 @@ class AnalysisWorker(QThread):
                 signal.emit(payload)
                 return
 
+    def _cancel_requested(self) -> bool:
+        return self.isInterruptionRequested() or self.cancel_token.is_cancelled()
+
     def should_cancel(self) -> bool:
-        return self.isInterruptionRequested() or not self.cancel_token.wait_if_paused()
+        if self._cancel_requested():
+            return True
+        if self.cancel_token.is_paused:
+            with self.progress_clock.waiting():
+                return not self.cancel_token.wait_if_paused()
+        return False
 
     def run(self):
+        with self.progress_clock.participant():
+            self._run_analysis()
+
+    def _run_analysis(self):
         analyzer = None
         checkpoint = None
         raw_signature = None
@@ -510,25 +524,35 @@ class AnalysisWorker(QThread):
                     measurement_signature=raw_signature, defer_observations=raw_signature is not None)
             analyzer = IsolatedFaceAnalyzer(
                 face_path, blink_path, self.settings,
-                should_cancel=self.should_cancel,
+                # Its native child can still be measuring. Cooperatively pause
+                # at the pipeline gates once that measurement has returned.
+                should_cancel=self._cancel_requested,
             )
+            self.phase_changed.emit(RunPhase.SCANNING)
+            cold = (self.force_cold or checkpoint is None
+                    or (not self.resume_cached and not checkpoint.raw_observations_configured))
+            self.remaining_origin.emit("INFERENCE" if cold else "UNKNOWN")
             callbacks = dict(
                 on_progress=self.progress.emit,
                 on_photo=lambda record, i, n: self.photo.emit(record),
                 should_cancel=self.should_cancel, face_analyzer=analyzer,
                 checkpoint_store=checkpoint, resume_cached=self.resume_cached, force_cold=self.force_cold,
                 on_live_groups=self.groups.emit, on_group_progress=self.grouping.emit,
+                on_sample=self.sample.emit, on_phase=self.phase_changed.emit,
             )
             if self.settings.workflow_version >= 3 and self.assets_override is None:
                 from .workflows.stream_analysis import analyze_stream, source_roots
                 roots = source_roots(*self.source_roots, self.settings.source_mode)
                 callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
                 callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
+                callbacks["on_sample"] = lambda sample: self._deliver(self.sample, sample)
                 results = analyze_stream(roots, self.settings, on_found=self.found.emit,
-                                         on_manifest=self.manifest.emit, **callbacks)
+                                         on_manifest=self.manifest.emit, progress_clock=self.progress_clock,
+                                         **callbacks)
             else:
                 results = analyze_folder(self.folder, self.settings,
-                                         assets_override=self.assets_override, **callbacks)
+                                         assets_override=self.assets_override,
+                                         active_time=self.progress_clock.now, **callbacks)
             self.runtime_model_problems = runtime_problems(results, self.model_health)
             if self.model_health and not self.should_cancel():
                 current = check_model_health(self.settings, probe=False, cpu_fallback=self.cpu_fallback)
@@ -1049,6 +1073,7 @@ class MainWindow(QMainWindow):
         self._live_render_timer.setInterval(50)
         self._live_render_timer.timeout.connect(self._render_live_updates)
         self._live_clock = time.monotonic
+        self._progress_cadence = ProgressCadence(lambda: self._live_clock())
         self._reset_live_render()
         self._preview_worker: PreviewWorker | None = None
         self._card_worker = None
@@ -1329,8 +1354,7 @@ class MainWindow(QMainWindow):
         self.live_analyzed_count = 0
         self.analyze_button.setEnabled(False)
         self.live_progress.phase(RunPhase.SCANNING)
-        self.progress_bar.setValue(0)
-        self.phase_label.setText(self.live_progress.label)
+        self._show_progress()
         self.status_label.setText("Đang quét ảnh nguồn (chưa chấm AI)…")
         self._preview_worker = PreviewWorker(
             self.source_folder, self.settings.source_mode, self.raw_folder, self,
@@ -1543,12 +1567,9 @@ class MainWindow(QMainWindow):
         self._reset_live_render()
         self._live_run_id = f"ui-run-{self._live_generation}"
         self.live_lanes.start(self._live_run_id, self._live_generation, keep_counts=resume_cached)
-        self.live_lanes.update_progress(0, len(self._preview_assets))
         self.live_lanes.setVisible(True)
-        self.live_progress.phase(RunPhase.ANALYZING,total=len(self._preview_assets))
-        self.progress_bar.setValue(self.live_progress.percent)
-        self.phase_label.setText(self.live_progress.label)
-        self.status_label.setText("Đang chấm ảnh… (có thể xem ảnh trong khi chạy)")
+        self.live_progress.phase(RunPhase.INITIALIZING)
+        self._render_live_updates(force=True)
         self._analysis_worker = AnalysisWorker(
             self.source_folder or self.raw_folder,
             self.settings, None if streaming else list(self._preview_assets), self
@@ -1563,8 +1584,9 @@ class MainWindow(QMainWindow):
         if streaming:
             self._analysis_worker.found.connect(self._stream_found)
             self._analysis_worker.manifest.connect(self._stream_manifest)
-            self.phase_label.setText("Tìm và phân tích ảnh")
-            self.status_label.setText("Đã tìm 0 · Đã phân tích 0")
+        self._analysis_worker.phase_changed.connect(self._analysis_phase)
+        self._analysis_worker.remaining_origin.connect(self._analysis_origin)
+        self._analysis_worker.sample.connect(self._analysis_sample)
         self._analysis_worker.progress.connect(self._analysis_progress)
         self._analysis_worker.grouping.connect(self._grouping_progress)
         self._analysis_worker.photo.connect(self._analysis_live_photo)
@@ -1592,7 +1614,38 @@ class MainWindow(QMainWindow):
         self._preview_assets = list(assets)
         self.preview_complete = True
         self._scan_diagnostics = list(dict.fromkeys(d.partition(":")[0] for d in diagnostics))
-        self.phase_label.setText("Đối chiếu nguồn và nhóm ảnh")
+        self.live_progress.reconcile_manifest(asset.asset_id for asset in assets)
+        self.live_analyzed_count = self.live_progress.analyzed
+        self._render_live_updates(force=True)
+
+    @Slot(str)
+    def _analysis_phase(self, phase):
+        if not self._accept_analysis_event():
+            return
+        if self.live_progress.current_phase != phase:
+            total = len(self._preview_assets) if self.launch_workflow_version < 3 else None
+            self.live_progress.phase(RunPhase(phase), total=total)
+            self._render_live_updates(force=True)
+
+    @Slot(str)
+    def _analysis_origin(self, origin):
+        if self._accept_analysis_event():
+            self.live_progress.set_remaining_origin(origin)
+
+    @Slot(object)
+    def _analysis_sample(self, sample):
+        if not self._accept_analysis_event():
+            return
+        progress = self.live_progress
+        first = progress.current_phase == RunPhase.SCANNING
+        if first:
+            progress.phase(RunPhase.ANALYZING)
+        progress.record_sample(*sample)
+        self.live_analyzed_count = progress.analyzed
+        if first:
+            self._render_live_updates(force=True)
+        else:
+            self._schedule_live_update()
 
     def _review_now(self):
         from .desktop.review_order import first_ready_review
@@ -1623,12 +1676,8 @@ class MainWindow(QMainWindow):
                 record,run_id=self._live_run_id,
                 generation=self._live_generation
             )
-        if self.settings.workflow_version >= 3:
-            self.live_analyzed_count = len(self.model.analyses)
-            if needs_review(record):
-                self.review_now_button.setEnabled(True)
-        else:
-            self.live_analyzed_count += 1
+        if self.settings.workflow_version >= 3 and needs_review(record):
+            self.review_now_button.setEnabled(True)
         self._schedule_live_update()
 
     @Slot(object)
@@ -1697,110 +1746,74 @@ class MainWindow(QMainWindow):
 
     def _reset_live_render(self):
         self._live_render_timer.stop()
-        self._pending_live_progress = None
-        self._live_progress_dirty = False
-        self._live_stats_dirty = False
+        self._progress_cadence.reset()
         self._live_render_generation = self._live_generation
-        self._last_live_progress = self._last_live_stats = self._live_clock()
         self._live_measurement_label = ""
 
     def _arm_live_render(self):
         if self._live_render_generation != self._live_generation:
             return
-        deadlines = []
-        if self._live_progress_dirty:
-            deadlines.append(self._last_live_progress + LIVE_PROGRESS_MS / 1000)
-        if self._live_stats_dirty:
-            deadlines.append(self._last_live_stats + LIVE_STATS_S)
-        if deadlines:
-            delay_ms = max(1, math.ceil((min(deadlines) - self._live_clock()) * 1000))
-            if not self._live_render_timer.isActive() or self._live_render_timer.remainingTime() > delay_ms:
-                self._live_render_timer.start(delay_ms)
+        delay_ms = self._progress_cadence.delay_ms()
+        if delay_ms is not None and (
+                not self._live_render_timer.isActive() or self._live_render_timer.remainingTime() > delay_ms):
+            self._live_render_timer.start(delay_ms)
 
     def _schedule_live_update(self):
-        if self.launch_workflow_version < 3:
-            if not self._live_render_timer.isActive():
-                self._live_render_timer.start()
-            return
-        self._live_progress_dirty = self._live_stats_dirty = True
+        self._progress_cadence.mark_dirty()
         self._arm_live_render()
+
+    def _show_progress(self):
+        progress = self.live_progress
+        worker = self._analysis_worker
+        paused = worker is not None and worker.isRunning() and worker.is_paused
+        label = progress.label
+        if (self._live_run_id is not None and progress.total is None
+                and progress.current_phase in (RunPhase.SCANNING, RunPhase.ANALYZING)):
+            label = f"Đã tìm {self._found_count} · {label}"
+        if paused:
+            label = "Tạm dừng · " + label
+        self.progress_bar.setValue(progress_value(progress.percent))
+        self.phase_label.setText(f"{label} · {percent_text(progress.percent)}")
+        self.live_lanes.update_progress(progress.analyzed, progress.total, found=self._found_count,
+                                        phase=progress.current_phase, grouped=progress.grouped,
+                                        group_total=progress.group_total)
+        if self._live_run_id is not None and progress.current_phase in (
+                RunPhase.INITIALIZING, RunPhase.SCANNING, RunPhase.ANALYZING, RunPhase.GROUPING, RunPhase.SAVING):
+            self.status_label.setText(label + (" · " + self._live_measurement_label
+                                              if self._live_measurement_label else ""))
 
     def _render_live_updates(self, *, force=False):
         self._live_render_timer.stop()
-        if self.launch_workflow_version < 3:
-            self._render_legacy_live_updates()
-            return
         if self._live_render_generation != self._live_generation:
             return
-        now = self._live_clock()
-        if force or (self._live_stats_dirty and now - self._last_live_stats >= LIVE_STATS_S):
+        show_progress, show_stats = self._progress_cadence.take(force=force)
+        if show_stats:
             self._refresh_counters()
             self.live_lanes.flush()
-            self._last_live_stats = now
-            self._live_stats_dirty = False
-            if self._analysis_worker is None or not self._analysis_worker.is_paused:
-                rate, eta = self.live_progress.speed_per_second, self.live_progress.eta_seconds
-                self.live_lanes.set_speed(rate, eta)
-                self._live_measurement_label = (
-                    f" · {rate:.1f} ảnh/s · còn khoảng {eta:.0f}s"
-                    if rate is not None and eta is not None else "")
-        if force or (self._live_progress_dirty and now - self._last_live_progress >= LIVE_PROGRESS_MS / 1000):
-            self._last_live_progress = now
-            self._live_progress_dirty = False
-            progress, self._pending_live_progress = self._pending_live_progress, None
-            if progress is not None:
-                completed, total = progress
-                self.live_lanes.update_progress(completed, total,
-                    grouping=self.live_progress.current_phase == RunPhase.GROUPING)
-                if self._analysis_worker is None or not self._analysis_worker.is_paused:
-                    self.status_label.setText(f"Chấm ảnh {completed}/{total}" + self._live_measurement_label)
-            elif not self.preview_complete and self._live_run_id and not self._resume_available:
-                self.status_label.setText(f"Đã tìm {self._found_count} · Đã phân tích {self.live_analyzed_count}")
-            self.progress_bar.setValue(self.live_progress.percent)
-            self.phase_label.setText(self.live_progress.label)
+            progress = self.live_progress
+            rate, eta, origin = progress.speed_per_second, progress.eta_seconds, progress.sample_origin
+            self.live_lanes.set_speed(rate, eta, origin)
+            self._live_measurement_label = measurement_text(rate, eta, origin)
+        if show_progress:
+            self._show_progress()
         self._arm_live_render()
-
-    def _render_legacy_live_updates(self):
-        self._refresh_counters()
-        if (self.settings.workflow_version >= 3 and not self.preview_complete
-                and self._live_run_id and not self._resume_available):
-            self.status_label.setText(f"Đã tìm {self._found_count} · Đã phân tích {self.live_analyzed_count}")
-        progress = self._pending_live_progress
-        self._pending_live_progress = None
-        if progress is not None:
-            completed, total = progress
-            self.live_lanes.update_progress(completed, total, grouping=self.live_progress.current_phase == RunPhase.GROUPING)
-            self.progress_bar.setValue(self.live_progress.percent)
-            self.phase_label.setText(self.live_progress.label)
-            if self._analysis_worker is None or not self._analysis_worker.is_paused:
-                rate, eta = self.live_progress.speed_per_second, self.live_progress.eta_seconds
-                self.live_lanes.set_speed(rate, eta)
-                measured = (f" · {rate:.1f} ảnh/s · còn khoảng {eta:.0f}s"
-                            if rate is not None and eta is not None else "")
-                self.status_label.setText(f"Chấm ảnh {completed}/{total}" + measured)
 
     @Slot(int, int)
     def _grouping_progress(self, done: int, total: int):
-        if not self._accept_analysis_event():
-            return
-        self.live_progress.group_advance(done, total)
-        if self.launch_workflow_version >= 3:
+        if self._accept_analysis_event():
+            self.live_progress.group_advance(done, total)
             self._schedule_live_update()
-        else:
-            self.progress_bar.setValue(self.live_progress.percent)
-            self.phase_label.setText(self.live_progress.label)
 
     @Slot(int, int)
     def _analysis_progress(self, i: int, total: int):
         if not self._accept_analysis_event():
             return
-        self.live_progress.advance(i, total)
-        self._pending_live_progress = (i, total)
-        if total and i == total:
-            self.live_progress.phase(RunPhase.GROUPING)
-            if self.launch_workflow_version < 3:
-                self._render_live_updates(force=True)
-                return
+        if self.sender() is self._analysis_worker and self._analysis_worker is not None:
+            # The streaming counter here is final verification, not new photos.
+            if self.live_progress.total is None:
+                self.live_progress.set_total(total)
+        else:
+            self.live_progress.advance(i, total)
         self._schedule_live_update()
 
     @Slot(object)
@@ -1812,7 +1825,10 @@ class MainWindow(QMainWindow):
         self.pause_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
+        self.live_progress.reconcile_manifest(item.asset.asset_id for item in results)
+        self.live_progress.phase(RunPhase.SAVING)
         self._render_live_updates(force=True)
+        self.phase_label.repaint()
         from .storage.review_locks import restore_scan_choice
         for item in results:
             existing = self.model.find(item.asset.asset_id)
@@ -1824,6 +1840,8 @@ class MainWindow(QMainWindow):
             if existing is not None and saved == existing.decision.override:
                 item.decision.revision = max(item.decision.revision, existing.decision.revision)
         if self.settings.workflow_version >= 3 and not results:
+            self.live_progress.phase(RunPhase.FAILED)
+            self._show_progress()
             self.analysis_finished = False
             self._resume_available = True
             self.resume_button.setEnabled(True)
@@ -1835,7 +1853,6 @@ class MainWindow(QMainWindow):
             )
             return
         from .culling.scenes import resolve_manual_choices
-        entry = None
         roots = getattr(self._analysis_worker, "source_roots", None)
         source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
         run_settings = getattr(self._analysis_worker, "settings", self.settings)
@@ -1847,13 +1864,14 @@ class MainWindow(QMainWindow):
                 by_id = {r.asset.asset_id: r for r in updated}
                 results = [by_id.get(r.asset.asset_id, r) for r in results]
             resolve_manual_choices(results)
-            if source_root is not None or raw_root is not None:
-                entry = self.session_catalog.record_run(
-                    source_root, raw_root,
-                    source_mode=run_settings.source_mode,
-                    records=results,
-                    settings=run_settings,
-                )
+            if source_root is None and raw_root is None:
+                raise ValueError("MISSING_SOURCE_SCOPE")
+            entry = self.session_catalog.record_run(
+                source_root, raw_root,
+                source_mode=run_settings.source_mode,
+                records=results,
+                settings=run_settings,
+            )
             timing.mark("DONE_SAVED")
         except Exception as exc:
             # The visible completion/transfer gate follows durable persistence.
@@ -1861,13 +1879,13 @@ class MainWindow(QMainWindow):
             self._active_catalog_run_id = None
             self.transfer_button.setEnabled(False)
             self.analyze_button.setEnabled(self.preview_complete)
-            self.progress_bar.setValue(min(self.progress_bar.value(), 99))
+            self.live_progress.phase(RunPhase.FAILED)
+            self._show_progress()
             self.live_lanes.hide()
-            self.phase_label.setText("Chưa lưu được kết quả")
             self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
             self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
             return
-        self._active_catalog_run_id = entry.run_id if entry is not None else None
+        self._active_catalog_run_id = entry.run_id
         current = self.model.get(self.grid.currentIndex())
         self.model.replace(results)
         if self.settings.workflow_version >= 3:
@@ -1884,8 +1902,7 @@ class MainWindow(QMainWindow):
             )
         self.live_lanes.flush()
         self.live_progress.complete()
-        self.progress_bar.setValue(self.live_progress.percent)
-        self.phase_label.setText("Hoàn tất ba giai đoạn")
+        self._show_progress()
         self._resume_available = False
         self.analysis_finished = True
         self.live_lanes.setVisible(False)
@@ -1958,6 +1975,7 @@ class MainWindow(QMainWindow):
         self.pause_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
+        self.live_progress.phase(RunPhase.FAILED)
         self._render_live_updates(force=True)
         self.live_lanes.hide()
         self.last_error = message
@@ -2659,7 +2677,7 @@ class MainWindow(QMainWindow):
         self.pause_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
-        self.progress_bar.setValue(0)
+        self.progress_bar.setValue(progress_value(0.))
         self.phase_label.setText("Chọn ảnh nguồn")
         self.live_lanes.setVisible(False)
         self.status_label.setText("Chọn thư mục JPG/RAW hoặc mở lịch sử để tiếp tục.")
@@ -2760,7 +2778,7 @@ class MainWindow(QMainWindow):
                 self.pause_button.setEnabled(False)
                 self.resume_button.setEnabled(False)
                 self.cancel_button.setEnabled(False)
-                self.progress_bar.setValue(0)
+                self.progress_bar.setValue(progress_value(0.))
                 self.phase_label.setText("Chọn ảnh nguồn")
                 self._selection_changed()
                 self.status_label.setText("Phiên cũ chưa lưu ảnh. Bấm Phân tích để quét lại nguồn.")
@@ -2784,7 +2802,7 @@ class MainWindow(QMainWindow):
         self.preview_complete = True
         self.analysis_finished = True
         self.live_analyzed_count = len(records)
-        self.progress_bar.setValue(100)
+        self.progress_bar.setValue(progress_value(100.))
         self.transfer_button.setEnabled(True)
         self.phase_label.setText("Đã mở lại kết quả lưu trữ")
         self.analyze_button.setEnabled(True)
@@ -3239,6 +3257,7 @@ class MainWindow(QMainWindow):
         """Cancel without marking run as completed, even with queued signals."""
         self._resume_available = True
         self._source_refresh_timer.stop()
+        self.live_progress.phase(RunPhase.STOPPED)
         self._render_live_updates(force=True)
         self._discard_analysis_events()
         self.pause_button.setEnabled(False)
@@ -3256,13 +3275,14 @@ class MainWindow(QMainWindow):
             self._render_live_updates(force=True)
             self.pause_button.setEnabled(False)
             self.resume_button.setEnabled(True)
-            self.status_label.setText("Đã tạm dừng phân tích.")
+            self.status_label.setText("Đã yêu cầu tạm dừng. Phép đo đang chạy sẽ được chốt trước khi dừng.")
 
     def resume_analysis(self):
         if self._analysis_worker is not None and self._analysis_worker.isRunning():
             self._analysis_worker.resume()
             self.resume_button.setEnabled(False)
             self.pause_button.setEnabled(True)
+            self._render_live_updates(force=True)
             self.status_label.setText("Đang tiếp tục phân tích…")
         elif self._resume_available:
             self.retry_analysis()

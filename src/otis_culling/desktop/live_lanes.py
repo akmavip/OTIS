@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 
 from ..engine import PhotoAnalysis
 from .otis_progress import ProgressStrip
+from .progress_page import measurement_text
+from ..workflows.events import RunPhase
 
 PREVIEW_SIZE = (160, 120)
 
@@ -94,6 +96,7 @@ class LiveLanePanel(QWidget):
             left.addLayout(row)
         self.speed_label = QLabel("")
         self.speed_label.setObjectName('otisProgressNote')
+        self.speed_label.setWordWrap(True)
         left.addWidget(self.speed_label)
         left.addSpacing(6)
         self.results_heading = QLabel('Ảnh gần đây')
@@ -172,11 +175,16 @@ class LiveLanePanel(QWidget):
         layout.addWidget(scroll, 2)
         self._refresh()
 
-    def update_progress(self, completed: int, total: int, *, grouping: bool = False):
-        """Called with a measured worker event. The final save controls completion."""
-        self.stage_values['scan'].setText(f'{total} ảnh')
-        self.stage_values['analyze'].setText(f'{completed} / {total}')
-        self.stage_values['group'].setText('Đang dựng' if grouping else 'Chờ')
+    def update_progress(self, completed: int, total: int | None, *, found: int = 0,
+                        phase=RunPhase.ANALYZING, grouped=0, group_total=0, grouping=False):
+        self.stage_values["scan"].setText(f"Đã tìm {found}" if total is None else f"{total} ảnh")
+        self.stage_values["analyze"].setText(
+            f"{completed} · đang xác định tổng" if total is None else f"{completed} / {total}")
+        self.stage_values["group"].setText(
+            (f"{grouped} / {group_total} cảnh" if group_total else "Đang dựng")
+            if grouping or phase == RunPhase.GROUPING else
+            "Xong" if phase in (RunPhase.SAVING, RunPhase.COMPLETE) else "Chờ"
+        )
 
     @staticmethod
     def _lanes_for(record) -> frozenset[str]:
@@ -204,13 +212,8 @@ class LiveLanePanel(QWidget):
         counts["DUPLICATE"] = len(set(self._group_of.values()))
         return counts
 
-    def set_speed(self, rate, eta_seconds):
-        if rate is None or eta_seconds is None:
-            self.speed_label.setText("")
-            return
-        rest = (f"còn khoảng {round(eta_seconds)} giây" if eta_seconds < 60
-                else f"còn khoảng {round(eta_seconds / 60)} phút")
-        self.speed_label.setText(f"{rate:.1f}".replace(".", ",") + " ảnh/giây · " + rest)
+    def set_speed(self, rate, eta_seconds, origin="UNKNOWN"):
+        self.speed_label.setText(measurement_text(rate, eta_seconds, origin))
 
     def start(self, run_id: str, generation: int, *, keep_counts: bool = False):
         self._dirty = False

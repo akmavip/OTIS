@@ -49,7 +49,7 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 | V6.07 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H07 UI_PENDING_OWNER |
 | V6.08 / B3 | G2 | CODE_COMPLETE | ec253c5 | Q3 4/4 PASS, H08 UI_PENDING_OWNER |
 | V6.09 | G1 + owner H09 | CODE_COMPLETE | 1249b43 | S PASS, H09 UI_PENDING_OWNER |
-| V6.10 / B4 | G4 | PLANNED | — | NOT VERIFIED |
+| V6.10 / B4 | G4 | CODE_COMPLETE | f203534 | U4c/U4d/U4e PASS, H10 UI_PENDING_OWNER |
 | V6.12 | G3 | CODE_COMPLETE | 0622dde | U3 PASS, H12 UI_PENDING_OWNER |
 | G0 runner | G0 | CODE_COMPLETE | ca9a1d7 | U0 PASS, actual exit 0, remaining_owned_pids=[] |
 | G6 candidate/handoff | G6 | PLANNED | — | NOT VERIFIED |
@@ -97,3 +97,10 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Q2 60s: `q2-baseline` FAIL tại root original; `q2-green/receipt.json` PASS, chứng minh relink commit trước khi thả stale writer. Guard transaction hiện có chặn lần lưu, giữ run/asset ID, quyết định, revision và hash nguồn.
 - U3 30s: `u3-copy-witness` thiếu biên plan COPY chung; `u3-green/receipt.json` PASS 5/5, gồm relink mismatch, COPY và journal MOVE cũ. `s-g3/receipt.json` PASS, tất cả exit xanh 0 và không còn PID.
 - H05/H12 UI_PENDING_OWNER. Tiếp theo Task 5 · G4.
+
+### Task 5 · G4
+
+- BASE 0622dde → f203534, normal push thành công. Validator chung trước save/apply; giữ override dormant khi đổi mode, gu factory đã chỉnh được lưu bằng tên riêng, màn hình ghi lý do inactive. Preview/apply hiện tại yêu cầu evidence hợp lệ, lưu gu riêng không ghi lại snapshot.
+- U4c `u4c-transactions/receipt.json` PASS 2/2. U4d `u4d-validation-witness` tái hiện thiếu validation, `u4d-consumers` xanh 46/48; 2 fixture dùng sai điều kiện mode (hard quota 10% cố định và vai trò edge subject trong cảnh nhóm). `u4d-mode-witnesses/receipt.json` PASS 2/2 đã sửa điều kiện; `u4d-legacy-controls/receipt.json` PASS 6/6. Receipt được dùng theo đúng footprint, tổng 54 witness U4d đạt.
+- U4e `u4e-baseline` tái hiện thiếu lời đáp full frame, `u4e-crop-witness` nhận ra hai crop được normalize cùng kích thước, `u4e-crop-size/receipt.json` PASS 1/1; cả shape, điểm trung tâm, tọa độ và detection-only đúng. Production face giữ nguyên.
+- `s-g4/receipt.json` PASS. Không còn owned PID. Q2 giữ receipt G3 vì guard `_commit_settings` và evidence/relink tương ứng không đổi. H10 UI_PENDING_OWNER. Tiếp theo Task 6 · G5.

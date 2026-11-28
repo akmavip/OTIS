@@ -179,9 +179,15 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 
 
 def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
-                  resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True):
+                  resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
+                  on_sample=None, active_time=None):
     """Score one logical asset. Late sidecars only require new member fingerprints."""
     from .storage.analysis_checkpoints import retryable_analysis
+    if on_sample is not None:
+        from time import monotonic
+        active_time = active_time or monotonic
+        started = active_time()
+    origin = "UNKNOWN"
     record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset_id=asset.asset_id))
     # Cached and failed reads have no fresh pixel measurements. Preserve raw ROI evidence on replay.
     rgb = None
@@ -214,6 +220,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 and resume_cached and not force_cold and checkpoint_store and not from_raw):
             cached = checkpoint_store.get(asset.asset_id)
         if raw is not None:
+            origin = "CACHE"
             record = raw
             frame_size = record.quality_evidence["variant_observation"]["size"]
             record.asset = _refresh_source_metadata(asset, fingerprints, frame_size, opts.workflow_version)
@@ -232,6 +239,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                      if opts.workflow_version >= 3 else
                      cached.source_fingerprints == record.source_fingerprints
                      and cached.asset.companions == asset.companions)):
+            if from_raw or cached is not prior:
+                origin = "CACHE"
             fingerprints = record.source_fingerprints
             record = deepcopy(cached)
             record.source_fingerprints = fingerprints
@@ -248,6 +257,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 record.asset = _analyzed_asset(asset, cached.asset.width, cached.asset.height)
             publish_measured = cached is prior and not from_raw
         else:
+            origin = "INFERENCE"
             if raw_reused is not None:
                 raw_reused.discard(asset.asset_id)
             rgb = load_rgb(asset.path)
@@ -360,6 +370,10 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             timing.mark("RAW_OBSERVATION_STORE", stored=stored)
         except sqlite3.Error as exc:
             timing.mark("RAW_OBSERVATION_STORE", stored=False, error=type(exc).__name__)
+    if on_sample is not None:
+        from .workflows.events import progress_outcome
+
+        on_sample((asset.asset_id, started, active_time(), progress_outcome(record), origin))
     return record
 
 
@@ -387,6 +401,9 @@ def analyze_folder(
     force_cold: bool = False,
     on_live_groups: Callable[[list[PhotoAnalysis]], None] | None = None,
     on_group_progress: Callable[[int, int], None] | None = None,
+    on_sample=None,
+    active_time=None,
+    on_phase=None,
 ) -> list[PhotoAnalysis]:
     """Analyze JPG-like files without making any writes to their source paths."""
     opts = settings or CullingSettings()
@@ -403,6 +420,10 @@ def analyze_folder(
         assets = to_legacy_assets(report, roots)
     else:
         assets = scan_folder(source_root, mode=opts.source_mode, recursive=opts.recursive_scan)
+    from .workflows.events import RunPhase
+
+    if on_phase is not None:
+        on_phase(RunPhase.ANALYZING)
     results: list[PhotoAnalysis] = []
     if checkpoint_store is not None and (force_cold or not resume_cached):
         checkpoint_store.clear()
@@ -412,7 +433,8 @@ def analyze_folder(
         try:
             record = analyze_asset(asset, opts, face_analyzer=face_analyzer,
                                    should_cancel=should_cancel, checkpoint_store=checkpoint_store,
-                                   resume_cached=resume_cached, force_cold=force_cold)
+                                   resume_cached=resume_cached, force_cold=force_cold,
+                                   on_sample=on_sample, active_time=active_time)
         except FingerprintCancelled:
             return results
         if should_cancel is not None and should_cancel():
@@ -434,6 +456,8 @@ def analyze_folder(
             on_live_groups(recent)
     if should_cancel is not None and should_cancel():
         return results
+    if on_phase is not None:
+        on_phase(RunPhase.GROUPING)
     try:
         finalize_groups(results, opts, checkpoint_store, should_cancel, on_group_progress,
                         force_cold=force_cold)
