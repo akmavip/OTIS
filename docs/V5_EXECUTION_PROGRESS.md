@@ -366,3 +366,9 @@ Inventory 1018; eligible 1007; OUT_OF_SCOPE 11. Canonical disjoint receipts: 37.
 - g11-preview-overlay-crash-exact, -file-order, -neighbors lần lượt 1/8/19 PASS. g11-overlay-workspace-filter-red 1 FAIL xác nhận dialog cũ đăng ký filter lên workspace. Giữ lần căn khung đồng bộ khi mở, theo dõi thay đổi bounds trên GUI bằng timer của dialog, dừng timer khi ẩn/bắt đầu đóng. Giữ nguyên xử lý bấm ngoài, pan/zoom, trả focus và chờ worker.
 - g11-overlay-workspace-check-1/2/3 đều 16 PASS và g11-overlay-workspace-related ghi 13 PASS, tất cả actual exit 0, không PID tồn dư. Test mới xác minh kích thước, vị trí và dừng timer. Review độc lập không phát hiện vấn đề cần sửa trong thay đổi. Chưa freeze source.
 - rev2-source-full-overlay-lifecycle hoàn tất exit 1 sau 297.719s. 1342 PASS, 7 FAIL giống chính xác baseline, 4 SKIP, 11 OUT_OF_SCOPE giữ nguyên. Không mất node, không có FAIL mới và không PID tồn dư. Ca từng crash và 15 node bổ sung đều PASS. Delta lưu cạnh receipt. Bản sửa vòng đời d209049 đã push v5/update. Native E2E đầy đủ và freeze vẫn mở.
+
+## Task 5.1 - Xác minh lại raw cache trên efe2c28
+
+- `g07-runtime-late-companion-rerun-efe2c28` ghi 1 PASS khi XMP xuất hiện muộn. Lượt phân tích nhận ra nhóm tệp đã đổi. Lượt dùng cache đợi đủ nhóm, chỉ tra một bản ghi và không chạy thêm phép đo.
+- `g07-runtime-cache-regression-rerun-efe2c28` ghi 135 PASS với đúng danh sách ca hồi quy G7 đã dùng trên 797e906. Cả hai lượt đều exit 0 và không còn PID con. Receipt và JUnit nằm trong thư mục `runs` của campaign QA V5.
+- Chưa chạy album 844 ảnh. SHA-256 của EXE đang dùng vẫn là `[private-digest]`.
