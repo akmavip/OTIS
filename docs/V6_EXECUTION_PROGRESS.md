@@ -1,6 +1,6 @@
 # OTIS CULLING V6 — Checkpoint
 
-**Cập nhật:** 29/11/2026, UTC+7. **Plan:** Revision 4. **Trạng thái tổng: IN_PROGRESS.** Owner đã duyệt và ủy quyền thực thi R4 trong chat.
+**Cập nhật:** 29/11/2026, UTC+7. **Plan:** Revision 4. **Trạng thái tổng: BUILD_BLOCKED.** CODE_COMPLETE · DATA_CHECKS_PASS · UI_PENDING_OWNER. Owner đã duyệt và ủy quyền thực thi R4 trong chat.
 **Master:** docs/superpowers/plans/2026-11-29-otis-v6-exec/00-README.md. Đây là checkpoint duy nhất, không xóa sau finish.
 
 ## Điều chỉnh phạm vi R3 theo owner
@@ -52,7 +52,7 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 | V6.10 / B4 | G4 | CODE_COMPLETE | f203534 | U4c/U4d/U4e PASS, H10 UI_PENDING_OWNER |
 | V6.12 | G3 | CODE_COMPLETE | 0622dde | U3 PASS, H12 UI_PENDING_OWNER |
 | G0 runner | G0 | CODE_COMPLETE | ca9a1d7 | U0 PASS, actual exit 0, remaining_owned_pids=[] |
-| G6 candidate/handoff | G6 | PLANNED | — | NOT VERIFIED |
+| G6 candidate/handoff | G6 | BUILD_BLOCKED | 6c8656c (build_commit) | EXE/PE/model/hash đã kiểm; packager Authenticode exit 1 |
 
 ## Cách cập nhật sau mỗi nhóm
 
@@ -112,9 +112,13 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - ETA có giá trị khi xác định được loại workload còn lại phù hợp cửa sổ. Scan có khả năng tái dùng cache thì hiển thị ETA --; tốc độ vẫn ghi loại mẫu đã đo. H04 UI_PENDING_OWNER.
 - Tiếp theo Task 7 · G6.
 
-### Task 7 · G6 đang thực hiện
+### Task 7 · G6
 
 - Gate U4d trước chạy: V6.10, `validate_decision_policy`/save có thể từ chối cấu hình EDGE_INTRUDER=reject của policy 0 từng được UI cũ lưu. Bổ sung exact non-Qt `tests/unit/test_v6_settings_effect.py::test_legacy_edge_action_survives_save_with_existing_safety_guard` trong Manifest06, deadline 30s. Assert lưu/đọc giữ payload và consumer không nâng kết luận khi thiếu bằng chứng.
 - Self-review G0: watchdog phải kiểm deadline trước khi chấp nhận mã thoát quan sát sau deadline. Thay đổi tại cùng shared helper trong Impact Map, hồi quy U0 dưới supervisor.
 - Self-review một lượt theo Review Focus, giữ diff trong Impact Map. Fix pass `u4d-legacy-edge/receipt.json` PASS 1/1, `u0-final-deadline/receipt.json` PASS 1/1, `s-final-patch/receipt.json` PASS. Tất cả actual exit 0, không còn PID.
 - Build dùng `tools/package_windows.py` trực tiếp trong .venv-build với supervisor 600s. Cách này dùng đúng packager hiện có và giới hạn output vào dist candidate có địa chỉ commit.
+- Build commit `6c8656ced96b6d6691a1b73e72085926dc7644bb`, đã push origin/v6/update. `build-6c8656ced96b/receipt.json`: FAIL, actual exit 1, 144.44s, không còn owned PID. PyInstaller và đối chiếu archive hoàn thành; packager dừng ở `Get-AuthenticodeSignature`.
+- Ngân sách lỗi Authenticode: tái hiện ở build đầu; lượt 1 chẩn đoán cô lập cho thấy Windows PowerShell không nạp được Microsoft.PowerShell.Security với đường module kế thừa, và trả NotSigned cho đúng EXE đầu khi Windows PowerShell tự tìm module. Lượt 2 `build-6c8656ced96b-native-ps/receipt.json` vẫn FAIL ở cùng lệnh, actual exit 1, 127.16s, không còn owned PID. TIMEOUT 0, dùng hết 2 lượt bổ sung. BUILD_BLOCKED theo §5 Manifest06.
+- Handoff `OTIS_CULLING_V6_HANDOFF_20261129-6c8656c` cạnh repo chứa một EXE từ lượt đầu. Đã đối chiếu PE32+ AMD64 Windows GUI, hash SHA-256 `9fa51b3874c3867fea32578ae31eb339d84e1855ae5f7c43cfc50d1755cb456f`, tám model sidecar với pin và archive model theo packager. Hai report raw giữ FAILED. `native_gui_smoke=NOT_RUN`, H01–H10 và H12 UI_PENDING_OWNER. File chỉ phục vụ kiểm tra, chưa đạt cổng READY_FOR_OWNER_UI_TEST.
+- Commit tài liệu sau build ghi riêng với build_commit. Đối chiếu product tree giữa commit build và commit bàn giao, cùng checksum trong MANIFEST.json/SHA256SUMS.txt.
