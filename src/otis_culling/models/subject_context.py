@@ -57,6 +57,25 @@ def _prominence(face):
     return score
 
 
+def _near(a, b):
+    ax, ay = _center(a)
+    bx, by = _center(b)
+    return (.67 * b[2] <= a[2] <= 1.5 * b[2]
+            and abs(ax-bx) <= 2.8*b[2] and abs(ay-by) <= 1.15*b[3])
+
+
+def _measured(face):
+    return face.get("validity") == "VALID" and face.get("measurement") != "DETECTION_ONLY"
+
+
+def _prominent_faces(faces):
+    """Prefer measured anchors while keeping geometry as the fallback without landmarks."""
+    candidates = [f for f in faces if _measured(f)] or faces
+    scores = [_prominence(f) for f in candidates]
+    cutoff = .72 * max(scores)
+    return [f for f, score in zip(candidates, scores) if score >= cutoff]
+
+
 def select_context(record, intent, scope):
     observations = record.face_evidence.get("face_observations", [])
     faces = [f for f in observations if f.get("significance") not in {"BACKGROUND", "PICTURED", "POSSIBLE_OUTSIDER"}
@@ -104,21 +123,16 @@ def select_context(record, intent, scope):
             if .16 <= x <= .84 and body["region"][3] >= .18 and sizes[key] >= .45 * max(sizes.values()):
                 body_ids.append(key)
                 selected.extend(body_faces[key])
-        # Include comparable faces interacting next to a tracked participant.
-        # Their hands or bodies can be outside the frame.
-        anchors = tuple(selected)
-        for f in faces:
-            cx, cy = _center(f["face_region"])
-            for anchor in anchors:
-                box = anchor["face_region"]
-                ax, ay = _center(box)
-                if (.67 * box[2] <= f["face_region"][2] <= 1.5 * box[2]
-                        and abs(ax-cx) <= 2.8 * box[2] and abs(ay-cy) <= 1.15 * box[3]):
-                    selected.append(f)
-                    break
+        # A comparable face beside an anchor can be a participant even when
+        # its landmarks or body are missing.
+        neighbors = faces
         if not body_ids and faces:
-            scores = [_prominence(f) for f in faces]
-            selected = [f for f, score in zip(faces, scores) if score >= .72 * max(scores)]
+            selected = _prominent_faces(faces)
+            neighbors = [f for f in faces if not _measured(f)]
+        anchors = tuple(selected)
+        for f in neighbors:
+            if any(_near(f["face_region"], anchor["face_region"]) for anchor in anchors):
+                selected.append(f)
     if deferred and not nominated:
         selected.extend(f for f in faces if "PERSISTENT_CENTRAL_PARTICIPANT" in evidence.get(f["face_id"], {}).get("supporting_signals", ()))
     chosen = {f["face_id"] for f in selected}

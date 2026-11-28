@@ -5,7 +5,7 @@ from math import hypot
 from typing import TypedDict
 
 from .spatial_group import _valid_box
-from .subject_context import _center, _head_matches, _prominence, _standing_row
+from .subject_context import _center, _head_matches, _near, _prominent_faces, _standing_row
 
 
 class RoleEvidence(TypedDict):
@@ -19,13 +19,6 @@ class RoleEvidence(TypedDict):
 def _evidence(role, reason, signals, box, confidence="HIGH"):
     return RoleEvidence(role=role, reason=reason, supporting_signals=list(signals),
                         region=list(box) if _valid_box(box) else None, confidence=confidence)
-
-
-def _near(a, b):
-    ax, ay = _center(a)
-    bx, by = _center(b)
-    return (.67 * b[2] <= a[2] <= 1.5 * b[2]
-            and abs(ax-bx) <= 2.8*b[2] and abs(ay-by) <= 1.15*b[3])
 
 
 def classify_subject_roles(record, scene_members=(), *, contextual=False):
@@ -92,14 +85,12 @@ def classify_subject_roles(record, scene_members=(), *, contextual=False):
                     result[fkey] = _evidence("PRIMARY","M?t li?n k?t th?n ch? th?.",["BODY_HEAD_LINK","BODY_ANCHOR"],
                                              eligible[fkey]["face_region"])
     if not primary and not body_anchors and eligible:
-        scores = {k:_prominence(f) for k,f in eligible.items()}
-        best = max(scores.values())
-        for key in eligible:
-            if scores[key] >= .72*best:
-                primary.add(key)
-                if key not in result:
-                    result[key] = _evidence("PRIMARY","V? tr? v? t? l? v?ng m?t n?i b?t.",["GEOMETRIC_PROMINENCE"],
-                                             eligible[key]["face_region"],"MEDIUM")
+        for anchor in _prominent_faces(list(eligible.values())):
+            key = anchor["face_id"]
+            primary.add(key)
+            if key not in result:
+                result[key] = _evidence("PRIMARY","V? tr? v? t? l? v?ng m?t n?i b?t.",["GEOMETRIC_PROMINENCE"],
+                                         eligible[key]["face_region"],"MEDIUM")
     anchor_boxes = [eligible[k]["face_region"] for k in sorted(primary) if k in eligible]
     for key,f in eligible.items():
         if key in result:
