@@ -419,11 +419,12 @@ def run_child(argv, env, output_dir, timeout_s, heartbeat_s=10, *, receipt_name=
                     except subprocess.TimeoutExpired:
                         diagnostic = "root still alive after bounded cleanup"
                     break
-                time.sleep(min(.25, heartbeat_s, timeout_s))
+                time.sleep(min(.25, heartbeat_s, timeout_s - elapsed))
             remaining = _remaining(owned)
             if remaining:
                 diagnostic = "owned descendants remained after root exit"
-                _stop_owned(owned)
+                if not timed_out:
+                    _stop_owned(owned)
             status = ("TIMEOUT" if timed_out else "INCOMPLETE" if remaining else
                       "PASS" if code == 0 else "CRASH" if code is not None and
                       (code & 0xffffffff) in CRASH_CODES else "FAIL")
