@@ -43,7 +43,7 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 | V6.01 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H01 UI_PENDING_OWNER |
 | V6.02 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H02 UI_PENDING_OWNER |
 | V6.03 / B1 | G2 | CODE_COMPLETE | ec253c5 | Q1 PASS, H03 UI_PENDING_OWNER |
-| V6.04 | G5 | PLANNED | — | NOT VERIFIED |
+| V6.04 | G5 | CODE_COMPLETE | 4473eb1 | U5 PASS 22/22, H04 UI_PENDING_OWNER |
 | V6.05 / B2 | G3 | CODE_COMPLETE | 0622dde | Q2/U3 PASS, H05 UI_PENDING_OWNER |
 | V6.06 | G2 | CODE_COMPLETE | ec253c5 | U2 PASS, H06 UI_PENDING_OWNER |
 | V6.07 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H07 UI_PENDING_OWNER |
@@ -104,3 +104,17 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - U4c `u4c-transactions/receipt.json` PASS 2/2. U4d `u4d-validation-witness` tái hiện thiếu validation, `u4d-consumers` xanh 46/48; 2 fixture dùng sai điều kiện mode (hard quota 10% cố định và vai trò edge subject trong cảnh nhóm). `u4d-mode-witnesses/receipt.json` PASS 2/2 đã sửa điều kiện; `u4d-legacy-controls/receipt.json` PASS 6/6. Receipt được dùng theo đúng footprint, tổng 54 witness U4d đạt.
 - U4e `u4e-baseline` tái hiện thiếu lời đáp full frame, `u4e-crop-witness` nhận ra hai crop được normalize cùng kích thước, `u4e-crop-size/receipt.json` PASS 1/1; cả shape, điểm trung tâm, tọa độ và detection-only đúng. Production face giữ nguyên.
 - `s-g4/receipt.json` PASS. Không còn owned PID. Q2 giữ receipt G3 vì guard `_commit_settings` và evidence/relink tương ứng không đổi. H10 UI_PENDING_OWNER. Tiếp theo Task 6 · G5.
+
+### Task 6 · G5
+
+- BASE f203534 → 4473eb1, normal push thành công. Sample từ biên phân tích, thống kê theo ID canonical, origin thực tế và thời gian active chung khi pipeline pause. Tổng chốt theo manifest, một chữ số thập phân, 100% sau lưu.
+- `u5-witness` thiếu API cadence/progress. `u5-progress/receipt.json` PASS 22/22 trong 30s, gồm node legacy percent/label. `s-g5/receipt.json` PASS. Actual exit 0, không còn PID.
+- ETA có giá trị khi xác định được loại workload còn lại phù hợp cửa sổ. Scan có khả năng tái dùng cache thì hiển thị ETA --; tốc độ vẫn ghi loại mẫu đã đo. H04 UI_PENDING_OWNER.
+- Tiếp theo Task 7 · G6.
+
+### Task 7 · G6 đang thực hiện
+
+- Gate U4d trước chạy: V6.10, `validate_decision_policy`/save có thể từ chối cấu hình EDGE_INTRUDER=reject của policy 0 từng được UI cũ lưu. Bổ sung exact non-Qt `tests/unit/test_v6_settings_effect.py::test_legacy_edge_action_survives_save_with_existing_safety_guard` trong Manifest06, deadline 30s. Assert lưu/đọc giữ payload và consumer không nâng kết luận khi thiếu bằng chứng.
+- Self-review G0: watchdog phải kiểm deadline trước khi chấp nhận mã thoát quan sát sau deadline. Thay đổi tại cùng shared helper trong Impact Map, hồi quy U0 dưới supervisor.
+- Self-review một lượt theo Review Focus, giữ diff trong Impact Map. Fix pass `u4d-legacy-edge/receipt.json` PASS 1/1, `u0-final-deadline/receipt.json` PASS 1/1, `s-final-patch/receipt.json` PASS. Tất cả actual exit 0, không còn PID.
+- Build dùng `tools/package_windows.py` trực tiếp trong .venv-build với supervisor 600s. Cách này dùng đúng packager hiện có và giới hạn output vào dist candidate có địa chỉ commit.

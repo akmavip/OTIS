@@ -32,6 +32,8 @@ Deadline đo từ lúc khởi chạy child, gồm collection, setup, thân test 
 | U5 | NEW tests/unit/test_v6_progress.py: fake-clock cases quy định ở mục 4; thêm tests/unit/test_group_progress.py::test_percent_and_label_by_stage nếu API cũ đổi | 30s |
 | S | ast.parse các Python file vừa sửa; git diff --check. Không import app, không tạo QApplication; tập file lấy từ diff, không compile cả repo | 30s cho cả parse và diff trong một lượt có supervisor |
 
+Gate U4d bổ sung khi self-review R4: V6.10, `validate_decision_policy` và `ProfileStore.save` có thể khóa gu policy 0 đã lưu EDGE_INTRUDER=reject từ UI V5. Node `tests/unit/test_v6_settings_effect.py::test_legacy_edge_action_survives_save_with_existing_safety_guard`, 30s, chứng minh đọc/lưu qua thao tác sửa knob khác giữ payload cũ và consumer giữ guard an toàn.
+
 U4d không cho phép tạo fake engine hoặc tự gán nhãn mong muốn. Tái dùng raw evidence/fixture và consumer thật, không QApplication/model download/ảnh thật; bảng04 là dữ liệu parametrization. Nếu knob inactive ở mode hiện tại, kiểm policy/descriptor và UI wiring bằng diff; owner H10 kiểm disabled/explanation. Nếu exact node non-Qt hiện có chứng minh cùng consumer/giá trị, ghi node đó thay ca NEW; không chạy cả hai.
 
 Không đặt quota cứng về tổng số pytest cases: test parameterized nhỏ có thể nhiều case nhưng rẻ. Giới hạn chi phí bằng phạm vi, thời gian và số lượt; không cắt assertion bảo vệ dữ liệu để giảm số đếm.

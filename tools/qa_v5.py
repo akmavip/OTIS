@@ -409,8 +409,7 @@ def run_child(argv, env, output_dir, timeout_s, heartbeat_s=10, *, receipt_name=
                         "owned_pids": _remaining(owned), "tree_rss": rss})
                     next_beat = elapsed + heartbeat_s
                 code = child.poll()
-                if code is not None:
-                    break
+                elapsed = time.monotonic() - start
                 if elapsed >= timeout_s:
                     timed_out = True
                     _stop_owned(owned)
@@ -418,6 +417,8 @@ def run_child(argv, env, output_dir, timeout_s, heartbeat_s=10, *, receipt_name=
                         code = child.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         diagnostic = "root still alive after bounded cleanup"
+                    break
+                if code is not None:
                     break
                 time.sleep(min(.25, heartbeat_s, timeout_s - elapsed))
             remaining = _remaining(owned)

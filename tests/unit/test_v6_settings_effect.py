@@ -313,6 +313,25 @@ def test_apply_does_not_alias_the_saved_profile(stored_profiles):
     assert cfg.decision_policy == saved
 
 
+def test_legacy_edge_action_survives_save_with_existing_safety_guard(stored_profiles, tmp_path):
+    import json
+
+    legacy = {"params": {}, "rules": {"EDGE_INTRUDER": {"action": "reject"}}}
+    stored_profiles.db.execute("INSERT INTO decision_profiles VALUES(?,?,?,?)",
+                               ("legacy", "Gu cũ", 3, json.dumps(legacy)))
+    draft = stored_profiles.snapshot("legacy", "automatic")
+    draft["params"]["eye_sensitivity"] = 61
+    stored_profiles.save(draft, "Gu cũ")
+    reopened = stored_profiles.snapshot("legacy", "automatic")
+    validate_settings({"decision_policy": reopened})
+    assert reopened["rules"]["EDGE_INTRUDER"]["action"] == "reject"
+    opts = snapshot_settings(CullingSettings(workflow_version=3), reopened)
+    assert opts.eye_sensitivity == 61
+    row = photo(tmp_path, issues=["EDGE_INTRUDER"])
+    evaluate(row, opts)
+    assert disposition(row) == "keep"
+
+
 @pytest.mark.parametrize("policy,count,percent,wanted", [
     ("COUNT", 2, 70, 2), ("COUNT", 4, 70, 4),
     ("PERCENT", 2, 70, 7), ("PERCENT", 2, 30, 3),

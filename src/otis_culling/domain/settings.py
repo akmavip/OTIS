@@ -145,9 +145,14 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
         raise SettingsValidationError("INVALID_SETTING:quota_strategy")
     for code, rule in policy["rules"].items():
-        if (code not in RULES or not isinstance(rule, dict)
-                or type(rule.get("enabled")) is not bool
-                or rule.get("action") not in rule_actions(code, version)
+        if code not in RULES or not isinstance(rule, dict):
+            raise SettingsValidationError(f"INVALID_SETTING:decision_rule:{code}")
+        action = rule.get("action")
+        # V5 allowed saving this option on a legacy gu. Its evaluator still
+        # enforces the confirmed-evidence guard and never rejects from it.
+        legacy_edge = version == 0 and code == "EDGE_INTRUDER" and action == "reject"
+        if (type(rule.get("enabled")) is not bool
+                or (action not in rule_actions(code, version) and not legacy_edge)
                 or rule.get("fallback") not in ("keep", "review", "technical")):
             raise SettingsValidationError(f"INVALID_SETTING:decision_rule:{code}")
 

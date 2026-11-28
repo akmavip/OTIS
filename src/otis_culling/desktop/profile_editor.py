@@ -427,8 +427,12 @@ class ProfileEditor(QDialog):
             check, action, fallback = controls
             check.setChecked(values["enabled"])
             action.clear()
-            for item in rule_actions(key, policy_schema(snapshot)):
+            allowed = rule_actions(key, policy_schema(snapshot))
+            for item in allowed:
                 action.addItem(ACTIONS[item], item)
+            if values["action"] not in allowed and values["action"] in ACTIONS:
+                action.addItem(ACTIONS[values["action"]] + " · đã lưu từ gu cũ", values["action"])
+                action.model().item(action.count() - 1).setEnabled(False)
             fallback.clear()
             for item in ("keep", "review"):
                 fallback.addItem(ACTIONS[item], item)
