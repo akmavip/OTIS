@@ -298,7 +298,8 @@ def prepare_run(campaign, name, *, reuse=None, unit=False, native=False):
         profile.mkdir()
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OTIS_", "PYTEST_")) and k != "PYTHONHOME"}
-    env.update(PYTHONPATH=str(REPO / "src"), PYTHONUTF8="1", PYTHONFAULTHANDLER="1",
+    env.update(PYTHONPATH=os.pathsep.join((str(REPO / "src"), str(REPO))),
+               PYTHONUTF8="1", PYTHONFAULTHANDLER="1",
                OTIS_QA_CAMPAIGN=str(root), OTIS_QA_RUN=str(run), OTIS_QA_PROFILE=str(profile))
     if parent:
         env.update(OTIS_QA_PARENT=reuse, OTIS_QA_PARENT_RECEIPT_SHA256=source["parent_receipt_sha256"])
