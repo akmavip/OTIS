@@ -241,6 +241,40 @@ def configure_mode(window, mode):
     profiles.identifier, profiles.mode = "otis", profile_mode
 
 
+def frozen_settings(settings, mode):
+    """Identify the shipping policy actually selected for this QA run."""
+    policy = settings.get("decision_policy") or {}
+    params = policy.get("params", {})
+    actual = {
+        "workflow_version": settings.get("workflow_version"), "profile": policy.get("id"),
+        "mode": policy.get("mode"), "policy_version": policy.get("policy_version"),
+        "variant_policy_version": policy.get("variant_policy_version", 0),
+        "moment_style": params.get("moment_style"), "burst_gap_s": params.get("burst_gap_s"),
+        "quota_strategy": policy.get("quota_strategy"),
+        "review_quota_percent": params.get("review_quota_percent"),
+    }
+    expected = {
+        "workflow_version": 3, "profile": "otis", "mode": mode, "policy_version": 1,
+        "variant_policy_version": 0, "moment_style": "balanced", "burst_gap_s": 2.0,
+        "quota_strategy": "hard" if mode == "standard" else "none", "review_quota_percent": 10,
+    }
+    if actual != expected:
+        raise ValueError(f"Effective settings differ from frozen {mode} policy: {actual}")
+    return actual
+
+
+def light_run_complete(kind, counts, members):
+    if kind == "cold":
+        return True
+    if counts.get("inference_calls") != 0 or counts.get("light_failure"):
+        return False
+    if kind == "reclassify":
+        return True
+    return (kind == "warm" and counts.get("cache_misses") == 0
+            and counts.get("cache_hits", 0) >= len(members)
+            and set(counts.get("raw_hit_files", ())) == set(members))
+
+
 def dispatch(window, args, wait):
     if args.run_kind == "reclassify":
         run_id = args.parent_result["catalog_run_id"]
@@ -283,7 +317,8 @@ def validate_result(result, campaign, identity, *, require_model_health=False):
         members = folder_members(Path(campaign), data, folder)
         if require_model_health:
             from otis_culling.models.health import validate_health_receipt
-            if (not validate_health_receipt(result.get("model_health"), data["model_manifest"])
+            if (frozen_settings(result["settings"], result["mode"]) != result.get("effective_policy")
+                    or not validate_health_receipt(result.get("model_health"), data["model_manifest"])
                     or result.get("runtime_model_problems") != []):
                 return False
         return (result.get("schema_version") == 1
@@ -296,6 +331,9 @@ def validate_result(result, campaign, identity, *, require_model_health=False):
                 and result.get("count") == len(members)
                 and result.get("mode") in ("standard", "cautious")
                 and result.get("run_kind") in ("cold", "warm", "reclassify")
+                and (result["run_kind"] == "cold" or (
+                    result.get("inference_calls") == 0
+                    and light_run_complete(result["run_kind"], result.get("measurements") or {}, members)))
                 and (result["run_kind"] != "warm" or result["mode"] == "standard")
                 and (result["run_kind"] != "reclassify" or
                      (result["mode"] == "cautious" and result.get("inference_calls") == 0))
@@ -306,12 +344,64 @@ def validate_result(result, campaign, identity, *, require_model_health=False):
 
 class Measurements:
     """Observe actual call boundaries; don't replace decisions or model outputs."""
-    def __init__(self):
+    def __init__(self, run_kind="cold", mode=None):
+        self.run_kind = run_kind
+        self.mode = mode
+        self.light_failure = None
+        self.raw_hit_files = set()
         self.calls = Counter()
         self.seconds = Counter()
         self.providers = set()
         self.lock = threading.Lock()
         self.local = threading.local()
+
+    def block(self, reason):
+        name = getattr(self.local, "file", None)
+        message = f"NEEDS_INFERENCE: {reason}" + (f" ({name})" if name else "")
+        with self.lock:
+            if self.light_failure is None:
+                self.light_failure = message
+        raise RuntimeError(message)
+
+    def guard_warm_cache(self, stack, store_type, stream):
+        # The engine converts individual read errors into per-photo diagnostics.
+        # Escape at the stream boundary before any further asset is visited.
+        analyze = stream.analyze_asset
+        @wraps(analyze)
+        def cached_asset(asset, *args, **kwargs):
+            previous = getattr(self.local, "file", None)
+            self.local.file = asset.relative_path
+            try:
+                store = kwargs.get("checkpoint_store")
+                if not getattr(store, "raw_observations_configured", False):
+                    self.block("raw observation store unavailable")
+                result = analyze(asset, *args, **kwargs)
+                if self.light_failure:
+                    raise RuntimeError(self.light_failure)
+                if asset.relative_path not in self.raw_hit_files:
+                    self.block("asset completed without a verified raw observation")
+                return result
+            finally:
+                self.local.file = previous
+        stack.enter_context(patch.object(stream, "analyze_asset", cached_asset))
+
+        key_for = store_type.observation_key_for
+        @wraps(key_for)
+        def require_key(*args, **kwargs):
+            key = key_for(*args, **kwargs)
+            if key is None:
+                self.block("raw observation key unavailable")
+            return key
+        stack.enter_context(patch.object(store_type, "observation_key_for", require_key))
+
+        vector = store_type.get_vector
+        @wraps(vector)
+        def require_vector(store, digest, model):
+            value = vector(store, digest, model)
+            if value is None:
+                self.block(f"group embedding cache miss: {digest}, {model}")
+            return value
+        stack.enter_context(patch.object(store_type, "get_vector", require_vector))
 
     def watch(self, stack, owner, name, category, *, cache=False):
         original = getattr(owner, name)
@@ -320,16 +410,30 @@ class Measurements:
             start = time.perf_counter()
             previous = getattr(self.local, "probing", False)
             if category == "preflight":
+                if self.mode is not None:
+                    frozen_settings(json_value(args[0]), self.mode)
                 self.local.probing = True
+            if self.run_kind != "cold" and not previous and category.startswith("inference_"):
+                self.block(category)
+            if self.run_kind == "warm" and category == "cache_lookup":
+                self.block("legacy checkpoint lookup")
+            if self.run_kind == "warm" and category == "decode":
+                name = getattr(self.local, "file", None)
+                if name and name not in self.raw_hit_files:
+                    self.block("pixel decode before verified raw cache hit")
             key = ("probe_" + category if previous and category.startswith("inference_") else category)
             try:
                 result = original(*args, **kwargs)
                 with self.lock:
                     if cache:
                         self.calls["cache_hit" if result is not None else "cache_miss"] += 1
+                    if category == "cache_lookup_raw" and result is not None:
+                        self.raw_hit_files.add(args[2].relative_path)
                     session = getattr(args[0], "session", None) if args else None
                     if category.startswith("inference_") and hasattr(session, "get_providers"):
                         self.providers.update(session.get_providers())
+                if self.run_kind == "warm" and category == "cache_lookup_raw" and result is None:
+                    self.block("raw observation cache miss")
                 return result
             finally:
                 with self.lock:
@@ -362,11 +466,14 @@ class Measurements:
             (MainWindow, "_render_live_updates", "render"),
         ):
             self.watch(stack, owner, name, category)
+        if self.run_kind == "warm":
+            self.guard_warm_cache(stack, AnalysisCheckpointStore, stream_analysis)
         self.watch(stack, AnalysisCheckpointStore, "get", "cache_lookup", cache=True)
         self.watch(stack, AnalysisCheckpointStore, "get_observation", "cache_lookup_raw", cache=True)
 
     def result(self, rows):
         return {"calls": dict(self.calls), "seconds": dict(self.seconds),
+                "raw_hit_files": sorted(self.raw_hit_files), "light_failure": self.light_failure,
                 "inference_calls": sum(n for k, n in self.calls.items() if k.startswith("inference_")),
                 "cache_hits": self.calls["cache_hit"], "cache_misses": self.calls["cache_miss"],
                 "providers": sorted(self.providers | {r["model_provider"] for r in rows if r.get("model_provider")}),
@@ -384,16 +491,28 @@ def evaluate(args, profile):
     application.setQuitOnLastWindowClosed(False)
     window = MainWindow(profile, workflow_version=3)
     window.show()
-    measure = Measurements()
+    measure = Measurements(args.run_kind, args.mode if args.campaign else None)
+    effective_policy = None
     rows, settings, catalog_id = [], None, None
     model_health, runtime_model_problems = [], []
     status, error, closed = "FAILED", None, False
     analysis_seconds = 0.
-    def wait(condition, phase, seconds=2400):
-        deadline = time.perf_counter() + seconds
+    # Reserve time for worker teardown, rehashing the manifest and exporting evidence.
+    deadline = args.analysis_deadline if args.campaign else time.perf_counter() + 2400
+    def wait(condition, phase):
+        next_progress = time.perf_counter() + 10
         while not condition():
-            if window.last_error or time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            if window.last_error or now >= deadline:
                 return False
+            if args.campaign and now >= next_progress:
+                with measure.lock:
+                    observed = {k: v for k, v in measure.calls.items() if k.startswith("inference_")}
+                    cache_hits = len(measure.raw_hit_files)
+                print(json.dumps(dict(phase=phase, detail=window.phase_label.text(),
+                    found=window._found_count, analyzed=window.live_analyzed_count,
+                    raw_hit_files=cache_hits, adapter_calls=observed)), flush=True)
+                next_progress = now + 10
             application.processEvents()
             time.sleep(.012)
         return True
@@ -411,6 +530,8 @@ def evaluate(args, profile):
                     _, saved, snapshot = window.session_catalog.load_run_snapshot(catalog_id)
                     rows = [row_for(item) for item in saved]
                     settings = json_value(snapshot)
+                    if args.campaign:
+                        effective_policy = frozen_settings(settings, args.mode)
                     if len(rows) != len(window.model.analyses):
                         status = "INCOMPLETE"
             error = window.last_error
@@ -437,8 +558,10 @@ def evaluate(args, profile):
                 QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 application.processEvents()
     counts = measure.result(rows)
-    if args.run_kind == "reclassify" and counts["inference_calls"]:
-        status = "NEEDS_INFERENCE"
+    if args.campaign and args.run_kind != "cold":
+        if measure.light_failure or (status == "COMPLETE" and not light_run_complete(args.run_kind, counts, args.members)):
+            error = measure.light_failure or "Verified raw observation coverage or zero-inference check failed"
+            status = "NEEDS_INFERENCE"
     if args.campaign:
         status = terminal_status(status, rows, args.members, closed=closed)
         if status == "COMPLETE":
@@ -450,7 +573,8 @@ def evaluate(args, profile):
     if args.campaign:
         result = dict(schema_version=1, folder=str(args.folder), mode=args.mode, run_kind=args.run_kind,
             identity=args.identity, membership_digest=args.membership_digest, count=len(rows), rows=rows,
-            catalog_run_id=catalog_id, settings=settings, completion_status=status, error=error,
+            catalog_run_id=catalog_id, settings=settings, effective_policy=effective_policy,
+            completion_status=status, error=error,
             clean_close=closed, analysis_seconds=analysis_seconds, seconds=analysis_seconds,
             exit_seconds=time.perf_counter()-closing, total_seconds=time.perf_counter()-started,
             model_providers=counts["providers"], measurements=counts,
@@ -467,8 +591,11 @@ def evaluate(args, profile):
 
 def main(argv=None):
     try:
+        process_start = time.perf_counter()
         args = parse_args(sys.argv[1:] if argv is None else argv)
         if args.campaign:
+            watchdog_budget = 3600 if args.run_kind == "cold" else 1800
+            args.analysis_deadline = process_start + watchdog_budget - 120
             return evaluate(args, args.profile)
         with tempfile.TemporaryDirectory(prefix="otis-eval-") as temp:
             return evaluate(args, Path(temp))
