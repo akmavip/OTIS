@@ -1,12 +1,16 @@
 """G7: source-verified bounded prefetch and dialog close ownership."""
+from io import BytesIO
 from threading import Event
+
+import pytest
 from PIL import Image
 from PySide6.QtCore import QTimer, QThread
 from otis_culling.core import PhotoAsset, PhotoDecision
 from otis_culling.engine import PhotoAnalysis
+from otis_culling.photo_grid import PhotoListModel
 from otis_culling.sources.fingerprints import capture_source_fingerprints
 from otis_culling.desktop import detail_dialog as detail
-from otis_culling.media.thumbnail_service import ThumbnailService
+from otis_culling.media.thumbnail_service import ThumbnailResult, ThumbnailService
 
 
 def records(tmp_path, count=5):
@@ -56,6 +60,53 @@ def test_prefetch_reuses_verified_disk_key_and_rejects_changed_source(qtbot,tmp_
     finally:
         dialog.reject()
         qtbot.waitUntil(lambda:not dialog.has_pending_workers(),timeout=10000)
+
+
+@pytest.mark.parametrize("decode_succeeds", [True, False])
+def test_gallery_thumbnail_arrival_does_not_cancel_same_jpeg_verification(
+        qtbot, tmp_path, monkeypatch, decode_succeeds):
+    [record] = records(tmp_path, 1)
+    model = PhotoListModel()
+    model.replace([record])
+    entered, release = Event(), Event()
+    original = ThumbnailService.get
+    attempts = []
+
+    def controlled_decode(service, asset, *args, **kwargs):
+        attempts.append(asset.asset_id)
+        if len(attempts) == 1:
+            entered.set()
+            assert release.wait(8)
+        if decode_succeeds:
+            return original(service, asset, *args, **kwargs)
+        return ThumbnailResult(None, None, False, "THUMBNAIL_UNAVAILABLE")
+
+    monkeypatch.setattr(ThumbnailService, "get", controlled_decode)
+    dialog = detail.PhotoDetailDialog([record], start_asset_id="0", review_model=model)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        worker = dialog._verified_worker
+        generation = dialog._frame_generation
+        thumbnail = BytesIO()
+        with Image.new("RGB", (24, 18), "green") as image:
+            image.save(thumbnail, format="PNG")
+        record.thumbnail_png = thumbnail.getvalue()
+        model.upsert(record, thumbnail_only=True)
+        assert dialog._verified_worker is worker
+        assert dialog._frame_generation == generation
+        assert not worker.isInterruptionRequested()
+        assert dialog._raw_frame.isNull()
+        release.set()
+        expected_width = 64 if decode_succeeds else 24
+        qtbot.waitUntil(lambda: not dialog.has_pending_workers() and dialog._raw_frame.width() == expected_width,
+                       timeout=5000)
+        assert len(attempts) == (1 if decode_succeeds else 2)
+    finally:
+        release.set()
+        dialog.reject()
+        qtbot.waitUntil(lambda: not dialog.has_pending_workers(), timeout=5000)
 
 
 def test_prefetch_cancel_on_navigation_and_close_waits_without_blocking(qtbot,tmp_path,monkeypatch):

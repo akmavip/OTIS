@@ -34,18 +34,21 @@ class _VerifiedDetailWorker(QThread):
         self.generation = generation
         self.fresh = None
         self.png = None
+        self.used_thumbnail_fallback = False
 
     def is_cancelled(self) -> bool:
         return self.isInterruptionRequested()
 
     def run(self):
         def decode(digest):
-            if self.record.asset.media_type == "RAW":
-                return self.record.thumbnail_png or None
-            result = ThumbnailService().get(
-                self.record.asset, size=1600, decoder_version="verified-detail-v1:" + digest, cancel=self,
-            )
-            return result.png or self.record.thumbnail_png or None
+            if self.record.asset.media_type != "RAW":
+                result = ThumbnailService().get(
+                    self.record.asset, size=1600, decoder_version="verified-detail-v1:" + digest, cancel=self,
+                )
+                if result.png:
+                    return result.png
+            self.used_thumbnail_fallback = True
+            return self.record.thumbnail_png or None
 
         try:
             if self.verify:
@@ -446,7 +449,12 @@ class PhotoDetailDialog(DetailOverlay):
             return
         record = self.records[self.index]
         identity = self._source_identity(record)
-        needs_thumbnail = (record.asset.media_type == "RAW" or self._raw_frame.isNull())
+        worker = self._verified_worker
+        verifying_main = self._pending_verified is not None or (
+            worker is not None and not worker.peer and worker.generation == self._frame_generation
+        )
+        needs_thumbnail = (record.asset.media_type == "RAW"
+                           or (self._raw_frame.isNull() and not verifying_main))
         if (identity != self._source_key or
                 (needs_thumbnail and record.thumbnail_png != self._source_thumbnail)):
             self._render()
@@ -642,14 +650,19 @@ class PhotoDetailDialog(DetailOverlay):
                 else:
                     self._render_preview()
         elif worker.generation == self._frame_generation and not worker.isInterruptionRequested():
+            record = self.records[self.index]
             if worker.fresh is False:
                 self._source_stale = True
                 self._clear_frame("Tệp nguồn đã thay đổi hoặc chưa có dấu vân tay xác minh.")
                 self.summary.setText("Phân tích lại nguồn để xem bằng chứng đã cập nhật.")
                 self.issues_label.setText(self.summary.text())
+            elif worker.used_thumbnail_fallback and record.thumbnail_png != worker.record.thumbnail_png:
+                # A gallery thumbnail may have arrived while full preview verification ran.
+                # If full decoding failed, verify again with the newest fallback.
+                self._render()
             else:
                 frame = read_bounded_preview(worker.png)
-                self._show_decoded_frame(self.records[self.index], frame)
+                self._show_decoded_frame(record, frame)
         worker.deleteLater()
         self._start_verified_frame()
 
