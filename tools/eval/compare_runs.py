@@ -10,7 +10,11 @@ import json
 import ntpath
 from pathlib import Path, PureWindowsPath
 import re
+import sys
 
+
+# The standalone CLI uses the same raw measurement schema as the production writer.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 OUTCOMES = ("KEEP", "REVIEW", "REJECT", "TECH", "SOURCE")
 IDENTITY_FIELDS = ("git_head", "source_digest", "model_digest", "manifest_digest")
@@ -120,7 +124,73 @@ def _groups(rows, field):
     return {key: sorted(members) for members in by_group.values() for key in members}
 
 
+def _select(data, fields):
+    return {key: data[key] for key in fields if key in data}
+
+
+def _evidence(row):
+    """Compare source measurements and typed assessments for identical V5 settings.
+
+    Use the cache schema's measurement fields. This drops per-run presentation IDs,
+    timestamps, cache diagnostics and classifications recomputed on raw restore.
+    Face and body ordering is meaningful because face_index and body IDs refer to it.
+    """
+    from otis_culling.storage import raw_observation as raw
+
+    face = row.get("face_evidence") or {}
+    quality = row.get("quality_evidence") or {}
+    measured_faces = _select(face, raw._FACE_META)
+    measured_faces["observations"] = [
+        _select(item, raw._FACE_FIELDS) for item in face.get("face_observations", ())
+    ]
+
+    variant = quality.get("variant_observation") or {}
+    pose = _select(variant, ("version", "status", "size", "frame", "high_resolution_attempted"))
+    pose["people"] = [_select(person, raw._POSE_FIELDS) for person in variant.get("people", ())]
+    if mask := variant.get("body_edge_mask"):
+        pose["body_edge_mask"] = _select(mask, ("version", "model_sha256"))
+        pose["body_edge_mask"]["matches"] = [
+            _select(match, ("body_index", "seed_px", "bbox_px", "skin_pixels", "clothes_pixels",
+                            "side", "border_pixels", "border_range_px"))
+            for match in mask.get("matches", ())
+        ]
+
+    subject = quality.get("subject_quality_raw_v5") or {}
+    subject_metrics = _select(subject, ("version", "regions"))
+    objects = subject.get("object_quality") or {}
+    subject_metrics["object_quality"] = {
+        "exposure": objects.get("exposure"),
+        "focus": _select(objects.get("focus") or {}, raw._BLUR_FIELDS),
+        "motion": _select(objects.get("motion") or {}, raw._MOTION_FIELDS),
+        "tilt": _select(objects.get("tilt") or {}, raw._FRAME_FIELDS),
+    }
+    # These references are source-local face/body IDs, not GUI or group IDs.
+    subject_metrics["roles"] = quality.get("subject_roles_v5", {})
+    view = quality.get("subject_quality_v5") or {}
+    subject_metrics["selection"] = _select(view, ("subject_state", "selected_face_ids", "selected_body_ids"))
+
+    edges = quality.get("edge_regions", row.get("edge_regions", []))
+    edge_fields = ("version", "code", "region", "box", "area", "object_id", "role", "source",
+                   "edge_contact", "edge_distance", "status", "reason", "corroboration")
+    edge_metrics = sorted((_select(edge, edge_fields) for edge in edges),
+                          key=lambda item: json.dumps(item, sort_keys=True))
+    burst = quality.get("burst_v3") or {}
+    # Early exporters put the entire burst object into the row's pair_evidence.
+    old = row.get("pair_evidence") or {}
+    peers = burst.get("pair_evidence", old.get("pair_evidence"))
+    if peers is None:
+        peers = {key: value for key, value in old.items()
+                 if isinstance(value, dict) and "verdict" in value}
+    pair_fields = ("verdict", "reason", "family_status", "candidate_basis", "geometry",
+                   "subject_match", "changed_regions", "detail_loss", "coverage_gaps", "frame_order")
+    pairs = {"version": burst.get("pair_evidence_version", old.get("pair_evidence_version")),
+             "peers": {peer: _select(data, pair_fields) for peer, data in peers.items()}}
+    return dict(face_evidence=measured_faces, variant_observation=pose,
+                subject_quality_raw_v5=subject_metrics, edge_regions=edge_metrics, pair_evidence=pairs)
+
+
 def _decision(row, group, scene):
+    quota = row.get("quality_evidence", {}).get("review_quota") or {}
     return dict(
         outcome=_outcome(row),
         group=group,
@@ -130,11 +200,11 @@ def _decision(row, group, scene):
         state=row.get("state") or "",
         reason=row.get("final_reason") or row.get("reason") or "",
         scene=scene,
-        quota_band=row.get("quota_band"),
+        quota_band=quota.get("band", row.get("quota_band")),
     )
 
 
-def _changes(left, right, *, historical):
+def _changes(left, right, *, historical, evidence_parity):
     left_groups, right_groups = _groups(left, "set_id"), _groups(right, "set_id")
     left_scenes, right_scenes = _groups(left, "scene_id"), _groups(right, "scene_id")
     changes, losses = [], []
@@ -144,6 +214,21 @@ def _changes(left, right, *, historical):
         # The historical format saved no scene, quota or manual/merge metadata.
         unknown = {"scene", "quota_band", "override", "merge_protected"} if historical else set()
         fields = [field for field in a if field not in unknown and a[field] != b[field]]
+        if evidence_parity:
+            for summary, row in ((a, left[key]), (b, right[key])):
+                quota = row.get("quality_evidence", {}).get("review_quota") or {}
+                summary["quota_original_reasons"] = sorted(quota.get("original_reasons", []))
+            if a["quota_original_reasons"] != b["quota_original_reasons"]:
+                fields.append("quota_original_reasons")
+            candidate, reference = _evidence(left[key]), _evidence(right[key])
+            for field, value in candidate.items():
+                if value != reference[field]:
+                    fields.append(field)
+                    # A frame, ROI histogram or crop can be large. Retain the
+                    # source result and report a digest for each changed field.
+                    for summary, data in ((a, value), (b, reference[field])):
+                        payload = json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":"))
+                        summary[field] = sha256(payload.encode("utf-8")).hexdigest()
         if fields:
             change = {"file": left[key]["file"], "fields": fields, "candidate": a, "reference": b}
             changes.append(change)
@@ -217,12 +302,12 @@ def compare_runs(candidate, reference, labels=None) -> dict:
             family = _source_family(left[key])
             if not historical and family != _source_family(right[key]):
                 raise ValueError(f"different source fingerprint: {left[key]['file']}")
-        changes, losses = _changes(left, right, historical=historical)
         same_conditions = (
             not historical and current["mode"] == previous["mode"]
             and current["identity"] == previous["identity"]
             and current["settings"] == previous["settings"]
         )
+        changes, losses = _changes(left, right, historical=historical, evidence_parity=same_conditions)
         if historical:
             status = "LIMITED"
         elif same_conditions:

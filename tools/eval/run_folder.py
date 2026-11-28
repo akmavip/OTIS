@@ -64,7 +64,7 @@ def row_for(record) -> dict:
         faces=len(observations),
         faces_no_eyes=sum(1 for f in observations if f.get("measurement") == "DETECTION_ONLY"),
         edge_regions=quality.get("edge_regions", []),
-        quota_band=policy.get("quota_band", quality.get("quota_band")),
+        quota_band=(quality.get("review_quota") or {}).get("band", policy.get("quota_band", quality.get("quota_band"))),
         pair_evidence=quality.get("pair_evidence", rel),
         status=record.status,
         override=record.decision.override,
