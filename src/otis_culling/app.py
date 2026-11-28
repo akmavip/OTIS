@@ -1988,7 +1988,9 @@ class MainWindow(QMainWindow):
                 counts[issue] += matches(record, issue)
         reasons, signs = breakdown(records)
         picker = self.detail_filter
-        picker.clear()
+        # PySide 6.9 retains item() wrappers. Clear through the model binding so
+        # it releases them before Qt can reuse the deleted C++ item addresses.
+        picker.model().clear()
         picker.addItem("Lọc chi tiết…", "ANY")
         for heading, kind, values in (("Lý do chính · mỗi ảnh một lý do", "why", reasons),
                                       ("Dấu hiệu · một ảnh có thể có nhiều", "tag", signs)):
