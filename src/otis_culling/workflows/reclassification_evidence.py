@@ -1,14 +1,18 @@
 """Read-only validation of the source and model inputs behind saved metrics."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import CullingSettings
 from ..models.pilot_assets import blink_signature as verified_blink_signature
 from ..models.manifest import verify_model_manifest
+from ..sources.compat import to_legacy_assets
+from ..sources.scanner import ScanOptions, SourceScanner
 from ..sources.fingerprints import FingerprintCancelled, capture_source_fingerprints
 from ..storage.observation_cache import SAVED_MEASUREMENT_SIGNATURE, production_measurement_signature
 from .reclassify import EvidenceContext
+from .stream_analysis import source_roots
 
 
 def _verified_signature(path: Path | None) -> tuple[str, str] | None:
@@ -48,8 +52,40 @@ def _model_matches(record, face_signature, blink_signature):
     return not has_blink or (saved_blink is not None and saved_blink == blink_signature)
 
 
+@dataclass(frozen=True)
+class SourceFamilyScope:
+    jpg_folder: Path | None
+    raw_folder: Path | None
+    mode: str
+    recursive: bool
+
+    def matches(self, records, *, cancel) -> bool:
+        """Discover current families once for the saved rows being accepted."""
+        try:
+            roots = source_roots(self.jpg_folder, self.raw_folder, self.mode)
+            options = ScanOptions(recursive=self.recursive, exact_case_ids=True)
+            report = SourceScanner().scan(roots, options, cancel)
+        except (OSError, ValueError):
+            return False
+        if cancel.is_cancelled():
+            raise FingerprintCancelled()
+        if any(message.startswith(("SOURCE_SCAN_IO:", "SOURCE_ENTRY_IO:"))
+               for message in report.diagnostics):
+            return False
+        # History can retain older asset IDs across a relink. Exact physical
+        # paths identify the primary without folding case-sensitive NTFS names.
+        current = {str(asset.path): asset for asset in to_legacy_assets(report, roots)}
+        for record in records:
+            saved = record.asset
+            found = current.get(str(saved.path))
+            if (found is None or found.pair_conflict != saved.pair_conflict
+                    or set(map(str, found.companions)) != set(map(str, saved.companions))):
+                return False
+        return True
+
+
 def source_matches_saved(record, *, should_cancel=None) -> bool:
-    """Verify the saved SHA-256 and metadata for every physical family member."""
+    """Verify the saved SHA-256 and metadata for every recorded physical member."""
     paths = (record.asset.path, *record.asset.companions)
     saved = record.source_fingerprints
     if not saved or set(saved) != {str(path) for path in paths}:

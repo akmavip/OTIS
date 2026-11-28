@@ -2080,9 +2080,15 @@ class MainWindow(QMainWindow):
             return 0
         return self.set_manual_choice(asset_id, True) or 0
 
+    def _source_family_scope(self):
+        from .workflows.reclassification_evidence import SourceFamilyScope
+
+        return SourceFamilyScope(self.source_folder, self.raw_folder, self.settings.source_mode,
+                                 self.settings.recursive_scan)
+
     def _merge_pair_identity(self, rows):
         return (self._active_catalog_run_id, self._live_generation, self.source_folder,
-                self.raw_folder, self.settings.source_mode,
+                self.raw_folder, self.settings.source_mode, self.settings.recursive_scan,
                 tuple((row.decision.revision, row.asset.path, row.asset.companions,
                        {path: dict(values) for path, values in row.source_fingerprints.items()})
                       for row in rows))
@@ -2098,7 +2104,8 @@ class MainWindow(QMainWindow):
         expected = self._merge_pair_identity(rows)
         if self.task_manager.conflicts_read(expected[2:4]):
             raise ValueError("Nguồn đang có tác vụ ghi file.")
-        contexts, _ = self._run_evidence_validation(ReclassificationWorker(rows, parent=self))
+        worker = ReclassificationWorker(rows, source_scope=self._source_family_scope(), parent=self)
+        contexts, _ = self._run_evidence_validation(worker)
         if contexts is None or not all(contexts[row.asset.asset_id].source_matches(row) for row in rows):
             raise ValueError("Ảnh nguồn hoặc tệp đi kèm đã thay đổi.")
         return expected
@@ -2952,6 +2959,7 @@ class MainWindow(QMainWindow):
         worker = ReclassificationWorker(
             self.model.analyses, settings=draft, parent=self,
             require_current_evidence=require_current_evidence,
+            source_scope=self._source_family_scope() if require_current_evidence else None,
         )
         _, updated = self._run_evidence_validation(worker)
         if updated is None:

@@ -38,12 +38,13 @@ class ReclassificationWorker(QThread):
     cancelled = Signal()
 
     def __init__(self, records, *, settings=None, model_paths=None,
-                 require_current_evidence=False, parent=None):
+                 require_current_evidence=False, source_scope=None, parent=None):
         super().__init__(parent)
         self._records = tuple(_snapshot_record(record) for record in records)
         self._settings = deepcopy(settings)
         self._model_paths = tuple(model_paths) if model_paths is not None else None
         self._require_current_evidence = require_current_evidence
+        self._source_scope = source_scope
         self.cancel_token = CancelToken()
         self.contexts = None
         self.updated_records = None
@@ -59,12 +60,12 @@ class ReclassificationWorker(QThread):
         self.cancel_token.cancel()
         super().requestInterruption()
 
-    def _should_cancel(self):
+    def is_cancelled(self):
         return self.cancel_token.is_cancelled() or self.isInterruptionRequested()
 
     def run(self):
         try:
-            if self._should_cancel():
+            if self.is_cancelled():
                 return
             if self._model_paths is None:
                 from ..face import default_model_paths
@@ -73,13 +74,17 @@ class ReclassificationWorker(QThread):
                 face_path, blink_path = self._model_paths
             self.contexts = build_reclassification_contexts(
                 self._records, face_path=face_path, blink_path=blink_path,
-                should_cancel=self._should_cancel,
+                should_cancel=self.is_cancelled,
             )
-            if self._require_current_evidence and not self._should_cancel():
+            if self._require_current_evidence and not self.is_cancelled():
                 self._check_current_evidence()
-            if self._settings is not None and not self._should_cancel():
+            if (self._source_scope is not None or self._require_current_evidence) and not self.is_cancelled():
+                if self._source_scope is None or not self._source_scope.matches(self._records, cancel=self):
+                    self.evidence_unavailable = True
+                    raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi hoặc không thể kiểm tra.")
+            if self._settings is not None and not self.is_cancelled():
                 self.updated_records = CachedReclassifier().reclassify(
-                    self._records, self._settings, contexts=self.contexts, should_cancel=self._should_cancel
+                    self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled
                 )
         except FingerprintCancelled:
             self.cancel_token.cancel()
@@ -111,7 +116,7 @@ class ReclassificationWorker(QThread):
 
     @Slot()
     def _publish_outcome(self):
-        if self._should_cancel():
+        if self.is_cancelled():
             self.contexts = None
             self.updated_records = None
             self.error = None
