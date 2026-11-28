@@ -40,15 +40,15 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 
 | ID | Nhóm | Trạng thái triển khai | Commit | Test / kết quả |
 |---|---|---|---|---|
-| V6.01 | G1 | PLANNED | — | NOT VERIFIED |
-| V6.02 | G1 | PLANNED | — | NOT VERIFIED |
+| V6.01 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H01 UI_PENDING_OWNER |
+| V6.02 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H02 UI_PENDING_OWNER |
 | V6.03 / B1 | G2 | PLANNED | — | NOT VERIFIED |
 | V6.04 | G5 | PLANNED | — | NOT VERIFIED |
 | V6.05 / B2 | G3 | PLANNED | — | NOT VERIFIED |
 | V6.06 | G2 | PLANNED | — | NOT VERIFIED |
-| V6.07 | G1 | PLANNED | — | NOT VERIFIED |
+| V6.07 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H07 UI_PENDING_OWNER |
 | V6.08 / B3 | G2 | PLANNED | — | NOT VERIFIED |
-| V6.09 | G1 + owner H09 | PLANNED | — | NOT VERIFIED |
+| V6.09 | G1 + owner H09 | CODE_COMPLETE | 1249b43 | S PASS, H09 UI_PENDING_OWNER |
 | V6.10 / B4 | G4 | PLANNED | — | NOT VERIFIED |
 | V6.12 | G3 | PLANNED | — | NOT VERIFIED |
 | G0 runner | G0 | CODE_COMPLETE | ca9a1d7 | U0 PASS, actual exit 0, remaining_owned_pids=[] |
@@ -76,3 +76,9 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Adapter tools/qa_v6.py và U0 mới. Ruling: dùng chung watchdog V5 và bỏ cleanup lần hai sau TIMEOUT qua Impact Map để giữ ngân sách 15s. R4 plan/spec được đưa lên nhánh cùng launcher để lưu đúng nguồn chuẩn.
 - Supervisor V5 chạy exact node `tests/v6/test_qa_runner.py::test_deadline_stops_owned_tree_only --tb=short`, 30s. Receipts `OTIS_QA_V6/r4-20261129/runs/u0/receipt.json` và `u0-watchdog/receipt.json` (mới nhất sau đổi watchdog): PASS, exit 0, không còn PID. Probe TIMEOUT đúng, tiến trình đối chứng sống.
 - Tiếp theo Task 2 · G1.
+
+### Task 2 · G1
+
+- BASE ca9a1d7 → 1249b43, normal push thành công. This PC và chọn nguồn rõ ràng, gỡ UI ghim, switch dùng chung và cờ Large/Detail, chuông vector với dữ liệu thông báo hiện có, tăng độ rõ chữ.
+- S, 30s. `s-g1` và `s-g1-eol` báo whitespace do newline; lần đầu phục hồi EOL đã track, lần hai cấu hình Git `cr-at-eol` cho các file CRLF vốn có. `s-g1-cr-at-eol/receipt.json`: AST/diff PASS, exit 0, không còn PID.
+- H01/H02/H07/H09 UI_PENDING_OWNER. Tiếp theo Task 3 · G2.

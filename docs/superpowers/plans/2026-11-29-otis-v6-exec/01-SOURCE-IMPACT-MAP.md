@@ -51,5 +51,6 @@ Nguồn JUnit: handoff V5 -r2/evidence/runs/rev2-source-full-qt-item-lifetime/ju
 |---|---|---|---|---|
 | G0 deadline | tools/qa_v5.py: run_child | Timeout chạy hai lượt terminate/kill nếu còn PID, xen giữa có wait tối đa 5s, tổng có thể vượt 15s | Một lượt cleanup khi timeout, tiếp tục ghi PID còn lại và TIMEOUT; giữ campaign | U0, cùng watchdog |
 | V6.02 | desktop/large_review.py: _show_record; desktop/detail_dialog.py: __init__, _show_decoded_frame | Large tự tô dim/tag; Detail tự vẽ vùng khi mở evidence; cả hai chưa dùng cờ gallery | Chuyển cờ hiển thị sang Large/Detail, giữ ảnh và giao dịch | S, owner H02 |
+| V6.08 | desktop/photo_actions.py: label_choices | Large và Detail dùng chung hàm ghi đè nhãn nút ở mỗi lần refresh | Hiển thị phím tắt cho nút đơn, giữ nguyên nhãn thao tác cặp | S, owner H08 |
 
 Không nâng Qt/model/dependency, bật variant-v1, đổi các default/threshold ngoài mặc định COPY đã chốt, viết lại engine, đổi chiến lược cache, chạy campaign844 hoặc sửa lỗi V5 không liên quan. Cấm rewrite lịch sử/gu cũ khi chỉ đọc; giữ source bytes, quyết định tay, IDs và guards hiện có. B4 chỉ được sửa production face khi fixture đúng vẫn chứng minh lỗi mapping thuộc B4; không chỉnh thuật toán nhận diện để khớp fake.

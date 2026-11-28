@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePol
 
 from ..core import needs_review
 from ..ui import original_removed_image, read_bounded_preview
+from .detail_decision import bind_review_shortcuts
 from .issue_presentation import decision_label, displayed_outcome, issue_badges
 from .photo_actions import close_photo, style_decision
 from .otis_shell import action
@@ -176,10 +177,7 @@ class LargeReview(QWidget):
             shortcut.activated.connect(lambda step=delta: self.navigate(step))
 
         if window.launch_workflow_version >= 3:
-            self._space_keep = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-            self._space_keep.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            self._space_keep.setAutoRepeat(False)
-            self._space_keep.activated.connect(self._keep_from_keyboard)
+            bind_review_shortcuts(self, lambda keep: self._decide_v5(keep, keyboard=True))
 
         model = window.model
         model.modelReset.connect(self.refresh)
@@ -277,7 +275,8 @@ class LargeReview(QWidget):
         self.filename.setText(asset.path.name)
         from .photo_actions import label_choices
         label_choices(self.keep_button, self.reject_button, asset.path.name,
-                      pair=bool(record.quality_evidence.get("merge_protected")))
+                      pair=bool(record.quality_evidence.get("merge_protected")),
+                      shortcuts=self.review.launch_workflow_version >= 3)
         from ..culling.scenes import relation_label
         relation = relation_label(record)
         if relation and decision.group_id:
@@ -331,11 +330,6 @@ class LargeReview(QWidget):
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            if self.review.launch_workflow_version >= 3 and event.key() == Qt.Key.Key_Space:
-                if not event.isAutoRepeat():
-                    self._keep_from_keyboard()
-                event.accept()
-                return
             if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
                 self.navigate(1 if event.key() == Qt.Key.Key_Right else -1)
                 event.accept()
@@ -357,12 +351,7 @@ class LargeReview(QWidget):
         if index.isValid():
             self.review.grid.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Toggle)
 
-    def _keep_from_keyboard(self):
-        record = self.review.model.find(self.active_asset_id)
-        if record is not None and displayed_outcome(record) is not True:
-            self._decide(True)
-
-    def _decide_v5(self, keep):
+    def _decide_v5(self, keep, *, keyboard=False):
         if self._choice_busy or not self._active:
             return
         model = self.review.model
@@ -380,7 +369,8 @@ class LargeReview(QWidget):
                           and row.status == "OK" and needs_review(row))
         self._choice_busy = True
         try:
-            changed = self.review.set_manual_choice(anchor, keep)
+            changed = (self.review.set_manual_choice(anchor, keep, single=True) if keyboard
+                       else self.review.set_manual_choice(anchor, keep))
         finally:
             self._choice_busy = False
         if not isinstance(changed, int) or changed <= 0 or not self._active:

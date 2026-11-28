@@ -89,32 +89,44 @@ def test_preloaded_tags_keep_their_rows_and_count_edits_once(qtbot, tmp_path, mo
 
     win = MainWindow(tmp_path / "state", workflow_version=3)
     qtbot.addWidget(win)
-    picker = win.detail_filter
-    pos = picker.findData("tag/HEAD_DOWN_EYE")
-    slot = QPersistentModelIndex(picker.model().index(pos, 0))
-    assert pos >= 0 and slot.data().endswith(" · 0")
-    initial_count = picker.count()
+    picker, controls = win.detail_filter, win.filter_controls
+    key = "tag/HEAD_DOWN_EYE"
+    source = controls.source_index_for(key)
+    slot = QPersistentModelIndex(source)
+    assert slot.isValid() and slot.data().endswith(" · 0")
+    assert picker.findData(key) == -1
+    initial_count = controls.source_model.rowCount()
     row = PhotoAnalysis(PhotoAsset("a", tmp_path/"a.jpg", tmp_path, "a.jpg"),
                         PhotoDecision("a", issues={"HEAD_DOWN_EYE"}), workflow_version=3,
                         quality_evidence={"policy_result": {"action": "review", "winning": "HEAD_DOWN_EYE"}})
     win.model.append(row)
     win.set_filter("REVIEW")
     assert slot.data().endswith(" · 1")
+    proxy = controls.proxy_model
+    visible = QPersistentModelIndex(proxy.mapFromSource(source))
+    assert visible.isValid() and proxy.mapToSource(proxy.index(visible.row(), 0)) == source
+    win.set_issue_filter(key)
     with monkeypatch.context() as patch:
         def unexpected(*args, **kwargs):
             raise AssertionError("Changing a gallery filter must only read the tag index")
         patch.setattr(review_filters, "tags", unexpected)
         patch.setattr(review_filters, "primary_reason", unexpected)
-        for key, n in (("KEEP", 0), ("REVIEW", 1), ("REJECT", 0)):
-            win.set_filter(key)
-            win.set_issue_filter("tag/HEAD_DOWN_EYE")
+        for category, n in (("KEEP", 0), ("REVIEW", 1), ("REJECT", 0)):
+            win.set_filter(category)
+            assert picker.currentData() == key
+            assert visible.isValid()
+            assert controls.proxy_row_for(key) == visible.row()
             assert slot.isValid() and slot.data().endswith(f" · {n}")
             assert win.model.rowCount() == n
     row.decision.override = True
     win.model.upsert(row)
     win.set_filter("KEEP")
     assert slot.data().endswith(" · 1")
-    assert win.filter_controls.positions["tag/HEAD_DOWN_EYE"] == pos
+    assert controls.source_index_for(key) == source and picker.currentData() == key
     win.model.replace([])
     win.set_filter("KEEP")
-    assert slot.isValid() and slot.data().endswith(" · 0") and picker.count() == initial_count
+    assert slot.isValid() and slot.data().endswith(" · 0")
+    assert controls.source_model.rowCount() == initial_count and picker.currentData() == key
+    assert win.model.rowCount() == 0
+    win.set_issue_filter("ANY")
+    assert controls.proxy_row_for(key) == -1

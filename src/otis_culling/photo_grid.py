@@ -13,6 +13,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
+from .desktop.detail_decision import review_shortcut_allowed
 from .desktop.review_order import capture_key, review_order
 from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
@@ -262,7 +263,8 @@ class PhotoListModel(QAbstractListModel):
 
     def set_filter(self, name: str):
         assert name in ("ALL", "KEEP", "REJECT", "REVIEW")
-        self.issue_filter = "ANY"
+        if self.filter_index is None or "/" not in self.issue_filter:
+            self.issue_filter = "ANY"
         self.active_filter = name
         self._apply_filter()
 
@@ -775,6 +777,7 @@ class PhotoGrid(QListView):
     displayModeChanged = Signal(str)
     keepRequested = Signal(str)
     keepOnlyRequested = Signal(str)
+    rejectOnlyRequested = Signal(str)
     openRequested = Signal(str)
     groupRequested = Signal(str)
     manualDecisionRequested = Signal(str,bool)
@@ -1000,6 +1003,9 @@ class PhotoGrid(QListView):
         if modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier):
             record = self.model().get(self.currentIndex())
             if key == Qt.Key.Key_Delete:
+                if (self.keep_only_keyboard and record is not None and not event.isAutoRepeat()
+                        and review_shortcut_allowed(self)):
+                    self.rejectOnlyRequested.emit(record.asset.asset_id)
                 event.accept()
                 return
             if key == Qt.Key.Key_Escape:
@@ -1011,6 +1017,9 @@ class PhotoGrid(QListView):
                     signal = self.openRequested
                     if key == Qt.Key.Key_Space:
                         signal = self.keepOnlyRequested if self.keep_only_keyboard else self.keepRequested
+                        if modifiers != Qt.KeyboardModifier.NoModifier or not review_shortcut_allowed(self):
+                            event.accept()
+                            return
                     signal.emit(record.asset.asset_id)
                 event.accept()
                 return

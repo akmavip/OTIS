@@ -17,7 +17,7 @@ from ..media.face_evidence import FaceRegion, project_roi
 from ..media.thumbnail_service import ThumbnailService
 from ..sources.fingerprints import FingerprintCancelled
 from ..workflows.reclassification_evidence import verified_source_preview
-from .detail_decision import comparison_record, detail_summary, display_name, measured_subjects
+from .detail_decision import bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects
 from .detail_overlay import DetailOverlay
 from .issue_presentation import decision_label, displayed_outcome, issue_badges, measured_face_rectangles
 
@@ -112,6 +112,7 @@ class PhotoDetailDialog(DetailOverlay):
                  start_asset_id: str,
                  on_toggle: Callable[[str], None] | None = None,
                  on_set_decision: Callable[[str, bool], None] | None = None,
+                 on_keyboard_decision: Callable[[str, bool], int] | None = None,
                  on_keep_pair: Callable[[str, str], int] | None = None,
                  review_model=None,
                  focus_issue: str | None = None, show_details=False, show_results=True,
@@ -136,6 +137,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._source_stale = False
         self._pressed_choice = None
         self.on_set_decision = on_set_decision
+        self.on_keyboard_decision = on_keyboard_decision or on_set_decision
         self.on_keep_pair = on_keep_pair
         self._pressed_pair = None
         self._keep_only_keyboard = bool(keep_only_keyboard)
@@ -339,10 +341,7 @@ class PhotoDetailDialog(DetailOverlay):
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, activated=self.previous_photo)
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, activated=self.next_photo)
         if self._keep_only_keyboard:
-            self._space_keep = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-            self._space_keep.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            self._space_keep.setAutoRepeat(False)
-            self._space_keep.activated.connect(self._keep_from_keyboard)
+            bind_review_shortcuts(self, self._decide_from_keyboard)
         self.watch_background(self.scroll.viewport(), self.peer_scroll.viewport(), self.evidence_panel)
         if review_model is not None:
             review_model.dataChanged.connect(self._rows_updated)
@@ -536,7 +535,7 @@ class PhotoDetailDialog(DetailOverlay):
             self.main_caption.setText(self.main_caption.text() + "   ·   " + relation)
         from .photo_actions import label_choices
         label_choices(self.keep_button, self.reject_button, name, comparing=not self.peer_pane.isHidden(),
-                      pair=bool(rec.quality_evidence.get("merge_protected")))
+                      pair=bool(rec.quality_evidence.get("merge_protected")), shortcuts=self._keep_only_keyboard)
         self.image_label.setAccessibleName(self.main_caption.text())
         scene_action = "So cảnh · " + display_name(peer) if peer else "So ảnh cùng cảnh"
         if rec.quality_evidence.get("burst_v3", {}).get("set_id"):
@@ -939,11 +938,6 @@ class PhotoDetailDialog(DetailOverlay):
 
     def keyPressEvent(self, event):
         """Support arrow navigation when the dialog itself owns keyboard focus."""
-        if self._keep_only_keyboard and event.key() == Qt.Key.Key_Space and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            if not event.isAutoRepeat():
-                self._keep_from_keyboard()
-            event.accept()
-            return
         if event.key() == Qt.Key.Key_Left:
             self.previous_photo()
             event.accept()
@@ -1029,23 +1023,21 @@ class PhotoDetailDialog(DetailOverlay):
             return self._review_model.find(asset_id)
         return next((r for r in self.records if r.asset.asset_id == asset_id), None)
 
-    def _keep_from_keyboard(self):
+    def _decide_from_keyboard(self, keep):
         self._pressed_choice = None
-        record = self._lookup_choice_record(self.active_asset_id)
-        if record is not None and displayed_outcome(record) is not True:
-            self._choose(True)
+        self._choose_v5(self.active_asset_id, keep, self.on_keyboard_decision)
 
-    def _choose_v5(self, asset_id, keep):
+    def _choose_v5(self, asset_id, keep, save):
         if self._choice_busy or self._close_pending or self._source_stale or asset_id != self.active_asset_id:
             return
         row = self._lookup_choice_record(asset_id)
-        if row is None or row.status not in ("OK", "PENDING") or self.on_set_decision is None:
+        if row is None or row.status not in ("OK", "PENDING") or save is None:
             return
         if row.decision.override is keep and displayed_outcome(row) is keep:
             return
         self._choice_busy = True
         try:
-            changed = self.on_set_decision(asset_id, keep)
+            changed = save(asset_id, keep)
         finally:
             self._choice_busy = False
         self._after_saved_choice(asset_id, changed)
@@ -1075,7 +1067,7 @@ class PhotoDetailDialog(DetailOverlay):
         asset_id, keep = self._pressed_choice or (self.active_asset_id, keep)
         self._pressed_choice = None
         if self._keep_only_keyboard:
-            self._choose_v5(asset_id, keep)
+            self._choose_v5(asset_id, keep, self.on_set_decision)
             return
         if self.on_set_decision is not None:
             self.on_set_decision(asset_id, keep)

@@ -1949,9 +1949,10 @@ class MainWindow(QMainWindow):
         self._sync_detail_filter()
 
     def _sync_detail_filter(self):
-        index = (self.filter_controls.positions.get(self.model.issue_filter, 0) if self.model.filter_index is not None
-                 else self.detail_filter.findData(self.model.issue_filter))
-        self.detail_filter.setCurrentIndex(max(0, index))
+        if self.model.filter_index is not None:
+            self.filter_controls.select_key(self.model.issue_filter)
+        else:
+            self.detail_filter.setCurrentIndex(max(0, self.detail_filter.findData(self.model.issue_filter)))
         n = len(self.model.context_ids)
         self.context_count.setText(f"+ {n} ảnh đối chiếu" if n else "")
 
@@ -2035,7 +2036,7 @@ class MainWindow(QMainWindow):
         self._shell_state.counts(total, kept, rejected, review)
         self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
 
-    def set_manual_choice(self, asset_id: str, keep: bool):
+    def set_manual_choice(self, asset_id: str, keep: bool, *, single=False):
         if self._history_loading:
             return 0
         record = self.model.find(asset_id)
@@ -2046,6 +2047,15 @@ class MainWindow(QMainWindow):
                 "Ảnh không đọc được hoặc RAW chưa hỗ trợ; không thể quyết định."
             )
             return
+        if single:
+            if record.decision.override is keep:
+                return 0
+            if keep and record.quality_evidence.get("burst_v3", {}).get("single_clean_pick"):
+                from .culling.scenes import has_deliverable_source
+                if not has_deliverable_source(record):
+                    self.status_label.setText("Kiểm tra lại tệp nguồn trước khi giữ ảnh.")
+                    return 0
+            return self._record_changes([(asset_id, record.decision.override, keep)])
         from .culling.merge_review import merge_partners
         partners = [r for r in merge_partners(self.model.analyses, record) if r.status == "OK"]
         return self._record_review([record, *partners], keep)
@@ -2549,13 +2559,13 @@ class MainWindow(QMainWindow):
             scope = review_scope()
             saved_run = self._active_catalog_run_id
 
-            def save_choice(key, keep):
+            def save_choice(key, keep, *, single=False):
                 # A live detail can retain its pressed action across the
                 # commit of that same analysis generation to a new run ID.
                 if (self._close_pending or scope != review_scope()
                         or (saved_run is not None and self._active_catalog_run_id != saved_run)):
                     return 0
-                return self.set_manual_choice(key, keep)
+                return self.set_manual_choice(key, keep, single=True) if single else self.set_manual_choice(key, keep)
 
             if saved_run is not None and self.analysis_finished:
                 def save_pair(left, right):
@@ -2565,6 +2575,7 @@ class MainWindow(QMainWindow):
                     return self.keep_pair_as_merge_sources(left, right)
         dialog = PhotoDetailDialog(
             items, start_asset_id=asset_id, on_set_decision=save_choice, on_keep_pair=save_pair,
+            on_keyboard_decision=(lambda key, keep: save_choice(key, keep, single=True)) if modern else None,
             review_model=self.model,
             keep_only_keyboard=modern, review_queue=queue,
             focus_issue=focus_issue, show_details=show_details, show_results=self.grid.show_results,

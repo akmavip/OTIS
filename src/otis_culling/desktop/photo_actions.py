@@ -8,7 +8,7 @@ def style_decision(button, keep):
                          "border-radius:4px; padding:4px 8px;} QPushButton:focus {border:2px solid white;}")
 
 
-def label_choices(keep_button, reject_button, name, *, comparing=False, pair=False):
+def label_choices(keep_button, reject_button, name, *, comparing=False, pair=False, shortcuts=False):
     if pair:
         for button, label in ((keep_button, "Giữ cả 2"), (reject_button, "Bỏ cả 2")):
             title = f"{label} · {name}"
@@ -19,9 +19,10 @@ def label_choices(keep_button, reject_button, name, *, comparing=False, pair=Fal
     for button, verb in ((keep_button, "Giữ"), (reject_button, "Bỏ")):
         label = f"{verb} ảnh bên trái" if comparing else verb
         title = f"{label} · {name}" if comparing else f"{verb} {name}"
-        button.setText(label)
-        button.setAccessibleName(title)
-        button.setToolTip(f"{title} trong phiên lọc.")
+        key = ("Space" if verb == "Giữ" else "Del") if shortcuts else ""
+        button.setText(f"{verb} · {key}" if key else label)
+        button.setAccessibleName(f"{title} · {key}" if key else title)
+        button.setToolTip(f"{button.accessibleName()} trong phiên lọc.")
 
 
 def close_photo(callback):

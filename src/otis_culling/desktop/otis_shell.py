@@ -2,8 +2,8 @@
 from collections import Counter
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
@@ -323,6 +323,36 @@ def make_sourcebar(window, layout):
         layout.addWidget(controls)
 
 
+_FILTER_SECTION = Qt.ItemDataRole.UserRole + 1
+_FILTER_LABEL = Qt.ItemDataRole.UserRole + 2
+_FILTER_COUNT = Qt.ItemDataRole.UserRole + 3
+
+
+class TagFilterProxy(QSortFilterProxyModel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.selected_key = "ANY"
+        self.setSortRole(_FILTER_COUNT)
+        self.setFilterRole(_FILTER_COUNT)
+
+    def select(self, key):
+        if self.selected_key != key:
+            self.selected_key = key
+            self.invalidateFilter()
+
+    def filterAcceptsRow(self, source_row, parent):
+        index = self.sourceModel().index(source_row, 0, parent)
+        count = index.data(_FILTER_COUNT)
+        return count is None or count > 0 or index.data(Qt.ItemDataRole.UserRole) == self.selected_key
+
+    def lessThan(self, left, right):
+        def order(index):
+            count = index.data(_FILTER_COUNT)
+            return (index.data(_FILTER_SECTION), count is not None, -(count or 0),
+                    (index.data(_FILTER_LABEL) or "").casefold(), index.data(Qt.ItemDataRole.UserRole) or "")
+        return order(left) < order(right)
+
+
 class GalleryFilterControls:
     """Maintain stable section headings and rank choices by the selected category counts."""
 
@@ -330,17 +360,27 @@ class GalleryFilterControls:
         from .review_filters import HIDDEN_CODES, HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS, SIGN_ALIASES
         self.window = window
         self.picker = window.detail_filter
-        self.positions = {}
+        self.source_model = QStandardItemModel(self.picker)
+        self.proxy_model = TagFilterProxy(self.picker)
+        self.proxy_model.setSourceModel(self.source_model)
+        self.picker.setModel(self.proxy_model)
+        self._items = {}
         self.labels = {}
         self.buttons = dict(window.issue_buttons)
         self.category = None
         self.chip_categories = {}
         self.last_counts = {}
-        self.picker.addItem("Thêm bộ lọc…", "ANY")
-        self.positions["ANY"] = 0
+        any_item = QStandardItem("Thêm bộ lọc…")
+        any_item.setData("ANY", Qt.ItemDataRole.UserRole)
+        any_item.setData(0, _FILTER_SECTION)
+        self.source_model.appendRow(any_item)
+        self._items["ANY"] = any_item
         for kind, heading in (("why", "Lý do chính · mỗi ảnh một lý do"), ("tag", "Dấu hiệu · một ảnh có thể có nhiều")):
-            self.picker.addItem(heading)
-            self.picker.model().item(self.picker.count() - 1).setEnabled(False)
+            header = QStandardItem(heading)
+            header.setEnabled(False)
+            header.setSelectable(False)
+            header.setData(1 if kind == "why" else 2, _FILTER_SECTION)
+            self.source_model.appendRow(header)
             for code in sorted(LABELS, key=LABELS.get):
                 if code in SIGN_ALIASES or (kind == "tag" and code in HIDDEN_CODES):
                     continue
@@ -359,74 +399,37 @@ class GalleryFilterControls:
                 window.extra_signs.append(chip)
                 self.buttons[key] = chip
                 self.chip_categories[key] = category
+        self.proxy_model.sort(0)
         self.labels.update(window._issue_button_labels)
         for chip in window.issue_buttons.values():
             chip.setToolTip("Số ảnh riêng biệt trong mục đang chọn. Một ảnh có thể có nhiều dấu hiệu.")
 
     def _add_choice(self, key, label):
-        self.positions[key] = self.picker.count()
+        item = QStandardItem(f"{label} · 0")
+        item.setData(key, Qt.ItemDataRole.UserRole)
+        item.setData(1 if key.startswith("why/") else 2, _FILTER_SECTION)
+        item.setData(label, _FILTER_LABEL)
+        item.setData(0, _FILTER_COUNT)
+        self._items[key] = item
         self.labels[key] = label
-        self.picker.addItem(f"{label} · 0", key)
+        self.source_model.appendRow(item)
 
-    def _reindex_choices(self):
-        self.positions = {
-            self.picker.itemData(i): i for i in range(self.picker.count())
-            if self.picker.itemData(i) is not None
-        }
+    def source_index_for(self, key):
+        item = self._items.get(key)
+        return item.index() if item is not None else QModelIndex()
 
-    def _reorder(self, counts):
-        """Keep headings fixed, selected key stable and each section independently sorted."""
-        picker = self.picker
-        selected = picker.currentData()
-        blocked = picker.blockSignals(True)
-        try:
-            row = 1
-            while row < picker.count():
-                if picker.itemData(row) is not None:
-                    row += 1
-                    continue
-                start = end = row + 1
-                while end < picker.count() and picker.itemData(end) is not None:
-                    end += 1
-                keys = [picker.itemData(i) for i in range(start, end)]
-                ordered = sorted(keys, key=lambda k: (-counts[k], self.labels[k]))
-                if ordered != keys:
-                    # Only data rows move. Never remove or recreate section headings.
-                    for i in range(end - 1, start - 1, -1):
-                        picker.removeItem(i)
-                    for offset, key in enumerate(ordered):
-                        picker.insertItem(start + offset, f"{self.labels[key]} \u00b7 {counts[key]}", key)
-                row = end
-            self._reindex_choices()
-            index = picker.findData(selected)
-            if index >= 0:
-                picker.setCurrentIndex(index)
-        finally:
-            picker.blockSignals(blocked)
+    def proxy_row_for(self, key):
+        return self.proxy_model.mapFromSource(self.source_index_for(key)).row()
+
+    def select_key(self, key):
+        self.proxy_model.select(key)
+        self.picker.setCurrentIndex(max(0, self.proxy_row_for(key)))
 
     def refresh(self, category, index):
-        # Insert imported evidence codes into their own section, not the final section.
-        extra = sorted(index.extra_keys - self.positions.keys())
-        if extra:
-            picker = self.picker
-            selected = picker.currentData()
-            blocked = picker.blockSignals(True)
-            try:
-                for key in extra:
-                    kind, code = key.split("/", 1)
-                    label = ("L\u00fd do \u00b7 " if kind == "why" else "D\u1ea5u hi\u1ec7u \u00b7 ") + code
-                    row = picker.count()
-                    if kind == "why":
-                        headings = [i for i in range(1, picker.count()) if picker.itemData(i) is None]
-                        row = headings[1]
-                    self.labels[key] = label
-                    picker.insertItem(row, f"{label} \u00b7 0", key)
-                self._reindex_choices()
-                selected_index = picker.findData(selected)
-                if selected_index >= 0:
-                    picker.setCurrentIndex(selected_index)
-            finally:
-                picker.blockSignals(blocked)
+        for key in sorted(index.extra_keys - self._items.keys()):
+            kind, code = key.split("/", 1)
+            label = ("Lý do · " if kind == "why" else "Dấu hiệu · ") + code
+            self._add_choice(key, label)
         if self.category != category:
             for key, owner in self.chip_categories.items():
                 self.buttons[key].setVisible(category == owner)
@@ -437,8 +440,9 @@ class GalleryFilterControls:
             if self.last_counts.get(key) == count:
                 continue
             self.last_counts[key] = count
-            if key != "ANY" and key in self.positions:
-                self.picker.setItemText(self.positions[key], f"{label} · {count}")
+            if key != "ANY" and (item := self._items.get(key)) is not None:
+                item.setData(count, _FILTER_COUNT)
+                item.setText(f"{label} · {count}")
             if key in self.buttons:
                 button = self.buttons[key]
                 title = f"{label} {count}"
@@ -449,7 +453,6 @@ class GalleryFilterControls:
                     button.setToolTip(title)
                 button.setText(f"{text} {count}")
                 button.setAccessibleName(title)
-        self._reorder(counts)
 
 
 def make_toolbar(window, layout):
@@ -558,7 +561,8 @@ def make_gallery(window, layout):
     window.grid.set_show_results(False)
     window.grid.keepRequested.connect(window.toggle_keep)
     window.grid.keep_only_keyboard = window.launch_workflow_version >= 3
-    window.grid.keepOnlyRequested.connect(window.keep_photo)
+    window.grid.keepOnlyRequested.connect(lambda key: window.set_manual_choice(key, True, single=True))
+    window.grid.rejectOnlyRequested.connect(lambda key: window.set_manual_choice(key, False, single=True))
     window.grid.manualDecisionRequested.connect(window.set_manual_choice)
     window.grid.openRequested.connect(window.open_photo)
     window.grid.groupRequested.connect(window.open_group_review)

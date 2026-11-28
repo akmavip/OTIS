@@ -178,3 +178,34 @@ def detail_summary(record, peer):
     if reason in _EYE:
         return "Giữ lại · Gu lọc cho phép biểu cảm mắt này."
     return "Giữ lại theo gu lọc."
+
+
+def review_shortcut_allowed(widget):
+    """Limit photo decisions to the current review surface and non-editing focus."""
+    from PySide6.QtWidgets import (
+        QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QPlainTextEdit, QTextEdit,
+    )
+
+    if not widget.isEnabled() or not widget.window().isActiveWindow() or QApplication.activePopupWidget():
+        return False
+    modal = QApplication.activeModalWidget()
+    if modal is not None and modal is not widget.window():
+        return False
+    focus = QApplication.focusWidget()
+    while focus is not None and focus is not widget:
+        if isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox)):
+            return False
+        focus = focus.parentWidget()
+    return focus is widget
+
+
+def bind_review_shortcuts(widget, choose):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence, QShortcut
+
+    for key, keep in ((Qt.Key.Key_Space, True), (Qt.Key.Key_Delete, False),
+                      (Qt.KeyboardModifier.KeypadModifier | Qt.Key.Key_Delete, False)):
+        shortcut = QShortcut(QKeySequence(key), widget)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.setAutoRepeat(False)
+        shortcut.activated.connect(lambda value=keep: choose(value) if review_shortcut_allowed(widget) else None)

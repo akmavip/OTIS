@@ -20,12 +20,21 @@ def test_unavailable_source_cannot_replace_previous_keep_lock(qtbot, tmp_path, i
         path = tmp_path / (key + ".jpg")
         Image.new("RGB", (160,160), "#525665").save(path)
         row = PhotoAnalysis(PhotoAsset(key, path, tmp_path, path.name), PhotoDecision(key),
-                            phash=bytes(32), color_signature=(8.,10.,12.), sharpness=80)
+                            phash=bytes(32), color_signature=(8., 10., 12.), sharpness=80,
+                            workflow_version=3, face_count=1, eye_status="OPEN")
+        row.face_evidence["face_observations"] = [{
+            "face_id": "face-0", "significance": "SUBJECT", "face_region": [.4, .2, .2, .3],
+            "validity": "VALID", "eye_status": "OPEN", "head_direction": "FRONT",
+            "normalized_face_blur": .2, "left_ear": .28, "right_ear": .27,
+            "visibility": {"left_eye": "CLEAR", "right_eye": "CLEAR", "nose": "CLEAR", "mouth": "CLEAR"},
+        }]
         row.source_fingerprints = capture_source_fingerprints((path,))
         rows.append(row)
     good, bad = rows
     good.decision.set_manual(True)
     DuplicateService().apply_groups(rows, settings)
+    assert good.decision.override is True and disposition(good) == "keep"
+    assert all(r.quality_evidence["burst_v3"]["representative_id"] == "a" for r in rows)
     if invalid == "pair":
         bad.asset.pair_conflict = True
         bad.decision.issues.add("PAIR_CONFLICT")
@@ -50,7 +59,8 @@ def test_unavailable_source_cannot_replace_previous_keep_lock(qtbot, tmp_path, i
         window._history_stale(bad.asset.asset_id)
     assert window.choose_representative("b") == 0
     qtbot.waitUntil(lambda: not dialog.choose.isEnabled(), timeout=1500)
-    for items in (rows, window.session_catalog.load_run(run.run_id)):
+    _, persisted, _ = window.session_catalog.load_run_snapshot(run.run_id)
+    for items in (window.model.analyses, persisted):
         assert [r.decision.override for r in items] == [True, None]
         assert [disposition(r) for r in items].count("keep") == 1
         assert all(r.quality_evidence["burst_v3"]["representative_id"] == "a" for r in items)

@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from copy import deepcopy
 import sqlite3
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
+                               QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
 from ..culling import merge_review as merge
+from ..culling.scenes import has_deliverable_source
+from ..workflows.reclassification_evidence import source_matches_saved
 from ..media.thumbnail_service import ThumbnailService
 
 EYES = {"OPEN": "Mở", "CLOSED": "Nhắm", "SQUINT_SMILE": "Nheo khi cười", "HEAD_DOWN": "Cúi",
@@ -52,28 +54,66 @@ def usable_pair(base, by_id, pair):
     return True
 
 
-def active_groups(records):
-    """Index saved, usable plans once per base, across gallery filters and scenes."""
-    by_id = {r.asset.asset_id: r for r in records if r.status == "OK"}
+STATES = {
+    "SOURCE_SELECTED": "Đã chọn nguồn — chưa chọn vùng",
+    "REGIONS_SET": "Đã thiết lập vùng",
+    "SOURCE_RECHECK": "Cần kiểm tra lại nguồn",
+}
+
+
+def merge_review_entries(records, run_id):
+    """Project pending pairs, saved plans and unusable sources without changing evidence."""
+    by_id = {r.asset.asset_id: r for r in records}
     scenes = {}
-    for key, rec in by_id.items():
-        scene = rec.quality_evidence.get("burst_v3", {}).get("scene_id") or rec.decision.group_id
+    for key, record in by_id.items():
+        scene = record.quality_evidence.get("burst_v3", {}).get("scene_id") or record.decision.group_id
         if scene:
             scenes.setdefault(scene, []).append(key)
-    scopes = {key: scope for scope in merge.manual_scopes(records) for key in scope}
-    groups = []
-    for key, base in by_id.items():
-        plan = base.quality_evidence.get(merge.PLAN)
-        if not plan or plan.get("base") != key or base.decision.override is False:
+    scopes = {key: scope for scope in merge.manual_scopes(records, include_pending=False) for key in scope}
+    pending = {pair for r in records if (pair := merge.pending_pair(r))}
+    covered = set()
+    entries = []
+
+    def ready(key):
+        row = by_id.get(key)
+        return row is not None and has_deliverable_source(row) and row.decision.override is not False
+
+    for key, base in sorted(by_id.items()):
+        saved = base.quality_evidence.get(merge.PLAN)
+        plan = saved or base.quality_evidence.get(merge.REQUESTED)
+        if not plan or plan.get("base") != key or not plan.get("assignments"):
             continue
-        pairs = plan.get("assignments", ())
-        if not pairs or not all(usable_pair(base, by_id, pair) for pair in pairs):
-            continue
+        participants = merge.plan_ids(plan)
         scene = base.quality_evidence.get("burst_v3", {}).get("scene_id") or base.decision.group_id
         scope = scopes.get(key, scenes.get(scene, ()))
-        ordered = dict.fromkeys([key, *(p["donor"] for p in pairs), *scope])
-        groups.append((key, [by_id[i] for i in ordered if i in by_id
-                             and (i == key or not by_id[i].quality_evidence.get(merge.PLAN))]))
+        ids = tuple(sorted(participants | {
+            i for i in scope if i in by_id and not by_id[i].quality_evidence.get(merge.PLAN)
+        }))
+        matching_pairs = {pair for pair in pending if set(pair) <= participants}
+        covered.update(matching_pairs)
+        pair_key = tuple(sorted(participants))
+        entry_key = ((run_id, "pair", *pair_key) if pair_key in matching_pairs
+                     else (run_id, "plan", key, *ids))
+        usable = (saved and all(ready(i) for i in participants)
+                  and all(usable_pair(base, by_id, pair) for pair in plan["assignments"]))
+        entries.append({"entry_key": entry_key, "asset_ids": ids, "base_id": key,
+                        "state": "REGIONS_SET" if usable else "SOURCE_RECHECK"})
+
+    for pair in sorted(pending - covered):
+        usable = all(ready(i) and merge.pending_pair(by_id[i]) == pair for i in pair)
+        entries.append({"entry_key": (run_id, "pair", *pair), "asset_ids": pair, "base_id": None,
+                        "state": "SOURCE_SELECTED" if usable else "SOURCE_RECHECK"})
+    return sorted(entries, key=lambda entry: entry["entry_key"])
+
+
+def active_groups(records):
+    """Compatibility view of usable plans, with the base first."""
+    by_id = {r.asset.asset_id: r for r in records}
+    groups = []
+    for entry in merge_review_entries(records, ""):
+        if entry["state"] == "REGIONS_SET":
+            base = entry["base_id"]
+            groups.append((base, [by_id[base], *(by_id[i] for i in entry["asset_ids"] if i != base)]))
     return groups
 
 
@@ -82,7 +122,7 @@ def update_merge_button(window):
     ready = window.analysis_finished and bool(window._active_catalog_run_id)
     button.setEnabled(ready)
     button.setVisible(window.settings.workflow_version >= 3)
-    count = len(active_groups(window.model.analyses)) if ready else 0
+    count = len(merge_review_entries(window.model.analyses, window._active_catalog_run_id)) if ready else 0
     button.setText(f"Nhóm cần ghép ({count})")
     button.setAccessibleName(button.text())
 
@@ -115,18 +155,35 @@ def fill_combo(combo, choices, preferred=None):
 
 
 class MergeDialog(QDialog):
-    def __init__(self, window, groups):
+    def __init__(self, window, groups=None):
         super().__init__(window)
         self.window = window
         self.thumbnails = ThumbnailService()
         self.run_id = window._active_catalog_run_id
-        self.groups = {k: [r.asset.asset_id for r in rows] for k, rows in groups}
+        self._manual_groups = None if groups is None else [
+            {"entry_key": (self.run_id, "selection", key),
+             "asset_ids": tuple(r.asset.asset_id for r in rows), "base_id": None,
+             "state": "SOURCE_SELECTED"} for key, rows in groups
+        ]
+        self.entries = []
+        self.rows = []
+        self.by_id = {}
+        self.plan = None
+        self.current_entry = None
         self.setWindowTitle("Nhóm cần ghép")
-        self.resize(820, 630)
-        layout = QVBoxLayout(self)
-        self.scene = QComboBox()
-        fill_combo(self.scene, [(f"{frame_label(rows[0])} · {len(rows)} ảnh", k) for k, rows in groups])
-        layout.addWidget(self.scene)
+        self.resize(990, 630)
+        outer = QVBoxLayout(self)
+        body = QHBoxLayout()
+        outer.addLayout(body, 1)
+        self.group_list = QListWidget()
+        self.group_list.setAccessibleName("Danh sách nhóm cần ghép")
+        self.group_list.setIconSize(QSize(56, 44))
+        self.group_list.setMinimumWidth(230)
+        self.group_list.setMaximumWidth(300)
+        self.group_list.setWordWrap(True)
+        body.addWidget(self.group_list)
+        layout = QVBoxLayout()
+        body.addLayout(layout, 1)
         self.matrix = QTableWidget()
         self.matrix.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.matrix, 1)
@@ -151,26 +208,81 @@ class MergeDialog(QDialog):
             crops.addWidget(label)
         layout.addLayout(crops)
         buttons = QHBoxLayout()
+        self.edit_actions = []
         for label, fn in (("Ghim cặp mặt này", self.pin), ("Gỡ danh sách ghép", lambda: self.change(None)),
                           ("Hoàn tác ghép", self.undo), ("Xuất cho retouch…", self.export)):
             button = QPushButton(label)
             button.clicked.connect(fn)
             buttons.addWidget(button)
+            self.edit_actions.append(button)
         layout.addLayout(buttons)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
-        layout.addWidget(close)
-        self.scene.currentIndexChanged.connect(self.reload)
+        outer.addWidget(close)
+        self.group_list.currentRowChanged.connect(self._load_entry)
         self.base.currentIndexChanged.connect(self.choose_base)
         self.donor.currentIndexChanged.connect(self.choose_donor)
         self.target.currentIndexChanged.connect(self.show_crops)
         self.source.currentIndexChanged.connect(self.show_crops)
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setSingleShot(True)
+        self._reload_timer.timeout.connect(self.reload)
+        if groups is None:
+            window.model.modelReset.connect(self._schedule_reload)
+            window.model.recordUpdated.connect(self._schedule_reload)
         self.reload()
 
+    def _schedule_reload(self, *_):
+        self._reload_timer.start(0)
+
     def reload(self):
-        self.rows = [self.window.model.find(i) for i in self.groups[self.scene.currentData()]]
+        selected = self.current_entry["entry_key"] if self.current_entry else None
+        previous_row = max(0, self.group_list.currentRow())
+        self.entries = self._manual_groups if self._manual_groups is not None else (
+            merge_review_entries(self.window.model.analyses, self.run_id)
+            if self.window._active_catalog_run_id == self.run_id else []
+        )
+        self.group_list.blockSignals(True)
+        self.group_list.clear()
+        for entry in self.entries:
+            records = [row for key in entry["asset_ids"] if (row := self.window.model.find(key)) is not None]
+            cover = self.window.model.find(entry["base_id"]) or (records[0] if records else None)
+            names = ", ".join(row.asset.path.name for row in records)
+            title = f"{names}\n{STATES[entry['state']]}"
+            item = QListWidgetItem(title)
+            item.setToolTip(title)
+            item.setSizeHint(QSize(218, 60))
+            if cover is not None:
+                png = cover.thumbnail_png
+                if not png and entry["state"] != "SOURCE_RECHECK":
+                    png = self.thumbnails.get(cover.asset, size=96).png
+                pixmap = QPixmap()
+                if png and pixmap.loadFromData(png):
+                    item.setIcon(QIcon(pixmap))
+            self.group_list.addItem(item)
+        row = next((i for i, entry in enumerate(self.entries) if entry["entry_key"] == selected),
+                   min(previous_row, len(self.entries) - 1))
+        self.group_list.setCurrentRow(row)
+        self.group_list.blockSignals(False)
+        self._load_entry(row)
+
+    def _load_entry(self, row):
+        self.current_entry = self.entries[row] if 0 <= row < len(self.entries) else None
+        ids = self.current_entry["asset_ids"] if self.current_entry else ()
+        self.rows = [r for key in ids if (r := self.window.model.find(key)) is not None]
         self.by_id = {r.asset.asset_id: r for r in self.rows}
-        self.plan = merge.current_plan(self.rows)
+        can_edit = (self.current_entry is not None and self.current_entry["state"] != "SOURCE_RECHECK"
+                    and len(self.rows) >= 2)
+        for control in (self.base, self.target, self.donor, self.source, self.pairs):
+            control.setEnabled(can_edit)
+        pin, remove, undo, export = self.edit_actions
+        pin.setEnabled(can_edit)
+        export.setEnabled(can_edit)
+        complete_scope = self.current_entry is not None and len(self.rows) >= 2 and len(self.rows) == len(ids)
+        remove.setEnabled(complete_scope)
+        undo.setEnabled(complete_scope)
+        base = self.by_id.get(self.current_entry["base_id"]) if self.current_entry else None
+        self.plan = (base.quality_evidence.get(merge.PLAN) if base else merge.current_plan(self.rows)) if can_edit else None
         if self.plan and not merge.plan_ids(self.plan) <= self.by_id.keys():
             self.plan = None
         columns = []
@@ -213,6 +325,10 @@ class MergeDialog(QDialog):
             self.note.setText(("Đã ghim" if pinned else "Đề xuất") + " · Nền " + frame_label(base))
             fill_combo(self.pairs, [(label, idx) for idx, label in enumerate(labels)])
             self.choose_pair()
+        elif self.current_entry is None:
+            self.note.setText("Chưa có nhóm cần ghép.")
+        elif self.current_entry["state"] == "SOURCE_RECHECK":
+            self.note.setText(STATES["SOURCE_RECHECK"])
         elif any(r.quality_evidence.get(merge.REQUESTED) for r in self.rows):
             self.note.setText("Danh sách ghép tạm dừng vì ảnh nền hoặc ảnh cho mặt đã khóa Bỏ.")
         else:
@@ -255,7 +371,7 @@ class MergeDialog(QDialog):
             label.setToolTip(description)
             label.setAccessibleDescription(description)
             label.setText("Thiếu crop")
-            if face:
+            if face and self.base.isEnabled():
                 png = rec.thumbnail_png or self.thumbnails.get(rec.asset, 512).png
                 image = QPixmap()
                 if png and image.loadFromData(png):
@@ -281,6 +397,15 @@ class MergeDialog(QDialog):
         try:
             if self.window._active_catalog_run_id != self.run_id:
                 raise ValueError("Phiên đã thay đổi.")
+            if plan is not None:
+                if not self.base.isEnabled():
+                    raise ValueError(STATES["SOURCE_RECHECK"])
+                saved = {r.asset.asset_id: r for r in self.window._current_transfer_records(self.run_id)}
+                for key in merge.plan_ids(plan):
+                    row = saved.get(key)
+                    if (row is None or not has_deliverable_source(row)
+                            or not source_matches_saved(row)):
+                        raise ValueError(STATES["SOURCE_RECHECK"])
             fresh = merge.save_plan(self.window.session_catalog, self.run_id, self.rows,
                                     self.window.settings, plan, undo=undo)
             update_window(self.window, fresh)
@@ -314,9 +439,8 @@ def open_merge_review(window):
     MergeDialog(window, groups).exec()
 
 def open_active_merge_review(window):
-    groups = active_groups(window.model.analyses)
-    if groups:
-        MergeDialog(window, groups).exec()
+    if merge_review_entries(window.model.analyses, window._active_catalog_run_id):
+        MergeDialog(window).exec()
         return
     picker = QDialog(window)
     picker.setWindowTitle("Nhóm cần ghép (0)")
