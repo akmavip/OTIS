@@ -124,31 +124,61 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
             raise SettingsValidationError("INVALID_SETTING:" + name)
     policy = data["decision_policy"]
     if policy is not None:
-        from ..otis_profiles import ACTIONS, ALL_MODES, RULES
-        if (not isinstance(policy, dict) or policy.get("mode") not in ALL_MODES
-                or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
-                or type(policy.get("version")) is not int or policy["version"] < 0
-                or not isinstance(policy.get("rules"), dict) or not isinstance(policy.get("params"), dict)):
-            raise SettingsValidationError("INVALID_SETTING:decision_policy")
-        for code, rule in policy["rules"].items():
-            if (code not in set(RULES) | {"CONFIRMED_DUPLICATE"} or not isinstance(rule, dict)
-                    or type(rule.get("enabled")) is not bool or rule.get("action") not in ACTIONS
-                    or rule.get("fallback") not in {"keep", "review", "technical"}):
-                raise SettingsValidationError("INVALID_SETTING:decision_rule")
-        if "policy_version" in policy and (type(policy["policy_version"]) is not int or policy["policy_version"] not in (0, 1)):
-            raise SettingsValidationError("INVALID_SETTING:policy_version")
-        if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
-            raise SettingsValidationError("INVALID_SETTING:quota_strategy")
-        params = policy["params"]
-        if params.get("moment_style", "off") not in ("off", "strict", "balanced", "compact"):
-            raise SettingsValidationError("INVALID_SETTING:moment_style")
-        for name, lo, hi, integer in (("dark_fraction", 0, 1, False), ("dark_pixel_level", 0, 255, True),
-                ("cluster_min", 2, 12, True), ("cluster_gap", .5, 10, False), ("edge_reject_min_area", .01, 1., False)):
-            if name in params:
-                value = params[name]
-                if type(value) not in ((int,) if integer else (int, float)) or not lo <= value <= hi:
-                    raise SettingsValidationError("INVALID_SETTING:" + name)
+        validate_decision_policy(policy)
     return CullingSettings(**data)
+
+
+def validate_decision_policy(policy: Mapping[str, Any]) -> None:
+    from ..otis_profiles import ALL_MODES, RULES, rule_actions
+
+    if (not isinstance(policy, Mapping) or policy.get("mode") not in ALL_MODES
+            or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
+            or type(policy.get("version")) is not int or policy["version"] < 0
+            or not isinstance(policy.get("rules"), dict) or not isinstance(policy.get("params"), dict)):
+        raise SettingsValidationError("INVALID_SETTING:decision_policy")
+    version = policy.get("policy_version", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise SettingsValidationError("INVALID_SETTING:policy_version")
+    variant = policy.get("variant_policy_version", 0)
+    if type(variant) is not int or variant not in (0, 1) or variant > version:
+        raise SettingsValidationError("INVALID_SETTING:variant_policy_version")
+    if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
+        raise SettingsValidationError("INVALID_SETTING:quota_strategy")
+    for code, rule in policy["rules"].items():
+        if (code not in RULES or not isinstance(rule, dict)
+                or type(rule.get("enabled")) is not bool
+                or rule.get("action") not in rule_actions(code, version)
+                or rule.get("fallback") not in ("keep", "review", "technical")):
+            raise SettingsValidationError(f"INVALID_SETTING:decision_rule:{code}")
+
+    params = policy["params"]
+    for name, lo, hi in (
+        ("eye_sensitivity", 0, 100), ("blur_sensitivity", 0, 100),
+        ("duplicate_sensitivity", 0, 100), ("dark_pixel_level", 0, 255),
+        ("cluster_min", 2, 12), ("review_quota_percent", 5, 15),
+    ):
+        if name in params:
+            _require_integer(name, params[name], lo, hi)
+    for name, lo, hi in (
+        ("minimum_eye_openness", .04, .35), ("intentional_tilt_deg", 0, 90),
+        ("dark_fraction", 0, 1), ("cluster_gap", .5, 10),
+        ("burst_gap_s", 1, 4), ("edge_reject_min_area", .01, 1),
+    ):
+        if name in params:
+            value = params[name]
+            if type(value) not in (int, float) or not lo <= value <= hi:
+                raise SettingsValidationError(f"INVALID_SETTING:{name}:range={lo}..{hi}")
+    for name in ("tilt_enabled", "dark_warning_enabled", "keep_wide_and_close",
+                 "allow_group_turned_away", "allow_posed_closed_eyes"):
+        if name in params:
+            _require_bool(name, params[name])
+    for name, choices in (
+        ("scene_intent", ("natural", "posed", "group_camera")),
+        ("moment_style", ("off", "strict", "balanced", "compact")),
+        ("subject_scope", ("primary", "all")), ("representative", ("quality", "first")),
+    ):
+        if name in params and params[name] not in choices:
+            raise SettingsValidationError(f"INVALID_SETTING:{name}")
 
 
 def serialize_settings(settings: CullingSettings) -> dict[str, Any]:

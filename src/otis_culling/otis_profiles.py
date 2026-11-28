@@ -90,8 +90,21 @@ def factory_snapshot(mode="less_review", *, policy_version=1, variant_policy_ver
     return result
 
 
+def rule_actions(code, policy_version):
+    allowed = ["keep", "review"]
+    if (code in LEGACY_REJECTABLE or code in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}
+            or (code == "EDGE_INTRUDER" and policy_version == 1)):
+        allowed.append("reject")
+    if code == "FACE_CHECK_UNAVAILABLE":
+        allowed.append("technical")
+    return allowed
+
+
 def snapshot_settings(settings, snapshot):
-    mapped = {k: v for k, v in snapshot["params"].items() if hasattr(settings, k)}
+    from .domain.settings import validate_decision_policy
+
+    validate_decision_policy(snapshot)
+    mapped = {k: v for k, v in snapshot["params"].items() if k in PARAMS and hasattr(settings, k)}
     return replace(settings, **mapped, decision_policy=deepcopy(snapshot))
 
 
@@ -158,6 +171,9 @@ class ProfileStore:
         return snapshot
 
     def save(self, draft, name, *, copy=False):
+        from .domain.settings import validate_decision_policy
+
+        validate_decision_policy(draft)
         name = name.strip()
         if not name or name.casefold() == "otis mặc định".casefold():
             raise ValueError("Nhập tên riêng cho gu.")
@@ -165,10 +181,10 @@ class ProfileStore:
         variant_version = draft.get("variant_policy_version", 0)
         template = factory_snapshot(draft["mode"], policy_version=schema, variant_policy_version=variant_version)
         changes = {"policy_version": schema,
-                   "params": {k: v for k, v in draft["params"].items() if template["params"][k] != v},
+                   "params": {k: v for k, v in draft["params"].items() if k not in template["params"] or template["params"][k] != v},
                    "rules": {}}
         for key, rule in draft["rules"].items():
-            delta = {k: v for k, v in rule.items() if v != template["rules"][key][k]}
+            delta = {k: v for k, v in rule.items() if k not in template["rules"].get(key, {}) or v != template["rules"][key][k]}
             if delta:
                 changes["rules"][key] = delta
         if variant_version:
@@ -183,9 +199,10 @@ class ProfileStore:
                 payload = self.db.execute("SELECT payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()[0]
                 for key, values in json.loads(payload)["rules"].items():
                     if key not in draft["rules"]:
+                        changes["rules"][key] = values
                         continue
                     for field, value in values.items():
-                        if draft["rules"][key][field] == value:
+                        if draft["rules"][key].get(field) == value:
                             changes["rules"].setdefault(key, {})[field] = value
             data = json.dumps(changes, ensure_ascii=False)
             if identifier == FACTORY or copy:

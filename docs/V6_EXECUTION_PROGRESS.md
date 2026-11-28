@@ -44,13 +44,13 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 | V6.02 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H02 UI_PENDING_OWNER |
 | V6.03 / B1 | G2 | CODE_COMPLETE | ec253c5 | Q1 PASS, H03 UI_PENDING_OWNER |
 | V6.04 | G5 | PLANNED | — | NOT VERIFIED |
-| V6.05 / B2 | G3 | PLANNED | — | NOT VERIFIED |
+| V6.05 / B2 | G3 | CODE_COMPLETE | 0622dde | Q2/U3 PASS, H05 UI_PENDING_OWNER |
 | V6.06 | G2 | CODE_COMPLETE | ec253c5 | U2 PASS, H06 UI_PENDING_OWNER |
 | V6.07 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H07 UI_PENDING_OWNER |
 | V6.08 / B3 | G2 | CODE_COMPLETE | ec253c5 | Q3 4/4 PASS, H08 UI_PENDING_OWNER |
 | V6.09 | G1 + owner H09 | CODE_COMPLETE | 1249b43 | S PASS, H09 UI_PENDING_OWNER |
 | V6.10 / B4 | G4 | PLANNED | — | NOT VERIFIED |
-| V6.12 | G3 | PLANNED | — | NOT VERIFIED |
+| V6.12 | G3 | CODE_COMPLETE | 0622dde | U3 PASS, H12 UI_PENDING_OWNER |
 | G0 runner | G0 | CODE_COMPLETE | ca9a1d7 | U0 PASS, actual exit 0, remaining_owned_pids=[] |
 | G6 candidate/handoff | G6 | PLANNED | — | NOT VERIFIED |
 
@@ -90,3 +90,10 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Q3 180s: `q3-baseline` FAIL 4/4 ảnh A technical, `q3-green/receipt.json` PASS 4/4 với face evidence hợp lệ, xác nhận runtime và snapshot. Không đổi logic chọn đại diện cho B3.
 - U2 30s: `u2-witness` thiếu projection, `u2-green/receipt.json` PASS 4/4 theo manifest; `s-g2/receipt.json` PASS. Tất cả run không còn owned PID.
 - H03/H06/H08 UI_PENDING_OWNER. Tiếp theo Task 4 · G3.
+
+### Task 4 · G3
+
+- BASE ec253c5 → 0622dde, normal push thành công. Lịch sử Mở/Xóa dùng overlay chống click xuyên, copy đường dẫn theo double-click và tái kiểm nguồn khi Mở. Luồng transfer/settings tạo COPY, giữ recovery lịch sử.
+- Q2 60s: `q2-baseline` FAIL tại root original; `q2-green/receipt.json` PASS, chứng minh relink commit trước khi thả stale writer. Guard transaction hiện có chặn lần lưu, giữ run/asset ID, quyết định, revision và hash nguồn.
+- U3 30s: `u3-copy-witness` thiếu biên plan COPY chung; `u3-green/receipt.json` PASS 5/5, gồm relink mismatch, COPY và journal MOVE cũ. `s-g3/receipt.json` PASS, tất cả exit xanh 0 và không còn PID.
+- H05/H12 UI_PENDING_OWNER. Tiếp theo Task 5 · G4.

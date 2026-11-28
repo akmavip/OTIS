@@ -652,6 +652,7 @@ class SettingsDialog(QDialog):
         ordinary = [(0, "Tắt"), (33, "Nhẹ"), (67, "Vừa"), (100, "Mạnh")]
         duplicate = [(0, "Tắt"), (25, "Nhẹ"), (50, "Vừa"), (75, "Mạnh"), (100, "Rất mạnh")]
         self.ranges = {}
+        self._profile_controls = []
         for key, label, levels in (("blur", "Mờ / rung", ordinary), ("eye", "Nhắm mắt", ordinary),
                                    ("duplicate", "Ảnh trùng", duplicate)):
             container, line = horizontal()
@@ -685,6 +686,7 @@ class SettingsDialog(QDialog):
             self.ranges[key] = (slider, readout, presets)
             slider.valueChanged.connect(lambda _value, k=key: self._show_range(k))
             field(label, container, False)
+            self._profile_controls.append(container)
 
         self.eye_threshold = None
         if getattr(settings, "workflow_version", 2) >= 3:
@@ -692,6 +694,7 @@ class SettingsDialog(QDialog):
             records = getattr(getattr(parent, "model", None), "analyses", [])
             self.eye_threshold = EyeThreshold(settings, records, self.eye)
             field("Độ mở mắt tối thiểu", self.eye_threshold)
+            self._profile_controls.append(self.eye_threshold)
         self.down_pose = QLabel()
         self.down_pose.setObjectName("pill")
         self.down_pose.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
@@ -721,6 +724,12 @@ class SettingsDialog(QDialog):
             spin.setMinimumWidth(74)
             quota_layout.addWidget(spin, idx, 2)
         self.keep_policy.currentTextChanged.connect(self._sync_selection)
+        if settings.workflow_version >= 3:
+            explanation = QLabel("Gu hiện tại chọn đại diện theo từng bộ ảnh.")
+            explanation.setWordWrap(True)
+            quota_layout.addWidget(explanation, 2, 0, 1, 3)
+            self.count_choice.setEnabled(False)
+            self.percent_choice.setEnabled(False)
         field("Số ảnh giữ mỗi nhóm trùng", quota, False)
 
         self.tilt = self._Switch()
@@ -743,6 +752,13 @@ class SettingsDialog(QDialog):
         else:
             field("Góc coi là nghiêng chủ ý", self.tilt_angle)
         field("Cảnh báo quá tối", self.dark_warning)
+        self._profile_controls.extend((self.tilt, self.dark_warning))
+
+        self._profile_note = QLabel("Đang lọc tiêu chuẩn. Bật Lọc theo gu để chỉnh các ngưỡng và học gu cá nhân.")
+        self._profile_note.setWordWrap(True)
+        self._profile_note.hide()
+        grid.addWidget(self._profile_note, grid.rowCount(), 0, 1, 2)
+        self._profile_controls_enabled = True
 
         section("Thư mục")
         self.target_box = QComboBox(self)
@@ -830,6 +846,15 @@ class SettingsDialog(QDialog):
         self.keep_percent.valueChanged.connect(self._validate_draft)
         self._fill(settings)
 
+    def set_profile_controls_enabled(self, enabled):
+        self._profile_controls_enabled = bool(enabled)
+        self._profile_note.setVisible(not enabled)
+        for control in (*self._profile_controls, self.learn_preferences):
+            control.setEnabled(enabled)
+        self.tilt_angle.setEnabled(enabled and self.tilt.isChecked())
+        if hasattr(self, "tilt_tolerance"):
+            self.tilt_tolerance.setEnabled(self.tilt_angle.isEnabled())
+
     def _choose_preset(self, key, slider, value):
         slider.setValue(value)
         self._show_range(key)
@@ -846,8 +871,8 @@ class SettingsDialog(QDialog):
         count = self.keep_policy.currentText() == "COUNT"
         self.count_choice.setChecked(count)
         self.percent_choice.setChecked(not count)
-        self.keep_count.setEnabled(count)
-        self.keep_percent.setEnabled(not count)
+        self.keep_count.setEnabled(self.settings.workflow_version < 3 and count)
+        self.keep_percent.setEnabled(self.settings.workflow_version < 3 and not count)
         for combo, value, item in self._segments:
             item.setChecked(combo.currentText() == value)
         self.templates.setCurrentWidget(self.keep_folder if self.target_box.currentText() == "KEEP" else self.reject_folder)
@@ -912,7 +937,9 @@ class SettingsDialog(QDialog):
         self.keep_count.setValue(settings.keep_count)
         self.tilt.setChecked(settings.tilt_enabled)
         self.tilt_angle.setValue(settings.intentional_tilt_deg)
-        self.tilt_angle.setEnabled(settings.tilt_enabled)
+        self.tilt_angle.setEnabled(settings.tilt_enabled and self._profile_controls_enabled)
+        if hasattr(self, "tilt_tolerance"):
+            self.tilt_tolerance.setEnabled(self.tilt_angle.isEnabled())
         angle = getattr(settings, "down_pose_deg", 12)
         self.down_pose.setText(f"{angle:g}° · mặc định" if angle == 12 else f"{angle:g}°")
         self.dark_warning.setChecked(settings.dark_warning_enabled)
@@ -928,7 +955,7 @@ class SettingsDialog(QDialog):
         self._sync_selection()
 
     def reset_to_defaults(self):
-        self._fill(CullingSettings())
+        self._fill(CullingSettings(workflow_version=self.settings.workflow_version))
 
     def apply(self):
         from .desktop.transfer_dialog import transfer_mode_for_new_job
@@ -941,17 +968,23 @@ class SettingsDialog(QDialog):
                 self._preview_name(edit)
             except ValueError as exc:
                 raise ValueError(f"Mẫu tên thư mục ảnh {group} cần chứa {{tên gốc}} và tạo được tên hợp lệ.") from exc
-        if self.keep_percent.value() % 10:
+        if self.settings.workflow_version < 3 and self.keep_percent.value() % 10:
             raise ValueError("Phần trăm giữ mỗi nhóm phải chia hết cho 10.")
+        thresholds = self._profile_controls_enabled
         values = dict(
             recursive_scan=self.recursive_scan.isChecked(),
-            minimum_eye_openness=(self.eye_threshold.slider.value() / 100 if self.eye_threshold is not None
+            minimum_eye_openness=(self.eye_threshold.slider.value() / 100 if thresholds and self.eye_threshold is not None
                                   else self.settings.minimum_eye_openness),
-            blur_sensitivity=self.blur.value(), eye_sensitivity=self.eye.value(),
-            duplicate_sensitivity=self.duplicate.value(), keep_policy=self.keep_policy.currentText(),
-            keep_percent=self.keep_percent.value(), keep_count=self.keep_count.value(),
-            tilt_enabled=self.tilt.isChecked(), intentional_tilt_deg=self.tilt_angle.value(),
-            dark_warning_enabled=self.dark_warning.isChecked(), learn_preferences=self.learn_preferences.isChecked(),
+            blur_sensitivity=self.blur.value() if thresholds else self.settings.blur_sensitivity,
+            eye_sensitivity=self.eye.value() if thresholds else self.settings.eye_sensitivity,
+            duplicate_sensitivity=self.duplicate.value() if thresholds else self.settings.duplicate_sensitivity,
+            keep_policy=self.keep_policy.currentText() if self.settings.workflow_version < 3 else self.settings.keep_policy,
+            keep_percent=self.keep_percent.value() if self.settings.workflow_version < 3 else self.settings.keep_percent,
+            keep_count=self.keep_count.value() if self.settings.workflow_version < 3 else self.settings.keep_count,
+            tilt_enabled=self.tilt.isChecked() if thresholds else self.settings.tilt_enabled,
+            intentional_tilt_deg=self.tilt_angle.value() if thresholds else self.settings.intentional_tilt_deg,
+            dark_warning_enabled=self.dark_warning.isChecked() if thresholds else self.settings.dark_warning_enabled,
+            learn_preferences=self.learn_preferences.isChecked() if thresholds else self.settings.learn_preferences,
             destination_root=destination or None, output_keep_template=self.keep_folder.text(),
             output_reject_template=self.reject_folder.text(),
             transfer_mode=transfer_mode_for_new_job(self.settings.transfer_mode),

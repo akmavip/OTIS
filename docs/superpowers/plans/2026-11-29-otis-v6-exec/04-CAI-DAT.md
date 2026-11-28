@@ -119,3 +119,14 @@ Tái dùng fixture của test_named_policy_outcomes/test_g05_modes_quota/test_g0
 Chạy node gốc có timeout 30s, thu diagnostics. Fake phải phản hồi đúng các lượt crop và lượt full-frame đang có, ghi input/shape để kiểm đã đo crop. Match observations theo tọa độ tương ứng vì source sort diện tích; giữ assertion landmarks/jaw/blink và ánh xạ về ảnh gốc. Không làm fake trả thành công vô điều kiện cho mọi call. Nếu vẫn FAIL, xác định lỗi production trước khi sửa.
 
 **Nghiệm thu:** đúng hai face/crop và mapping; fallback có nghĩa; diagnostics đúng; node B4 đạt hoặc ghi blocker thật. Không chạy model/download hay cả album để kiểm fixture này.
+
+## Phân loại khi triển khai R4
+
+| Trạng thái | Phạm vi hiệu lực |
+|---|---|
+| ACTIVE | EAR, eye/blur/duplicate sensitivity, tilt enable/angle, cảnh báo tối và hai ngưỡng histogram, cluster min/gap, scene intent, subject scope, representative, moment style, burst gap tùy chỉnh, cặp rộng/cận, hai ngoại lệ biểu cảm/tư thế và diện tích lọt khung dùng các consumer đã ghi ở trên. EAR cần độ nhạy mắt dương, ngưỡng tối cần bật đo tối, các thiết lập khoảnh khắc cần bật nhóm tương tự và tính khoảnh khắc. |
+| ACTIVE có giới hạn mode | Hạn mức tùy chỉnh chỉ dùng ở chiến lược soft. Tiêu chuẩn dùng hard 10%, Thận trọng không cap. EVIDENCE_UNKNOWN chỉ có ở policy hiện hành của Thận trọng. EDGE_INTRUDER chỉ được phép Bỏ tự động với policy hiện hành và bằng chứng xác nhận. TURNED_AWAY ưu tiên tùy chọn cho phép quay lưng. |
+| ACTIVE lưu riêng | Phạm vi quét, chế độ và đường dẫn nguồn, học gu khi bật gu cá nhân, gu/mode/default cho lần sau. Transfer target/đích/template phục vụ giao dịch COPY qua G3. |
+| LEGACY_MODE_ONLY | COUNT/PERCENT cùng keep_count/keep_percent giữ hiệu lực trong workflow cũ. Workflow 3 chọn đại diện theo bộ và hiển thị lý do control bị khóa. |
+| DERIVED_READ_ONLY | Góc cúi suy ra, ngưỡng BlinkCNN, studio_pitch đã học. |
+| INACTIVE_WITH_REASON | TILT_WARNING và FACE_NOT_VISIBLE giữ rule ẩn trong snapshot. Các cờ domain không có control hoạt động giữ nguyên. Lọc tiêu chuẩn hiển thị ngưỡng đang dùng và khóa chỉnh gu cá nhân trong form cài đặt nhanh. Lỗi model bắt buộc vẫn là Chưa đo được. |

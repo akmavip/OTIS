@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..otis_profiles import (
-    ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, REJECTABLE, RULES, ProfileStore,
-    factory_snapshot, snapshot_settings, policy_schema,
+    ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
+    factory_snapshot, policy_schema, rule_actions, snapshot_settings,
 )
 from ..storage.transactions import atomic_write
 
@@ -138,14 +138,17 @@ class ProfileController:
         self.status.setText("Lọc theo gu · " + self.profile_box.currentText() + " · " + self.mode_box.currentText()
                             if self.store.personal_enabled() else "Lọc tiêu chuẩn · Gu cá nhân tắt")
 
-    def configure_run(self, settings):
+    def effective_snapshot(self):
         if self.store.personal_enabled():
-            selected = self.snapshot()
-        else:
-            selected = factory_snapshot("standard")
-            selected["name"] = "Lọc tiêu chuẩn"
+            return self.snapshot()
+        selected = factory_snapshot("standard")
+        selected["name"] = "Lọc tiêu chuẩn"
+        return selected
+
+    def configure_run(self, settings):
+        if not self.store.personal_enabled():
             settings = replace(settings, learn_preferences=False, studio_pitch_deg=None)
-        return snapshot_settings(settings, selected)
+        return snapshot_settings(settings, self.effective_snapshot())
 
     def refresh(self):
         self.profile_box.blockSignals(True)
@@ -219,8 +222,12 @@ class ProfileController:
         from ..app import SettingsDialog
 
         prior = self.window.session_store.load_settings()
-        active = self.snapshot()
-        initial = snapshot_settings(self.window.settings, active)
+        personal = self.store.personal_enabled()
+        active = self.effective_snapshot()
+        initial = snapshot_settings(
+            replace(prior, workflow_version=self.window.launch_workflow_version,
+                    source_mode=self.window.settings.source_mode,
+                    learn_preferences=personal and prior.learn_preferences), active)
 
         def save(draft):
             scope_changed = draft.recursive_scan != initial.recursive_scan
@@ -229,20 +236,24 @@ class ProfileController:
             changed = {key: getattr(draft, key) for key in PARAMS if hasattr(draft, key)
                        and getattr(draft, key) != getattr(initial, key)}
             selected = self.identifier
+            name = active["name"]
+            if changed and selected == FACTORY:
+                name, ok = QInputDialog.getText(self.window, "Lưu gu", "Tên gu", text="Gu của tôi")
+                if not ok:
+                    raise ValueError("Chưa lưu gu.")
             with atomic_write(self.store.db):
                 if self.window.session_store.load_settings() != prior:
                     raise ValueError("Cài đặt đã thay đổi. Hãy mở lại.")
                 if changed:
                     value = deepcopy(active)
                     value["params"].update(changed)
-                    name = value["name"]
-                    if selected == FACTORY:
-                        name, ok = QInputDialog.getText(self.window, "Lưu gu", "Tên gu", text="Gu của tôi")
-                        if not ok:
-                            raise ValueError("Chưa lưu gu.")
                     selected = self.store.save(value, name)
                     self.store.set_default(selected, self.mode)
-                if not self.window.session_store.save_settings(replace(draft, decision_policy=None)):
+                global_draft = replace(draft, decision_policy=None, source_mode=prior.source_mode,
+                                       learn_preferences=draft.learn_preferences if personal else prior.learn_preferences)
+                if not personal:
+                    global_draft = replace(global_draft, **{key: getattr(prior, key) for key in PARAMS if hasattr(prior, key)})
+                if not self.window.session_store.save_settings(global_draft):
                     raise OSError("Không thể ghi cài đặt.")
             # Output preferences can still be used for transfer in the open run.
             # Its archived measurements/thresholds remain tied to the run snapshot.
@@ -256,6 +267,7 @@ class ProfileController:
                 self.window._refresh_source_preview()
 
         dialog = SettingsDialog(initial, self.window, commit=save)
+        dialog.set_profile_controls_enabled(personal)
         dialog.done_button.setText("Lưu cho lần quét sau")
         dialog.recursive_scan.setEnabled(not self.window._active_workers())
         if dialog.exec():
@@ -291,6 +303,8 @@ class ProfileEditor(QDialog):
         form_body = QWidget()
         form = QFormLayout(form_body)
         self.inputs = {}
+        self.input_notes = {}
+        self.input_help = {}
         for key, (label, low, high, step, unit, tip) in NUMERIC.items():
             w = QDoubleSpinBox() if isinstance(low, float) else QSpinBox()
             w.setRange(low, high)
@@ -306,7 +320,10 @@ class ProfileEditor(QDialog):
                 slider.valueChanged.connect(lambda n, w=w: w.setValue(n / 100))
                 w.valueChanged.connect(lambda n, s=slider: s.setValue(round(100*n)))
                 row.addWidget(slider)
-            note = QLabel(f"Gốc {PARAMS[key]}{unit} · {tip}")
+                self.ear_slider = slider
+            self.input_help[key] = f"Gốc {PARAMS[key]}{unit} · {tip}"
+            note = QLabel(self.input_help[key])
+            self.input_notes[key] = note
             note.setWordWrap(True)
             row.addWidget(note, 1)
             form.addRow(label, row)
@@ -318,27 +335,24 @@ class ProfileEditor(QDialog):
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
-        self.tabs.addTab(self.scroll(form_body), "Gu lọc · Ngưỡng đo")
+        self.tabs.addTab(self.scroll(form_body), "Thiết lập gu")
         rule_body = QWidget()
         grid = QGridLayout(rule_body)
         for i, label in enumerate(("Bật", "Điều kiện", "Ngưỡng / căn cứ", "Khi đủ", "Khi thiếu")):
             grid.addWidget(QLabel(label), 0, i)
         self.rule_inputs = {}
+        self.rule_conditions = {}
         for i, (key, label) in enumerate([(k, v) for k, v in RULES.items() if k not in EDITOR_HIDDEN_RULES], 1):
-            allowed = ["keep", "review"]
-            if key in REJECTABLE or key in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}:
-                allowed.append("reject")
-            if key == "FACE_CHECK_UNAVAILABLE":
-                allowed.append("technical")
             enabled = QCheckBox()
-            action = combo({a:ACTIONS[a] for a in allowed})
+            action = QComboBox()
             fallback = combo({a:ACTIONS[a] for a in ("keep", "review")})
             self.rule_inputs[key] = (enabled, action, fallback)
             condition = QLabel(CONDITIONS.get(key, "Dấu hiệu đo được"))
             condition.setWordWrap(True)
+            self.rule_conditions[key] = condition
             for j, w in enumerate((enabled, QLabel(label), condition, action, fallback)):
                 grid.addWidget(w, i, j)
-        self.tabs.addTab(self.scroll(rule_body), "Quyết định tự động")
+        self.tabs.addTab(self.scroll(rule_body), "Quyết định theo gu")
         self.tabs.setCurrentIndex(tab)
         self.changes = QPlainTextEdit()
         self.changes.setReadOnly(True)
@@ -394,12 +408,8 @@ class ProfileEditor(QDialog):
     def fill(self, snapshot):
         self.loading = True
         for key, w in self.inputs.items():
-            w.setEnabled(key in snapshot["params"])
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
-        for key, controls in self.rule_inputs.items():
-            for control in controls:
-                control.setEnabled(key in snapshot["rules"])
         for key, value in snapshot["params"].items():
             w = self.inputs.get(key)
             if w is None:
@@ -416,11 +426,19 @@ class ProfileEditor(QDialog):
                 continue
             check, action, fallback = controls
             check.setChecked(values["enabled"])
+            action.clear()
+            for item in rule_actions(key, policy_schema(snapshot)):
+                action.addItem(ACTIONS[item], item)
+            fallback.clear()
+            for item in ("keep", "review"):
+                fallback.addItem(ACTIONS[item], item)
+            if values["fallback"] == "technical":
+                fallback.addItem(ACTIONS["technical"], "technical")
             choose(action, values["action"])
             choose(fallback, values["fallback"])
             base = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot))["rules"][key]
             for control, field in ((action, "action"), (fallback, "fallback")):
-                control.setToolTip("OTIS: " + ACTIONS[base[field]] + " · Đã lưu: " + ACTIONS[self.original["rules"][key][field]])
+                control.setToolTip("OTIS: " + ACTIONS[base[field]] + " · Đã lưu: " + ACTIONS[self.original["rules"].get(key, values)[field]])
         self.loading = False
         self.update_diff()
 
@@ -437,11 +455,51 @@ class ProfileEditor(QDialog):
             snapshot["rules"][key] = dict(enabled=check.isChecked(), action=act.currentData(), fallback=fallback.currentData())
         return snapshot
 
+    def _mark_inactive_controls(self, snapshot):
+        params = snapshot["params"]
+        for key, widget in self.inputs.items():
+            note = ""
+            if key not in params:
+                note = "Gu cũ chưa dùng ngưỡng này."
+            elif key == "review_quota_percent" and snapshot.get("quota_strategy") != "soft":
+                note = ("Lọc tiêu chuẩn dùng mức 10% cố định." if snapshot.get("quota_strategy") == "hard"
+                        else "Chế độ này không giới hạn hàng Cần duyệt.")
+            elif key in ("dark_fraction", "dark_pixel_level") and not params["dark_warning_enabled"]:
+                note = "Bật Đo vùng tối để dùng ngưỡng này."
+            elif key in ("moment_style", "representative", "burst_gap_s", "keep_wide_and_close") and not params["duplicate_sensitivity"]:
+                note = "Tăng độ nhạy ảnh tương tự để dùng thiết lập này."
+            elif key in ("burst_gap_s", "keep_wide_and_close") and params["moment_style"] == "off":
+                note = "Bật chọn đại diện mỗi khoảnh khắc để dùng thiết lập này."
+            elif key == "minimum_eye_openness" and not params["eye_sensitivity"]:
+                note = "Tăng độ nhạy nhắm mắt để dùng ngưỡng EAR."
+            widget.setEnabled(not note)
+            if key in self.input_notes:
+                self.input_notes[key].setText(note or self.input_help[key])
+                widget.setToolTip(note or self.input_help[key])
+            else:
+                widget.setToolTip(note)
+        self.ear_slider.setEnabled(self.inputs["minimum_eye_openness"].isEnabled())
+        for key, (check, action, fallback) in self.rule_inputs.items():
+            available = key in snapshot["rules"]
+            always_keep = key == "TURNED_AWAY" and params["allow_group_turned_away"]
+            check.setEnabled(available and not always_keep)
+            action.setEnabled(available and check.isChecked() and not always_keep)
+            fallback.setEnabled(action.isEnabled())
+            hint = CONDITIONS.get(key, "Dấu hiệu đo được")
+            if not available:
+                hint = "Không áp dụng trong chế độ này."
+            elif always_keep:
+                hint = "Gu cho phép quay ngang hoặc quay lưng trong ảnh nhóm."
+            elif key == "FACE_CHECK_UNAVAILABLE":
+                hint = "Lỗi bộ đo bắt buộc vẫn được ghi là Chưa đo được."
+            self.rule_conditions[key].setText(hint)
+
     def update_diff(self):
         if self.loading:
             return
         from ..face import _tau
         snapshot = self.draft()
+        self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
         self.tau.setText("Tắt" if tau is None else f"{tau:.2f} · điểm thô cho từng mắt")
         text = describe_diff(self.original, snapshot)
@@ -453,16 +511,19 @@ class ProfileEditor(QDialog):
             self.impact.setText("Thử trên phiên đang xem để tính số ảnh đổi nhóm.")
 
     def reset(self):
-        self.fill(factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original)))
+        self.fill(factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
+                                   variant_policy_version=self.original.get("variant_policy_version", 0)))
 
     def persist(self, snapshot, title, *, new=False, default=False):
-        name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new else snapshot["name"])
-                    if new or title == "Đổi tên" else (snapshot["name"], True))
+        custom_factory = snapshot["id"] == FACTORY and snapshot != self.original
+        needs_name = new or custom_factory or title == "Đổi tên"
+        name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new or custom_factory else snapshot["name"])
+                    if needs_name else (snapshot["name"], True))
         if not ok:
             return
         try:
             with atomic_write(self.store.db):
-                if snapshot["id"] == FACTORY and not new:
+                if snapshot["id"] == FACTORY and not (new or custom_factory):
                     identifier = FACTORY
                 else:
                     identifier = self.store.save(snapshot, name, copy=new)
@@ -586,9 +647,9 @@ class ProfileEditor(QDialog):
         draft = self.draft()
         if draft != self.original:
             draft["name"] += " (bản nháp)"
-        settings = snapshot_settings(self.win.settings, draft)
         try:
-            updated = self.win._verified_reclassification(settings)
+            settings = snapshot_settings(self.win.settings, draft)
+            updated = self.win._verified_reclassification(settings, require_current_evidence=True)
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể thử", str(exc))
             return
