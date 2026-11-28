@@ -747,12 +747,10 @@ class SettingsDialog(QDialog):
         section("Thư mục")
         self.target_box = QComboBox(self)
         self.target_box.addItems(["KEEP", "REJECT"])
-        self.transfer_mode = QComboBox(self)
-        self.transfer_mode.addItems(["MOVE", "COPY"])
         self._segments = []
         for label, combo, options in (
-                ("Ảnh cần chuyển", self.target_box, (("KEEP", "Ảnh đạt sang thư mục mới"), ("REJECT", "Ảnh lỗi ra riêng"))),
-                ("Thao tác", self.transfer_mode, (("COPY", "Sao chép (COPY)"), ("MOVE", "Di chuyển (MOVE)")))):
+                ("Ảnh cần chuyển", self.target_box, (("KEEP", "Ảnh đạt sang thư mục mới"),
+                                                    ("REJECT", "Ảnh lỗi ra riêng"))),):
             container, line = horizontal()
             group = QButtonGroup(container)
             group.setExclusive(True)
@@ -768,6 +766,7 @@ class SettingsDialog(QDialog):
             combo.currentTextChanged.connect(self._sync_selection)
             field(label, container, False)
 
+        field("Thao tác", QLabel("Sao chép (COPY)"), False)
         self.templates = QStackedWidget()
         self.keep_folder = QLineEdit()
         self.reject_folder = QLineEdit()
@@ -923,7 +922,6 @@ class SettingsDialog(QDialog):
         self.keep_folder.setText(settings.output_keep_template)
         self.reject_folder.setText(settings.output_reject_template)
         self.target_box.setCurrentText(settings.transfer_target)
-        self.transfer_mode.setCurrentText(settings.transfer_mode)
         self._filling = False
         for key in self.ranges:
             self._show_range(key)
@@ -933,6 +931,7 @@ class SettingsDialog(QDialog):
         self._fill(CullingSettings())
 
     def apply(self):
+        from .desktop.transfer_dialog import transfer_mode_for_new_job
         from .domain.settings import validate_settings
         destination = self.destination.text().strip()
         if destination and not Path(destination).is_absolute():
@@ -954,7 +953,8 @@ class SettingsDialog(QDialog):
             tilt_enabled=self.tilt.isChecked(), intentional_tilt_deg=self.tilt_angle.value(),
             dark_warning_enabled=self.dark_warning.isChecked(), learn_preferences=self.learn_preferences.isChecked(),
             destination_root=destination or None, output_keep_template=self.keep_folder.text(),
-            output_reject_template=self.reject_folder.text(), transfer_mode=self.transfer_mode.currentText(),
+            output_reject_template=self.reject_folder.text(),
+            transfer_mode=transfer_mode_for_new_job(self.settings.transfer_mode),
             transfer_target=self.target_box.currentText(),
         )
         normalized = validate_settings(values)
@@ -3199,10 +3199,7 @@ class MainWindow(QMainWindow):
 
     def _transfer_blocked(self):
         QMessageBox.information(
-            self, "Chưa bật chuyển file",
-            "Cắt ảnh đạt là chế độ mặc định của ứng dụng gốc.\n"
-            "Ứng dụng hiện chưa cho MOVE: còn cần kiểm tra journal, "
-            "mất điện, file bị khóa và khôi phục. Ảnh nguồn vẫn an toàn."
+            self, "Sao chép ảnh", "Hãy hoàn tất phân tích và lưu phiên trước khi sao chép ảnh."
         )
 
     def cancel_analysis(self):

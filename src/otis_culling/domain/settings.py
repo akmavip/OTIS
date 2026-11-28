@@ -28,7 +28,7 @@ class CullingSettings:
     source_mode: SourceMode = SourceMode.JPG_PLUS_RAW
     source_file_type_preference: str = "raw"
     recursive_scan: bool = True
-    transfer_mode: TransferMode = TransferMode.MOVE
+    transfer_mode: TransferMode = TransferMode.COPY
     destination_root: Path | None = None
     output_keep_template: str = "{tên gốc} da loc"
     output_reject_template: str = "{tên gốc} loi"

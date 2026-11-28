@@ -42,12 +42,12 @@ Nghiệm thu GUI do owner; đúng6 ca Qt dữ liệu headless được phép, g�
 |---|---|---|---|---|
 | V6.01 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H01 UI_PENDING_OWNER |
 | V6.02 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H02 UI_PENDING_OWNER |
-| V6.03 / B1 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.03 / B1 | G2 | CODE_COMPLETE | ec253c5 | Q1 PASS, H03 UI_PENDING_OWNER |
 | V6.04 | G5 | PLANNED | — | NOT VERIFIED |
 | V6.05 / B2 | G3 | PLANNED | — | NOT VERIFIED |
-| V6.06 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.06 | G2 | CODE_COMPLETE | ec253c5 | U2 PASS, H06 UI_PENDING_OWNER |
 | V6.07 | G1 | CODE_COMPLETE | 1249b43 | S PASS, H07 UI_PENDING_OWNER |
-| V6.08 / B3 | G2 | PLANNED | — | NOT VERIFIED |
+| V6.08 / B3 | G2 | CODE_COMPLETE | ec253c5 | Q3 4/4 PASS, H08 UI_PENDING_OWNER |
 | V6.09 | G1 + owner H09 | CODE_COMPLETE | 1249b43 | S PASS, H09 UI_PENDING_OWNER |
 | V6.10 / B4 | G4 | PLANNED | — | NOT VERIFIED |
 | V6.12 | G3 | PLANNED | — | NOT VERIFIED |
@@ -82,3 +82,11 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - BASE ca9a1d7 → 1249b43, normal push thành công. This PC và chọn nguồn rõ ràng, gỡ UI ghim, switch dùng chung và cờ Large/Detail, chuông vector với dữ liệu thông báo hiện có, tăng độ rõ chữ.
 - S, 30s. `s-g1` và `s-g1-eol` báo whitespace do newline; lần đầu phục hồi EOL đã track, lần hai cấu hình Git `cr-at-eol` cho các file CRLF vốn có. `s-g1-cr-at-eol/receipt.json`: AST/diff PASS, exit 0, không còn PID.
 - H01/H02/H07/H09 UI_PENDING_OWNER. Tiếp theo Task 3 · G2.
+
+### Task 3 · G2
+
+- BASE 1249b43 → ec253c5, normal push thành công. Tag giữ source/proxy identity, bộ lọc chọn theo key, thống nhất list/count nhóm ghép và giao dịch phím tắt hướng vào một mã ảnh.
+- Q1 60s: `q1-baseline` FAIL tại persistent index mất dữ liệu, `q1-green` FAIL do biến loop trong witness che key, `q1-key-witness/receipt.json` PASS 1/1, exit 0. Giữ key đã chọn khi chuyển tab và count về 0.
+- Q3 180s: `q3-baseline` FAIL 4/4 ảnh A technical, `q3-green/receipt.json` PASS 4/4 với face evidence hợp lệ, xác nhận runtime và snapshot. Không đổi logic chọn đại diện cho B3.
+- U2 30s: `u2-witness` thiếu projection, `u2-green/receipt.json` PASS 4/4 theo manifest; `s-g2/receipt.json` PASS. Tất cả run không còn owned PID.
+- H03/H06/H08 UI_PENDING_OWNER. Tiếp theo Task 4 · G3.

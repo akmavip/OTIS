@@ -25,7 +25,7 @@ class CullingSettings:
     keep_count: int = 3
     source_mode: str = "JPG_PLUS_RAW"
     recursive_scan: bool = True
-    transfer_mode: str = "MOVE"
+    transfer_mode: str = "COPY"
     destination_root: Path | None = None
     output_keep_template: str = "{tên gốc} da loc"
     output_reject_template: str = "{tên gốc} loi"

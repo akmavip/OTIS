@@ -48,7 +48,7 @@ def test_settings_cannot_replace_evidence_after_other_window_relinks(qtbot, tmp_
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(relocated))
     history = HistoryDialog(second.session_catalog, second)
     qtbot.addWidget(history)
-    results, errors = [], []
+    results, errors, errors_from_save = [], [], []
     interval = QTimer(first)
     interval.setInterval(10)
 
@@ -58,7 +58,11 @@ def test_settings_cannot_replace_evidence_after_other_window_relinks(qtbot, tmp_
         interval.stop()
         try:
             original.rename(relocated)
-            history.relink_button.click()
+            history.show()
+            qtbot.mouseClick(history.open_button, Qt.MouseButton.LeftButton)
+            assert history.selected_entry is not None
+            assert history.selected_entry.run_id == run_id
+            assert history.selected_entry.source_root == relocated
             entry, records, settings = second.session_catalog.load_run_snapshot(run_id)
             results.append((entry.source_root, records[0].decision.revision, settings))
         except Exception as error:
@@ -72,6 +76,7 @@ def test_settings_cannot_replace_evidence_after_other_window_relinks(qtbot, tmp_
         dialog.duplicate.setValue(60)
         dialog.accept()
         if dialog.isVisible():
+            errors_from_save.append(dialog.save_error.text())
             dialog.reject()
 
     interval.timeout.connect(relink_when_verified)
@@ -84,9 +89,12 @@ def test_settings_cannot_replace_evidence_after_other_window_relinks(qtbot, tmp_
         release.set()
 
     assert not errors
+    assert len(errors_from_save) == 1 and "Nguồn của phiên đã được nối lại" in errors_from_save[0]
     assert results == [(relocated, before_record.decision.revision, before_settings)]
     entry, rows, run_settings = second.session_catalog.load_run_snapshot(run_id)
     assert entry.source_root == relocated
+    assert rows[0].asset.asset_id == before_record.asset.asset_id
+    assert rows[0].decision.override == before_record.decision.override
     assert rows[0].phash == before_record.phash
     assert rows[0].decision.revision == before_record.decision.revision
     assert run_settings == first.settings == first.session_store.load_settings() == before_settings

@@ -14,7 +14,7 @@ from typing import Callable, Sequence
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
 )
 
@@ -50,7 +50,6 @@ QWidget#presetBox { background:#20242c; border-radius:5px; }
 QPushButton#preset { padding:4px 3px; font-size:11px; border-color:transparent; }
 QPushButton#preset:checked { border-color:#75603a; }
 QPushButton#preset:focus { border-color:#e1bd75; }
-QPushButton#modeCard { text-align:left; padding:10px 14px; min-height:34px; }
 QPushButton#primary { color:#201a0d; background:#d7b66d; border-color:#d7b66d; font-weight:600; }
 QPushButton#primary:hover { background:#e5c788; }
 QPushButton:disabled, QPushButton#primary:disabled { color:#858b96; background:#252a31; border-color:#343a43; }
@@ -165,6 +164,35 @@ def bind_decisions(plan, selected, run_id=None):
     return replace(plan, decisions=binding, run_id=run_id)
 
 
+def transfer_mode_for_new_job(stored_mode: str) -> str:
+    """Only COPY is enabled for new work, including with saved MOVE settings."""
+    return "COPY"
+
+
+def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, selected, *,
+                                      stored_mode, expected_keep, run_id=None):
+    mode = transfer_mode_for_new_job(stored_mode)
+    if raw_root is not None and raw_root.resolve(strict=False) != source_root.resolve(strict=False):
+        plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep)
+    else:
+        rels = []
+        canonical_root = source_root.resolve(strict=True)
+        for record in selected:
+            for member in (record.asset.path, *record.asset.companions):
+                path = Path(member)
+                _reject_reparse(path)
+                physical = path.resolve(strict=True)
+                if not physical.is_relative_to(canonical_root):
+                    raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
+                rels.append(physical.relative_to(canonical_root).as_posix())
+        plan = prepare_copy_plan(source_root, destination, rels)
+    if plan.mode != mode:
+        raise TransferPreflightError("TRANSFER_MODE_UNAVAILABLE")
+    if not plan.members:
+        raise TransferPreflightError("EMPTY_TRANSFER_SELECTION")
+    return bind_decisions(plan, selected, run_id)
+
+
 class RecoveryWorker(_ResultWorker):
     def __init__(self, service, plan, resume, parent=None):
         super().__init__(parent)
@@ -240,31 +268,13 @@ class TransferPlanDialog(QDialog):
         self.selection_box.addItem("Ảnh lỗi (REJECT)", False)
         if settings is not None and getattr(settings, "transfer_target", "KEEP") == "REJECT":
             self.selection_box.setCurrentIndex(1)
-        self.mode_box = QComboBox()
-        self.mode_box.setAccessibleName("Phương thức chuyển ảnh")
-        self.mode_box.addItems(["MOVE", "COPY"])
-        if settings is not None:
-            self.mode_box.setCurrentText(settings.transfer_mode)
-        self.mode_buttons = {}
-        modes = QButtonGroup(self)
-        for col, (value, title, caption) in enumerate((
-                ("COPY", "Sao chép", "Giữ nguyên ảnh trong thư mục nguồn."),
-                ("MOVE", "Di chuyển", "Đang khóa trong phiên bản này."))):
-            card = QPushButton(f"{title}   {value}\n{caption}")
-            card.setObjectName("modeCard")
-            card.setAccessibleName(f"{title} ({value})")
-            card.setAccessibleDescription(caption)
-            card.setCheckable(True)
-            card.setAutoDefault(False)
-            card.clicked.connect(lambda _checked=False, m=value: self.mode_box.setCurrentText(m))
-            modes.addButton(card)
-            self.mode_buttons[value] = card
-            form.addWidget(card, 0, col)
-
         form.addWidget(QLabel("Ảnh cần chuyển"), 1, 0)
         form.addWidget(QLabel("Thao tác"), 1, 1)
         form.addWidget(self.selection_box, 2, 0)
-        form.addWidget(self.mode_box, 2, 1)
+        mode = transfer_mode_for_new_job(getattr(settings, "transfer_mode", "COPY"))
+        mode_label = QLabel(f"Sao chép ({mode})")
+        mode_label.setToolTip("Giữ ảnh trong thư mục nguồn.")
+        form.addWidget(mode_label, 2, 1)
         form.addWidget(QLabel("Thư mục nguồn"), 3, 0, 1, 2)
         source = QLineEdit(str(self.display_source or ""))
         source.setAccessibleName("Thư mục nguồn")
@@ -369,7 +379,6 @@ class TransferPlanDialog(QDialog):
         outer.addLayout(footer)
         self.destination_edit.textChanged.connect(self._configuration_changed)
         self.folder_name.textChanged.connect(self._configuration_changed)
-        self.mode_box.currentTextChanged.connect(self._configuration_changed)
         self.selection_box.currentIndexChanged.connect(self._target_changed)
         self.recovery_selector.currentIndexChanged.connect(self._recovery_selection)
         self.resume_button.clicked.connect(lambda: self._confirm_recovery(True))
@@ -401,7 +410,6 @@ class TransferPlanDialog(QDialog):
 
     def _configuration_changed(self, *_args):
         self.invalidate_plan()
-        self.mode_buttons[self.mode_box.currentText()].setChecked(True)
         if self.source_root is None:
             self.destination_preview.clear()
             return
@@ -516,8 +524,8 @@ class TransferPlanDialog(QDialog):
             )
 
     def _set_transfer_busy(self, busy):
-        for widget in (self.destination_edit, self.mode_box, self.selection_box, self.browse_button,
-                       self.folder_name, self.back_button, *self.mode_buttons.values(),
+        for widget in (self.destination_edit, self.selection_box, self.browse_button,
+                       self.folder_name, self.back_button,
                        self.cancel_button, self.recovery_selector):
             widget.setEnabled(not busy)
         self.preview_button.setEnabled(not busy and self.source_root is not None)
@@ -614,8 +622,7 @@ class TransferPlanDialog(QDialog):
         self.confirm_button.setEnabled(False)
         self.table.setRowCount(0)
         self._show_step(False)
-        self.summary_label.setText("MOVE bị khóa. Chọn Sao chép (COPY) để tiếp tục."
-                                   if self.mode_box.currentText() == "MOVE" and self.source_root else "")
+        self.summary_label.clear()
 
     def _selection(self):
         records = self.records_provider() if self.records_provider is not None else self.records
@@ -637,42 +644,16 @@ class TransferPlanDialog(QDialog):
         self.invalidate_plan()
         if self.source_root is None:
             return False
-        if self.mode_box.currentText()!="COPY":
-            self.summary_label.setText("MOVE bị khóa: chưa đạt kiểm thử recovery.")
-            return False
         try:
             selected = self._selection()
             if not selected:
                 self.summary_label.setText(f"Không có ảnh thuộc nhóm {self.selection_box.currentText()}.")
                 return False
-            destination = self._destination()
-            dual=(self.raw_root is not None and
-                  self.raw_root.resolve(strict=False)!=
-                  self.source_root.resolve(strict=False))
-            if dual:
-                plan=prepare_dual_root_copy(
-                    self.source_root, self.raw_root, destination, selected,
-                    expected_keep=self.selection_box.currentData()
-                )
-            else:
-                rels=[]
-                canonical_root=self.source_root.resolve(strict=True)
-                for item in selected:
-                    _reject_reparse(item.asset.path)
-                    physical=item.asset.path.resolve(strict=True)
-                    if not physical.is_relative_to(canonical_root):
-                        raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
-                    rels.append(physical.relative_to(canonical_root).as_posix())
-                    for companion in item.asset.companions:
-                        _reject_reparse(Path(companion))
-                        counterpart=Path(companion).resolve(strict=True)
-                        if not counterpart.is_relative_to(canonical_root):
-                            raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
-                        rels.append(counterpart.relative_to(canonical_root).as_posix())
-                plan=prepare_copy_plan(self.source_root,destination,rels)
-            if not plan.members:
-                raise TransferPreflightError("EMPTY_TRANSFER_SELECTION")
-            plan = bind_decisions(plan, selected, self.run_id)
+            plan = prepare_transfer_plan_for_new_job(
+                self.source_root, self.raw_root, self._destination(), selected,
+                stored_mode=getattr(self.output_settings, "transfer_mode", "COPY"),
+                expected_keep=self.selection_box.currentData(), run_id=self.run_id,
+            )
         except (OSError, ValueError, sqlite3.Error) as exc:
             self.summary_label.setText("Không thể lập kế hoạch: "+str(exc))
             return False
@@ -700,7 +681,8 @@ class TransferPlanDialog(QDialog):
 
     def confirm_copy(self) -> bool:
         plan=self.plan
-        if plan is None or self.mode_box.currentText()!="COPY":
+        mode = transfer_mode_for_new_job(getattr(self.output_settings, "transfer_mode", "COPY"))
+        if plan is None or plan.mode != mode:
             return False
         if self.copy_worker is not None and self.copy_worker.isRunning():
             return False
