@@ -30,13 +30,13 @@ Do not hardcode image names, IDs or paths in production.
 
 ## Task 2 ? Static pair recovery (static_pair.py, scenes.py)
 
-- [ ] Preserve old static verification path; allow fallback after old comparison has failed, including within ten seconds when normal path fails. Do not widen burst or scene discovery.
-- [ ] Narrow additional registration to static eligible pairs only; min overlap .82 with >=100 inliers and >=.90 inlier ratio. Preserve angle/scale/keep-wide-and-close checks. No weak/invalid transform.
-- [ ] After affine registration, verify corresponding valid local regions in both directions at sigma 1.7/radius 6 and sigma 3/radius 8 on 32px tiles. At least 16 detailed tiles spanning >=3 quadrants, no unverified textured tile; median correlation >=.98. Fine minimum .85, residual p95 <=42, coherent residual <=54; coarse minimum .93, residual <=28, coherent residual <=40. Preserve local exposure/color and subject ROI guard; no matching padding. Verify the sole weak body ROI on low-pass content, not just detector count. No broad person bypass.
-- [ ] Keep original relative blur cutoffs .55/.60 and 3 regions. Measure aligned local details at equal sampling scale, compensate contrast, publish source-bound evidence before ranking. Keep manual lock protection.
-- [ ] In eligible static scenes with multiple usable photos and already defective members, prioritize usable references by sharpness before defective families. Preserve complete-link, manual conflict guard, ranker and scene IDs. No second grouping algorithm. Preserve existing motion reason when both relative blur and motion apply if feasible without altering policy outside this patch.
-- [ ] Bound candidate count and cancellation; no all-gallery quadratic comparison. Replay full nine-photo scene with/without override on copies and negative static checks. Commit only after target achieved.
-- [ ] Commit fix(v6): recover static detail matches across capture groups.
+- [x] Preserve old static verification path; allow fallback after old comparison has failed, including within ten seconds when normal path fails. Do not widen burst or scene discovery.
+- [x] Narrow additional registration to static eligible pairs only; min overlap .82 with >=100 inliers and >=.90 inlier ratio. Preserve angle/scale/keep-wide-and-close checks. No weak/invalid transform.
+- [x] After affine registration, verify corresponding valid local regions in both directions at sigma 1.7/radius 6 and sigma 3/radius 8 on 32px tiles. At least 16 detailed tiles spanning >=3 quadrants, no unverified textured tile; median correlation >=.98. Fine minimum .85, residual p95 <=42, coherent residual <=54; coarse minimum .93, residual <=28, coherent residual <=40. Preserve local exposure/color and subject ROI guard; no matching padding. Verify the sole weak body ROI on low-pass content, not just detector count. No broad person bypass.
+- [x] Keep original relative blur cutoffs .55/.60 and 3 regions. Measure aligned local details at equal sampling scale, compensate contrast, publish source-bound evidence before ranking. Keep manual lock protection.
+- [x] In eligible static scenes with multiple usable photos and already defective members, prioritize usable references by sharpness before defective families. Preserve complete-link, manual conflict guard, ranker and scene IDs. No second grouping algorithm. Preserve existing motion reason when both relative blur and motion apply if feasible without altering policy outside this patch.
+- [x] Bound candidate count and cancellation; no all-gallery quadratic comparison. Replay full nine-photo scene with/without override on copies and negative static checks. Commit only after target achieved.
+- [x] Commit fix(v6): recover static detail matches across capture groups.
 
 ## Task 3 ? Body dedup and expression verification (body_dedup.py, moments.py)
 
@@ -51,3 +51,5 @@ Do not hardcode image names, IDs or paths in production.
 - [ ] Only successful groups are committed; normal push origin/v6/update if authorized by existing V6 execution contract (no force). Do not revert other work.
 - [ ] Build once with existing Python 3.12.10 and installed build packages, tools/package_windows.py --dist-dir dist/v6-candidate-<HEAD12>. No overwrite running EXE; no runtime launch. Report build hash, path, status and owner GUI_PENDING. If blocked report precisely.
 - [ ] Acceptance on full app and new analysis still owner responsibility; sample evidence does not prove every photo unaffected.
+
+Task 2 evidence: all 12 directed comparisons PASS; nine-photo replay one automatic keep, two with existing manual override; source/conflict/disabled-rule guards PASS. Chromatic check at fine scale; coarse checks structure and luminance. Fallback direction fixed by capture time and asset ID, not score. Existing .55/.60 thresholds unchanged.

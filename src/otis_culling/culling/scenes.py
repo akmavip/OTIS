@@ -235,7 +235,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
     from .moments import STYLES, compare_moment
     from .decision_policy import evaluate
     from .static_pair import (STATIC_BASIS, STATIC_REASON, StaticPairVerifier, clear_relative_blur,
-                              manual_keep_blocks_static_merge)
+                              manual_keep_blocks_static_merge, prioritize_static_families)
     from .variant_pair import GeometryBudget, PairAudit, measure_variant_pair, variant_policy_enabled
     from .variant_policy import PairEvidence, family_status
     style = (settings.decision_policy or {}).get('params', {}).get('moment_style', 'off')
@@ -272,6 +272,8 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
     ordered_families = list(families.values())
     if style in STYLES:
         ordered_families.sort(key=lambda f: (f[0].asset.captured_at, f[0].asset.asset_id))
+        if static_pairs is not None:
+            prioritize_static_families(ordered_families, records, settings)
     for family in ordered_families:
         a = family[0]
         if audit is not None:
