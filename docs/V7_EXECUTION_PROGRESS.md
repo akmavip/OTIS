@@ -6,10 +6,10 @@ Ngày 29/11/2026 (UTC+7) · R1 · nhánh `v7/update`.
 
 | Cổng | Trạng thái |
 |---|---|
-| EXECUTION | G3_SOURCE_VERIFIED · B kế tiếp |
+| EXECUTION | READY_FOR_OWNER_UI_TEST |
 | CODE | CODE_COMPLETE · V7.01–V7.06 |
 | DATA | DATA_CHECKS_PASS · U1/U2/U3/R |
-| BUILD | NOT_BUILT_V7 |
+| BUILD | BUILD_PASS · PACKAGE_CONTENTS_VERIFIED |
 | UI | UI_PENDING_OWNER |
 
 Repo duy nhất `%USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING`. BASE `f5b608d95887620841801a97ecfb948c00c7fe1e` từ `v6/update`. Origin `[private-link]`. Không có branch V7 trước khi bắt đầu. Master [00-README.md](superpowers/plans/2026-11-29-otis-v7-exec/00-README.md).
@@ -21,7 +21,9 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 - G1 code_commit `1d21698249c4abb0352041e4c4bc07c4b595f457` · normal push `origin/v7/update` thành công.
 
 - G2 code_commit `feaa2657c5ee46c94c8133882d1895638d23c5fc` · normal push `origin/v7/update` thành công.
-- Source/build commit là commit kế tiếp chứa checkpoint này. Sẽ ghi SHA đầy đủ cùng receipt B.
+- Source/build commit `598fe55b5334f3081549608b478e4f459d0efd3e` · normal push thành công.
+- Candidate `dist/v7-candidate-598fe55b5334` · EXE SHA-256 `b8edc8c517655f470d2cc07b1d680485038d28ac1be5eb7af0ed7438a04ff6e6`.
+- Report commit là commit chỉ cập nhật checkpoint này. SHA được ghi trong `REPORT.md` của candidate.
 
 ## Task và receipt ledger
 
@@ -40,7 +42,7 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 | G3 U3 | `u3-fallback-recheck` | PASS do dependency fallback mà U3 gọi trực tiếp đã đổi. |
 | G3 R.policy | `r-policy-final` | PASS sau guard mới. R.manual dùng lại từ `r-all-queue-fix`, legacy fixture không vào nhánh fallback. |
 | G3 S | `s-g3-guard` | PASS cho patch cuối và whitespace các file mới. |
-| G3 B | — | Chưa build. |
+| G3 B | `build-final` | PASS exit 0, 134.47 giây, cleanup COMPLETE. EXE AMD64 PE32+, PACKAGE_CONTENTS_VERIFIED, native_gui_smoke=NOT_RUN. 37 dependency pins và 5 model assets khớp. |
 
 ## Issue budget / blockers
 
@@ -52,4 +54,4 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 
 ## Resume
 
-NEXT B. Self-review cuối đã xác nhận scope, guard, manual precedence, đường cập nhật ảnh phải và receipt reuse. Dùng build bootstrap 06, watchdog 600 giây, không chạy EXE. Chỉ kết thúc READY_FOR_OWNER_UI_TEST khi CODE/DATA/BUILD đạt. Owner H01–H06 vẫn UI_PENDING_OWNER cho đến nghiệm thu GUI.
+NEXT owner nghiệm thu GUI H01–H06 trong MANUAL_REVIEW.md. H06 là mục riêng cho ảnh bên phải trong hai màn so sánh. CODE/DATA/BUILD đạt. UI_PENDING_OWNER. Chỉ cập nhật PRODUCT_PASS sau khi owner xác nhận.
