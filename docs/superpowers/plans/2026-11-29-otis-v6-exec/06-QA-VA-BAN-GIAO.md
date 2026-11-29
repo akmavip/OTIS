@@ -38,6 +38,8 @@ Gate sau bàn giao theo yêu cầu owner, cấu trúc dist và handoff. `models.
 
 Gate H07 sau bàn giao. V6.07 đổi nội dung chung của popup, toast và trạng thái khi chọn thông báo lỗi qua `background_tasks.notification_text`. Exact non-Qt `tests/unit/test_v6_notification_text.py::test_notification_text_is_readable_for_popup_toast_and_failed_action`, 30s. Assert số tệp/tên đích cho COPY thành công, hướng Khôi phục cho COPY dang dở, và câu tiếng Việt đúng tác vụ cho phân tích/lọc lại. Bố cục dùng S, H07 owner.
 
+Gate H07 cho nút xóa theo bổ sung của owner. `TaskManager.delete_notification/delete_all_notifications/mark_read` tác động bản ghi SQLite và ID có thể tái sử dụng sau xóa. Exact non-Qt `tests/unit/test_v6_notification_text.py::test_delete_notifications_only_changes_the_notification_history`, 30s. Assert xóa một ID, xóa cả lịch sử, cập nhật unread, bản ghi cũ không tác động ID tái sử dụng, rollback khi lỗi và bảng ngoài thông báo giữ dữ liệu.
+
 U4d không cho phép tạo fake engine hoặc tự gán nhãn mong muốn. Tái dùng raw evidence/fixture và consumer thật, không QApplication/model download/ảnh thật; bảng04 là dữ liệu parametrization. Nếu knob inactive ở mode hiện tại, kiểm policy/descriptor và UI wiring bằng diff; owner H10 kiểm disabled/explanation. Nếu exact node non-Qt hiện có chứng minh cùng consumer/giá trị, ghi node đó thay ca NEW; không chạy cả hai.
 
 Không đặt quota cứng về tổng số pytest cases: test parameterized nhỏ có thể nhiều case nhưng rẻ. Giới hạn chi phí bằng phạm vi, thời gian và số lượt; không cắt assertion bảo vệ dữ liệu để giảm số đếm.

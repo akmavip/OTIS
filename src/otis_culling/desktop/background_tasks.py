@@ -14,7 +14,12 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QPushButton, QToolButton, QVBoxLayout, QWidget,
+)
 
 from ..storage.transactions import atomic_write
 from ..transfers.journal import TornJournal, read_events, validate_transaction_id
@@ -283,18 +288,33 @@ class TaskManager(QObject):
             LOG.exception("Notification count failed")
             return 0
 
-    def mark_read(self, notification_id: int) -> None:
+    def mark_read(self, notification_id: int, created_utc: str | None = None) -> bool | None:
+        statement = "UPDATE otis_notifications SET read=1 WHERE id=?"
+        args = (notification_id,)
+        if created_utc is not None:
+            statement += " AND created_utc=?"
+            args += (created_utc,)
+        changed = self._write_notifications(statement, args)
+        return None if changed is None else changed > 0
+
+    def delete_notification(self, notification_id: int, created_utc: str) -> int | None:
+        # SQLite may reuse the last row ID after deletion.
+        return self._write_notifications(
+            "DELETE FROM otis_notifications WHERE id=? AND created_utc=?",
+            (notification_id, created_utc),
+        )
+
+    def delete_all_notifications(self) -> int | None:
+        return self._write_notifications("DELETE FROM otis_notifications")
+
+    def _write_notifications(self, statement: str, args: tuple = ()) -> int | None:
         try:
             with atomic_write(self.connection):
-                self.connection.execute("UPDATE otis_notifications SET read=1 WHERE id=?", (notification_id,))
+                return self.connection.execute(statement, args).rowcount
         except sqlite3.Error as exc:
-            LOG.exception("Notification mark-read failed")
+            LOG.exception("Notification update failed")
             self.notificationWarning.emit(str(exc))
-
-
-# Widgets consume only notification snapshots, never mutable transfer settings.
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFrame, QLabel, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidgetAction
+            return None
 
 
 def notification_text(event):
@@ -372,7 +392,8 @@ class Toast(QFrame):
 
 class NotificationBell(QToolButton):
     activated = Signal(dict)
-    _NOTICE_WIDTH = 328
+    _NOTICE_WIDTH = 350
+    _LIST_MAX_HEIGHT = 420
 
     def __init__(self, tasks, parent=None):
         super().__init__(parent)
@@ -387,23 +408,72 @@ class NotificationBell(QToolButton):
             QToolButton#otisNotificationBell { background:#20242c; border:1px solid #343b47; border-radius:5px; }
             QToolButton#otisNotificationBell:hover { background:#2d333d; }
             QToolButton#otisNotificationBell:focus { border:2px solid #e9cb8a; }
-            QToolButton::menu-indicator { image:none; width:0; }
         """)
         self.badge = QLabel(self)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.badge.setStyleSheet(
-            "color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Segoe UI';"
-        )
-        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(self)
-        menu.setToolTipsVisible(True)
-        menu.setStyleSheet("""
-            QMenu {background:#20252d; border:1px solid #39424f; padding:4px 8px; menu-scrollable:1;}
-            QMenu::item:disabled {color:#b5becb;}
+        self.badge.setStyleSheet("color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Segoe UI';")
+
+        self.popup = QFrame(self, Qt.WindowType.Popup)
+        self.popup.setObjectName("otisNotificationPopup")
+        self.popup.setAccessibleName("Thông báo")
+        self.popup.hide()
+        self.popup.setStyleSheet("""
+            QFrame#otisNotificationPopup {background:#20252d; border:1px solid #39424f; border-radius:6px;}
+            QLabel {color:#e2e7ef; background:transparent; font:12px 'Segoe UI';}
+            QLabel#noticeTitle {font:700 14px 'Segoe UI';}
+            QLabel#noticeHeading {font:700 13px 'Segoe UI';}
+            QLabel#noticeTime, QLabel#noticeEmpty {color:#b5becb; font:11px 'Segoe UI';}
+            QPushButton {color:#ecd39f; background:#2d333d; border:1px solid #495464;
+                         border-radius:5px; padding:5px 8px; font:700 12px 'Segoe UI';}
+            QPushButton:hover, QPushButton:focus {border-color:#e9cb8a;}
+            QPushButton:disabled {color:#89919d; background:#252b34; border-color:#35404d;}
+            QListWidget {background:transparent; border:0; outline:0;}
+            QListWidget::item {background:transparent; border:1px solid transparent; border-radius:6px;}
+            QListWidget::item:hover {border-color:#7b8799;}
+            QListWidget::item:selected {background:#504126; border-color:#e9cb8a;}
+            QFrame#otisNoticeCard {background:#252b34; border:1px solid #35404d; border-radius:5px;}
+            QFrame#otisNoticeCard[unread="true"] {background:#302a20; border-color:#806a43;}
         """)
-        self.setMenu(menu)
-        menu.aboutToShow.connect(self._populate)
+        self.delete_button = QPushButton("Xóa", self.popup)
+        self.delete_all_button = QPushButton("Xóa tất cả", self.popup)
+        self.delete_button.setToolTip("Xóa thông báo đang chọn")
+        self.delete_all_button.setToolTip("Xóa toàn bộ lịch sử thông báo")
+        heading = QLabel("Thông báo", self.popup)
+        heading.setObjectName("noticeTitle")
+        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header = QHBoxLayout()
+        header.addWidget(self.delete_button)
+        header.addWidget(heading, 1)
+        header.addWidget(self.delete_all_button)
+
+        self.notices = QListWidget(self.popup)
+        self.notices.setAccessibleName("Danh sách thông báo")
+        self.notices.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.notices.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.notices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.notices.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.empty = QLabel("Chưa có thông báo", self.popup)
+        self.empty.setObjectName("noticeEmpty")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setMinimumHeight(45)
+
+        layout = QVBoxLayout(self.popup)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        layout.addLayout(header)
+        layout.addWidget(self.notices)
+        layout.addWidget(self.empty)
+
+        self.clicked.connect(self._toggle_popup)
+        self.delete_button.clicked.connect(self._delete_selected)
+        self.delete_all_button.clicked.connect(self._delete_all)
+        self.notices.itemSelectionChanged.connect(self._update_actions)
+        self.notices.itemDoubleClicked.connect(self._open_notice)
+        enter = QShortcut(QKeySequence(Qt.Key.Key_Return), self.notices)
+        enter.setContext(Qt.ShortcutContext.WidgetShortcut)
+        enter.activated.connect(self._open_selected)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self.popup, self.popup.close)
         self.refresh()
 
     def refresh(self):
@@ -414,25 +484,53 @@ class NotificationBell(QToolButton):
         self.badge.setVisible(count > 0)
         self.setAccessibleName(f"Thông báo, {count} chưa đọc")
         self.setToolTip(self.accessibleName())
+        if self.popup.isVisible():
+            self._populate()
+            self._place_popup()
+
+    def _toggle_popup(self):
+        if self.popup.isVisible():
+            self.popup.close()
+            return
+        self._populate()
+        self._place_popup()
+        self.popup.show()
+        if self.notices.count():
+            self.notices.setFocus()
+
+    def _place_popup(self):
+        available = self.screen().availableGeometry()
+        self.popup.setFixedWidth(min(self._NOTICE_WIDTH, available.width()))
+        self.popup.adjustSize()
+        self.popup.layout().activate()
+        anchor = self.mapToGlobal(QPoint(self.width(), self.height()))
+        x = max(available.left(), min(anchor.x() - self.popup.width(), available.right() - self.popup.width() + 1))
+        y = anchor.y()
+        if y + self.popup.height() > available.bottom() + 1:
+            y = max(available.top(), self.mapToGlobal(QPoint()).y() - self.popup.height())
+        self.popup.move(x, y)
 
     def _populate(self):
-        menu = self.menu()
-        menu.clear()
-        heading = QLabel("Thông báo", menu)
-        heading.setContentsMargins(12, 7, 12, 7)
-        heading.setStyleSheet("color:#edf0f4; font:700 14px 'Segoe UI';")
-        heading.setFixedWidth(self._NOTICE_WIDTH)
-        heading_action = QWidgetAction(menu)
-        heading_action.setEnabled(False)
-        heading_action.setDefaultWidget(heading)
-        menu.addAction(heading_action)
-        notices = self.tasks.notifications(20)
-        if not notices:
-            menu.addAction("Chưa có thông báo").setEnabled(False)
-        for event in notices:
-            self._add_notice(menu, event)
+        selected = self.notices.selectedItems()
+        previous = selected[0].data(Qt.ItemDataRole.UserRole) if selected else None
+        scroll = self.notices.verticalScrollBar().value() if self.popup.isVisible() else 0
+        self.notices.clear()
+        height = 0
+        for event in self.tasks.notifications(20):
+            item = self._add_notice(event)
+            height += item.sizeHint().height()
+            if previous and (event["id"], event["created_utc"]) == (previous["id"], previous["created_utc"]):
+                self.notices.setCurrentItem(item)
+        has_notices = self.notices.count() > 0
+        self.empty.setVisible(not has_notices)
+        self.notices.setVisible(has_notices)
+        height_limit = min(self._LIST_MAX_HEIGHT, max(1, self.screen().availableGeometry().height() - 70))
+        self.notices.setFixedHeight(min(height, height_limit))
+        self.notices.doItemsLayout()
+        self.notices.verticalScrollBar().setValue(scroll)
+        self._update_actions()
 
-    def _add_notice(self, menu, event):
+    def _add_notice(self, event):
         title = {"copy": "Chuyển ảnh Đạt", "refilter": "Lọc lại", "analysis": "Phân tích ảnh"}.get(
             event.get("kind"), "Tác vụ")
         content = notification_text(event)
@@ -443,45 +541,64 @@ class NotificationBell(QToolButton):
             time = "—"
         read = bool(event.get("read"))
         status = "Đã đọc" if read else "Chưa đọc"
-        button = QPushButton(menu)
-        button.setAccessibleName(f"{title}, {status}")
-        button.setAccessibleDescription("\n".join(filter(None, (content, path, time))))
-        button.setToolTip(button.accessibleDescription())
-        button.setProperty("unread", not read)
-        button.setStyleSheet("""
-            QPushButton {background:#252b34; border:1px solid #35404d; border-radius:5px; margin:4px 0;}
-            QPushButton[unread="true"] {background:#302a20; border-color:#806a43;}
-            QPushButton:hover, QPushButton:focus {border-color:#e9cb8a;}
-            QLabel {color:#e2e7ef; background:transparent; font:12px 'Segoe UI';}
-            QLabel#noticeHeading {font:700 13px 'Segoe UI';}
-            QLabel#noticeTime {color:#b5becb; font:11px 'Segoe UI';}
-        """)
-        layout = QVBoxLayout(button)
-        layout.setContentsMargins(12, 16, 12, 16)
+
+        row = QWidget(self.notices)
+        # The list handles selection and double-clicks through the decorative card.
+        row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(3, 3, 3, 3)
+        card = QFrame(row)
+        card.setObjectName("otisNoticeCard")
+        card.setProperty("unread", not read)
+        row_layout.addWidget(card)
+
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(3)
         for text, role in ((title, "noticeHeading"), (content, "noticeMessage"),
                            (path, "noticePath"), (f"{time} · {status}", "noticeTime")):
             if not text:
                 continue
-            label = QLabel(button)
+            label = QLabel(card)
             label.setObjectName(role)
             label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             label.ensurePolished()
             elide = Qt.TextElideMode.ElideMiddle if role == "noticePath" else Qt.TextElideMode.ElideRight
-            label.setText(label.fontMetrics().elidedText(text, elide, self._NOTICE_WIDTH - 24))
+            label.setText(label.fontMetrics().elidedText(text, elide, self._NOTICE_WIDTH - 62))
             layout.addWidget(label)
-        # QMenu reserves the widget's size hint; QPushButton measures its own
-        # (empty) text. Reserve the space the child labels actually require.
-        button.setFixedSize(self._NOTICE_WIDTH, layout.totalSizeHint().height())
-        action = QWidgetAction(menu)
-        action.setText(title)
-        action.setToolTip(button.toolTip())
-        action.setDefaultWidget(button)
-        action.triggered.connect(lambda checked=False: self._open_notice(event))
-        button.clicked.connect(action.trigger)
-        menu.addAction(action)
 
-    def _open_notice(self, event):
-        self.menu().close()
+        description = "\n".join(filter(None, (content, path, f"{time} · {status}")))
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, event)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}, {status}")
+        item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, description)
+        item.setToolTip(description)
+        item.setSizeHint(QSize(0, row_layout.totalSizeHint().height()))
+        self.notices.addItem(item)
+        self.notices.setItemWidget(item, row)
+        return item
+
+    def _update_actions(self):
+        self.delete_button.setEnabled(bool(self.notices.selectedItems()))
+        self.delete_all_button.setEnabled(self.notices.count() > 0)
+
+    def _delete_selected(self):
+        selected = self.notices.selectedItems()
+        if selected:
+            event = selected[0].data(Qt.ItemDataRole.UserRole)
+            if self.tasks.delete_notification(event["id"], event["created_utc"]) is not None:
+                self.refresh()
+
+    def _delete_all(self):
+        if self.tasks.delete_all_notifications() is not None:
+            self.refresh()
+
+    def _open_selected(self):
+        selected = self.notices.selectedItems()
+        if selected:
+            self._open_notice(selected[0])
+
+    def _open_notice(self, item):
+        event = item.data(Qt.ItemDataRole.UserRole)
+        self.popup.close()
         self.activated.emit(event)

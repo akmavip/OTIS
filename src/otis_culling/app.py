@@ -3205,9 +3205,12 @@ class MainWindow(QMainWindow):
     def _activate_notification(self, event):
         if self._close_pending:
             return
+        still_present = True
         if event.get("id") is not None:
-            self.task_manager.mark_read(event["id"])
+            still_present = self.task_manager.mark_read(event["id"], event.get("created_utc"))
         self.notification_bell.refresh()
+        if still_present is False:
+            return
         if event.get("status") != "COMMITTED":
             from .desktop.background_tasks import notification_text
             self.status_label.setText(notification_text(event))

@@ -142,3 +142,8 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Gate trước lượt chạy `tests/unit/test_v6_notification_text.py::test_notification_text_is_readable_for_popup_toast_and_failed_action`, 30s, theo Manifest06. Witness kiểm các message chung; popup/GUI thuộc H07.
 - `OTIS_QA_V6/r4-notifications/runs/text-red/receipt.json` tái hiện câu COPY cũ. `text-green/receipt.json` PASS 1/1 cho 8 nội dung; `s-notifications/receipt.json` PASS. Actual exit 0 và không còn owned PID. Giữ schema, badge, read state và điều hướng hiện có. H07 UI_PENDING_OWNER.
 - Build `0f4243a1cfad79be8759dcce20c76984562249c1` PASS, exit 0 trong 135,22s/600s; `OTIS_QA_V6/r4-notifications/runs/build-0f4243a1cfad/receipt.json` và `dist-verification.json`. Đã kiểm mã popup và message trong archive, cập nhật EXE tại đường dẫn dist đang dùng. SHA-256 `97a6aba4048c5946092e537b102f02942f5f4d5616ab4af881b86f364597c013`. `native_gui_smoke=NOT_RUN`; giữ nguyên handoff.
+
+### Bổ sung nút xóa thông báo theo H07
+
+- Hợp đồng owner: Xóa trên trái, Xóa tất cả trên phải, click đơn chọn dòng, double-click mở và đánh dấu đã đọc theo luồng cũ. Xóa chỉ ghi vào bảng thông báo. Gate exact SQLite non-Qt đã ghi trong Manifest06 trước chạy.
+- `OTIS_QA_V6/r4-notification-delete/runs/delete-red/receipt.json` FAIL đúng do chưa có API xóa. `delete-green/receipt.json` PASS 1/1 trong 1,49s và `s-delete/receipt.json` PASS trong 0,66s, exit 0, không còn owned PID. H07 UI_PENDING_OWNER.
