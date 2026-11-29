@@ -25,11 +25,40 @@ def _gray(png):
     return cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
 
 
+def _source_framing_gray(record):
+    # History thumbnails are lazy UI state, not a prerequisite for source evidence.
+    if (record.status != "OK" or record.asset.pair_conflict or record.asset.companions
+            or record.asset.media_type == "RAW" or record.quality_evidence.get("source_requires_reanalysis")
+            or record.quality_evidence.get("merge_protected")
+            or "PAIR_CONFLICT" in record.decision.issues
+            or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
+        return None
+    from .moments import _preview
+
+    image = _preview(record)
+    if image is None:
+        return None
+    try:
+        factor = min(1., 450 / max(image.shape[:2]))
+        image = cv2.resize(image, (max(1, round(image.shape[1] * factor)),
+                                   max(1, round(image.shape[0] * factor))), interpolation=cv2.INTER_AREA)
+        ok, png = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+        return _gray(png.tobytes()) if ok else None
+    except cv2.error:
+        return None
+
+
 def framing_match(a, b, keep_wide_and_close=False):
-    """Same framing after zoom/shift: ORB features + RANSAC similarity on the 450 px thumbnails."""
+    """Same framing after zoom/shift on bounded, available image evidence."""
     first, second = _gray(a.thumbnail_png), _gray(b.thumbnail_png)
     if first is None or second is None:
-        return False
+        # Only supplement missing thumbnails; retain existing behavior for invalid nonempty inputs.
+        if first is None and not a.thumbnail_png:
+            first = _source_framing_gray(a)
+        if second is None and not b.thumbnail_png:
+            second = _source_framing_gray(b)
+        if first is None or second is None:
+            return False
     orb = cv2.ORB_create(1500)
     keys_a, desc_a = orb.detectAndCompute(first, None)
     keys_b, desc_b = orb.detectAndCompute(second, None)
