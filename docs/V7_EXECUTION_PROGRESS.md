@@ -6,10 +6,10 @@ Ngày 29/11/2026 (UTC+7) · R1 · nhánh `v7/update`.
 
 | Cổng | Trạng thái |
 |---|---|
-| EXECUTION | TAG_ORIGIN_FIX_VERIFIED · B kế tiếp |
+| EXECUTION | READY_FOR_OWNER_UI_TEST |
 | CODE | CODE_COMPLETE · V7.01–V7.06 |
 | DATA | DATA_CHECKS_PASS · U1/U2/U3/R |
-| BUILD | Candidate ban đầu PASS. Build lại cho bản sửa nguồn tag đang chờ. |
+| BUILD | BUILD_PASS · PACKAGE_CONTENTS_VERIFIED |
 | UI | UI_PENDING_OWNER |
 
 Repo duy nhất `%USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING`. BASE `f5b608d95887620841801a97ecfb948c00c7fe1e` từ `v6/update`. Origin `[private-link]`. Không có branch V7 trước khi bắt đầu. Master [00-README.md](superpowers/plans/2026-11-29-otis-v7-exec/00-README.md).
@@ -22,8 +22,8 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 
 - G2 code_commit `feaa2657c5ee46c94c8133882d1895638d23c5fc` · normal push `origin/v7/update` thành công.
 - Source/build commit `598fe55b5334f3081549608b478e4f459d0efd3e` · normal push thành công.
-- Candidate `dist/v7-candidate-598fe55b5334` · EXE SHA-256 `b8edc8c517655f470d2cc07b1d680485038d28ac1be5eb7af0ed7438a04ff6e6`.
-- Report commit là commit chỉ cập nhật checkpoint này. SHA được ghi trong `REPORT.md` của candidate.
+- Candidate ban đầu `dist/v7-candidate-598fe55b5334` · EXE SHA-256 `b8edc8c517655f470d2cc07b1d680485038d28ac1be5eb7af0ed7438a04ff6e6`.
+- Report commit của từng candidate được ghi trong `REPORT.md` tương ứng.
 
 ## Task và receipt ledger
 
@@ -57,8 +57,10 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 - 29/11/2026. Witness từ bản sao readonly của metadata phiên V7 Tự động 845 ảnh: 69 override Giữ, 0 thao tác Giữ của phiên, cả 69 khớp lịch sử phiên khác và verified lock. Không nạp ảnh hay chạy album. Lỗi attribution UI, giữ nguyên override và lịch sử.
 - Candidate `v7-candidate-598fe55b5334` là bản trước fix. App phân biệt lựa chọn theo run hiện hành và override khôi phục. Phiên thiếu provenance xác nhận dùng nhãn trung tính “Giữ theo lựa chọn đã lưu”. Quyết định hiệu lực, lock, lịch sử và filter keys giữ nguyên. Provenance chỉ ở runtime, không ghi vào checkpoint phân tích.
 - U3 RED `u3-saved-origin-red` do tag cũ gán sai phiên. `u3-origin-checkpoint-red` phát hiện field transient trong payload asdict, đã bỏ đúng field để giữ format. U3 `u3-saved-origin-final` PASS 1/1, bao gồm open readonly, Undo về lựa chọn cũ và format checkpoint.
-- R.manual `r-manual-saved-origin` PASS 5/5, giữ thêm ảnh và rollback. U1/U2/R.policy receipts giữ vì các quyết định và cấu hình không đổi. S `s-saved-origin-final` PASS trên 10 Python files. Các lượt trên 0 TIMEOUT, cleanup COMPLETE. Build candidate cập nhật sau commit patch.
+- R.manual `r-manual-saved-origin` PASS 5/5, giữ thêm ảnh và rollback. U1/U2/R.policy receipts giữ vì các quyết định và cấu hình không đổi. S `s-saved-origin-final` PASS trên 10 Python files. Các lượt trên 0 TIMEOUT, cleanup COMPLETE.
+- Build commit cập nhật `f7f0816e120e74c47d160e72a19c50e7cba2b865`. Candidate `dist/v7-candidate-f7f0816e120e` · EXE SHA-256 `f09563e203ab9d8b73a86998139ffb6715c53949c9ea7ad2e2730ae4f6510d66`.
+- B `build-saved-origin` PASS exit 0, 133.91 giây, cleanup COMPLETE, AMD64 PE32+, PACKAGE_CONTENTS_VERIFIED. 37 dependency pins, 5 model files và root EXE đã đối chiếu. native_gui_smoke=NOT_RUN.
 
 ## Resume
 
-NEXT owner nghiệm thu GUI H01–H06 trong MANUAL_REVIEW.md. H06 là mục riêng cho ảnh bên phải trong hai màn so sánh. CODE/DATA/BUILD đạt. UI_PENDING_OWNER. Chỉ cập nhật PRODUCT_PASS sau khi owner xác nhận.
+NEXT owner nghiệm thu GUI H01–H06 trong MANUAL_REVIEW.md. H06 gồm ảnh bên phải trong hai màn so sánh và nguồn lựa chọn khôi phục. CODE/DATA/BUILD đạt. UI_PENDING_OWNER. Chỉ cập nhật PRODUCT_PASS sau khi owner xác nhận.
