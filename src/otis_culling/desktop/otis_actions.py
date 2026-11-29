@@ -177,7 +177,6 @@ class GalleryActions(QObject):
             ("analyze", "Phân tích lại", self.analyze),
             ("source", "Mở thư mục đang lọc", self.open_source),
             ("source-folders", "Thư mục JPG / RAW…", self.choose_sources),
-            ("settings", "Cài đặt lọc…", lambda: window.open_settings()),
             ("errors", "Kiểm tra lỗi…", lambda: window.open_errors()),
             ("report", "Lưu báo cáo lỗi", lambda: window.export_error_report()),
             ("return", "Trả ảnh đạt về chỗ cũ", self.recover),
@@ -191,26 +190,11 @@ class GalleryActions(QObject):
         if window.launch_workflow_version >= 3:
             from PySide6.QtWidgets import QWidgetAction
             profiles = window.profiles
-            switch = self.menu.addAction("Lọc theo gu cá nhân")
-            switch.setCheckable(True)
-            switch.setChecked(profiles.store.personal_enabled())
             selectors = QWidgetAction(self.menu)
             selectors.setDefaultWidget(profiles.selectors)
             self.menu.addAction(selectors)
-            editor = self.menu.addAction("Thiết lập gu…", lambda: profiles.edit(0))
-            rules = self.menu.addAction("Quyết định theo gu…", lambda: profiles.edit(1))
-
-            def show_controls(enabled):
-                for control in (selectors, editor, rules):
-                    control.setVisible(enabled)
-                profiles.update_status()
-
-            def toggle_personal(enabled):
-                profiles.store.set_personal_enabled(enabled)
-                show_controls(enabled)
-
-            show_controls(switch.isChecked())
-            switch.toggled.connect(toggle_personal)
+            self.menu.addAction("Thiết lập gu…", lambda: profiles.edit(0))
+            self.menu.addAction("Quyết định theo gu…", lambda: profiles.edit(1))
             from .studio_menu import add_scene_actions
             add_scene_actions(self.menu, window)
         self.menu.aboutToShow.connect(self.prepare_menu)

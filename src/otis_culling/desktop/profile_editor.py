@@ -23,6 +23,7 @@ from ..storage.transactions import atomic_write
 NUMERIC = {
     "minimum_eye_openness": ("Độ mở mắt EAR", .04, .35, .01, " EAR", "Tăng để xét mắt mở khắt khe hơn."),
     "eye_sensitivity": ("Độ nhạy nhắm mắt", 0, 100, 1, "/100", "Tăng để nhạy hơn với mắt nhắm."),
+    "intentional_tilt_deg": ("Góc nghiêng cho phép", 0., 90., .5, " °", "Vượt góc này sẽ cảnh báo nếu đo được góc nghiêng tin cậy."),
     "blur_sensitivity": ("Độ nhạy mờ mặt", 0, 100, 1, "/100", "Tăng để phát hiện mờ nhẹ hơn."),
     "duplicate_sensitivity": ("Độ nhạy ảnh tương tự", 0, 100, 1, "/100", "Tăng để xét nhiều cặp hơn."),
     "dark_fraction": ("Diện tích tối · đề xuất", 0., 1., .01, "", "Tỷ lệ 0–1. Tăng để đòi hỏi nhiều pixel tối hơn."),
@@ -34,6 +35,7 @@ NUMERIC = {
     "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
 }
 TOGGLES = {"dark_warning_enabled": "Đo vùng tối",
+           "tilt_enabled": "Phát hiện ảnh nghiêng",
            "keep_wide_and_close": "Giữ cả ảnh toàn cảnh và ảnh cận",
            "allow_group_turned_away": "Cho phép quay ngang/quay lưng trong ảnh nhóm",
            "allow_posed_closed_eyes": "Cho phép nhắm mắt tạo dáng"}
@@ -110,13 +112,15 @@ def describe_diff(old, new):
 class ProfileController:
     def __init__(self, window, layout):
         self.window = window
-        self.store = ProfileStore(window.session_catalog.connection, window.settings)
+        self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False)
         self.identifier, self.mode = self.store.default()
-        if self.mode not in MODES:
+        # Standard was not selectable in V7. Retain it only for a saved selection.
+        self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES
+        if self.mode not in self.modes:
             self.mode = "automatic"
         self.profile_box = QComboBox()
         self.profile_box.setAccessibleName("Gu lọc cho lần phân tích")
-        self.mode_box = combo(MODES)
+        self.mode_box = combo(self.modes)
         self.mode_box.setAccessibleName("Chế độ quyết định tự động")
         choose(self.mode_box, self.mode)
         self.refresh()
@@ -135,20 +139,17 @@ class ProfileController:
         layout.addWidget(self.history)
 
     def update_status(self):
-        self.status.setText("Lọc theo gu · " + self.profile_box.currentText() + " · " + self.mode_box.currentText()
-                            if self.store.personal_enabled() else "Lọc tiêu chuẩn · Gu cá nhân tắt")
-
-    def effective_snapshot(self):
-        if self.store.personal_enabled():
-            return self.snapshot()
-        selected = factory_snapshot("standard")
-        selected["name"] = "Lọc tiêu chuẩn"
-        return selected
+        self.status.setText("Lọc theo gu · " + self.profile_box.currentText() + " · " + self.mode_box.currentText())
 
     def configure_run(self, settings):
-        if not self.store.personal_enabled():
-            settings = replace(settings, learn_preferences=False, studio_pitch_deg=None)
-        return snapshot_settings(settings, self.effective_snapshot())
+        return snapshot_settings(settings, self.snapshot())
+
+    def selection_snapshot(self, identifier, mode):
+        if mode == "standard":
+            automatic = self.store.snapshot(identifier, "automatic")
+            if not policy_schema(automatic):
+                return automatic
+        return self.store.snapshot(identifier, mode)
 
     def refresh(self):
         self.profile_box.blockSignals(True)
@@ -168,11 +169,15 @@ class ProfileController:
 
     def select(self):
         old = self.snapshot()
-        self.identifier, self.mode = self.profile_box.currentData(), self.mode_box.currentData()
-        new = self.snapshot()
+        new = self.selection_snapshot(self.profile_box.currentData(), self.mode_box.currentData())
+        self.identifier, self.mode = new["id"], new["mode"]
+        if self.mode != self.mode_box.currentData():
+            self.mode_box.blockSignals(True)
+            choose(self.mode_box, self.mode)
+            self.mode_box.blockSignals(False)
         self.update_status()
         summary = describe_diff(old, new)
-        self.window.status_label.setText(f"{new['name']} · {MODES[self.mode]} · " +
+        self.window.status_label.setText(f"{new['name']} · {self.modes[self.mode]} · " +
                                         (" | ".join(summary[:3]) or "Cùng thông số"))
         self.profile_box.setToolTip("\n".join(summary) or new["name"])
 
@@ -220,62 +225,6 @@ class ProfileController:
         dialog.resize(630, 530)
         dialog.exec()
 
-    def classic_settings(self):
-        """Save changes in the original filter form for the next scan."""
-        from ..app import SettingsDialog
-
-        prior = self.window.session_store.load_settings()
-        personal = self.store.personal_enabled()
-        active = self.effective_snapshot()
-        initial = snapshot_settings(
-            replace(prior, workflow_version=self.window.launch_workflow_version,
-                    source_mode=self.window.settings.source_mode,
-                    learn_preferences=personal and prior.learn_preferences), active)
-
-        def save(draft):
-            scope_changed = draft.recursive_scan != initial.recursive_scan
-            if scope_changed and self.window._active_workers():
-                raise ValueError("Hãy chờ tác vụ hiện tại hoàn tất.")
-            changed = {key: getattr(draft, key) for key in PARAMS if hasattr(draft, key)
-                       and getattr(draft, key) != getattr(initial, key)}
-            selected = self.identifier
-            name = active["name"]
-            if changed and selected == FACTORY:
-                name, ok = QInputDialog.getText(self.window, "Lưu gu", "Tên gu", text="Gu của tôi")
-                if not ok:
-                    raise ValueError("Chưa lưu gu.")
-            with atomic_write(self.store.db):
-                if self.window.session_store.load_settings() != prior:
-                    raise ValueError("Cài đặt đã thay đổi. Hãy mở lại.")
-                if changed:
-                    value = deepcopy(active)
-                    value["params"].update(changed)
-                    selected = self.store.save(value, name)
-                    self.store.set_default(selected, self.mode)
-                global_draft = replace(draft, decision_policy=None, source_mode=prior.source_mode,
-                                       learn_preferences=draft.learn_preferences if personal else prior.learn_preferences)
-                if not personal:
-                    global_draft = replace(global_draft, **{key: getattr(prior, key) for key in PARAMS if hasattr(prior, key)})
-                if not self.window.session_store.save_settings(global_draft):
-                    raise OSError("Không thể ghi cài đặt.")
-            # Output preferences can still be used for transfer in the open run.
-            # Its archived measurements/thresholds remain tied to the run snapshot.
-            other = {key: getattr(draft, key) for key in draft.__dataclass_fields__
-                     if key not in PARAMS and key != "decision_policy"
-                     and getattr(initial, key) != getattr(draft, key)}
-            self.window.settings = replace(self.window.settings, **other)
-            self.identifier = selected
-            self.refresh()
-            if scope_changed and not self.window.analysis_finished:
-                self.window._refresh_source_preview()
-
-        dialog = SettingsDialog(initial, self.window, commit=save)
-        dialog.set_profile_controls_enabled(personal)
-        dialog.done_button.setText("Lưu cho lần quét sau")
-        dialog.recursive_scan.setEnabled(not self.window._active_workers())
-        if dialog.exec():
-            self.window.status_label.setText("Đã lưu cấu hình cho lần quét sau.")
-
     def edit(self, tab=0):
         dialog = ProfileEditor(self, tab)
         dialog.exec()
@@ -294,7 +243,7 @@ class ProfileEditor(QDialog):
         selectors = QHBoxLayout()
         outer.addLayout(selectors)
         self.styles = QComboBox()
-        self.modes = combo(MODES)
+        self.modes = combo(controller.modes)
         selectors.addWidget(QLabel("Gu lọc"))
         selectors.addWidget(self.styles, 1)
         selectors.addWidget(self.modes)
@@ -338,6 +287,10 @@ class ProfileEditor(QDialog):
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
+        self.saved_learning = self.win.session_store.load_settings().learn_preferences
+        self.learn_preferences = QCheckBox("Lưu thống kê lựa chọn thủ công cho các lần phân tích mới")
+        self.learn_preferences.setChecked(self.saved_learning)
+        form.addRow("Học gu cục bộ (mọi gu)", self.learn_preferences)
         self.tabs.addTab(self.scroll(form_body), "Thiết lập gu")
         rule_body = QWidget()
         grid = QGridLayout(rule_body)
@@ -405,7 +358,11 @@ class ProfileEditor(QDialog):
 
     def change_selection(self):
         if not self.loading:
-            self.original = self.store.snapshot(self.styles.currentData(), self.modes.currentData())
+            self.original = self.c.selection_snapshot(self.styles.currentData(), self.modes.currentData())
+            if self.original["mode"] != self.modes.currentData():
+                self.modes.blockSignals(True)
+                choose(self.modes, self.original["mode"])
+                self.modes.blockSignals(False)
             self.fill(self.original)
 
     def fill(self, snapshot):
@@ -474,8 +431,10 @@ class ProfileEditor(QDialog):
             elif key == "review_quota_percent" and less_review_v7(snapshot):
                 note = "Ít duyệt không tự bổ sung ảnh vào Duyệt. Giá trị này chỉ dùng ở chế độ khác."
             elif key == "review_quota_percent" and snapshot.get("quota_strategy") != "soft":
-                note = ("Lọc tiêu chuẩn dùng mức 10% cố định." if snapshot.get("quota_strategy") == "hard"
+                note = ("Chế độ này dùng mức 10% cố định." if snapshot.get("quota_strategy") == "hard"
                         else "Chế độ này không giới hạn hàng Cần duyệt.")
+            elif key == "intentional_tilt_deg" and not params["tilt_enabled"]:
+                note = "Bật Phát hiện ảnh nghiêng để dùng ngưỡng này."
             elif key in ("dark_fraction", "dark_pixel_level") and not params["dark_warning_enabled"]:
                 note = "Bật Đo vùng tối để dùng ngưỡng này."
             elif key in ("moment_style", "representative", "burst_gap_s", "keep_wide_and_close") and not params["duplicate_sensitivity"]:
@@ -527,7 +486,7 @@ class ProfileEditor(QDialog):
                                    variant_policy_version=self.original.get("variant_policy_version", 0),
                                    less_review_policy_version=self.original.get("less_review_policy_version", 0)))
 
-    def persist(self, snapshot, title, *, new=False, default=False):
+    def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original
         needs_name = new or custom_factory or title == "Đổi tên"
         name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new or custom_factory else snapshot["name"])
@@ -542,9 +501,17 @@ class ProfileEditor(QDialog):
                     identifier = self.store.save(snapshot, name, copy=new)
                 if default:
                     self.store.set_default(identifier, snapshot["mode"])
-        except (ValueError, sqlite3.Error) as exc:
+                if learn_preferences is not None:
+                    prior = self.win.session_store.load_settings()
+                    if prior.learn_preferences != self.saved_learning:
+                        raise ValueError("Tùy chọn học gu đã thay đổi. Hãy mở lại.")
+                    if not self.win.session_store.save_settings(replace(prior, learn_preferences=learn_preferences)):
+                        raise OSError("Không thể lưu tùy chọn học gu.")
+        except (ValueError, OSError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể lưu gu", str(exc))
             return
+        if learn_preferences is not None:
+            self.saved_learning = learn_preferences
         self.c.identifier, self.c.mode = identifier, snapshot["mode"]
         self.c.refresh()
         self.select_profile(identifier, snapshot["mode"])
@@ -577,7 +544,9 @@ class ProfileEditor(QDialog):
 
     def save(self, default=False):
         draft = self.draft()
-        self.persist(draft, "Lưu gu", new=(draft["id"] == FACTORY and draft != self.original), default=default)
+        learning = self.learn_preferences.isChecked()
+        self.persist(draft, "Lưu gu", new=(draft["id"] == FACTORY and draft != self.original),
+                     default=default, learn_preferences=learning if learning != self.saved_learning else None)
 
     def examples(self):
         rows = list(self.win.model.analyses)

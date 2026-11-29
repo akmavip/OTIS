@@ -1542,7 +1542,6 @@ class MainWindow(QMainWindow):
                 return
             run_settings = replace(run_settings, workflow_version=self.launch_workflow_version)
             if not retry_current:
-                # Use the saved learning preference again when opting back into a personal profile.
                 run_settings = replace(run_settings, learn_preferences=self.session_store.load_settings().learn_preferences)
                 run_settings = self.profiles.configure_run(run_settings)
                 run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
@@ -3145,7 +3144,7 @@ class MainWindow(QMainWindow):
 
     def open_settings(self):
         if hasattr(self, "profiles"):
-            return self.profiles.classic_settings()
+            return self.profiles.edit()
         prior = self.session_store.load_settings()
         def save(draft):
             self._commit_settings(draft, reclassify=self.analysis_finished, prior_settings=prior)
