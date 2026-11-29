@@ -48,8 +48,8 @@ Do not hardcode image names, IDs or paths in production.
 ## Handoff gate
 
 - [x] Compile modified Python source, git diff --check, targeted replay on real snapshots without monkeypatches, record evidence. No test suite/Qt/whole gallery.
-- [ ] Only successful groups are committed; normal push origin/v6/update if authorized by existing V6 execution contract (no force). Do not revert other work.
-- [ ] Build once with existing Python 3.12.10 and installed build packages, tools/package_windows.py --dist-dir dist/v6-candidate-<HEAD12>. No overwrite running EXE; no runtime launch. Report build hash, path, status and owner GUI_PENDING. If blocked report precisely.
+- [x] Only successful groups are committed; normal push origin/v6/update if authorized by existing V6 execution contract (no force). Do not revert other work.
+- [x] Build once with existing Python 3.12.10 and installed build packages, tools/package_windows.py --dist-dir dist/v6-candidate-<HEAD12>. No overwrite running EXE; no runtime launch. Report build hash, path, status and owner GUI_PENDING. If blocked report precisely.
 - [ ] Acceptance on full app and new analysis still owner responsibility; sample evidence does not prove every photo unaffected.
 
 Task 2 evidence: all 12 directed comparisons PASS; nine-photo replay one automatic keep, two with existing manual override; source/conflict/disabled-rule guards PASS. Chromatic check at fine scale; coarse checks structure and luminance. Fallback direction fixed by capture time and asset ID, not score. Existing .55/.60 thresholds unchanged.
@@ -58,4 +58,12 @@ Task 1 evidence: source framing fallback restored sample_060/sample_061 grouping
 Task 3 evidence: both directed sample_064/sample_065 comparisons verified native smile, duplicate body, and uncertain unselected mouth ROI. Both return verified_body_deduplication. Scene keeps sample_065, rejects sample_064. Independent edge, altered expression, selected face, manual override, changed scene, stale-source guards passed. Existing sample_066/sample_067 retain both, sample_068/sample_069 retain sample_069, sample_070 remains separate.
 Native crop decoding bounds: <=40 million original pixels and <=4 million total ROI pixels per source, <=3 regions, 512 scalar cache entries. Below-frame feet bounded at y<=1.15 with all original edge observations retained. Chronological fallback direction is fixed, not selected by best residual. No existing smile/motion/quality thresholds changed.
 Case 1: read-only snapshot found all four target images. Four-image subset replay retains sample_071 and rejects sample_073/sample_074/sample_072 in existing set M-[private-id]. Full 52-image scene not replayed; full GUI/album acceptance remains owner responsibility.
-Compile five modified modules PASS; diff check uses core.whitespace=cr-at-eol to respect the repository's existing CRLF files. Build remains pending until the commit-addressed report is written in dist.
+Compile five modified modules PASS; diff check uses core.whitespace=cr-at-eol to respect the repository's existing CRLF files.
+
+## Final candidate handoff
+
+- Built and verified source commit `dd434b017c75cb7b3212fb09554a2ae1abbfd43f` on `v6/update`.
+- Candidate `dist/v6-candidate-dd434b017c75/OTIS_CULLING.exe`. The sibling `build-report.json` reports `PACKAGE_CONTENTS_VERIFIED` and matches the inspected file.
+- Verified SHA-256 `c43a062a531e2286fd91d4528f1dfe558de783d91e3679cba6312aaa9b3a0b8b` and size 169983964 bytes.
+- The build completed in 135.05 seconds under a 600-second deadline. The watchdog receipt is in `OTIS_QA_V6/pair-recovery-final-handoff/runs/build-dd434b017c75/receipt.json`.
+- `GUI_PENDING` for owner acceptance. The build report records `native_gui_smoke=NOT_RUN`. Prior targeted replay evidence is recorded above.
