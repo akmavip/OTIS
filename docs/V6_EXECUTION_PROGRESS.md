@@ -129,3 +129,9 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - `OTIS_QA_V6/r4-dist-models/runs/resolver-red/receipt.json` tái hiện chọn model cạnh EXE trong dist. `resolver-green/receipt.json` PASS 1/1 và `s-dist-models/receipt.json` PASS, actual exit 0, không còn PID.
 - Ruling: hai EXE dist đã có dùng junction `models` trỏ về repo/models để dùng chung ngay. Bản sao tạm trong dist đã đưa vào Recycle Bin. Kiểm junction và tám file đích qua định danh file và SHA-256. Model handoff vẫn là các tệp riêng bên cạnh EXE và khớp manifest.
 - Resolver source mới tự tìm repo/models khi chạy từ dist của checkout. EXE và handoff đã bàn giao vẫn cùng build commit `6c8656c`; không rebuild trong bổ sung này. GUI và trạng thái cổng Authenticode giữ theo bàn giao.
+
+### Build lại dist theo yêu cầu tiếp theo của owner
+
+- Commit build `caa3177e331e88d536eff49177a63cac5f48139a`. `OTIS_QA_V6/r4-dist-models/runs/build-caa3177e331e/receipt.json` PASS, actual exit 0 sau 173,30s/600s, không còn owned PID. Lượt build này chọn Windows PowerShell và bỏ PSModulePath kế thừa ngay trong tiến trình packager. Packager báo `PACKAGE_CONTENTS_VERIFIED`, Authenticode `NotSigned`.
+- Trích resolver từ archive của EXE đã đóng gói. Tại vị trí staging không có sidecar và tại vị trí đích, resolver chọn `OTIS_CULLING/models`. Sau khi thay `dist/v6-candidate-6c8656ced96b-native-ps/OTIS_CULLING.exe`, đã xóa đúng junction `models` tại đó và xác minh lại resolver cùng cả 8 SHA-256 model.
+- EXE dist mới có SHA-256 `4cc3f34d696fae76e16f6375159d6ff9f0107ab08b6722c649581407351d448d`. `dist-verification.json` ghi vị trí đã chuyển và kết quả. `native_gui_smoke=NOT_RUN`. EXE, launcher và 8 model của handoff cũ vẫn khớp manifest bàn giao.
