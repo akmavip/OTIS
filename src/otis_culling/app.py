@@ -94,18 +94,19 @@ class SessionStore:
                 if not self.save_settings(self.load_settings()):
                     raise OSError("SETTINGS_MIGRATION_FAILED")
 
+    def _settings_payload(self):
+        row = (self.connection.execute("SELECT payload FROM ui_settings WHERE id=1").fetchone()
+               if self.connection is not None else None)
+        if row is not None:
+            return json.loads(row[0])
+        if self.settings_path.is_file():
+            return json.loads(self.settings_path.read_text(encoding="utf-8"))
+        return {}
+
     def load_settings(self) -> CullingSettings:
         try:
             from .domain.settings import validate_settings
-            row = (self.connection.execute("SELECT payload FROM ui_settings WHERE id=1").fetchone()
-                   if self.connection is not None else None)
-            if row is not None:
-                data = json.loads(row[0])
-            elif self.settings_path.is_file():
-                data = json.loads(self.settings_path.read_text(encoding="utf-8"))
-            else:
-                return CullingSettings()
-            normalized = validate_settings(data)
+            normalized = validate_settings(self._settings_payload())
             values = {name: getattr(normalized, name)
                       for name in CullingSettings.__dataclass_fields__
                       if hasattr(normalized, name)}
@@ -115,8 +116,10 @@ class SessionStore:
 
     def save_settings(self, settings: CullingSettings) -> bool:
         from .domain.settings import validate_settings, serialize_settings
-        defaults = validate_settings({})
-        raw = serialize_settings(defaults)
+        try:
+            raw = serialize_settings(validate_settings(self._settings_payload()))
+        except (OSError, ValueError, TypeError, KeyError):
+            raw = serialize_settings(validate_settings({}))
         for name in CullingSettings.__dataclass_fields__:
             value = getattr(settings, name)
             raw[name] = str(value) if isinstance(value, Path) else value
@@ -1542,7 +1545,9 @@ class MainWindow(QMainWindow):
                 return
             run_settings = replace(run_settings, workflow_version=self.launch_workflow_version)
             if not retry_current:
-                run_settings = replace(run_settings, learn_preferences=self.session_store.load_settings().learn_preferences)
+                preferences = self.session_store.load_settings()
+                run_settings = replace(run_settings, learn_preferences=preferences.learn_preferences,
+                                       destination_root=preferences.destination_root)
                 run_settings = self.profiles.configure_run(run_settings)
                 run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
             self.settings = run_settings
@@ -3080,11 +3085,13 @@ class MainWindow(QMainWindow):
         run_id = self._active_catalog_run_id
         if run_id is None or not self.analysis_finished or not self.model.analyses:
             return False
-        draft = replace(self.settings, learn_preferences=self.session_store.load_settings().learn_preferences)
+        preferences = self.session_store.load_settings()
+        draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
+                        destination_root=preferences.destination_root)
         draft = self.profiles.configure_run(draft)
         draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
         try:
-            self._commit_settings(draft, reclassify=True, require_current_evidence=True)
+            self._commit_settings(draft, reclassify=True, prior_settings=preferences, require_current_evidence=True)
         except SavedEvidenceUnavailable as exc:
             self.status_label.setText(f"Cần phân tích lại. {exc}")
             return False
@@ -3176,6 +3183,17 @@ class MainWindow(QMainWindow):
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None)
         self._exec_transfer_dialog(dialog)
 
+    def save_destination_root(self, destination: Path | None):
+        if destination is not None:
+            if not destination.is_absolute():
+                raise ValueError("Hãy chọn đường dẫn đầy đủ cho thư mục xuất ảnh.")
+            if not destination.is_dir():
+                raise ValueError("Không tìm thấy thư mục xuất ảnh. Hãy chọn một thư mục có sẵn.")
+        with atomic_write(self.session_catalog.connection):
+            current = self.session_store.load_settings()
+            if not self.session_store.save_settings(replace(current, destination_root=destination)):
+                raise OSError("Không thể lưu thư mục xuất ảnh. Hãy kiểm tra quyền ghi cài đặt.")
+
     def open_transfer(self):
         if self._history_loading:
             return
@@ -3185,6 +3203,7 @@ class MainWindow(QMainWindow):
         if not self.otis_actions.can_transfer():
             return
         from .desktop.transfer_dialog import TransferPlanDialog
+        destination = self.session_store.load_settings().destination_root
         dialog = TransferPlanDialog(
             source_root=self.source_folder or self.raw_folder,
             raw_root=self.raw_folder if self.source_folder is not None else None,
@@ -3192,7 +3211,7 @@ class MainWindow(QMainWindow):
             app_data_dir=self.session_store.root,
             run_id=self._active_catalog_run_id,
             records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
-            settings=self.settings,
+            settings=replace(self.settings, destination_root=destination),
             parent=self,
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,
         )
