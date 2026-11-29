@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..sources.fingerprints import _identity, _safe_stat
+from .geometric_match import verify_pair_geometry
 from .moment_cache import compare_sources, preview
 from .variants import PairFinding, _vector_distance
 
@@ -283,7 +284,7 @@ def _body_change(a, b, style):
     return None
 
 
-def _image_agreement(left, right, radius):
+def _image_agreement(left, right, radius, support=None):
     """Compare local appearance while allowing the camera and people to move slightly."""
     if min(*left.shape[:2], *right.shape[:2]) < 80:
         return None
@@ -292,7 +293,14 @@ def _image_agreement(left, right, radius):
         return None
     size = (round(200*w/max(w,h)), round(200*h/max(w,h)))
     left, right = (cv2.resize(im, size, interpolation=cv2.INTER_AREA) for im in (left, right))
-    color = np.abs(left.mean(axis=(0,1)) - right.mean(axis=(0,1))).max()
+    if support is None:
+        color = np.abs(left.mean(axis=(0,1)) - right.mean(axis=(0,1))).max()
+    else:
+        # Area resampling must not mix valid pixels with warp padding.
+        support = cv2.resize(support.astype(np.float32), size, interpolation=cv2.INTER_AREA) >= 1.0 - 1e-6
+        if not support.any():
+            return None
+        color = np.abs(left[support].mean(axis=0) - right[support].mean(axis=0)).max()
     gray_a, gray_b = (cv2.cvtColor(im, cv2.COLOR_RGB2GRAY) for im in (left, right))
     height, width = gray_a.shape
     scores = []
@@ -305,7 +313,10 @@ def _image_agreement(left, right, radius):
             tile = gray_a[y:y+20, x:x+20]
             if tile.std() < 7:
                 continue
-            area = gray_b[max(0,y-radius):y+20+radius, max(0,x-radius):x+20+radius]
+            area_bounds = np.s_[max(0,y-radius):y+20+radius, max(0,x-radius):x+20+radius]
+            if support is not None and not support[area_bounds].all():
+                continue
+            area = gray_b[area_bounds]
             _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(area, tile, cv2.TM_CCOEFF_NORMED))
             scores.append(score)
             if _central_tile(((x+10)/width, (y+10)/height)):
@@ -318,6 +329,103 @@ def _image_agreement(left, right, radius):
     if len(scores) < 8 or len(center_scores) < 3:
         return None
     return float(np.median(scores)), float(np.quantile(center_scores, .12)), float(color), local_change
+
+
+def _in_frame_box(value):
+    box = _box(value)
+    if box is None:
+        return None
+    x, y, width, height = box
+    return tuple(box) if 0 <= x <= 1 - width and 0 <= y <= 1 - height else None
+
+
+def _mapped_face_is_unique(box, expected, others, source_shape, target_shape, matrix):
+    x, y = _center(box)
+    source_height, source_width = source_shape
+    target_height, target_width = target_shape
+    px, py = matrix[:, :2] @ (x * source_width, y * source_height) + matrix[:, 2]
+    x, y = px / target_width, py / target_height
+    containing = [face for face in others
+                  if face[0] <= x <= face[0] + face[2] and face[1] <= y <= face[1] + face[3]]
+    return containing == [expected]
+
+
+def _verify_missing_body_pair(a, b, style) -> bool:
+    """Verify the observed faces and single body in shared source coordinates."""
+    if style not in STYLES:
+        return False
+
+    bodies = [r.quality_evidence.get("variant_observation", {}).get("people", ()) for r in (a, b)]
+    if not all(isinstance(people, (list, tuple)) for people in bodies) or sorted(map(len, bodies)) != [0, 1]:
+        return False
+    if bodies[0]:
+        a, b = b, a
+        bodies.reverse()
+    observation = bodies[1][0]
+    body_box = _in_frame_box(observation.get("region")) if isinstance(observation, dict) else None
+    if body_box is None:
+        return False
+
+    faces = []
+    for record in (a, b):
+        observations = record.face_evidence.get("face_observations", ())
+        if not isinstance(observations, (list, tuple)) or len(observations) != record.face_count:
+            return False
+        boxes = [_in_frame_box(face.get("face_region")) if isinstance(face, dict) else None
+                 for face in observations]
+        if any(box is None for box in boxes):
+            return False
+        faces.append(boxes)
+    left_faces, right_faces = faces
+    pairs = _matched(left_faces, right_faces, _center)
+    if len(pairs) != len(left_faces) or len(pairs) != len(right_faces) or len(pairs) < 2:
+        return False
+
+    try:
+        if _face_change(a, b, style) is not None:
+            return False
+        left, right = _preview(a), _preview(b)
+        if left is None or right is None:
+            return False
+        geometry = verify_pair_geometry(left, right, {"allow_sift": False})
+        if geometry["status"] != "VERIFIED":
+            return False
+
+        # The helper maps left to right at these bounded upright preview sizes.
+        left_shape, right_shape = geometry["preview_left_shape"], geometry["preview_right_shape"]
+        matrix = np.asarray(geometry["transform"], dtype=np.float64)
+        inverse = cv2.invertAffineTransform(matrix)
+        for first, second in pairs:
+            if (not _mapped_face_is_unique(first, second, right_faces, left_shape, right_shape, matrix)
+                    or not _mapped_face_is_unique(second, first, left_faces, right_shape, left_shape, inverse)):
+                return False
+
+        left = cv2.resize(left, left_shape[::-1], interpolation=cv2.INTER_AREA)
+        right = cv2.resize(right, right_shape[::-1], interpolation=cv2.INTER_AREA)
+        aligned = cv2.warpAffine(left, matrix, right_shape[::-1])
+        support = cv2.warpAffine(np.ones(left_shape, dtype=np.float32), matrix,
+                                 right_shape[::-1]) >= 1.0 - 1e-6
+        height, width = right_shape
+        # Use the identical coordinates in both images, including for the body
+        # whose detector box exists only in the reference image on the right.
+        for box in [second for _, second in pairs] + [body_box]:
+            x, y, box_width, box_height = box
+            bounds = np.s_[round(y * height):round((y + box_height) * height),
+                           round(x * width):round((x + box_width) * width)]
+            if not support[bounds].all():
+                return False
+            metrics = _compare_regions(aligned, right, (box, box))
+            if metrics is None or not (metrics[0] >= .89 and metrics[1] <= 24):
+                return False
+
+        _, radius, median_min, low_min = STYLES[style]
+        agreement = _image_agreement(aligned, right, radius, support=support)
+    except cv2.error:
+        return False
+    if agreement is None:
+        return False
+    median, low, color, local_change = agreement
+    return median >= median_min and low >= low_min and color <= 24 and not local_change
 
 
 def compare_moment(a, b, style, strict):

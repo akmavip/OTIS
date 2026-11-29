@@ -8,7 +8,7 @@ import numpy as np
 
 from .variants import PairFinding, _face, _identity, _vector_distance
 
-EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant"})
+EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant", "verified_body_recovery"})
 ZOOM_WINDOW_S = 10.0
 WRIST = (.6, .9)
 YAW = (25., 37.5)
@@ -116,6 +116,28 @@ def significant_change(a, b):
     return None
 
 
+def _can_verify_missing_body(a, b, finding, change):
+    if ((finding.state, finding.region, finding.basis) != ("VARIANT", "body", "body_region_change")
+            or (change.state, change.region, change.basis, change.person) != ("VARIANT", "body", "burst_change", None)
+            or a.asset.path.parent != b.asset.path.parent
+            or a.face_count != b.face_count or a.face_count < 2):
+        return False
+    from .scenes import KEY
+
+    scene = a.quality_evidence.get(KEY, {}).get("scene_id")
+    if not isinstance(scene, str) or not scene.strip() or scene != b.quality_evidence.get(KEY, {}).get("scene_id"):
+        return False
+    for record in (a, b):
+        if (record.asset.media_type == "RAW" or record.asset.companions
+                or record.decision.override is not None
+                or "PAIR_CONFLICT" in record.decision.issues
+                or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics
+                or record.quality_evidence.get("merge_protected")):
+            return False
+    counts = sorted(len(record.quality_evidence["variant_observation"].get("people", ())) for record in (a, b))
+    return counts == [0, 1] and sorted(len(_subjects(record)) for record in (a, b)) == [0, 1]
+
+
 def burst_moment(a, b, finding, settings):
     if finding.state in {"CONFIRMED", "MOMENT"} or finding.basis == "source_conflict":
         return finding
@@ -130,10 +152,17 @@ def burst_moment(a, b, finding, settings):
             return finding
     gap = abs(a.asset.captured_at - b.asset.captured_at)
     params = (getattr(settings, "decision_policy", None) or {}).get("params", {})
-    if gap > params.get("burst_gap_s", 2.0):
+    burst_gap = params.get("burst_gap_s", 2.0)
+    if gap > burst_gap:
         if not (gap <= ZOOM_WINDOW_S and framing_match(a, b, params.get("keep_wide_and_close", False))):
             return finding
     change = significant_change(a, b)
     if change is not None:
+        if gap <= burst_gap and _can_verify_missing_body(a, b, finding, change):
+            from .moments import _verify_missing_body_pair
+
+            if _verify_missing_body_pair(a, b, params.get("moment_style", "off")):
+                return PairFinding("MOMENT", "Đã đối sánh ảnh nguồn sau căn chỉnh; khung thân bị bỏ sót.",
+                                   "frame", basis="verified_body_recovery")
         return change
     return PairFinding("MOMENT", "Chụp liền trong cùng loạt, không có thay đổi lớn.", basis="burst_time")
