@@ -15,11 +15,15 @@ def _eligible(status, decision, quality):
             or "SHARP_SUBJECT" not in result.get("positive_signs", ())
             or {"STALE_MEASUREMENTS", "FACE_MEASUREMENTS"} & set(result.get("needs_reanalysis", ()))):
         return False
-    rules = [r for r in result.get("rules", ()) if r.get("enabled") and r.get("applies")]
-    return (any(r["code"] == "EYES_CLOSED" and r["action"] == "reject" and r["sufficient"] for r in rules)
+    applicable = [r for r in result.get("rules", ()) if r.get("applies")]
+    # The safety criteria for a fallback apply even when a hard-defect rule is off.
+    if any(r["code"] in HARD_DEFECTS and r["sufficient"] for r in applicable):
+        return False
+    active = [r for r in applicable if r.get("enabled")]
+    return (any(r["code"] == "EYES_CLOSED" and r["action"] == "reject" and r["sufficient"] for r in active)
             and not any(r["action"] in {"review", "technical"}
                         or (r["action"] == "reject" and r["code"] not in RELATION_CODES | {"EYES_CLOSED"})
-                        or (r["code"] in HARD_DEFECTS and r["sufficient"]) for r in rules))
+                        for r in active))
 
 
 def fallback_keep_allowed(status, decision, quality):
@@ -64,4 +68,3 @@ def select_best_available(records):
     preferences = portrait_preferences(candidates, allow_closed=True)
     if preferences:
         return min(candidates, key=lambda r: (preferences[r.asset.asset_id], rank(r)))
-

@@ -6,9 +6,9 @@ Ngày 29/11/2026 (UTC+7) · R1 · nhánh `v7/update`.
 
 | Cổng | Trạng thái |
 |---|---|
-| EXECUTION | G2_CODE_COMPLETE · G3 kế tiếp |
-| CODE | G1/G2 đạt · V7.06 đã nối cả hai màn |
-| DATA | U1/U2/U3/R PASS |
+| EXECUTION | G3_SOURCE_VERIFIED · B kế tiếp |
+| CODE | CODE_COMPLETE · V7.01–V7.06 |
+| DATA | DATA_CHECKS_PASS · U1/U2/U3/R |
 | BUILD | NOT_BUILT_V7 |
 | UI | UI_PENDING_OWNER |
 
@@ -20,6 +20,9 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 
 - G1 code_commit `1d21698249c4abb0352041e4c4bc07c4b595f457` · normal push `origin/v7/update` thành công.
 
+- G2 code_commit `feaa2657c5ee46c94c8133882d1895638d23c5fc` · normal push `origin/v7/update` thành công.
+- Source/build commit là commit kế tiếp chứa checkpoint này. Sẽ ghi SHA đầy đủ cùng receipt B.
+
 ## Task và receipt ledger
 
 | Nhóm / profile | Receipt | Outcome và footprint |
@@ -27,13 +30,16 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 | G1 U1 RED | `u1-red` | Startup Less thay vì Automatic ở hai node migration. Factory node baseline qua checks Auto/Standard/Cautious rồi dừng vì thiếu tham số recipe mới. |
 | G1 U2 RED | `u2-red` | Hai assertion hành vi FAIL đúng dự kiến. Weak evidence còn Review và cả nhóm chưa có đại diện. |
 | G1 U1 | `u1-green` | 4/4 exact nodes PASS. ProfileStore/settings, template và lịch sử. Sau receipt chỉ trim dòng trống cuối file test. |
-| G1 U2 | `u2-green`, `u2-guards-green` | Lượt đầu 2/3 nodes PASS, giữ receipt policy scope và quota Tự động. Chạy lại đúng node guards đã đổi fixture, PASS 1/1. |
+| G1/G3 U2 | `u2-policy-quota-final`, `u2-hard-guard-green` | 3/3 exact nodes có receipt exit 0. `u2-green` chỉ là chứng cứ 2 node đã qua trong lượt có exit 1. Hai node đó chạy lại để đạt quy định receipt exit 0 của 06. Node guards chạy lại vì guard fallback đã đổi. |
 | G1 R | `r-all-queue-fix` | PASS. Manual 5/5, chỉ override ảnh được giữ, queue/index/catalog counters, Undo/Redo/reopen, giữ thêm 2/3/0, rollback revision conflict. Policy sản phẩm chọn sample_004 (1/4/0), tất cả override=None, warning/đo lường/control/lịch sử giữ nguyên, đổi mode và nguồn stale đúng. R chạy data APIs, owner H04/H05 vẫn pending. |
 | G1 S | `s-g1-eof-fix` | PASS. AST 13 Python files, git diff --check. |
 | G2 U3 RED | `u3-red` | 1 exact node FAIL trước helper. |
 | G2 U3 | `u3-green` | 1/1 PASS. ĐẠT/DUYỆT/BỎ, manual/machine/fallback, technical/source/pending và thay đổi trạng thái. |
 | G2 S | `s-g2` | PASS. AST 5 Python files, git diff --check. |
 | G2 R reuse | `r-all-queue-fix` | Caption/accessible name và nhãn hiển thị mới. Policy, manual staging, history, queue, category và count consumer giữ nguyên. |
+| G3 U3 | `u3-fallback-recheck` | PASS do dependency fallback mà U3 gọi trực tiếp đã đổi. |
+| G3 R.policy | `r-policy-final` | PASS sau guard mới. R.manual dùng lại từ `r-all-queue-fix`, legacy fixture không vào nhánh fallback. |
+| G3 S | `s-g3-guard` | PASS cho patch cuối và whitespace các file mới. |
 | G3 B | — | Chưa build. |
 
 ## Issue budget / blockers
@@ -41,9 +47,9 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 - U2 edge witness · baseline GREEN run gặp assertion EDGE_INTRUDER. Evidence fixture face hợp lệ và width ratio .60 nên guard hiện có phân loại SUSPECT. Sửa fixture thành detection-only, ratio .70, assert xác nhận trước khi test. Một lượt xử lý `u2-guards-green` PASS, 0 TIMEOUT.
 - R queue witness · `r-all-green` FAIL vì kiểm đòi next cho ảnh cuối dù queue không wrap. Đối chiếu `next_unresolved_id`, sửa phép kiểm trong replay. Một lượt xử lý `r-all-queue-fix` PASS, 0 TIMEOUT. Product queue giữ nguyên.
 - S · `s-g1` FAIL vì dòng trống cuối file test. Bỏ dòng trống, `s-g1-eof-fix` PASS, 0 TIMEOUT.
+- Self-review G3 · `u2-hard-guard-red` xác nhận rule DARK_IMAGE tắt vẫn cho fallback cứu ảnh tối đã đủ bằng chứng. Chuyển kiểm tra hard defect ra trước lọc rule bật, giữ semantics enable của evaluator. `u2-hard-guard-green` PASS sau một lượt xử lý, 0 TIMEOUT.
 - Không có blocker đang mở.
 
 ## Resume
 
-NEXT G3. Self-review một lượt theo Review Focus. Chốt source/docs, commit/push và build một candidate theo 06. Chỉ kết thúc READY_FOR_OWNER_UI_TEST khi CODE/DATA/BUILD đạt. Owner H01–H06 vẫn UI_PENDING_OWNER cho đến nghiệm thu GUI.
-
+NEXT B. Self-review cuối đã xác nhận scope, guard, manual precedence, đường cập nhật ảnh phải và receipt reuse. Dùng build bootstrap 06, watchdog 600 giây, không chạy EXE. Chỉ kết thúc READY_FOR_OWNER_UI_TEST khi CODE/DATA/BUILD đạt. Owner H01–H06 vẫn UI_PENDING_OWNER cho đến nghiệm thu GUI.

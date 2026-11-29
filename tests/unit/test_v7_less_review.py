@@ -128,7 +128,7 @@ def test_best_available_selection_preserves_guards_and_lifecycle(tmp_path):
     assert "representative_fallback" not in rows[1].quality_evidence[KEY]
 
     for guard in ("source", "pair", "technical", "merge", "stale", "BLUR", "MOTION_BLUR",
-                  "DARK_IMAGE", "EDGE_INTRUDER", "manual", "missing", "identity", "review"):
+                  "DARK_IMAGE", "EDGE_INTRUDER", "manual", "missing", "identity", "review", "disabled_hard"):
         rows = deepcopy(initial)
         config = opts
         for row in rows:
@@ -149,9 +149,12 @@ def test_best_available_selection_preserves_guards_and_lifecycle(tmp_path):
                 measured["normalized_face_blur"] = float("nan")
             elif guard == "identity":
                 measured["scene_person_id"] = row.asset.asset_id
-            elif guard == "review":
+            elif guard in {"review", "disabled_hard"}:
                 custom = deepcopy(opts.decision_policy)
-                custom["rules"]["DARK_IMAGE"]["action"] = "review"
+                if guard == "review":
+                    custom["rules"]["DARK_IMAGE"]["action"] = "review"
+                else:
+                    custom["rules"]["DARK_IMAGE"]["enabled"] = False
                 config = snapshot_settings(opts, custom)
                 row.quality_evidence["exposure"] = {"low_luma_fraction": 1.0}
                 measured["luma"] = .10
@@ -172,4 +175,3 @@ def test_best_available_selection_preserves_guards_and_lifecycle(tmp_path):
                     assert confirmed_intruder(row, config)
         resolve(rows, config)
         assert not any("representative_fallback" in row.quality_evidence[KEY] for row in rows), guard
-

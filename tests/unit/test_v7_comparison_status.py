@@ -64,4 +64,3 @@ def test_peer_status_follows_effective_decision_and_provenance(tmp_path):
     assert [status(peer) for peer in group] == ["ĐẠT · Máy chọn · Có cảnh báo", "BỎ · Máy loại"]
     group[0].decision.set_manual(True)
     assert status(group[0]) == "ĐẠT · Bạn đã giữ"
-
