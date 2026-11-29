@@ -236,9 +236,12 @@ def _stable_arm_pixels(a, b, people, joints):
     return True
 
 
-def _body_change(a, b, style):
-    left, right = _bodies(a), _bodies(b)
+def _body_change(a, b, style, *, bodies=None):
+    left, right = (_bodies(a), _bodies(b)) if bodies is None else bodies
     pairs = _matched(left, right, lambda obs: _center(obs[0]["region"]))
+    if bodies is not None and not pairs:
+        return PairFinding("REVIEW", "Chưa đối chiếu được cùng chủ thể trong hai ảnh.", "body",
+                           basis="body_unverified")
     matched = {id(obs[0]) for pair in pairs for obs in pair}
     for body, required, nominated in (*left, *right):
         if not required or id(body) in matched:

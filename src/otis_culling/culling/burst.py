@@ -8,7 +8,8 @@ import numpy as np
 
 from .variants import PairFinding, _face, _identity, _vector_distance
 
-EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant", "verified_body_recovery"})
+EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant",
+                             "verified_body_recovery", "verified_body_deduplication"})
 ZOOM_WINDOW_S = 10.0
 WRIST = (.6, .9)
 YAW = (25., 37.5)
@@ -63,9 +64,9 @@ def _subjects(record):
             if f"body-{i}" in body_ids or _face(record, p).get("face_id") in face_ids]
 
 
-def significant_change(a, b):
+def significant_change(a, b, *, subjects=None):
     """A big difference between two shots of the same scene, or None."""
-    people_a, people_b = _subjects(a), _subjects(b)
+    people_a, people_b = (_subjects(a), _subjects(b)) if subjects is None else subjects
     if len(people_a) != len(people_b):
         return PairFinding("VARIANT", "Số chủ thể ở hai tấm khác nhau.", "body", basis="burst_change")
     target = {}
@@ -138,6 +139,74 @@ def _can_verify_missing_body(a, b, finding, change):
     return counts == [0, 1] and sorted(len(_subjects(record)) for record in (a, b)) == [0, 1]
 
 
+def _verify_deduplicated_pair(a, b, finding, change, settings):
+    policy = getattr(settings, "decision_policy", None) or {}
+    if (getattr(settings, "workflow_version", None) != 3 or policy.get("variant_policy_version") == 1
+            or (change.state, change.region, change.basis, change.person) != ("VARIANT", "body", "burst_change", None)
+            or finding.basis in {"source", "source_conflict", "action_conflict"}
+            or (finding.state == "VARIANT" and finding.region not in {"frame", "body"})
+            or a.asset.path.parent != b.asset.path.parent
+            or a.face_count != b.face_count or a.face_count < 2):
+        return False
+    from .scenes import KEY, has_deliverable_source
+
+    scene = a.quality_evidence.get(KEY, {}).get("scene_id")
+    if not isinstance(scene, str) or not scene.strip() or scene != b.quality_evidence.get(KEY, {}).get("scene_id"):
+        return False
+    if any(not has_deliverable_source(r) or r.quality_evidence.get("merge_protected")
+           or r.quality_evidence.get("edge_regions") or r.decision.override is not None
+           or r.asset.media_type == "RAW" or r.asset.companions for r in (a, b)):
+        return False
+
+    raw = [r.quality_evidence["variant_observation"].get("people") for r in (a, b)]
+    if not all(isinstance(people, (list, tuple)) for people in raw) or sorted(map(len, raw)) != [1, 2]:
+        return False
+    selected = [_subjects(a), _subjects(b)]
+    if list(map(len, selected)) != list(map(len, raw)):
+        return False
+
+    from .body_dedup import representative_body
+    from .moments import STYLES, _bodies, _body_change, _face_change, _image_agreement, _read_preview
+    from .moment_cache import compare_sources
+
+    style = policy.get("params", {}).get("moment_style", "off")
+    if style not in STYLES:
+        return False
+    doubled = 0 if len(raw[0]) == 2 else 1
+    representative = representative_body((a, b)[doubled], selected[doubled])
+    if representative is None:
+        return False
+    selected[doubled] = [representative]
+    identity = _identity(a, selected[0][0])
+    if not identity or identity != _identity(b, selected[1][0]):
+        return False
+    if significant_change(a, b, subjects=selected) is not None:
+        return False
+
+    body_views = []
+    for record, people in zip((a, b), selected):
+        bodies = _bodies(record)
+        retained = next((entry for entry in bodies if entry[0] is people[0]), None)
+        if retained is None or any(
+                (required and not retained[1]) or (nominated and not retained[2])
+                for _, required, nominated in bodies):
+            return False
+        body_views.append([retained])
+    try:
+        if _face_change(a, b, style) is not None or _body_change(a, b, style, bodies=body_views) is not None:
+            return False
+        _, radius, median_min, low_min = STYLES[style]
+        if finding.state == "VARIANT" and finding.region == "body":
+            median_min, low_min = max(.94, median_min), max(.85, low_min)
+        agreement = compare_sources(a, b, _read_preview, _image_agreement, radius)
+    except cv2.error:
+        return False
+    if agreement is None:
+        return False
+    median, low, color, local_change = agreement
+    return median >= median_min and low >= low_min and color <= 24 and not local_change
+
+
 def burst_moment(a, b, finding, settings):
     if finding.state in {"CONFIRMED", "MOMENT"} or finding.basis == "source_conflict":
         return finding
@@ -164,5 +233,8 @@ def burst_moment(a, b, finding, settings):
             if _verify_missing_body_pair(a, b, params.get("moment_style", "off")):
                 return PairFinding("MOMENT", "Đã đối sánh ảnh nguồn sau căn chỉnh; khung thân bị bỏ sót.",
                                    "frame", basis="verified_body_recovery")
+        if gap <= burst_gap and _verify_deduplicated_pair(a, b, finding, change, settings):
+            return PairFinding("MOMENT", "Đã xác minh khung thân nhận diện trùng và đối sánh cùng khoảnh khắc.",
+                               "frame", basis="verified_body_deduplication")
         return change
     return PairFinding("MOMENT", "Chụp liền trong cùng loạt, không có thay đổi lớn.", basis="burst_time")
