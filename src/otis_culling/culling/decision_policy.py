@@ -4,6 +4,7 @@ from math import isfinite
 from ..analysis import blur_threshold
 from ..otis_profiles import policy_schema
 from ..models.face_observations import scene_eye_status, selected_subjects
+from .static_pair import BLUR_KEY, clear_relative_blur, current_relative_blur
 
 
 def finite(value):
@@ -188,6 +189,14 @@ def evaluate(record, settings):
     quality = record.quality_evidence
     params = policy.get("params", {})
     rules = policy["rules"]
+    static_blur = None
+    if BLUR_KEY in quality:
+        static_blur = current_relative_blur(record, settings)
+        if static_blur is None:
+            clear_relative_blur(record)
+        elif "BLUR" not in record.decision.issues:
+            record.decision.issues.add("BLUR")
+            static_blur["added_issue"] = True
     modern = bool(policy_schema(policy))
     missing = _image_rules(record, settings, params) if record.status == "OK" else set()
     from ..core import _REVIEW_WARNINGS
@@ -235,7 +244,10 @@ def evaluate(record, settings):
             if limit is not None and any(_valid_subject(f) and finite(f.get("normalized_face_blur"))
                                          and f["normalized_face_blur"] >= limit for f in shown):
                 sufficient = False  # a sharp main face means the streaks are background motion
-        if code in {"BLUR", "EYES_CLOSED"}:
+        static_blur_rule = code == "BLUR" and static_blur is not None
+        if static_blur_rule:
+            sufficient = True
+        elif code in {"BLUR", "EYES_CLOSED"}:
             affected = _affected_subjects(code, record, settings, params)
             sufficient = bool(affected)
             if rule.get("enabled", True):
@@ -243,7 +255,7 @@ def evaluate(record, settings):
         action = rule.get("action" if sufficient else "fallback", "review")
         if code == "TURNED_AWAY" and params.get("allow_group_turned_away", True):
             action = "keep"
-        if action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"}:
+        if action == "reject" and sufficient and code in {"BLUR", "EYES_CLOSED"} and not static_blur_rule:
             reject_affected = affected
             if code == "BLUR":
                 from ..media.subject_quality import modern_subject_quality

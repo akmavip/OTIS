@@ -89,6 +89,9 @@ def refresh_display_names(records):
 
 
 def _restore(record):
+    from .static_pair import clear_relative_blur
+
+    clear_relative_blur(record)
     rel = record.quality_evidence.pop(KEY, {})
     if 'original_auto_keep' in rel:
         record.decision.auto_keep = rel['original_auto_keep']
@@ -231,12 +234,16 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
     from .groups import DuplicateGroup
     from .moments import STYLES, compare_moment
     from .decision_policy import evaluate
+    from .static_pair import (STATIC_BASIS, STATIC_REASON, StaticPairVerifier, clear_relative_blur,
+                              manual_keep_blocks_static_merge)
     from .variant_pair import GeometryBudget, PairAudit, measure_variant_pair, variant_policy_enabled
     from .variant_policy import PairEvidence, family_status
     style = (settings.decision_policy or {}).get('params', {}).get('moment_style', 'off')
     unified = variant_policy_enabled(settings)
     audit = PairAudit() if unified else None
     budget = GeometryBudget() if unified else None
+    static_pairs = None if unified else StaticPairVerifier(settings, should_cancel)
+    static_clusters = set()
     clusters = []
     comparisons = defaultdict(dict)
     reasons = {}
@@ -245,6 +252,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
     # per distinct physical family even in a very long burst of copied files.
     families = defaultdict(list)
     for r in sorted(records, key=lambda x:x.asset.asset_id):
+        clear_relative_blur(r)
         rel = r.quality_evidence[KEY]
         rel.update(state='SCENE', set_id=None, representative_id=None, representative_name='', exception=None,
                    variant_id=_id('V', [r.asset.asset_id]), reason='', region='frame', peer_id=None)
@@ -279,6 +287,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                 reasons.setdefault(a.asset.asset_id, PairFinding('REVIEW','Loạt dài. Cần so thêm các cặp trước khi thu gọn.'))
                 witnesses.setdefault(a.asset.asset_id, existing[0][0].asset.asset_id)
                 break
+            has_static_link = False
             for other_family in existing:
                 if should_cancel and should_cancel():
                     from ..sources.fingerprints import FingerprintCancelled
@@ -295,6 +304,11 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                         finding = compare_moment(a, b, style, finding)
                         from .burst import burst_moment
                         finding = burst_moment(a, b, finding, settings)
+                    if finding.state not in {"CONFIRMED", "MOMENT"}:
+                        verified = static_pairs.compare(a, b, finding)
+                        if verified is not None:
+                            finding = verified
+                            has_static_link = True
                 if finding.state not in {'CONFIRMED', 'MOMENT'}:
                     for left, right in ((a,b),(b,a)):
                         old = reasons.get(left.asset.asset_id)
@@ -306,11 +320,20 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                 for left, right in ((a,b),(b,a)):
                     comparisons[left.asset.asset_id][right.asset.asset_id] = finding.basis
             else:
+                cluster_anchor = existing[0][0].asset.asset_id
+                if has_static_link or cluster_anchor in static_clusters:
+                    proposed = [member for group in (*existing, family) for member in group]
+                    if manual_keep_blocks_static_merge(proposed):
+                        continue
+                    static_clusters.add(cluster_anchor)
                 existing.append(family)
                 placed = True
                 break
         if not placed:
             clusters.append([family])
+
+    if static_pairs is not None:
+        static_pairs.publish_blur(records)
 
     from .portrait_rank import row_pose_alternatives
     row_peers = row_pose_alternatives(records, style, should_cancel) if style in STYLES else {}
@@ -359,14 +382,19 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
             anchor = family[0].asset.asset_id
             for r in family:
                 rel = r.quality_evidence[KEY]
-                source_only = len(cluster) == 1 or all(v == 'source' for v in links[anchor].values())
+                own_links = links[anchor]
+                source_only = len(cluster) == 1 or all(v == 'source' for v in own_links.values())
+                static_link = STATIC_BASIS in own_links.values()
                 rel.update(state='CONFIRMED', set_id=set_id, variant_id=variant_id,
                            reason='Đã so trực tiếp các ảnh trong cùng khoảnh khắc.' if mixed_moment else (
-                               'Đã xác nhận ảnh nguồn trùng.' if source_only else 'Đã so khớp từng cặp trong bộ.'),
+                               'Đã xác nhận ảnh nguồn trùng.' if source_only else
+                               STATIC_REASON if static_link else 'Đã so khớp từng cặp trong bộ.'),
                            region='frame', person=None, peer_id=row_peers.get(r.asset.asset_id, {}).get('peer_id'), kind='source' if source_only else 'visual_duplicate',
-                           basis='source' if source_only else 'landmarks')
+                           basis='source' if source_only else STATIC_BASIS if static_link else 'landmarks')
+                if mixed_moment or static_link:
+                    rel.update(family=anchor, comparisons=own_links)
                 if mixed_moment:
-                    rel.update(mixed_moment=True, family=anchor, comparisons=links[anchor])
+                    rel['mixed_moment'] = True
                 r.decision.issues.add('DUPLICATE')
                 r.decision.machine_rank = ranks[r.asset.asset_id]
         resolve_set(members)
