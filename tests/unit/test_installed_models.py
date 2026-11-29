@@ -1,4 +1,4 @@
-"""The packaged app finds every runtime model in the ``models`` folder next to the exe.
+"""Frozen builds in a checkout and portable installations both find runtime models.
 
 Nothing depends on an absolute path recorded on another computer, so the whole
 folder can be cloned, copied or moved without breaking model loading.
@@ -57,6 +57,37 @@ def test_source_checkout_uses_repository_models_folder(monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     repo = Path(installed_models.__file__).resolve().parents[3]
     assert installed_models.model_directory() == repo / "models"
+
+
+def test_frozen_build_uses_repository_models_only_for_checkout_dist(installed, tmp_path, monkeypatch):
+    checkout = installed
+    (checkout / "pyproject.toml").touch()
+    marker = checkout / "src/otis_culling/models/installed.py"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    shared = checkout / "models"
+    shared.mkdir()
+    build = checkout / "dist" / "win64" / "candidate-output"
+    build.mkdir(parents=True)
+    _place_exe(monkeypatch, build).mkdir()
+    assert pilot_assets.pilot_path("dino").parent == shared
+    _place_exe(monkeypatch, checkout / "dist")
+    assert installed_models.model_directory() == shared
+
+    handoff = checkout / "dist" / "portable-handoff"
+    candidate = handoff / "candidate"
+    candidate.mkdir(parents=True)
+    (handoff / "RUN_CANDIDATE_ISOLATED.cmd").touch()
+    sidecars = _place_exe(monkeypatch, candidate)
+    assert installed_models.model_directory() == sidecars
+
+    relocated_models = _place_exe(monkeypatch, tmp_path / "dist" / "Xem thử")
+    assert installed_models.model_directory() == relocated_models
+
+    _place_exe(monkeypatch, build)
+    overridden = tmp_path / "explicit-models"
+    monkeypatch.setenv("OTIS_CULLING_MODELS", str(overridden))
+    assert installed_models.model_directory() == overridden
 
 
 def test_copying_the_whole_folder_elsewhere_keeps_models_working(installed, tmp_path, monkeypatch):

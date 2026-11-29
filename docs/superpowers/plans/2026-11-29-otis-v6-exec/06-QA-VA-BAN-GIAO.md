@@ -34,6 +34,8 @@ Deadline đo từ lúc khởi chạy child, gồm collection, setup, thân test 
 
 Gate U4d bổ sung khi self-review R4: V6.10, `validate_decision_policy` và `ProfileStore.save` có thể khóa gu policy 0 đã lưu EDGE_INTRUDER=reject từ UI V5. Node `tests/unit/test_v6_settings_effect.py::test_legacy_edge_action_survives_save_with_existing_safety_guard`, 30s, chứng minh đọc/lưu qua thao tác sửa knob khác giữ payload cũ và consumer giữ guard an toàn.
 
+Gate sau bàn giao theo yêu cầu owner, cấu trúc dist và handoff. `models.installed.model_directory` cần phân biệt EXE ở dist của source checkout với handoff portable. Exact non-Qt `tests/unit/test_installed_models.py::test_frozen_build_uses_repository_models_only_for_checkout_dist`, 30s. Assert dist dùng repo/models dù cạnh EXE có thư mục trùng, handoff dùng models đi kèm kể cả khi đặt dưới dist, và override vẫn thắng.
+
 U4d không cho phép tạo fake engine hoặc tự gán nhãn mong muốn. Tái dùng raw evidence/fixture và consumer thật, không QApplication/model download/ảnh thật; bảng04 là dữ liệu parametrization. Nếu knob inactive ở mode hiện tại, kiểm policy/descriptor và UI wiring bằng diff; owner H10 kiểm disabled/explanation. Nếu exact node non-Qt hiện có chứng minh cùng consumer/giá trị, ghi node đó thay ca NEW; không chạy cả hai.
 
 Không đặt quota cứng về tổng số pytest cases: test parameterized nhỏ có thể nhiều case nhưng rẻ. Giới hạn chi phí bằng phạm vi, thời gian và số lượt; không cắt assertion bảo vệ dữ liệu để giảm số đếm.
