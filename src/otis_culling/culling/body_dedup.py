@@ -56,6 +56,20 @@ def _hands_agree(left, right):
     return True
 
 
+def _cropped_foot_edges(body):
+    """Only below-frame ankle/heel/toe points of the already linked subject."""
+    edges = body.get("edge_landmarks", ())
+    if not isinstance(edges, (tuple, list)):
+        return None
+    for edge in edges:
+        if not isinstance(edge, dict) or edge.get("index") not in {27, 28, 29, 30, 31, 32}:
+            return None
+        point = edge.get("point")
+        if not _point(point) or not (0 <= point[0] <= 1 and 1 < point[1] <= 1.15):
+            return None
+    return edges
+
+
 def representative_body(record, bodies):
     """Return an existing detection only when the other adds no distinct evidence."""
     if len(bodies) != 2 or not all(isinstance(body, dict) for body in bodies):
@@ -92,8 +106,12 @@ def representative_body(record, bodies):
         return None
     observation = record.quality_evidence["variant_observation"]
     # Keep independent edge/partial-subject evidence in the normal path.
-    if (any(body.get("edge_landmarks") for body in bodies)
-            or (observation.get("body_edge_mask") or {}).get("matches")):
+    # An already linked body's feet outside the bottom crop do not indicate
+    # another person, but their evidence must remain in the retained detection.
+    edges = [_cropped_foot_edges(body) for body in bodies]
+    if (any(items is None for items in edges)
+            or (observation.get("body_edge_mask") or {}).get("matches")
+            or (any(edges) and record.quality_evidence.get("edge_regions"))):
         return None
 
     poses = [_pose(body) for body in bodies]
@@ -105,14 +123,15 @@ def representative_body(record, bodies):
     # elbow/wrist chain. Missing landmarks on the other arm add no evidence.
     if (not {"0", "11", "12"} <= common
             or not ({"13", "15"} <= common or {"14", "16"} <= common)
-            or any(dist(poses[0][key], poses[1][key]) > (.15 if key in _UPPER_JOINTS else .26)
+            or any(dist(poses[0][key], poses[1][key]) > (.15 if key in _UPPER_JOINTS else .30 if key in {"23", "24"} else .26)
                    for key in common)):
         return None
 
     roles = (record.quality_evidence.get("subject_policy") or {}).get("roles", {})
     candidates = []
     for kept, other in ((0, 1), (1, 0)):
-        if (poses[other].keys() <= poses[kept].keys() and hands[other].keys() <= hands[kept].keys()
+        if (all(edge in edges[kept] for edge in edges[other])
+                and poses[other].keys() <= poses[kept].keys() and hands[other].keys() <= hands[kept].keys()
                 and overlap >= .85 * areas[other]
                 and (orientations[other] == "UNKNOWN" or orientations[other] == orientations[kept])
                 and roles.get(f"body-{other}") in (None, roles.get(f"body-{kept}"))):

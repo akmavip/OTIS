@@ -1,6 +1,7 @@
 """Editorial substitution within a short burst, with direct source and subject checks."""
 from __future__ import annotations
 
+from functools import lru_cache
 from hashlib import file_digest
 from math import dist, isfinite
 import os
@@ -11,7 +12,7 @@ from PIL import Image, ImageOps
 
 from ..sources.fingerprints import _identity, _safe_stat
 from .geometric_match import verify_pair_geometry
-from .moment_cache import compare_sources, preview
+from .moment_cache import _Unavailable, _source_key, compare_sources, preview
 from .variants import PairFinding, _vector_distance
 
 # seconds, permitted motion within a tile, median and lower-tail structural agreement.
@@ -166,6 +167,72 @@ def _compare_expression_regions(left, right, regions):
     return tuple(_compare_regions(left, right, boxes) for boxes, _, _ in regions)
 
 
+def _native_crops(key, regions, side):
+    """Read real source ROIs at native resolution, never cache decoded images."""
+    path, expected, identity = key
+    try:
+        with path.open("rb") as stream:
+            if (_identity(os.fstat(stream.fileno())) != identity
+                    or file_digest(stream, "sha256").hexdigest() != expected):
+                return None
+            stream.seek(0)
+            with Image.open(stream) as source:
+                if not _single_capture(source) or source.width * source.height > 40_000_000:
+                    return None
+                with ImageOps.exif_transpose(source) as upright:
+                    width, height = upright.size
+                    bounds = []
+                    for boxes, min_width, min_height in regions:
+                        box = _in_frame_box(boxes[side])
+                        if box is None:
+                            return None
+                        x, y, w, h = box
+                        rect = (round(x * width), round(y * height),
+                                round((x + w) * width), round((y + h) * height))
+                        if rect[2] - rect[0] < min_width or rect[3] - rect[1] < min_height:
+                            return None
+                        bounds.append(rect)
+                    if sum((r-l)*(b-t) for l,t,r,b in bounds) > 4_000_000:
+                        return None
+                    crops = []
+                    for rect in bounds:
+                        with upright.crop(rect) as crop:
+                            crops.append(np.array(crop.convert("RGB")))
+            if (_identity(os.fstat(stream.fileno())) == identity
+                    and _identity(_safe_stat(path)) == identity):
+                return crops
+    except (OSError, ValueError, SyntaxError, EOFError, KeyError, IndexError,
+            MemoryError, Image.DecompressionBombError):
+        return None
+
+
+@lru_cache(maxsize=512)
+def _native_expression_comparison(left, right, regions):
+    crops_a = _native_crops(left, regions, 0)
+    if crops_a is None:
+        raise _Unavailable
+    crops_b = _native_crops(right, regions, 1)
+    if crops_b is None:
+        raise _Unavailable
+    boxes = ((0., 0., 1., 1.),) * 2
+    # Cache the scalar measurements only; native crops die with this call.
+    return tuple(_compare_regions(a, b, boxes) for a, b in zip(crops_a, crops_b))
+
+
+def _native_expression_metrics(a, b, regions):
+    if not 1 <= len(regions) <= 3:
+        return None
+    try:
+        # Directional template residuals must not depend on caller order.
+        # Use a single chronological direction, never the better of two.
+        if (a.asset.captured_at, a.asset.asset_id) < (b.asset.captured_at, b.asset.asset_id):
+            a, b = b, a
+            regions = tuple((boxes[::-1], width, height) for boxes, width, height in regions)
+        return _native_expression_comparison(_source_key(a), _source_key(b), regions)
+    except (OSError, _Unavailable, cv2.error, MemoryError):
+        return None
+
+
 def _similar_face_measurements(f, g):
     smiles = (f.get("smile"), g.get("smile"))
     if not all(type(score) in (int, float) and isfinite(score) and 0 <= score <= 1 for score in smiles):
@@ -238,12 +305,102 @@ def _verify_borderline_smile(a, b, f, g, style):
         patches = compare_sources(a, b, _read_preview, _compare_expression_regions, regions)
         if patches == "insufficient_resolution":
             patches = compare_sources(a, b, _read_expression_preview, _compare_expression_regions, regions)
+        if patches == "insufficient_resolution":
+            patches = _native_expression_metrics(a, b, regions)
     except cv2.error:
         return False
     if patches is None or patches == "insufficient_resolution":
         return False
     return (all(patch is not None and patch[0] >= .90 and patch[1] <= 24 for patch in patches)
             and patches[0][2] < .035)
+
+
+def _verify_unselected_mouth(a, b, f, g, style):
+    """Resolve only a mouth-only discrepancy on an uncertain, unselected face.
+
+    The exception is pair-local and requires the existing duplicate-body
+    proof; it is not permission to omit a face from subject or safety checks.
+    """
+    from .body_dedup import representative_body
+    from .burst import _subjects, significant_change
+    from .scenes import KEY, has_deliverable_source
+    from .variants import _identity as person_identity
+
+    scene = a.quality_evidence.get(KEY, {}).get("scene_id")
+    if (style not in STYLES or not isinstance(scene, str) or not scene.strip()
+            or scene != b.quality_evidence.get(KEY, {}).get("scene_id")
+            or a.asset.root != b.asset.root or a.asset.path.parent != b.asset.path.parent
+            or a.face_count != b.face_count or a.face_count < 2):
+        return False
+    identity = f.get("scene_person_id")
+    if not isinstance(identity, str) or not identity.strip() or identity != g.get("scene_person_id"):
+        return False
+    raw = []
+    for record, face in ((a, f), (b, g)):
+        quality = record.quality_evidence
+        stamp = record.asset.captured_at
+        if (not has_deliverable_source(record) or record.decision.override is not None
+                or quality.get("merge_protected") or quality.get("edge_regions")
+                or record.asset.media_type == "RAW" or record.asset.companions
+                or record.asset.timestamp_confidence not in {"EXIF", "PROVIDED"}
+                or type(stamp) not in (int, float) or not isfinite(stamp) or stamp <= 0):
+            return False
+        obs = quality.get("variant_observation") or {}
+        people = obs.get("people")
+        faces = record.face_evidence.get("face_observations", ())
+        if (obs.get("status") != "MEASURED" or not isinstance(people, (tuple, list))
+                or not all(isinstance(person, dict) for person in people)
+                or (obs.get("body_edge_mask") or {}).get("matches")
+                or not isinstance(faces, (tuple, list)) or len(faces) != record.face_count):
+            return False
+        raw.append(people)
+        face_id = face.get("face_id")
+        role = (quality.get("subject_roles_v5") or {}).get(face_id, {})
+        manual_roles = (quality.get("subject_policy") or {}).get("roles", {})
+        if (not isinstance(face_id, str) or not face_id
+                or face.get("validity") != "VALID" or face.get("match_confidence") != "HIGH"
+                or face.get("significance") != "UNKNOWN" or face.get("eye_status") != "UNKNOWN"
+                or face.get("manual_obstruction") or role.get("role") != "UNKNOWN"
+                or role.get("confidence") != "LOW"
+                or face_id in (quality.get("subject_context") or {}).get("face_ids", ())
+                or face_id in manual_roles
+                or not all((face.get("visibility") or {}).get(part) == "UNCERTAIN"
+                           for part in ("left_eye", "right_eye", "mouth", "nose"))
+                or sum(item.get("scene_person_id") == identity for item in faces if isinstance(item, dict)) != 1
+                or any(type(person.get("face_index")) is int and
+                       0 <= person["face_index"] < len(faces) and
+                       faces[person["face_index"]].get("face_id") == face_id for person in people)):
+            return False
+
+    if abs(a.asset.captured_at - b.asset.captured_at) > STYLES[style][0] or sorted(map(len, raw)) != [1, 2]:
+        return False
+    for field in ("yaw", "pitch"):
+        values = (f.get(field), g.get(field))
+        if not all(type(value) in (int, float) and isfinite(value) for value in values) or abs(values[0]-values[1]) > 2.:
+            return False
+    selected = [_subjects(a), _subjects(b)]
+    if list(map(len, selected)) != list(map(len, raw)):
+        return False
+    doubled = 0 if len(raw[0]) == 2 else 1
+    retained = representative_body((a, b)[doubled], selected[doubled])
+    if retained is None:
+        return False
+    selected[doubled] = [retained]
+    linked = person_identity(a, selected[0][0])
+    if not linked or linked != person_identity(b, selected[1][0]) or linked == identity:
+        return False
+    if significant_change(a, b, subjects=selected) is not None:
+        return False
+
+    face_boxes = tuple(_in_frame_box(face.get("face_region")) for face in (f, g))
+    mouth_boxes = tuple(_in_frame_box((face.get("region_boxes") or {}).get("mouth")) for face in (f, g))
+    if any(box is None for box in face_boxes + mouth_boxes):
+        return False
+    patches = _native_expression_metrics(a, b, ((face_boxes, 24, 24), (mouth_boxes, 16, 6)))
+    if not patches or any(patch is None for patch in patches):
+        return False
+    full, mouth = patches
+    return full[0] >= .95 and full[1] <= 12 and mouth[0] >= .90 and mouth[1] <= 24 and mouth[2] < .035
 
 
 def _face_change(a, b, style):
@@ -283,6 +440,9 @@ def _face_change(a, b, style):
         if (smile_change and smile_delta <= smile_threshold * 1.05 and not mouth_change and not pose_change
                 and _verify_borderline_smile(a, b, f, g, style)):
             smile_change = False
+        if (mouth_change and not smile_change and not pose_change
+                and _verify_unselected_mouth(a, b, f, g, style)):
+            mouth_change = False
         if mouth_change or smile_change or pose_change:
             return PairFinding("VARIANT", "Chủ thể đổi nụ cười, độ mở miệng hoặc góc mặt.", "face")
         if f.get("manual_obstruction") or g.get("manual_obstruction"):
