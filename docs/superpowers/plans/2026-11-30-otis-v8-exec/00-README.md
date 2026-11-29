@@ -17,5 +17,5 @@
 ## G3 · Xác minh và bàn giao
 
 - [x] Kiểm tra AST, khoảng trắng, một lượt tự review và các kiểm tra dữ liệu non-Qt về Gu/snapshot và đường dẫn trên SQLite/thư mục tạm.
-- [ ] Commit theo nhóm, normal push, chạy `tools/package_windows.py` trên checkout sạch. Kiểm tra exit code, hash, nội dung package và giao EXE, build-report, README, REPORT, MANUAL_REVIEW trong `dist/v8-candidate-<build_commit12>/`.
-- [ ] Ghi kết quả vào [checkpoint](../../../V8_EXECUTION_PROGRESS.md). Owner nghiệm thu GUI. Giới hạn QA gồm kiểm tra mục tiêu và gói build, dùng dữ liệu tạm và toolchain hiện có.
+- [x] Commit theo nhóm, normal push, chạy `tools/package_windows.py` trên checkout sạch. Kiểm tra exit code, hash, nội dung package và giao EXE, build-report, README, REPORT, MANUAL_REVIEW trong `dist/v8-candidate-<build_commit12>/`.
+- [x] Ghi kết quả vào [checkpoint](../../../V8_EXECUTION_PROGRESS.md). Owner nghiệm thu GUI. Giới hạn QA gồm kiểm tra mục tiêu và gói build, dùng dữ liệu tạm và toolchain hiện có.
