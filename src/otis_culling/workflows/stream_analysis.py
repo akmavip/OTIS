@@ -1,4 +1,4 @@
-"""Bounded, single-pass discovery and scoring with a canonical final family manifest."""
+"""Single-pass discovery and scoring with a canonical final family manifest."""
 from __future__ import annotations
 
 from collections import defaultdict, deque
@@ -31,9 +31,11 @@ def source_roots(jpg_folder, raw_folder, mode):
     return SourceRoots(root(jpg_folder, "JPG"), root(raw_folder, "RAW"), SourceMode(mode))
 
 
-def scan_events(scanner, roots, options, should_cancel, progress_clock=None):
-    """One enumerator, two waiting batches. Closing the consumer always joins it."""
-    queue = Queue(maxsize=2)
+def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, on_discovery_complete=None):
+    """Scan once and deliver batches in order. Closing the consumer joins it."""
+    # The scanner already retains the metadata for its final manifest. With live
+    # progress, queue those same references so inference cannot stall discovery.
+    queue = Queue(maxsize=0 if on_discovery_complete is not None else 2)
     stop = Event()
 
     class Token:
@@ -55,6 +57,8 @@ def scan_events(scanner, roots, options, should_cancel, progress_clock=None):
         with progress_clock.participant() if progress_clock is not None else nullcontext():
             try:
                 report = scanner.scan(roots, options, token, on_batch=lambda batch: put("batch", batch))
+                if on_discovery_complete is not None and not token.is_cancelled():
+                    on_discovery_complete(tuple(asset.asset_id for asset in report.assets))
                 put("complete", report)
             except Exception as exc:
                 if not token.is_cancelled():
@@ -83,7 +87,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                    resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
                    scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
-                   progress_clock=None):
+                   progress_clock=None, on_discovery_complete=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
     options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
     if checkpoint_store is not None and (force_cold or not resume_cached):
@@ -149,7 +153,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 apply_duplicate_groups(snapshots, settings, provisional=True)
                 on_live_groups(snapshots)
 
-    events = scan_events(scanner or SourceScanner(), roots, options, should_cancel, progress_clock)
+    events = scan_events(scanner or SourceScanner(), roots, options, should_cancel, progress_clock,
+                         on_discovery_complete=on_discovery_complete)
     try:
         for kind, value in events:
             if kind == "batch":

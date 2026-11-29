@@ -185,3 +185,89 @@ def test_stream_publishes_early_and_counts_canonical_manifest_once(tmp_path, mon
     assert len(telemetry) == p.analyzed == p.total == len(rows) == 2
     assert {event[0] for event in telemetry} == {row.asset.asset_id for row in rows}
     assert all(start < end and origin == "INFERENCE" for _, start, end, _, origin in telemetry)
+
+
+def test_scan_reports_exact_total_while_scoring_is_still_in_progress(tmp_path, monkeypatch):
+    from threading import Event
+
+    import numpy as np
+
+    from otis_culling import engine
+    from otis_culling.core import CullingSettings
+    from otis_culling.sources.scanner import SourceScanner
+    from otis_culling.workflows.stream_analysis import analyze_stream, source_roots
+
+    class SmallBatches(SourceScanner):
+        def scan(self, roots, options, token, *, on_batch):
+            return super().scan(roots, options, token, on_batch=on_batch, batch_size=1)
+
+    for index in range(6):
+        (tmp_path / f"{index}.jpg").write_bytes(b"synthetic source bytes")
+    clock = Clock()
+    progress = LiveProgressController()
+    progress.phase(RunPhase.ANALYZING)
+    progress.set_remaining_origin("INFERENCE")
+    discovered = Event()
+    confirmed_ids = []
+    first_sample = []
+
+    def complete(asset_ids):
+        confirmed_ids.extend(asset_ids)
+        discovered.set()
+
+    def decode(_):
+        if clock.now == 0.:
+            assert discovered.wait(2), "scanner could not finish while the first image was scoring"
+        clock.now += 1.
+        return np.full((64, 80, 3), 120, dtype=np.uint8)
+
+    def sample(event):
+        if not first_sample:
+            progress.confirm_manifest(confirmed_ids)
+            assert progress.total == 6 and progress.analyzed == 0
+        progress.record_sample(*event)
+        if not first_sample:
+            first_sample.append((progress.analyzed, progress.speed_per_second, progress.eta_seconds))
+
+    monkeypatch.setattr(engine, "load_rgb", decode)
+    options = CullingSettings(eye_sensitivity=0, blur_sensitivity=0, duplicate_sensitivity=0)
+    roots = source_roots(tmp_path, None, "JPG_PLUS_RAW")
+    def reconcile(assets, _diagnostics):
+        progress.reconcile_manifest(asset.asset_id for asset in assets)
+
+    rows = analyze_stream(roots, options, scanner=SmallBatches(), on_sample=sample, on_manifest=reconcile,
+                          on_discovery_complete=complete, progress_clock=ActivePipelineClock(clock))
+    assert first_sample == [(1, 1., 5.)]
+    assert progress.analyzed == progress.total == len(rows) == 6
+    assert set(confirmed_ids) == {row.asset.asset_id for row in rows}
+    assert progress.eta_seconds is None
+
+
+def test_fresh_analysis_forecast_uses_observed_throughput_after_confirmed_total():
+    from otis_culling.desktop.progress_page import measurement_text
+
+    p = LiveProgressController()
+    p.phase(RunPhase.ANALYZING)
+    p.record_sample("a", 0., 1., "VALID", "CACHE")
+    p.record_sample("b", 1., 2., "VALID", "INFERENCE")
+    p.allow_eta_forecast = True
+    assert p.analysis_eta() == (None, False)
+    p.confirm_manifest(("a", "b", "c", "d", "e"))
+    assert p.analysis_eta() == (None, False)
+    p.record_sample("c", 2., 5., "VALID", "INFERENCE")
+    assert p.eta_seconds is None
+    assert p.sample_origin == "MIXED"
+    assert p.speed_per_second == pytest.approx(3 / 5)
+    assert p.analysis_eta() == (4., True)
+    eta, approximate = p.analysis_eta()
+    assert measurement_text(p.speed_per_second, eta, p.sample_origin, approximate_eta=approximate) == (
+        "Tốc độ 1,7 giây/ảnh (mẫu hỗn hợp) · Phân tích còn khoảng 4 giây"
+    )
+    p.allow_eta_forecast = False
+    assert p.analysis_eta() == (None, False)
+    p.allow_eta_forecast = True
+    p.record_sample("d", 5., 6., "VALID", "INFERENCE")
+    p.record_sample("e", 6., 7., "VALID", "INFERENCE")
+    assert p.analysis_eta() == (None, False)
+    p.phase(RunPhase.GROUPING)
+    assert p.analysis_eta() == (None, False)

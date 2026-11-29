@@ -148,3 +148,9 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Hợp đồng owner: Xóa trên trái, Xóa tất cả trên phải, click đơn chọn dòng, double-click mở và đánh dấu đã đọc theo luồng cũ. Xóa chỉ ghi vào bảng thông báo. Gate exact SQLite non-Qt đã ghi trong Manifest06 trước chạy.
 - `OTIS_QA_V6/r4-notification-delete/runs/delete-red/receipt.json` FAIL đúng do chưa có API xóa. `delete-green/receipt.json` PASS 1/1 trong 1,49s và `s-delete/receipt.json` PASS trong 0,66s, exit 0, không còn owned PID. H07 UI_PENDING_OWNER.
 - Build `36d9e15b265240912f2617bf7d582221b2b88133` PASS, exit 0 trong 130,19s/600s. `OTIS_QA_V6/r4-notification-delete/runs/build-36d9e15b2652/receipt.json` và `dist-verification.json`. `dist/v6-candidate-36d9e15b2652/OTIS_CULLING.exe` SHA-256 `706de115701b36f539464531f6c2a9d25b89426cc55ce52907b787fc5f625b7f`. Đã xác minh mã chuông trong archive và resolver dùng repo/models. Windows đang giữ EXE ở đường dẫn dist cũ nên candidate nằm tại thư mục dist riêng. `native_gui_smoke=NOT_RUN`. Giữ nguyên handoff.
+
+### Bổ sung H04 cho thời gian phân tích còn lại
+
+- Tổng canonical hiện đến sau khi consumer xử lý hết các batch và worker đánh dấu UNKNOWN khi cấu hình cho phép dùng cache. Gate exact non-Qt cho đường truyền tổng sớm hơn, deadline 30s, đã ghi trong Manifest06 trước chạy.
+- Theo phản hồi owner, khi bấm Phân tích mới hiển thị ước tính có nhãn khoảng dựa trên thời gian đo của chính lượt, kể cả nếu tự tái dùng cache. Lọc lại và retry không bật fallback. Exact forecast node đã ghi trong Manifest06 trước chạy.
+- `OTIS_QA_V6/r4-eta/runs/eta-manifest-red-recovered` và `eta-forecast-red` tái hiện thiếu callback/tính ETA. `eta-manifest-final` PASS 1/1 trong 1,94s, `eta-forecast-green` PASS 1/1 trong 1,39s, `eta-s-final` PASS trong 0,58s. Exit 0 và không còn owned PID ở các lượt PASS. H04 UI_PENDING_OWNER.

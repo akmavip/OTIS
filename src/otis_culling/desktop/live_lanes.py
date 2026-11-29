@@ -212,8 +212,8 @@ class LiveLanePanel(QWidget):
         counts["DUPLICATE"] = len(set(self._group_of.values()))
         return counts
 
-    def set_speed(self, rate, eta_seconds, origin="UNKNOWN"):
-        self.speed_label.setText(measurement_text(rate, eta_seconds, origin))
+    def set_speed(self, rate, eta_seconds, origin="UNKNOWN", *, approximate_eta=False):
+        self.speed_label.setText(measurement_text(rate, eta_seconds, origin, approximate_eta=approximate_eta))
 
     def start(self, run_id: str, generation: int, *, keep_counts: bool = False):
         self._dirty = False

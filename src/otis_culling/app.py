@@ -377,6 +377,7 @@ class AnalysisWorker(QThread):
     sample = Signal(object)
     phase_changed = Signal(str)
     remaining_origin = Signal(str)
+    discovery_complete = Signal(object)
     completed = Signal(object)
     failed = Signal(str)
 
@@ -546,9 +547,12 @@ class AnalysisWorker(QThread):
                 callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
                 callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
                 callbacks["on_sample"] = lambda sample: self._deliver(self.sample, sample)
+                on_discovery_complete = (
+                    self.discovery_complete.emit if not (self.resume_cached or self.cpu_fallback) else None
+                )
                 results = analyze_stream(roots, self.settings, on_found=self.found.emit,
                                          on_manifest=self.manifest.emit, progress_clock=self.progress_clock,
-                                         **callbacks)
+                                         on_discovery_complete=on_discovery_complete, **callbacks)
             else:
                 results = analyze_folder(self.folder, self.settings,
                                          assets_override=self.assets_override,
@@ -1569,6 +1573,7 @@ class MainWindow(QMainWindow):
         self.live_lanes.start(self._live_run_id, self._live_generation, keep_counts=resume_cached)
         self.live_lanes.setVisible(True)
         self.live_progress.phase(RunPhase.INITIALIZING)
+        self.live_progress.allow_eta_forecast = streaming and not (resume_cached or cpu_fallback or retry_current)
         self._render_live_updates(force=True)
         self._analysis_worker = AnalysisWorker(
             self.source_folder or self.raw_folder,
@@ -1584,6 +1589,7 @@ class MainWindow(QMainWindow):
         if streaming:
             self._analysis_worker.found.connect(self._stream_found)
             self._analysis_worker.manifest.connect(self._stream_manifest)
+            self._analysis_worker.discovery_complete.connect(self._analysis_scan_total)
         self._analysis_worker.phase_changed.connect(self._analysis_phase)
         self._analysis_worker.remaining_origin.connect(self._analysis_origin)
         self._analysis_worker.sample.connect(self._analysis_sample)
@@ -1606,6 +1612,13 @@ class MainWindow(QMainWindow):
         if self._accept_analysis_event():
             self._found_count = count
             self._schedule_live_update()
+
+    @Slot(object)
+    def _analysis_scan_total(self, asset_ids):
+        if self._accept_analysis_event():
+            self.live_progress.confirm_manifest(asset_ids)
+            self.live_analyzed_count = self.live_progress.analyzed
+            self._render_live_updates(force=True)
 
     @Slot(object, object)
     def _stream_manifest(self, assets, diagnostics):
@@ -1791,9 +1804,10 @@ class MainWindow(QMainWindow):
             self._refresh_counters()
             self.live_lanes.flush()
             progress = self.live_progress
-            rate, eta, origin = progress.speed_per_second, progress.eta_seconds, progress.sample_origin
-            self.live_lanes.set_speed(rate, eta, origin)
-            self._live_measurement_label = measurement_text(rate, eta, origin)
+            rate, origin = progress.speed_per_second, progress.sample_origin
+            eta, approximate_eta = progress.analysis_eta()
+            self.live_lanes.set_speed(rate, eta, origin, approximate_eta=approximate_eta)
+            self._live_measurement_label = measurement_text(rate, eta, origin, approximate_eta=approximate_eta)
         if show_progress:
             self._show_progress()
         self._arm_live_render()

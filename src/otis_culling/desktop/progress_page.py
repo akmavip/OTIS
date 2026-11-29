@@ -16,7 +16,7 @@ def percent_text(percent):
     return f"{progress_value(percent) / 10:.1f}%".replace(".", ",")
 
 
-def measurement_text(rate, eta, origin):
+def measurement_text(rate, eta, origin, *, approximate_eta=False):
     if rate is None:
         speed = "--"
     else:
@@ -24,7 +24,11 @@ def measurement_text(rate, eta, origin):
         speed = f"{value:.1f}".replace(".", ",") + f" {unit}"
         source = {"INFERENCE": "đo mới", "CACHE": "dữ liệu đã lưu", "MIXED": "mẫu hỗn hợp"}.get(origin, "chưa rõ loại mẫu")
         speed += f" ({source})"
-    remaining = "--" if eta is None else f"{round(eta)} giây" if eta < 60 else f"{round(eta / 60)} phút"
+    remaining = "--"
+    if eta is not None:
+        remaining = f"{max(1, round(eta))} giây" if eta < 60 else f"{round(eta / 60)} phút"
+        if approximate_eta:
+            remaining = "khoảng " + remaining
     return f"Tốc độ {speed} · Phân tích còn {remaining}"
 
 
@@ -61,10 +65,13 @@ class ProgressCadence:
 class LiveProgressController:
     def __init__(self):
         self.selected_lane = "ANY"
+        self.allow_eta_forecast = False
         self.phase(RunPhase.SCANNING)
 
     @property
     def analyzed(self):
+        if self._manifest_pending is not None:
+            return self.total - len(self._manifest_pending)
         return max(len(self._samples), self._legacy_completed)
 
     @property
@@ -95,6 +102,7 @@ class LiveProgressController:
             self._samples = {}
             self._valid_by_completion = []
             self._legacy_completed = 0
+            self._manifest_pending = None
             self.total = None
             self.grouped = self.group_total = 0
             self.percent = 0.
@@ -127,10 +135,16 @@ class LiveProgressController:
             pos = bisect_left(self._valid_by_completion, (sample[1], asset_id))
             self._valid_by_completion.pop(pos)
 
+    def confirm_manifest(self, asset_ids):
+        canonical = set(asset_ids)
+        self._manifest_pending = canonical.difference(self._samples)
+        self.set_total(len(canonical))
+
     def reconcile_manifest(self, asset_ids):
         canonical = set(asset_ids)
         for key in self._samples.keys() - canonical:
             self._remove_valid(key, self._samples.pop(key))
+        self._manifest_pending = None
         self.set_total(len(canonical))
 
     def record_sample(self, asset_id: str, started_active_s: float, finished_active_s: float,
@@ -146,6 +160,8 @@ class LiveProgressController:
         if old is not None:
             self._remove_valid(asset_id, old)
         self._samples[asset_id] = (started_active_s, finished_active_s, outcome, origin)
+        if self._manifest_pending is not None:
+            self._manifest_pending.discard(asset_id)
         if outcome == "VALID":
             insort(self._valid_by_completion, (finished_active_s, asset_id))
         self._analysis_percent()
@@ -174,6 +190,21 @@ class LiveProgressController:
                 or self.sample_origin != self.remaining_origin or self.analyzed >= self.total):
             return None
         return (self.total - self.analyzed) / rate
+
+    def analysis_eta(self) -> tuple[float | None, bool]:
+        """Return the analysis ETA and whether it is a workload estimate."""
+        eta = self.eta_seconds
+        if eta is not None:
+            return eta, False
+        if (not self.allow_eta_forecast or self.current_phase != RunPhase.ANALYZING
+                or self.total is None or self.analyzed >= self.total or self.successful < 3):
+            return None, False
+        # Use measured throughput since the first valid completion. Its origin
+        # can be mixed, so label the extrapolation as an estimate.
+        elapsed = self._valid_by_completion[-1][0] - self._valid_by_completion[0][0]
+        if elapsed <= 0:
+            return None, False
+        return (self.total - self.analyzed) * elapsed / (self.successful - 1), True
 
     def advance(self, completed: int, total: int):
         if self.current_phase != RunPhase.ANALYZING:
