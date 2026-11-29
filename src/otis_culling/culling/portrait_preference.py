@@ -14,7 +14,8 @@ def _number(value):
     return type(value) in (int, float) and isfinite(value)
 
 
-def _subjects(record):
+def _subjects(record, *, allow_closed=False):
+    eye_states = {"OPEN", "SQUINT_SMILE", "CLOSED"} if allow_closed else {"OPEN", "SQUINT_SMILE"}
     context = record.quality_evidence.get("subject_context", {})
     ids = set(context.get("face_ids") or ())
     if not ids or context.get("unmeasured_body_ids") or context.get("coordinated_motion"):
@@ -29,7 +30,7 @@ def _subjects(record):
         if (not person or person in subjects or face.get("match_confidence") != "HIGH"
                 or face.get("significance") not in {"SUBJECT", "PINNED"} or face.get("validity") != "VALID"
                 or not _number(face.get("face_width_px")) or face["face_width_px"] < 40
-                or face.get("eye_status") not in {"OPEN", "SQUINT_SMILE"}
+                or face.get("eye_status") not in eye_states
                 or any(face.get("visibility", {}).get(k) != "CLEAR" for k in ("left_eye", "right_eye", "mouth"))):
             return {}
         subjects[person] = face
@@ -90,8 +91,8 @@ def _tiers(rows, measure, tolerance):
     return ranks
 
 
-def portrait_preferences(members):
-    rows = {r.asset.asset_id: _subjects(r) for r in members}
+def portrait_preferences(members, *, allow_closed=False):
+    rows = {r.asset.asset_id: _subjects(r, allow_closed=allow_closed) for r in members}
     first = next(iter(rows.values()), {})
     if not first or any(faces.keys() != first.keys() for faces in rows.values()):
         return {}
@@ -100,7 +101,7 @@ def portrait_preferences(members):
     expression = _tiers(rows, _smile, .10 / len(first))
     if len(set(expression.values())) == len(rows):
         return {key: (value,) for key, value in expression.items()}
-    detail = _tiers(rows, _eye_detail, 1.5)
+    detail = {} if allow_closed else _tiers(rows, _eye_detail, 1.5)
     if not detail:
         detail = _tiers(rows, lambda face: face.get("normalized_face_blur")
                         if _number(face.get("normalized_face_blur")) else None, .04)

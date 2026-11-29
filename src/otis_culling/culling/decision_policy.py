@@ -2,7 +2,7 @@
 from math import isfinite
 
 from ..analysis import blur_threshold
-from ..otis_profiles import policy_schema
+from ..otis_profiles import less_review_v7, policy_schema
 from ..models.face_observations import scene_eye_status, selected_subjects
 from .static_pair import BLUR_KEY, clear_relative_blur, current_relative_blur
 
@@ -198,6 +198,7 @@ def evaluate(record, settings):
             record.decision.issues.add("BLUR")
             static_blur["added_issue"] = True
     modern = bool(policy_schema(policy))
+    new_less = less_review_v7(policy)
     missing = _image_rules(record, settings, params) if record.status == "OK" else set()
     from ..core import _REVIEW_WARNINGS
     triggered = record.decision.issues.intersection(_REVIEW_WARNINGS) | missing
@@ -263,7 +264,7 @@ def evaluate(record, settings):
                     roles = quality["subject_roles_v5"]
                     reject_affected = [f for f in affected if roles.get(f["face_id"], {}).get("role") == "PRIMARY"]
             if not reject_affected or not _corroborated_for_rejection(code, record, reject_affected, settings):
-                action = "review"
+                action = "keep" if new_less else "review"
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
                 "left_ear", "right_ear", "left_blink_score", "right_blink_score", "normalized_face_blur")
@@ -295,7 +296,7 @@ def evaluate(record, settings):
         winning = "COORDINATED_POSE"
     elif winner is None and active:
         winning = "NO_CONFIRMED_DEFECT"
-    band = quality.get("review_quota", {}).get("band")
+    band = None if new_less else quality.get("review_quota", {}).get("band")
     raw_action, raw_winning = action, winning
     if modern and band == "CAPPED" and action == "review":
         from .review_quota import protects_review
@@ -329,10 +330,14 @@ def evaluate(record, settings):
     if params.get("allow_posed_closed_eyes", True) and any(f.get("posed_closed") for f in subjects):
         positive.append("POSED_CLOSED_EYES")
 
+    profile = {k: policy.get(k) for k in ("id", "version", "name", "mode", "policy_version")}
+    if "less_review_policy_version" in policy:
+        profile["less_review_policy_version"] = policy["less_review_policy_version"]
+        profile["representative_strategy"] = params.get("representative", "quality")
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),
-        profile={k:policy.get(k) for k in ("id","version","name","mode","policy_version")})
+        profile=profile)
     from ..core import policy_disposition
     final, reason = policy_disposition(record.status, record.decision, quality)
     quality["policy_result"].update(final_action=final, final_reason=reason)

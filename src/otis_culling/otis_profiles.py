@@ -49,12 +49,21 @@ def policy_schema(policy):
     return 1 if policy and policy.get("policy_version") == 1 and policy.get("version", 0) >= 1 else 0
 
 
-def factory_snapshot(mode="less_review", *, policy_version=1, variant_policy_version=0):
+def less_review_v7(policy):
+    recipe = (policy or {}).get("less_review_policy_version", 0)
+    return type(recipe) is int and recipe == 1 and policy_schema(policy) == 1 and policy.get("mode") == "less_review"
+
+
+def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,
+                     less_review_policy_version=None):
+    recipe = policy_version if less_review_policy_version is None else less_review_policy_version
     if (mode not in ALL_MODES or policy_version not in (0, 1)
             or (mode == "standard" and policy_version == 0)
             or type(variant_policy_version) is not int or variant_policy_version not in (0, 1)
-            or variant_policy_version > policy_version):
+            or variant_policy_version > policy_version
+            or type(recipe) is not int or recipe not in (0, 1) or recipe > policy_version):
         raise ValueError("Chế độ lọc không hợp lệ.")
+    new_less = mode == "less_review" and recipe == 1
     rules = {}
     for key in RULES:
         if key == "EVIDENCE_UNKNOWN" and (policy_version == 0 or mode != "cautious"):
@@ -64,6 +73,8 @@ def factory_snapshot(mode="less_review", *, policy_version=1, variant_policy_ver
             action = "reject"
         elif key == "FACE_CHECK_UNAVAILABLE":
             action = "technical"
+        elif new_less:
+            action = "reject" if key in {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER"} else "keep"
         elif key in {"SIMILAR_REVIEW", "TURNED_AWAY"}:
             action = "review"
         elif mode == "cautious":
@@ -81,9 +92,9 @@ def factory_snapshot(mode="less_review", *, policy_version=1, variant_policy_ver
         params.pop("edge_reject_min_area")
     if variant_policy_version == 1:
         params["burst_gap_s"] = 3.0
+    quota = {"standard": "hard", "cautious": "none"}.get(mode, "soft") if policy_version == 1 else "soft"
     result = {"id": FACTORY, "version": 1, "policy_version": policy_version,
-            "quota_strategy": ({"standard":"hard","cautious":"none"}.get(mode,"soft")
-                               if policy_version == 1 else "soft"),
+            "less_review_policy_version": recipe, "quota_strategy": "none" if new_less else quota,
             "name": "OTIS mặc định", "mode": mode, "params": params, "rules": rules}
     if variant_policy_version == 1:
         result["variant_policy_version"] = variant_policy_version
@@ -123,6 +134,7 @@ class ProfileStore:
                        "(slot INTEGER PRIMARY KEY CHECK(slot=1), profile TEXT, mode TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS personal_filter_switch "
                        "(slot INTEGER PRIMARY KEY CHECK(slot=1), enabled INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS ui_migrations (name TEXT PRIMARY KEY)")
             if not db.execute("SELECT 1 FROM decision_profile_default").fetchone():
                 migration = factory_snapshot()
                 changed = {k: getattr(previous, k) for k, v in PARAMS.items()
@@ -131,7 +143,12 @@ class ProfileStore:
                 if changed:
                     migration["params"].update(changed)
                     identifier = self.save(migration, "Cấu hình đang dùng của tôi", copy=True)
-                self.set_default(identifier, "less_review")
+                self.set_default(identifier, migration["mode"])
+            marker = "otis_v7_default_automatic_v1"
+            if not db.execute("SELECT 1 FROM ui_migrations WHERE name=?", (marker,)).fetchone():
+                db.execute("UPDATE decision_profile_default SET mode='automatic' "
+                           "WHERE slot=1 AND profile=? AND mode='less_review'", (FACTORY,))
+                db.execute("INSERT INTO ui_migrations(name) VALUES(?)", (marker,))
 
     def personal_enabled(self):
         row = self.db.execute("SELECT enabled FROM personal_filter_switch WHERE slot=1").fetchone()
@@ -162,7 +179,8 @@ class ProfileStore:
             raise ValueError("Gu đã bị xóa. Hãy chọn lại.")
         overrides = json.loads(row[2])
         snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0),
-                                    variant_policy_version=overrides.get("variant_policy_version", 0))
+                                    variant_policy_version=overrides.get("variant_policy_version", 0),
+                                    less_review_policy_version=overrides.get("less_review_policy_version", 0))
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
@@ -179,8 +197,10 @@ class ProfileStore:
             raise ValueError("Nhập tên riêng cho gu.")
         schema = policy_schema(draft)
         variant_version = draft.get("variant_policy_version", 0)
-        template = factory_snapshot(draft["mode"], policy_version=schema, variant_policy_version=variant_version)
-        changes = {"policy_version": schema,
+        recipe = draft.get("less_review_policy_version", 0)
+        template = factory_snapshot(draft["mode"], policy_version=schema, variant_policy_version=variant_version,
+                                    less_review_policy_version=recipe)
+        changes = {"policy_version": schema, "less_review_policy_version": recipe,
                    "params": {k: v for k, v in draft["params"].items() if k not in template["params"] or template["params"][k] != v},
                    "rules": {}}
         for key, rule in draft["rules"].items():

@@ -140,7 +140,17 @@ def resolve_set(records):
     available = [r for r in deliverable if r.decision.override is not False
                  and r.quality_evidence[KEY].get('representative_eligible', True)
                  and (not modern(r) or r.quality_evidence.get("policy_result", {}).get("action") == "keep")]
+    for r in ordered:
+        r.quality_evidence[KEY].pop("representative_fallback", None)
     rep = next(iter(kept or available), None)
+    if rep is None:
+        from .less_review import select_best_available
+        rep = select_best_available(ordered)
+        if rep is not None:
+            relation = rep.quality_evidence[KEY]
+            relation["representative_fallback"] = {
+                "version": 1, "set_id": relation["set_id"], "representative_id": rep.asset.asset_id,
+            }
     clean = len(deliverable) == len(ordered) and all(
         not r.quality_evidence.get("merge_protected") and
         r.quality_evidence[KEY].get("representative_eligible",
@@ -256,7 +266,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
         rel = r.quality_evidence[KEY]
         rel.update(state='SCENE', set_id=None, representative_id=None, representative_name='', exception=None,
                    variant_id=_id('V', [r.asset.asset_id]), reason='', region='frame', peer_id=None)
-        for key in ('group_name', 'single_clean_pick', 'mixed_moment', 'family', 'comparisons', 'basis', 'kind', 'representative_eligible', 'review_conflict', 'row_pose_alternative'):
+        for key in ('group_name', 'single_clean_pick', 'mixed_moment', 'family', 'comparisons', 'basis', 'kind', 'representative_eligible', 'review_conflict', 'row_pose_alternative', 'representative_fallback'):
             rel.pop(key, None)
         rel.pop("pair_evidence", None)
         rel.pop("pair_evidence_version", None)

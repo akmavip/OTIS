@@ -45,8 +45,10 @@ def face_risk(face, settings):
 
 
 def quota_strategy(settings):
-    from ..otis_profiles import policy_schema
+    from ..otis_profiles import less_review_v7, policy_schema
     policy = getattr(settings, "decision_policy", None) or {}
+    if getattr(settings, "workflow_version", None) == 3 and less_review_v7(policy):
+        return "none"
     if not policy_schema(policy):
         return "soft"
     return {"standard": "hard", "cautious": "none"}.get(policy.get("mode"), "soft")

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
-    factory_snapshot, policy_schema, rule_actions, snapshot_settings,
+    factory_snapshot, less_review_v7, policy_schema, rule_actions, snapshot_settings,
 )
 from ..storage.transactions import atomic_write
 
@@ -183,7 +183,10 @@ class ProfileController:
             self.history.setText(f"Phiên: {saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
             if "moment_style" not in saved.get("params", {}):
                 self.history.setText(self.history.text() + " · Chưa lọc theo khoảnh khắc")
-            self.history.setToolTip("\n".join(describe_diff(factory_snapshot(saved["mode"]), saved)) or "Thông số gốc OTIS")
+            template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
+                                        variant_policy_version=saved.get("variant_policy_version", 0),
+                                        less_review_policy_version=saved.get("less_review_policy_version", 0))
+            self.history.setToolTip("\n".join(describe_diff(template, saved)) or "Thông số gốc OTIS")
         else:
             self.history.setText("Phiên cũ · Chưa lọc theo khoảnh khắc")
             self.history.setToolTip("")
@@ -406,6 +409,9 @@ class ProfileEditor(QDialog):
             self.fill(self.original)
 
     def fill(self, snapshot):
+        template = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot),
+                                    variant_policy_version=snapshot.get("variant_policy_version", 0),
+                                    less_review_policy_version=snapshot.get("less_review_policy_version", 0))
         self.loading = True
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
@@ -440,7 +446,7 @@ class ProfileEditor(QDialog):
                 fallback.addItem(ACTIONS["technical"], "technical")
             choose(action, values["action"])
             choose(fallback, values["fallback"])
-            base = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot))["rules"][key]
+            base = template["rules"].get(key, values)
             for control, field in ((action, "action"), (fallback, "fallback")):
                 control.setToolTip("OTIS: " + ACTIONS[base[field]] + " · Đã lưu: " + ACTIONS[self.original["rules"].get(key, values)[field]])
         self.loading = False
@@ -465,6 +471,8 @@ class ProfileEditor(QDialog):
             note = ""
             if key not in params:
                 note = "Gu cũ chưa dùng ngưỡng này."
+            elif key == "review_quota_percent" and less_review_v7(snapshot):
+                note = "Ít duyệt không tự bổ sung ảnh vào Duyệt. Giá trị này chỉ dùng ở chế độ khác."
             elif key == "review_quota_percent" and snapshot.get("quota_strategy") != "soft":
                 note = ("Lọc tiêu chuẩn dùng mức 10% cố định." if snapshot.get("quota_strategy") == "hard"
                         else "Chế độ này không giới hạn hàng Cần duyệt.")
@@ -516,7 +524,8 @@ class ProfileEditor(QDialog):
 
     def reset(self):
         self.fill(factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
-                                   variant_policy_version=self.original.get("variant_policy_version", 0)))
+                                   variant_policy_version=self.original.get("variant_policy_version", 0),
+                                   less_review_policy_version=self.original.get("less_review_policy_version", 0)))
 
     def persist(self, snapshot, title, *, new=False, default=False):
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original

@@ -142,6 +142,9 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     variant = policy.get("variant_policy_version", 0)
     if type(variant) is not int or variant not in (0, 1) or variant > version:
         raise SettingsValidationError("INVALID_SETTING:variant_policy_version")
+    recipe = policy.get("less_review_policy_version", 0)
+    if type(recipe) is not int or recipe not in (0, 1) or recipe > version:
+        raise SettingsValidationError("INVALID_SETTING:less_review_policy_version")
     if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
         raise SettingsValidationError("INVALID_SETTING:quota_strategy")
     for code, rule in policy["rules"].items():

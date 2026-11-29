@@ -22,9 +22,32 @@ def test_factory_actions():
     assert auto["TURNED_AWAY"]["action"] == "review" and auto["SIMILAR_REVIEW"]["action"] == "review"
     assert auto["EDGE_INTRUDER"]["action"] == "reject"
     assert factory_snapshot("automatic", policy_version=0)["rules"]["EDGE_INTRUDER"]["action"] == "keep"
-    less = factory_snapshot("less_review")["rules"]
-    assert less["MOTION_BLUR"]["action"] == "review" and less["DARK_IMAGE"]["action"] == "review"
-    assert factory_snapshot("cautious")["mode"] == "cautious"
+    for mode, recipe, review, reject, quota in (
+        ("automatic", 1, {"SIMILAR_REVIEW", "TURNED_AWAY"},
+         {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER"}, "soft"),
+        ("standard", 1, {"SIMILAR_REVIEW", "TURNED_AWAY"},
+         {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER"}, "hard"),
+        ("cautious", 1, set(RULES) - {"CONFIRMED_DUPLICATE", "SAME_MOMENT", "FACE_CHECK_UNAVAILABLE"},
+         set(), "none"),
+        ("less_review", 0, {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "POSSIBLE_OUTSIDER",
+                            "FACE_NOT_VISIBLE", "FACE_REGION_UNCERTAIN", "AWAY_FROM_CAMERA",
+                            "SIMILAR_REVIEW", "TURNED_AWAY"}, set(), "soft"),
+        ("less_review", 1, set(),
+         {"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER"}, "none"),
+    ):
+        options = {} if recipe else {"less_review_policy_version": recipe}
+        snapshot = factory_snapshot(mode, **options)
+        assert snapshot["params"] == PARAMS
+        assert snapshot["params"]["burst_gap_s"] == 2.0
+        assert snapshot["params"]["review_quota_percent"] == 10
+        assert snapshot.get("variant_policy_version", 0) == 0
+        assert snapshot["quota_strategy"] == quota
+        assert set(snapshot["rules"]) == (set(RULES) if mode == "cautious" else set(RULES) - {"EVIDENCE_UNKNOWN"})
+        for key, rule in snapshot["rules"].items():
+            expected = ("reject" if key in reject | {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}
+                        else "technical" if key == "FACE_CHECK_UNAVAILABLE"
+                        else "review" if key in review else "keep")
+            assert rule == {"enabled": True, "action": expected, "fallback": "keep"}
 
 
 def test_legacy_cautious_snapshot_and_unknown_rules_load():

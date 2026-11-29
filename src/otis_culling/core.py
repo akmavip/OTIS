@@ -150,6 +150,8 @@ def visible_override(record):
 
 def policy_disposition(status, decision, quality):
     result = quality["policy_result"]
+    relation = quality.get("burst_v3", {})
+    fallback = relation.get("representative_fallback")
     if status != "OK":
         return "technical", status
     if quality.get("source_requires_reanalysis"):
@@ -164,6 +166,10 @@ def policy_disposition(status, decision, quality):
             return ("keep" if decision.override else "reject"), "MANUAL"
         if quality.get("merge_protected"):
             return "review", "MERGE_SOURCE"
+        if fallback:
+            from .culling.less_review import fallback_keep_allowed
+            if fallback_keep_allowed(status, decision, quality):
+                return "keep", "LESS_REVIEW_BEST_AVAILABLE"
         if result["action"] == "reject":
             return result["action"], result["winning"]
     if decision.override is not False and _clean_spare(decision, quality):
@@ -173,7 +179,8 @@ def policy_disposition(status, decision, quality):
         return ("keep" if decision.override else "reject"), "MANUAL"
     if quality.get("merge_protected"):
         return "review", "MERGE_SOURCE"
-    relation = quality.get("burst_v3", {})
+    if fallback and relation.get("representative_id") == decision.asset_id:
+        return result["action"], result["winning"]
     if relation.get("exception") == "NO_USABLE_REP":
         return result["action"], result["winning"]
     if relation.get("state") == "MOMENT":
