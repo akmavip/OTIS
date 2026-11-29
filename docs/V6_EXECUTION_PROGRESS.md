@@ -135,3 +135,9 @@ G1 gom shell/style; G2 gom quyết định và dữ liệu hiển thị; G3 gom 
 - Commit build `caa3177e331e88d536eff49177a63cac5f48139a`. `OTIS_QA_V6/r4-dist-models/runs/build-caa3177e331e/receipt.json` PASS, actual exit 0 sau 173,30s/600s, không còn owned PID. Lượt build này chọn Windows PowerShell và bỏ PSModulePath kế thừa ngay trong tiến trình packager. Packager báo `PACKAGE_CONTENTS_VERIFIED`, Authenticode `NotSigned`.
 - Trích resolver từ archive của EXE đã đóng gói. Tại vị trí staging không có sidecar và tại vị trí đích, resolver chọn `OTIS_CULLING/models`. Sau khi thay `dist/v6-candidate-6c8656ced96b-native-ps/OTIS_CULLING.exe`, đã xóa đúng junction `models` tại đó và xác minh lại resolver cùng cả 8 SHA-256 model.
 - EXE dist mới có SHA-256 `4cc3f34d696fae76e16f6375159d6ff9f0107ab08b6722c649581407351d448d`. `dist-verification.json` ghi vị trí đã chuyển và kết quả. `native_gui_smoke=NOT_RUN`. EXE, launcher và 8 model của handoff cũ vẫn khớp manifest bàn giao.
+
+### Sửa chuông thông báo theo H07
+
+- Owner thấy popup có badge và hàng viền nhưng thiếu chữ. `QMenu` dùng size hint của `QPushButton` rỗng thay cho chiều cao các nhãn con; `addSection` có thể chỉ hiện separator. Sửa riêng lớp trình bày và nội dung thông báo.
+- Gate trước lượt chạy `tests/unit/test_v6_notification_text.py::test_notification_text_is_readable_for_popup_toast_and_failed_action`, 30s, theo Manifest06. Witness kiểm các message chung; popup/GUI thuộc H07.
+- `OTIS_QA_V6/r4-notifications/runs/text-red/receipt.json` tái hiện câu COPY cũ. `text-green/receipt.json` PASS 1/1 cho 8 nội dung; `s-notifications/receipt.json` PASS. Actual exit 0 và không còn owned PID. Giữ schema, badge, read state và điều hướng hiện có. H07 UI_PENDING_OWNER.

@@ -302,13 +302,16 @@ def notification_text(event):
     if kind == "copy":
         if status == "COMMITTED":
             dest = event.get("dest") or ""
-            return f"Đã COPY {event.get('copied', 0)} tệp → {Path(dest).name or dest}"
-        return f"COPY chưa xong: {status}. Mở Khôi phục để kiểm tra."
+            copied = f"Đã sao chép {event.get('copied', 0)} tệp"
+            return f"{copied} vào {Path(dest).name or dest}." if dest else f"{copied}."
+        if status == "PARTIAL":
+            return "Sao chép chưa hoàn tất. Mở Khôi phục để kiểm tra."
+        return "Không thể hoàn tất sao chép. Mở Khôi phục để kiểm tra."
     if kind == "refilter":
-        return "Đã lọc lại từ dữ liệu đã lưu." if status == "COMMITTED" else f"Lọc lại: {status}"
+        return "Đã lọc lại từ dữ liệu đã lưu." if status == "COMMITTED" else "Lọc lại chưa hoàn tất."
     if kind == "analysis":
-        return "Đã phân tích và lưu kết quả." if status == "COMMITTED" else f"Phân tích: {status}"
-    return f"{kind}: {status}"
+        return "Đã phân tích và lưu kết quả." if status == "COMMITTED" else "Phân tích chưa hoàn tất."
+    return "Tác vụ đã hoàn tất." if status == "COMMITTED" else "Tác vụ chưa hoàn tất."
 
 
 class Toast(QFrame):
@@ -369,6 +372,7 @@ class Toast(QFrame):
 
 class NotificationBell(QToolButton):
     activated = Signal(dict)
+    _NOTICE_WIDTH = 328
 
     def __init__(self, tasks, parent=None):
         super().__init__(parent)
@@ -394,7 +398,10 @@ class NotificationBell(QToolButton):
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        menu.setStyleSheet("QMenu {background:#20252d; border:1px solid #39424f; padding:4px 8px;}")
+        menu.setStyleSheet("""
+            QMenu {background:#20252d; border:1px solid #39424f; padding:4px 8px; menu-scrollable:1;}
+            QMenu::item:disabled {color:#b5becb;}
+        """)
         self.setMenu(menu)
         menu.aboutToShow.connect(self._populate)
         self.refresh()
@@ -411,8 +418,14 @@ class NotificationBell(QToolButton):
     def _populate(self):
         menu = self.menu()
         menu.clear()
-        heading = menu.addSection("Thông báo")
-        heading.setFont(self.font())
+        heading = QLabel("Thông báo", menu)
+        heading.setContentsMargins(12, 7, 12, 7)
+        heading.setStyleSheet("color:#edf0f4; font:700 14px 'Segoe UI';")
+        heading.setFixedWidth(self._NOTICE_WIDTH)
+        heading_action = QWidgetAction(menu)
+        heading_action.setEnabled(False)
+        heading_action.setDefaultWidget(heading)
+        menu.addAction(heading_action)
         notices = self.tasks.notifications(20)
         if not notices:
             menu.addAction("Chưa có thông báo").setEnabled(False)
@@ -428,12 +441,13 @@ class NotificationBell(QToolButton):
             time = datetime.fromisoformat(event["created_utc"]).astimezone().strftime("%d/%m/%Y %H:%M")
         except (KeyError, TypeError, ValueError):
             time = "—"
-        status = "Đã đọc" if event["read"] else "Chưa đọc"
-        button = QPushButton()
+        read = bool(event.get("read"))
+        status = "Đã đọc" if read else "Chưa đọc"
+        button = QPushButton(menu)
         button.setAccessibleName(f"{title}, {status}")
         button.setAccessibleDescription("\n".join(filter(None, (content, path, time))))
         button.setToolTip(button.accessibleDescription())
-        button.setProperty("unread", not event["read"])
+        button.setProperty("unread", not read)
         button.setStyleSheet("""
             QPushButton {background:#252b34; border:1px solid #35404d; border-radius:5px; margin:4px 0;}
             QPushButton[unread="true"] {background:#302a20; border-color:#806a43;}
@@ -443,18 +457,23 @@ class NotificationBell(QToolButton):
             QLabel#noticeTime {color:#b5becb; font:11px 'Segoe UI';}
         """)
         layout = QVBoxLayout(button)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(12, 16, 12, 16)
         layout.setSpacing(3)
-        for text, role in ((title, "noticeHeading"), (content, ""), (path, ""), (f"{time} · {status}", "noticeTime")):
+        for text, role in ((title, "noticeHeading"), (content, "noticeMessage"),
+                           (path, "noticePath"), (f"{time} · {status}", "noticeTime")):
             if not text:
                 continue
-            label = QLabel()
+            label = QLabel(button)
             label.setObjectName(role)
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            label.setText(label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, 300))
+            label.ensurePolished()
+            elide = Qt.TextElideMode.ElideMiddle if role == "noticePath" else Qt.TextElideMode.ElideRight
+            label.setText(label.fontMetrics().elidedText(text, elide, self._NOTICE_WIDTH - 24))
             layout.addWidget(label)
-        button.setFixedWidth(328)
+        # QMenu reserves the widget's size hint; QPushButton measures its own
+        # (empty) text. Reserve the space the child labels actually require.
+        button.setFixedSize(self._NOTICE_WIDTH, layout.totalSizeHint().height())
         action = QWidgetAction(menu)
         action.setText(title)
         action.setToolTip(button.toolTip())

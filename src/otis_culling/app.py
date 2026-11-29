@@ -3209,7 +3209,8 @@ class MainWindow(QMainWindow):
             self.task_manager.mark_read(event["id"])
         self.notification_bell.refresh()
         if event.get("status") != "COMMITTED":
-            self.status_label.setText("Tác vụ chưa hoàn tất. Mở Khôi phục để kiểm tra.")
+            from .desktop.background_tasks import notification_text
+            self.status_label.setText(notification_text(event))
             return
         if event.get("kind") == "copy":
             from PySide6.QtCore import QUrl
