@@ -107,6 +107,12 @@ def decision_label(record):
     return {True: "Giữ lại", False: "Bỏ", None: "Chưa duyệt"}[displayed_outcome(record)]
 
 
+def manual_choice_text(record) -> str:
+    if record.decision.restored_override:
+        return "Giữ theo lựa chọn đã lưu" if record.decision.override else "Bỏ theo lựa chọn đã lưu"
+    return "Bạn đã giữ" if record.decision.override else "Bạn đã bỏ"
+
+
 def comparison_status_text(record) -> str:
     """Describe the current effective decision and its provenance."""
     quality = record.quality_evidence
@@ -124,14 +130,14 @@ def comparison_status_text(record) -> str:
     override = visible_override(record)
     if action == "keep":
         if override is True:
-            return "ĐẠT · Bạn đã giữ"
+            return f"ĐẠT · {manual_choice_text(record)}"
         if quality.get("policy_result"):
             _, reason = policy_disposition(record.status, record.decision, quality)
             if reason == "LESS_REVIEW_BEST_AVAILABLE":
                 return "ĐẠT · Máy chọn · Có cảnh báo"
         return "ĐẠT · Máy chọn"
     if action == "reject":
-        return "BỎ · Bạn đã bỏ" if override is False else "BỎ · Máy loại"
+        return f"BỎ · {manual_choice_text(record)}" if override is False else "BỎ · Máy loại"
     return "DUYỆT · Chưa chốt"
 
 
@@ -208,7 +214,7 @@ def policy_explanation(record):
     final, reason = policy_disposition(record.status, record.decision, record.quality_evidence)
     actions = {**ACTIONS, "keep":"Giữ theo cài đặt", "source":"Vấn đề nguồn"}
     if reason == "MANUAL":
-        action = "Giữ tay" if final == "keep" else "Bỏ tay"
+        action = manual_choice_text(record)
     elif reason == "MERGE_PROTECTED":
         action = "Giữ nguồn ghép"
     else:
@@ -283,7 +289,8 @@ def record_explanation_parts(record, lookup=None):
     verdict = {"keep": "Đạt", "review": "Duyệt", "reject": "Lỗi", "technical": "Chưa đo được",
                "source": "Vấn đề nguồn"}.get(disposition(record), "")
     reason = canonical(primary_reason(record))
-    plain = [f"{verdict}: {LABELS.get(reason, reason)}"]
+    title = manual_choice_text(record) if reason in {"MANUAL_KEEP", "MANUAL_REJECT"} else LABELS.get(reason, reason)
+    plain = [f"{verdict}: {title}"]
     if note := record.quality_evidence.get("turned_away_note"):
         plain.append(note)
     if label := relation_label(record):

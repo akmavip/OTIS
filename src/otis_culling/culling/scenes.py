@@ -34,7 +34,8 @@ def relation_label(record):
         if rel.get('exception') == 'NO_USABLE_REP':
             return 'Chưa có ảnh đại diện đạt yêu cầu'
         if rel.get('exception') == 'MULTIPLE_KEPT' and record.decision.override is True:
-            return 'Bạn đã giữ · Nhiều đại diện'
+            return ('Giữ theo lựa chọn đã lưu · Nhiều đại diện' if record.decision.restored_override
+                    else 'Bạn đã giữ · Nhiều đại diện')
         if rel.get('exception') == 'ALL_REJECTED':
             return 'Bỏ cả bộ theo lựa chọn tay'
         if rel.get('group_name') and rel.get('representative_id'):

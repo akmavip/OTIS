@@ -67,13 +67,15 @@ class PhotoDecision:
     machine_rank: Optional[int] = None
     group_id: Optional[str] = None
     revision: int = 0
+    restored_override: bool = field(default=False, compare=False)  # Presentation provenance only.
 
     @property
     def is_kept(self) -> bool:
         return self.auto_keep if self.override is None else self.override
 
-    def set_manual(self, value: bool) -> None:
+    def set_manual(self, value: bool, *, restored: bool = False) -> None:
         self.override = bool(value)
+        self.restored_override = restored
         self.revision += 1
 
     def matches_review_issue(self, category: str) -> bool:

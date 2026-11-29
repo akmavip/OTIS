@@ -12,7 +12,7 @@ from PIL import Image
 from ..core import visible_override
 from ..culling.scenes import KEY, has_deliverable_source, relation_label
 from ..core import needs_review
-from .issue_presentation import comparison_status_text
+from .issue_presentation import comparison_status_text, manual_choice_text
 
 
 def _name(r):
@@ -225,7 +225,7 @@ class SceneReviewDialog(QDialog):
             if needs_review(r):
                 labels.append("Cần duyệt")
             elif visible_override(r) is not None:
-                labels.append("Bạn đã giữ" if r.decision.override else "Bạn đã bỏ")
+                labels.append(manual_choice_text(r))
             self.list.addItem(_name(r) + '\n' + ' · '.join(filter(None, labels)))
             self.list.item(self.list.count()-1).setData(Qt.ItemDataRole.UserRole,k)
         self.list.setCurrentRow(keys.index(current) if current in updated else 0)

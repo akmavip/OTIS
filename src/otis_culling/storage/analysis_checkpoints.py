@@ -49,6 +49,7 @@ def _encode(record):
     data["asset"]["path"] = str(record.asset.path)
     data["asset"]["root"] = str(record.asset.root)
     data["asset"]["companions"] = [str(path) for path in record.asset.companions]
+    data["decision"].pop("restored_override")  # Recovered from the review ledger at display time.
     data["decision"]["issues"] = sorted(record.decision.issues)
     return _json(data)
 

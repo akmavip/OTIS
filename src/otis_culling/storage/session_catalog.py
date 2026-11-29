@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from .review_locks import applied_run_choices
 from .transactions import atomic_write
 
 import json
@@ -583,6 +584,7 @@ class SessionCatalog:
             "SELECT payload_json FROM run_photo_snapshots "
             "WHERE run_id=? ORDER BY asset_id",(entry.run_id,)
         )
+        choices = applied_run_choices(db, entry.run_id)
         restored=[]
         for row in rows:
             if should_cancel is not None and should_cancel():
@@ -614,7 +616,8 @@ class SessionCatalog:
                 auto_keep=bool(dec["auto_keep"]),override=dec["override"],
                 reason_codes=list(dec["reason_codes"]),
                 machine_rank=dec["machine_rank"],group_id=dec["group_id"],
-                revision=int(dec["revision"])
+                revision=int(dec["revision"]),
+                restored_override=dec["override"] is not None and choices.get(obj["asset_id"]) is not dec["override"],
             )
             update_face_check_issue(decision, obj.get('diagnostics', ()), obj.get('quality_evidence', {}),
                                     obj.get('workflow_version') or run_version, face_enabled, obj.get('face_evidence', {}))

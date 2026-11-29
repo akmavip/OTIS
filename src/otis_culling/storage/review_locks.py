@@ -150,6 +150,22 @@ class ReviewLocks:
         return bool(choice)
 
 
+def applied_run_choices(db, run_id):
+    """Latest explicitly applied choices from this run, when its ledger is available."""
+    if not db.execute(
+        "SELECT 1 FROM pragma_table_info('ui_review_history') WHERE name='run_id'"
+    ).fetchone():
+        return {}
+    choices = {"true": True, "false": False}
+    return {
+        asset_id: choices.get(after)
+        for asset_id, after in db.execute(
+            "SELECT asset_id,after_json FROM ui_review_history WHERE run_id=? AND applied=1 ORDER BY id",
+            (run_id,),
+        )
+    }
+
+
 def restore_scan_choice(window, record, *, final=False):
     if window.settings.workflow_version < 3:
         return window.session_store.load_override(record.asset.asset_id)

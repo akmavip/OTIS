@@ -1379,7 +1379,7 @@ class MainWindow(QMainWindow):
             decision = PhotoDecision(asset.asset_id)
             saved = overrides.get(asset.asset_id)
             if saved is not None:
-                decision.set_manual(saved)
+                decision.set_manual(saved, restored=True)
             records.append(PhotoAnalysis(asset=asset, decision=decision, status="PENDING"))
         self._card_generation = generation
         self.model.replace(records)
@@ -1433,7 +1433,7 @@ class MainWindow(QMainWindow):
             return
         saved = self.session_store.load_override(record.asset.asset_id)
         if saved is not None:
-            record.decision.set_manual(saved)
+            record.decision.set_manual(saved, restored=True)
         self.model.append(record)
         self._schedule_live_update()
 
@@ -1675,9 +1675,11 @@ class MainWindow(QMainWindow):
             return
         from .storage.review_locks import restore_scan_choice
         saved = restore_scan_choice(self, record)
-        if saved is not None:
-            record.decision.set_manual(saved)
         existing = self.model.find(record.asset.asset_id)
+        if saved is not None:
+            record.decision.set_manual(saved, restored=(
+                existing is None or existing.decision.override is not saved or existing.decision.restored_override
+            ))
         if existing is not None:
             if not record.thumbnail_png:
                 record.thumbnail_png = existing.thumbnail_png
@@ -1701,6 +1703,7 @@ class MainWindow(QMainWindow):
             current = self.model.find(record.asset.asset_id)
             if current is not None:
                 record.decision.override = current.decision.override
+                record.decision.restored_override = current.decision.restored_override
                 record.decision.revision = current.decision.revision
                 if not record.thumbnail_png:
                     record.thumbnail_png = current.thumbnail_png
@@ -1850,7 +1853,9 @@ class MainWindow(QMainWindow):
                 item.thumbnail_png = existing.thumbnail_png
             saved = restore_scan_choice(self, item, final=True)
             if saved is not None:
-                item.decision.set_manual(saved)
+                item.decision.set_manual(saved, restored=(
+                    existing is None or existing.decision.override is not saved or existing.decision.restored_override
+                ))
             if existing is not None and saved == existing.decision.override:
                 item.decision.revision = max(item.decision.revision, existing.decision.revision)
         if self.settings.workflow_version >= 3 and not results:
@@ -2413,7 +2418,7 @@ class MainWindow(QMainWindow):
             return [(asset_id, after) for asset_id, before, after in changes]
         return self._commit_review(record_changes)
 
-    def _commit_review(self, operation) -> int:
+    def _commit_review(self, operation, *, undo=False) -> int:
         if self._history_loading or self._close_pending:
             return 0
         staged = []
@@ -2426,13 +2431,18 @@ class MainWindow(QMainWindow):
                     return 0
                 if isinstance(changes, tuple):
                     changes = [changes]
+                choices = {}
+                if undo and self._active_catalog_run_id is not None:
+                    from .storage.review_locks import applied_run_choices
+                    choices = applied_run_choices(self.session_catalog.connection, self._active_catalog_run_id)
                 for asset_id, value in changes:
                     current = self.model.find(asset_id)
                     if current is None:
                         raise ValueError("Ảnh của lần chỉnh sửa này không có trong phiên đang mở.")
                     revisions[asset_id] = current.decision.revision
                     decision = replace(current.decision, override=value,
-                                       revision=current.decision.revision + 1)
+                                       revision=current.decision.revision + 1,
+                                       restored_override=value is not None and undo and choices.get(asset_id) is not value)
                     staged.append(replace(current, decision=decision))
                 manual_ids = set(revisions)
                 if merge is None:
@@ -2484,7 +2494,7 @@ class MainWindow(QMainWindow):
     def undo_review(self):
         return self._commit_review(lambda: self.review_history.undo(
             run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids(),
-        ))
+        ), undo=True)
 
     def redo_review(self):
         if self._history_loading or self._close_pending:

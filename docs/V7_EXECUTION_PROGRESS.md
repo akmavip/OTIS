@@ -6,10 +6,10 @@ Ngày 29/11/2026 (UTC+7) · R1 · nhánh `v7/update`.
 
 | Cổng | Trạng thái |
 |---|---|
-| EXECUTION | READY_FOR_OWNER_UI_TEST |
+| EXECUTION | TAG_ORIGIN_FIX_VERIFIED · B kế tiếp |
 | CODE | CODE_COMPLETE · V7.01–V7.06 |
 | DATA | DATA_CHECKS_PASS · U1/U2/U3/R |
-| BUILD | BUILD_PASS · PACKAGE_CONTENTS_VERIFIED |
+| BUILD | Candidate ban đầu PASS. Build lại cho bản sửa nguồn tag đang chờ. |
 | UI | UI_PENDING_OWNER |
 
 Repo duy nhất `%USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING`. BASE `f5b608d95887620841801a97ecfb948c00c7fe1e` từ `v6/update`. Origin `[private-link]`. Không có branch V7 trước khi bắt đầu. Master [00-README.md](superpowers/plans/2026-11-29-otis-v7-exec/00-README.md).
@@ -51,6 +51,13 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 - S · `s-g1` FAIL vì dòng trống cuối file test. Bỏ dòng trống, `s-g1-eof-fix` PASS, 0 TIMEOUT.
 - Self-review G3 · `u2-hard-guard-red` xác nhận rule DARK_IMAGE tắt vẫn cho fallback cứu ảnh tối đã đủ bằng chứng. Chuyển kiểm tra hard defect ra trước lọc rule bật, giữ semantics enable của evaluator. `u2-hard-guard-green` PASS sau một lượt xử lý, 0 TIMEOUT.
 - Không có blocker đang mở.
+
+## Owner follow-up — nguồn lựa chọn Giữ
+
+- 29/11/2026. Witness từ bản sao readonly của metadata phiên V7 Tự động 845 ảnh: 69 override Giữ, 0 thao tác Giữ của phiên, cả 69 khớp lịch sử phiên khác và verified lock. Không nạp ảnh hay chạy album. Lỗi attribution UI, giữ nguyên override và lịch sử.
+- Candidate `v7-candidate-598fe55b5334` là bản trước fix. App phân biệt lựa chọn theo run hiện hành và override khôi phục. Phiên thiếu provenance xác nhận dùng nhãn trung tính “Giữ theo lựa chọn đã lưu”. Quyết định hiệu lực, lock, lịch sử và filter keys giữ nguyên. Provenance chỉ ở runtime, không ghi vào checkpoint phân tích.
+- U3 RED `u3-saved-origin-red` do tag cũ gán sai phiên. `u3-origin-checkpoint-red` phát hiện field transient trong payload asdict, đã bỏ đúng field để giữ format. U3 `u3-saved-origin-final` PASS 1/1, bao gồm open readonly, Undo về lựa chọn cũ và format checkpoint.
+- R.manual `r-manual-saved-origin` PASS 5/5, giữ thêm ảnh và rollback. U1/U2/R.policy receipts giữ vì các quyết định và cấu hình không đổi. S `s-saved-origin-final` PASS trên 10 Python files. Các lượt trên 0 TIMEOUT, cleanup COMPLETE. Build candidate cập nhật sau commit patch.
 
 ## Resume
 

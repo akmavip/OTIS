@@ -7,7 +7,7 @@ from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 
 LABELS = {
     **_LABEL,
-    "MANUAL_KEEP": "Bạn đã giữ", "MANUAL_REJECT": "Bạn đã bỏ",
+    "MANUAL_KEEP": "Giữ theo lựa chọn đã lưu", "MANUAL_REJECT": "Bỏ theo lựa chọn đã lưu",
     "REPRESENTATIVE": "Đại diện nhóm", "REPRESENTATIVE_MOMENT": "Đại diện nhóm",
     "MERGE_PROTECTED": "Nguồn ghép", "MERGE_SOURCE": "Nguồn ghép",
     "VARIANT": "Biến thể khác", "COORDINATED_POSE": "Động tác đồng loạt",
@@ -25,7 +25,8 @@ MEANINGS = {
     **ISSUE_MEANINGS,
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
-    "MANUAL_KEEP": "Bạn đã chọn Giữ cho tấm này.", "MANUAL_REJECT": "Bạn đã chọn Bỏ cho tấm này.",
+    "MANUAL_KEEP": "Có lựa chọn Giữ đã lưu cho tấm này.",
+    "MANUAL_REJECT": "Có lựa chọn Bỏ đã lưu cho tấm này.",
     "REPRESENTATIVE": "Tấm đang giữ để đại diện cho các ảnh có thể thay thế được.",
     "LESS_REVIEW_BEST_AVAILABLE": "Ảnh đại diện do Ít duyệt chọn. Xem các dấu hiệu của ảnh trước khi giao.",
     "VARIANT": "Máy ghi nhận khác biệt về dáng, cử chỉ, nét mặt hoặc bố cục.",
