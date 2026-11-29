@@ -19,7 +19,9 @@ from ..sources.fingerprints import FingerprintCancelled
 from ..workflows.reclassification_evidence import verified_source_preview
 from .detail_decision import bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects
 from .detail_overlay import DetailOverlay
-from .issue_presentation import decision_label, displayed_outcome, issue_badges, measured_face_rectangles
+from .issue_presentation import (
+    comparison_status_text, decision_label, displayed_outcome, issue_badges, measured_face_rectangles,
+)
 
 
 class _VerifiedDetailWorker(QThread):
@@ -494,7 +496,7 @@ class PhotoDetailDialog(DetailOverlay):
         self.compare_button.setToolTip("Đặt ảnh đang xem cạnh ảnh liên quan để kiểm tra nét, mắt hoặc dáng. Hai nút Giữ/Bỏ áp dụng cho ảnh đang xem.")
         key = None
         if show:
-            self.peer_caption.setText("Ảnh đối chiếu · " + display_name(peer))
+            self.peer_caption.setText(f"Ảnh đối chiếu · {display_name(peer)} · {comparison_status_text(peer)}")
             self.peer_image.setAccessibleName(self.peer_caption.text())
             stale = ("METRICS_CACHE_STALE_REANALYZE" in peer.diagnostics
                      or bool(peer.quality_evidence.get("source_requires_reanalysis")))
@@ -525,6 +527,8 @@ class PhotoDetailDialog(DetailOverlay):
         if rec.quality_evidence.get("merge_protected"):
             self.compare_button.setChecked(True)
         peer = comparison_record(rec, self._lookup, records, self.focus_issue)
+        if peer is not None and self._review_model is not None:
+            peer = self._lookup(peer.asset.asset_id)
         self._update_peer(peer)
         self.summary.setText(detail_summary(rec, peer))
         self.evidence_button.setText("Ẩn chi tiết" if self.evidence_button.isChecked() else "Xem chi tiết")

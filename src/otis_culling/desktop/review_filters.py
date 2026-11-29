@@ -27,6 +27,7 @@ MEANINGS = {
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
     "MANUAL_KEEP": "Bạn đã chọn Giữ cho tấm này.", "MANUAL_REJECT": "Bạn đã chọn Bỏ cho tấm này.",
     "REPRESENTATIVE": "Tấm đang giữ để đại diện cho các ảnh có thể thay thế được.",
+    "LESS_REVIEW_BEST_AVAILABLE": "Ảnh đại diện do Ít duyệt chọn. Xem các dấu hiệu của ảnh trước khi giao.",
     "VARIANT": "Máy ghi nhận khác biệt về dáng, cử chỉ, nét mặt hoặc bố cục.",
     "REVIEW_PAIR": "Cần so trực tiếp hai tấm trước khi chọn một tấm thay cho tấm kia.",
     "DUPLICATE": "Ảnh dư: đã giữ một tấm khác cùng khoảnh khắc.",
@@ -46,7 +47,8 @@ DISPLAY_GROUPS = {
     "Lựa chọn của bạn": ("MANUAL_KEEP", "MANUAL_REJECT"),
 }
 POSITIVE = {"REPRESENTATIVE", "MERGE_PROTECTED", "VARIANT", "COORDINATED_POSE", "OPEN_EYES",
-            "NO_ISSUE", "NO_CONFIRMED_DEFECT", "MANUAL_KEEP", "KEPT", "SHARP_SUBJECT"}
+            "NO_ISSUE", "NO_CONFIRMED_DEFECT", "MANUAL_KEEP", "KEPT", "SHARP_SUBJECT",
+            "LESS_REVIEW_BEST_AVAILABLE"}
 HIDDEN_CODES = frozenset({"NO_ISSUE", "NO_CONFIRMED_DEFECT", "SHARP_SUBJECT", "OPEN_EYES", "KEPT",
                           "REJECTED", "UNDECIDED", "FACE_NOT_VISIBLE", "EYE_UNCERTAIN", "TILT_WARNING"})
 SIGN_ALIASES = {"BLUR_SUSPECTED_GLOBAL": "BLUR", "MOTION_BLUR": "BLUR", "SAME_MOMENT": "DUPLICATE",

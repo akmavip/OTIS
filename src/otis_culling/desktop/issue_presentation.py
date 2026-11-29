@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Iterable
 
-from ..core import needs_review, record_outcome
+from ..core import disposition, needs_review, policy_disposition, record_outcome, visible_override
 
 
 ISSUE_ORDER=(
@@ -30,6 +30,7 @@ _COLOR={
     "TURNED_AWAY":"#D99758",
 }
 _LABEL={
+    "LESS_REVIEW_BEST_AVAILABLE": "Máy chọn ảnh tốt nhất hiện có; ảnh vẫn có cảnh báo",
     "SAME_MOMENT":"Trùng",
     "DUPLICATE":"Trùng",
     "BLUR":"Mờ / rung",
@@ -106,6 +107,34 @@ def decision_label(record):
     return {True: "Giữ lại", False: "Bỏ", None: "Chưa duyệt"}[displayed_outcome(record)]
 
 
+def comparison_status_text(record) -> str:
+    """Describe the current effective decision and its provenance."""
+    quality = record.quality_evidence
+    if (record.asset.pair_conflict or "PAIR_CONFLICT" in record.decision.issues
+            or quality.get("source_requires_reanalysis")):
+        return "VẤN ĐỀ NGUỒN"
+    if record.status == "PENDING":
+        return "CHỜ PHÂN TÍCH"
+    action = disposition(record)
+    if action == "source":
+        return "VẤN ĐỀ NGUỒN"
+    if (record.status != "OK" or action == "technical"
+            or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
+        return "CHƯA ĐO ĐƯỢC"
+    override = visible_override(record)
+    if action == "keep":
+        if override is True:
+            return "ĐẠT · Bạn đã giữ"
+        if quality.get("policy_result"):
+            _, reason = policy_disposition(record.status, record.decision, quality)
+            if reason == "LESS_REVIEW_BEST_AVAILABLE":
+                return "ĐẠT · Máy chọn · Có cảnh báo"
+        return "ĐẠT · Máy chọn"
+    if action == "reject":
+        return "BỎ · Bạn đã bỏ" if override is False else "BỎ · Máy loại"
+    return "DUYỆT · Chưa chốt"
+
+
 def dominant_issue(issues:Iterable[str])->str|None:
     badges=issue_badges(issues)
     return badges[0].code if badges else None
@@ -174,7 +203,6 @@ def policy_explanation(record):
     result = record.quality_evidence.get("policy_result")
     if not result:
         return []
-    from ..core import policy_disposition
     from ..otis_profiles import ACTIONS, MODE_LABELS, RULES
     profile = result.get("profile") or {}
     final, reason = policy_disposition(record.status, record.decision, record.quality_evidence)

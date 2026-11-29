@@ -6,9 +6,9 @@ Ngày 29/11/2026 (UTC+7) · R1 · nhánh `v7/update`.
 
 | Cổng | Trạng thái |
 |---|---|
-| EXECUTION | G1_CODE_COMPLETE · G2 kế tiếp |
-| CODE | G1 đạt · V7.06 đang chờ triển khai |
-| DATA | G1 U1/U2/R PASS |
+| EXECUTION | G2_CODE_COMPLETE · G3 kế tiếp |
+| CODE | G1/G2 đạt · V7.06 đã nối cả hai màn |
+| DATA | U1/U2/U3/R PASS |
 | BUILD | NOT_BUILT_V7 |
 | UI | UI_PENDING_OWNER |
 
@@ -17,6 +17,8 @@ Repo duy nhất `%USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING`. BASE `f5b608
 Campaign `%USERPROFILE%\Desktop\mcp-workspace\OTIS_QA_V6\v7-r1-20261129-01`. Các receipt dưới đường dẫn tương đối `runs/<run>/receipt.json`. Receipts ghi BASE, diff SHA-256 và danh sách file tại thời điểm chạy. File syntax và replay report nằm cùng run.
 
 Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`, SHA-256 `[private-digest]`, run `[private-id]`. Đã đối chiếu SHA-256, kích thước và mtime 5 ảnh. Control sample_008 giữ nguyên.
+
+- G1 code_commit `1d21698249c4abb0352041e4c4bc07c4b595f457` · normal push `origin/v7/update` thành công.
 
 ## Task và receipt ledger
 
@@ -28,7 +30,10 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 | G1 U2 | `u2-green`, `u2-guards-green` | Lượt đầu 2/3 nodes PASS, giữ receipt policy scope và quota Tự động. Chạy lại đúng node guards đã đổi fixture, PASS 1/1. |
 | G1 R | `r-all-queue-fix` | PASS. Manual 5/5, chỉ override ảnh được giữ, queue/index/catalog counters, Undo/Redo/reopen, giữ thêm 2/3/0, rollback revision conflict. Policy sản phẩm chọn sample_004 (1/4/0), tất cả override=None, warning/đo lường/control/lịch sử giữ nguyên, đổi mode và nguồn stale đúng. R chạy data APIs, owner H04/H05 vẫn pending. |
 | G1 S | `s-g1-eof-fix` | PASS. AST 13 Python files, git diff --check. |
-| G2 U3/S | — | Chưa chạy. R hiện có thể dùng lại nếu chỉ thay caption/nhãn. |
+| G2 U3 RED | `u3-red` | 1 exact node FAIL trước helper. |
+| G2 U3 | `u3-green` | 1/1 PASS. ĐẠT/DUYỆT/BỎ, manual/machine/fallback, technical/source/pending và thay đổi trạng thái. |
+| G2 S | `s-g2` | PASS. AST 5 Python files, git diff --check. |
+| G2 R reuse | `r-all-queue-fix` | Caption/accessible name và nhãn hiển thị mới. Policy, manual staging, history, queue, category và count consumer giữ nguyên. |
 | G3 B | — | Chưa build. |
 
 ## Issue budget / blockers
@@ -40,5 +45,5 @@ Fixture readonly `OTIS_QA_V6/v7-plan-20261129/fixtures/norep-source-snapshot.db`
 
 ## Resume
 
-NEXT G2 V7.06. Đọc brief 03 và U3 manifest. Giữ manual core do R PASS. Sau G2 commit/push, self-review một lượt và build một candidate theo 06. Chỉ kết thúc READY_FOR_OWNER_UI_TEST khi CODE/DATA/BUILD đạt. Owner H01–H06 vẫn UI_PENDING_OWNER cho đến nghiệm thu GUI.
+NEXT G3. Self-review một lượt theo Review Focus. Chốt source/docs, commit/push và build một candidate theo 06. Chỉ kết thúc READY_FOR_OWNER_UI_TEST khi CODE/DATA/BUILD đạt. Owner H01–H06 vẫn UI_PENDING_OWNER cho đến nghiệm thu GUI.
 

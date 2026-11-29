@@ -1,6 +1,7 @@
 """Review a scene by named representative, variant and corresponding body region."""
 from __future__ import annotations
 
+from copy import deepcopy
 from io import BytesIO
 from threading import Event
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, Signal
@@ -11,6 +12,7 @@ from PIL import Image
 from ..core import visible_override
 from ..culling.scenes import KEY, has_deliverable_source, relation_label
 from ..core import needs_review
+from .issue_presentation import comparison_status_text
 
 
 def _name(r):
@@ -99,6 +101,7 @@ class SceneReviewDialog(QDialog):
         self.set_id = self.members[self.anchor].quality_evidence[KEY].get("set_id")
         self.on_representative = on_representative
         self.generation = 0
+        self._preview_key = None
         self.cancelled = Event()
         self.finished.connect(lambda _:self.cancelled.set())
         self.results = _Images()
@@ -124,6 +127,7 @@ class SceneReviewDialog(QDialog):
         for _ in range(2):
             col=QVBoxLayout(); images.addLayout(col,1)
             label=QLabel(); label.setWordWrap(True); col.addWidget(label); self.names.append(label)
+            label.setTextFormat(Qt.TextFormat.PlainText)
             pic=QLabel(); pic.setMinimumSize(120,160); pic.setAlignment(Qt.AlignmentFlag.AlignCenter); col.addWidget(pic,1); self.photos.append(pic)
         self.reason=QLabel(); self.reason.setWordWrap(True); compare.addWidget(self.reason)
         bar=QHBoxLayout(); layout.addLayout(bar)
@@ -182,6 +186,7 @@ class SceneReviewDialog(QDialog):
         elif active := self.members.get(self.current_id()):
             # History verification can mark an existing model object in place.
             self._update_choose(active)
+            self._update_peer_caption(self.members.get(self.partner.currentData()))
 
     def _refresh(self):
         current=self.current_id()
@@ -259,12 +264,16 @@ class SceneReviewDialog(QDialog):
         if multiple:
             self.choose.setToolTip("Thay các lựa chọn Giữ trước đó trong bộ này bằng một ảnh đại diện. Có thể hoàn tác.")
 
+    def _update_peer_caption(self, peer):
+        caption = f"Ảnh đối chiếu · {_name(peer)} · {comparison_status_text(peer)}" if peer else ""
+        self.names[1].setText(caption)
+        self.photos[1].setAccessibleName(caption)
+
     def _show(self,*_,high=False):
-        self.cancelled.set()
-        self.cancelled = Event()
-        self.generation+=1
         records=[self.members.get(self.current_id()),self.members.get(self.partner.currentData())]
+        self._update_peer_caption(records[1])
         if not records[0]: return
+        self.names[0].setText("Ảnh đang chọn · " + _name(records[0]))
         from .photo_actions import label_choices
         label_choices(*self.decision_buttons, _name(records[0]), comparing=records[1] is not None)
         rel=records[0].quality_evidence[KEY]
@@ -274,9 +283,19 @@ class SceneReviewDialog(QDialog):
         peer=self.members.get(rel.get('peer_id'))
         if peer: lines.append('Tấm đối chiếu · '+_name(peer))
         self.reason.setText('\n'.join(filter(None,lines)))
-        for i,r in enumerate(records):
-            self.names[i].setText((('Ảnh đang chọn · ' if i == 0 else 'Ảnh đối chiếu · ') + _name(r)) if r else '')
-            box=_crop(r,self.person.currentData(),self.region.currentData()) if r else None
+        boxes = [_crop(r, self.person.currentData(), self.region.currentData()) if r else None for r in records]
+        key = tuple(
+            (r.asset.asset_id, r.asset.path, r.asset.media_type, r.asset.companions,
+             r.source_fingerprints, has_deliverable_source(r), r.thumbnail_png, box) if r else None
+            for r, box in zip(records, boxes)
+        )
+        if not high and key == self._preview_key:
+            return
+        self._preview_key = deepcopy(key)
+        self.cancelled.set()
+        self.cancelled = Event()
+        self.generation += 1
+        for i, (r, box) in enumerate(zip(records, boxes)):
             if not box:
                 self.photos[i].setText('Chưa định vị được vùng tương ứng.'); continue
             if high:
