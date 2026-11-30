@@ -27,9 +27,9 @@
 - [x] Commit scoped patch + plan, normal push origin/v9/update.
 
 ## G2 — build and handoff
-- [ ] Clean build commit; reuse V9/V8 Python3.12.10 bootstrap and tools/package_windows.py (600s supervised bound); new dist/v9-candidate-<commit12> only, no overwrites.
-- [ ] Verify receipt, report, PE32+ AMD64, SHA-256, included V9 modules, previous candidate hash unchanged.
-- [ ] README, REPORT, MANUAL_REVIEW, SHA256SUMS; update patch checkpoint and normal push docs-only commit.
-- [ ] CODE/DATA/BUILD status and UI_PENDING_OWNER; no PRODUCT_PASS or full-album claims. Owner GUI test.
+- [x] Clean build commit; reuse V9/V8 Python3.12.10 bootstrap and tools/package_windows.py (600s supervised bound); new dist/v9-candidate-<commit12> only, no overwrites.
+- [x] Verify receipt, report, PE32+ AMD64, SHA-256, included V9 modules, previous candidate hash unchanged.
+- [x] README, REPORT, MANUAL_REVIEW, SHA256SUMS; update patch checkpoint and normal push docs-only commit.
+- [x] CODE/DATA/BUILD status and UI_PENDING_OWNER; no PRODUCT_PASS or full-album claims. Owner GUI test.
 
 All real AppData and images read-only. Never clone/worktree/reset/stash/rebase/force-push/main. Do not change global thresholds, models, dependency versions, or original EXEs. Stop only on real blocker; report honestly.
