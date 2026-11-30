@@ -316,7 +316,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
                     if style in STYLES:
                         finding = compare_moment(a, b, style, finding)
                         from .burst import burst_moment
-                        finding = burst_moment(a, b, finding, settings)
+                        finding = burst_moment(a, b, finding, settings, should_cancel=should_cancel)
                     if finding.state not in {"CONFIRMED", "MOMENT"}:
                         verified = static_pairs.compare(a, b, finding)
                         if verified is not None:

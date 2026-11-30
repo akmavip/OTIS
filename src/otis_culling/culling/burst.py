@@ -9,7 +9,7 @@ import numpy as np
 from .variants import PairFinding, _face, _identity, _vector_distance
 
 EDITORIAL_BASES = frozenset({"verified_source_tiles", "burst_time", "verified_variant",
-                             "verified_body_recovery", "verified_body_deduplication"})
+                             "verified_body_recovery", "verified_body_deduplication", "verified_body_count_v9"})
 ZOOM_WINDOW_S = 10.0
 WRIST = (.6, .9)
 YAW = (25., 37.5)
@@ -245,7 +245,7 @@ def _verify_deduplicated_pair(a, b, finding, change, settings):
     return median >= median_min and low >= low_min and color <= 24 and not local_change
 
 
-def burst_moment(a, b, finding, settings):
+def burst_moment(a, b, finding, settings, *, should_cancel=None):
     if finding.state in {"CONFIRMED", "MOMENT"} or finding.basis == "source_conflict":
         return finding
     if a.asset.root != b.asset.root:
@@ -274,5 +274,12 @@ def burst_moment(a, b, finding, settings):
         if gap <= burst_gap and _verify_deduplicated_pair(a, b, finding, change, settings):
             return PairFinding("MOMENT", "Đã xác minh khung thân nhận diện trùng và đối sánh cùng khoảnh khắc.",
                                "frame", basis="verified_body_deduplication")
+        if (gap <= burst_gap and change.region == "body" and change.person is None
+                and finding.basis not in {"source", "source_conflict", "action_conflict"}
+                and finding.region not in {"left_hand", "right_hand"}):
+            from .v9_source import body_count_recovery
+            if body_count_recovery(a,b,settings,should_cancel):
+                return PairFinding("MOMENT", "V9: ảnh gốc xác minh cùng người và hành động dù sai lệch số thân nhận diện.",
+                                   "frame", basis="verified_body_count_v9")
         return change
     return PairFinding("MOMENT", "Chụp liền trong cùng loạt, không có thay đổi lớn.", basis="burst_time")

@@ -67,3 +67,49 @@ def test_zoom_fallback_abstains_for_changed_subject_or_stale_original(tmp_path):
     a, b = _zoom_pair(tmp_path)
     b.asset.path.write_bytes(b"replaced source")
     assert len(_scene_ids((a, b), True)) == 2
+
+
+def _body_pair(tmp_path):
+    from copy import deepcopy
+    a, _ = _zoom_pair(tmp_path)
+    rgb = np.array(Image.open(a.asset.path))
+    b = _write_photo(tmp_path, "c.jpg", rgb, 101.2, (.42,.32,.13,.14), (.36,.28,.24,.46), bytes(32))
+    for r in (a,b):
+        r.face_count = 2
+        r.face_evidence["face_observations"] = [
+            face(face_region=[.42,.32,.13,.14], scene_person_id="one", match_confidence="HIGH"),
+            face(face_id="face-1", face_region=[.70,.27,.10,.12], scene_person_id="two", match_confidence="HIGH")]
+        r.quality_evidence[KEY] = {"scene_id":"s"}
+        r.quality_evidence["subject_context"] = {"body_ids":["body-0","body-1"],"face_ids":[]}
+    extra = deepcopy(b.quality_evidence["variant_observation"]["people"][0])
+    extra.update(face_index=1, region=[.65,.23,.20,.50])
+    b.quality_evidence["variant_observation"]["people"].append(extra)
+    return a,b
+
+
+def test_body_count_noise_requires_source_and_respects_edge(tmp_path):
+    from otis_culling.culling.burst import burst_moment
+    from otis_culling.culling.variants import PairFinding
+    a,b = _body_pair(tmp_path)
+    opts = settings()
+    finding = PairFinding("REVIEW","fixture","body")
+    assert burst_moment(a,b,finding,opts).state == "VARIANT"
+    opts.decision_policy["v9_recipe_version"] = 1
+    assert burst_moment(a,b,finding,opts).basis == "verified_body_count_v9"
+    b.quality_evidence["edge_regions"] = [{"status":"CONFIRMED","region":[.65,.23,.20,.50]}]
+    assert burst_moment(a,b,finding,opts).state == "VARIANT"
+    b.quality_evidence.pop("edge_regions")
+    b.asset.path.write_bytes(b"changed")
+    assert burst_moment(a,b,finding,opts).state == "VARIANT"
+
+
+def test_body_count_recovery_abstains_for_changed_person_pixels(tmp_path):
+    from otis_culling.culling.v9_source import body_count_recovery
+    a,b = _body_pair(tmp_path)
+    rgb = np.array(Image.open(b.asset.path))
+    rgb[125:195,445:520] = 230
+    Image.fromarray(rgb).save(b.asset.path)
+    b.source_fingerprints[str(b.asset.path)] = {"sha256":sha256(b.asset.path.read_bytes()).hexdigest()}
+    opts = settings()
+    opts.decision_policy["v9_recipe_version"] = 1
+    assert not body_count_recovery(a,b,opts)

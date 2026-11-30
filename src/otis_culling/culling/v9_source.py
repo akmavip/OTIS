@@ -155,3 +155,128 @@ def zoom_scene(a, b, should_cancel=None):
         proof = False
     cancelled(should_cancel)
     return proof is True
+
+
+def _face_pairs(left, right, matrix, inverse, boxes_a, boxes_b):
+    if len(boxes_a) != len(boxes_b):
+        return None
+    pairs = []
+    for i, box in enumerate(boxes_a):
+        point = _mapped_center(box, left, right, matrix)
+        matches = [j for j, other in enumerate(boxes_b)
+                   if dist(point, _center(other)) < min(.035, other[2]/2)]
+        if len(matches) != 1:
+            return None
+        j = matches[0]
+        if dist(_mapped_center(boxes_b[j], right, left, inverse), _center(box)) >= min(.035, box[2]/2):
+            return None
+        pairs.append((i,j))
+    return pairs if len({j for _,j in pairs}) == len(pairs) else None
+
+
+def _body_roi(aligned, target, support, box):
+    if _region_agrees(aligned,target,support,box,corr=.90,residual=32):
+        return True
+    h,w = support.shape
+    x,y,bw,bh = box
+    sl = np.s_[round(y*h):round((y+bh)*h),round(x*w):round((x+bw)*w)]
+    a,b = aligned[sl],target[sl]
+    if min(a.shape[:2]) < 20 or not support[sl].all():
+        return False
+    factor = max(1.,80/min(a.shape[:2]))
+    size = (round(a.shape[1]*factor),round(a.shape[0]*factor))
+    agreement = _image_agreement(cv2.resize(a,size),cv2.resize(b,size),4)
+    return bool(agreement and agreement[0]>=.90 and agreement[1]>=.65
+                and agreement[2]<=12 and not agreement[3])
+
+
+def _body_measure(left, right, faces_a, bodies_a, hands_a, edges_a,
+                  faces_b, bodies_b, hands_b, edges_b):
+    original_a,original_b = left,right
+    aligned_result = _alignment(left,right,zoom=False)
+    if aligned_result is None:
+        return None
+    left,right,m,inv,aligned,support,reverse,reverse_support = aligned_result
+    agreement = _image_agreement(aligned,right,4,support)
+    if not agreement or agreement[0]<.94 or agreement[1]<.85 or agreement[2]>12 or agreement[3]:
+        return None
+    pairs = _face_pairs(left,right,m,inv,faces_a,faces_b)
+    if pairs is None:
+        return None
+    for i,j in pairs:
+        for first,second,boxes in ((original_a,original_b,(faces_a[i],faces_b[j])),
+                                   (original_b,original_a,(faces_b[j],faces_a[i]))):
+            metrics = _compare_regions(first,second,boxes)
+            if not metrics or metrics[0]<.90 or metrics[1]>30:
+                return None
+    for first,second,mask,bodies,hands,edges in (
+            (aligned,right,support,bodies_b,hands_b,edges_b),
+            (reverse,left,reverse_support,bodies_a,hands_a,edges_a)):
+        if not all(_body_roi(first,second,mask,box) for box,_ in bodies):
+            return None
+        if not all(_region_agrees(first,second,mask,box,corr=.90,residual=30) for box in hands+edges):
+            return None
+    return tuple(pairs)
+
+
+def body_count_recovery(a,b,settings,should_cancel=None):
+    from ..analysis import hamming_distance256
+    from .scenes import KEY
+    from .burst import significant_change, _subjects
+    from .variants import _identity
+    cancelled(should_cancel)
+    if not enabled(settings) or not safe_pair(a,b,min(2.,settings.decision_policy["params"].get("burst_gap_s",2.))):
+        return False
+    scene = a.quality_evidence.get(KEY,{}).get("scene_id")
+    if not scene or scene != b.quality_evidence.get(KEY,{}).get("scene_id"):
+        return False
+    if (a.face_count != b.face_count or a.face_count<2 or not a.phash or not b.phash
+            or hamming_distance256(a.phash,b.phash)>48 or not a.color_signature or not b.color_signature
+            or len(a.color_signature)!=len(b.color_signature) or dist(a.color_signature,b.color_signature)>12):
+        return False
+    regions = [_regions(r) for r in (a,b)]
+    if any(x is None for x in regions) or len(regions[0][1])==len(regions[1][1]):
+        return False
+    args = []
+    for record,(faces,bodies) in zip((a,b),regions):
+        if record.decision.override is not None:
+            return False
+        # Never clear or bypass confirmed edge evidence. Suspect regions need
+        # their own independent pixel proof; no evidence means abstain.
+        edges = record.quality_evidence.get("edge_regions",[])
+        if any(e.get("status")!="SUSPECT" for e in edges) or ("EDGE_INTRUDER" in record.decision.issues and not edges):
+            return False
+        edge_boxes = tuple(_in_frame_box(e.get("box")) for e in edges)
+        hands = tuple(_in_frame_box(h.get("region")) for p in record.quality_evidence["variant_observation"]["people"]
+                      for h in (p.get("hands") or {}).values())
+        if any(x is None for x in edge_boxes+hands):
+            return False
+        if any(type(i) is not int or not 0<=i<len(faces) for _,i in bodies):
+            return False
+        args.extend((faces,bodies,hands,edge_boxes))
+    try:
+        pairs = compare_sources(a,b,_read_preview,_body_measure,*args)
+    except (cv2.error,ValueError,TypeError):
+        return False
+    cancelled(should_cancel)
+    if pairs is None:
+        return False
+    obs = [r.face_evidence["face_observations"] for r in (a,b)]
+    for i,j in pairs:
+        f,g = obs[0][i],obs[1][j]
+        if (f.get("match_confidence")==g.get("match_confidence")=="HIGH"
+                and f.get("scene_person_id")!=g.get("scene_person_id")):
+            return False
+        if {f.get("eye_status"),g.get("eye_status")}=={"OPEN","CLOSED"}:
+            return False
+        for field,limit in (("yaw",25.),("pitch",15.),("smile",.40)):
+            x,y = f.get(field),g.get(field)
+            if isinstance(x,(int,float)) and isinstance(y,(int,float)) and abs(x-y)>limit:
+                return False
+    # Check meaningful motion in bodies detected in both photos as well.
+    sa,sb = _subjects(a),_subjects(b)
+    ids = {_identity(a,p) for p in sa} & {_identity(b,p) for p in sb} - {None}
+    if ids and significant_change(a,b,subjects=([p for p in sa if _identity(a,p) in ids],
+                                                 [p for p in sb if _identity(b,p) in ids])) is not None:
+        return False
+    return True
