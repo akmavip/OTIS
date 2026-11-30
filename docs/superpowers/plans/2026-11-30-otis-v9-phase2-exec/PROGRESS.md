@@ -1,6 +1,6 @@
 # V9 Phase 2 execution checkpoint
 
-Status: G4_PASS / CODE_IN_PROGRESS / G4_LOGIC_PASS / G2_STATIC_NOT_VERIFIED / BUILD_NOT_STARTED / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
+Status: G5_BUILD_READY / CODE_PARTIAL / LOGIC_CHECKS_PARTIAL / G2_STATIC_NOT_VERIFIED / BUILD_PENDING / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
 
 Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. Owner authorized plan only at creation. Do not execute until coding agent receives prompt.
 
@@ -11,7 +11,7 @@ Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. 
 | G2 Roster/occlusion/static roles | PARTIAL / NOT_VERIFIED | 2 fixture tests PASS; positive static/printed-role evidence unavailable; conservative abstention |
 | G3 Two-stage delivery | PASS | 3 small deterministic contracts PASS; selector/legacy dispatcher/precedence |
 | G4 Integration/minimal GUI | PASS (code/fixtures only) | 3 focused contracts; GUI code inspection only |
-| G5 QA/build/handoff | PENDING | |
+| G5 QA/build/handoff | BUILD_READY | 2 focused contracts, AST 32 Python files, pinned package inputs verified |
 
 Update only this checkpoint per gate: code changes, rationale, targeted commands/exit, normal push result, disabled legacy callsites and blockers. No repeated plan rewrite or long activity narration. No album efficacy/GUI/performance tests. No product PASS without owner acceptance.
 
@@ -45,3 +45,9 @@ Update only this checkpoint per gate: code changes, rationale, targeted commands
 - Manual transaction closure indexes context + original set + replacement, stages peers and aggregate summary, suspends unsafe links (undo can restore unchanged direct proof), invalidates the full affected old context after role/scene/merge changes. Technical/manual/merge/RAW/source outcomes still resolved by core; transfer consumers not modified. No photo moves or deletes.
 - Bounded G4Contracts: cache read-only and factory persistence PASS, history/manual/undo fixture initially lacked physical placeholder path and used invalid SourceMode; corrected fixture setup only (non-image bytes in isolated temporary dir, valid enum). Narrow history/manual/undo recheck PASS, exit 0. AST/import/diff --check PASS. No Qt, no real cache or AppData DB. GUI wiring, transfer integration, closed-eye rescue verified by source inspection only, not native/runtime acceptance.
 - Original CRLF files edited by Python were normalized to LF; review substantive diff with --ignore-space-at-eol. No scope changes from line ending normalization.
+
+## G5 code and build readiness
+- G4 normal push confirmed e9f5b264e1aa27cd9c2c75f5f96f5d5d2bbf8f35.
+- Two G5Contracts pass (independent 5/3/1 caps with stubbed verified relations; closed-eye fallback remains protected and hard fault prevents rescue), exit 0; all 32 changed Python files AST parse; git diff --check pass. Total 13 focused contracts across gates, no full suite.
+- Source review: legacy compact path guarded by V9_PHASE2; P1/P2 and closed-eye/posed-closed rules retained. New context requires trustworthy temporal and identity/content evidence. Static printed role detection remains unverified/unimplemented beyond conservative UNKNOWN (G2 partial); no model accuracy claim. Production behavior, actual output and GUI NOT_TESTED.
+- Build preflight PASS: 37 pinned dependencies, five bundled assets, 12 existing/pinned runtime files incl SFace license/manifest/provenance. New isolated candidate copies exactly those local runtime assets and pins checksums; packaged executable prefers its adjacent manifest-marked models folder. No extra model binaries committed or pushed. SFace published model Apache-2.0 verified; underlying training-data clearance NOT_VERIFIED. Build from next clean source commit; separate documentation receipt commit after verification.

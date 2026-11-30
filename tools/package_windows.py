@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import runpy
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -81,6 +82,48 @@ def verify_build_inputs():
     return pins, assets
 
 
+def verify_runtime_assets():
+    """Pin the existing local runtime set and the separately licensed SFace addition."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from otis_culling.models import pilot_assets, variant_landmarks, face_parsing
+    from otis_culling.models.face_identity import MODEL_NAME, MODEL_SHA, PREPROCESS
+    from otis_culling.models.manifest import verify_model_manifest
+    runtime = ROOT / "models"
+    expected = dict(pilot_assets.REFERENCE_FILES.values())
+    expected.update(variant_landmarks.MODELS)
+    expected[face_parsing.MODEL_NAME] = face_parsing.MODEL_SHA256
+    expected[MODEL_NAME] = MODEL_SHA
+    for name, pinned in expected.items():
+        if digest(runtime / name) != pinned:
+            raise RuntimeError(f"Runtime model hash mismatch: {name}")
+    model = runtime / MODEL_NAME
+    auth = verify_model_manifest(model)
+    provenance = json.loads((runtime / "SFACE-PROVENANCE.json").read_text(encoding="utf-8"))
+    license_hash = sha256((runtime / "SFACE-LICENSE.txt").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if (not auth.approved or not auth.manifest or auth.manifest.sha256 != MODEL_SHA
+            or auth.manifest.preprocess_version != PREPROCESS or auth.manifest.license != "Apache-2.0"
+            or provenance.get("model_sha256") != MODEL_SHA
+            or provenance.get("license_sha256") != license_hash
+            or license_hash != "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"):
+        raise RuntimeError("SFace model provenance/license verification failed")
+    names = list(expected) + [MODEL_NAME+".manifest.json","SFACE-LICENSE.txt","SFACE-PROVENANCE.json"]
+    return {name: digest(runtime / name) for name in sorted(names)}
+
+
+def copy_runtime_assets(out, assets, revision):
+    destination = out / "models"
+    destination.mkdir(exist_ok=False)
+    for name, expected in assets.items():
+        shutil.copyfile(ROOT / "models" / name, destination / name)
+        if digest(destination / name) != expected:
+            raise RuntimeError(f"Copied runtime asset differs: {name}")
+    manifest = {"version": 1, "source_git_commit": revision, "sha256": assets,
+                "scope": "existing local pinned runtime assets plus Apache-2.0 SFace",
+                "sface_training_data_authorization": "NOT_VERIFIED"}
+    (destination / "runtime-model-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
+    return digest(destination / "runtime-model-manifest.json")
+
+
 def inspect_archive(exe, assets):
     from PyInstaller.archive.readers import CArchiveReader
 
@@ -106,7 +149,9 @@ def inspect_archive(exe, assets):
     pyz_name = next(name for name in archive.toc if name.lower().endswith(".pyz"))
     modules = archive.open_embedded_archive(pyz_name).toc
     for module in ("otis_culling.models.isolated_face", "otis_culling.models.embeddings", "onnxruntime",
-                   "mediapipe.tasks.python.vision.face_landmarker"):
+                   "mediapipe.tasks.python.vision.face_landmarker",
+                   "otis_culling.models.face_identity", "otis_culling.storage.identity_cache",
+                   "otis_culling.culling.delivery_context"):
         if module not in modules:
             raise RuntimeError(f"Missing packaged Python module: {module}")
     return native
@@ -154,6 +199,8 @@ def main():
     }
     try:
         pins, assets = verify_build_inputs()
+        runtime_assets = verify_runtime_assets()
+        report["portable_runtime_model_sha256"] = runtime_assets
         report["dependency_versions"] = pins
         report["model_asset_sha256"] = assets
         env = dict(os.environ, PYTHONHASHSEED="0", SOURCE_DATE_EPOCH=report["source_date_epoch"])
@@ -165,6 +212,7 @@ def main():
         if git("rev-parse", "HEAD") != revision or tracked_changes():
             raise RuntimeError("Checkout changed during the build")
         report["archive_native_entries"] = inspect_archive(exe, assets)
+        report["portable_runtime_manifest_sha256"] = copy_runtime_assets(out, runtime_assets, revision)
         report.update(
             status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),
             exe_size_bytes=exe.stat().st_size, authenticode_status=signature_status(exe),

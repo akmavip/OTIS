@@ -311,5 +311,49 @@ class G4Contracts(unittest.TestCase):
                 db.close()
 
 
+class G5Contracts(unittest.TestCase):
+    def test_independent_caps(self):
+        from unittest.mock import patch
+        from collections import defaultdict
+        from otis_culling.culling.delivery_context import _select_context
+        from otis_culling.core import PhotoDecision
+        from otis_culling.engine import PhotoAnalysis
+        profile=factory_snapshot("less_review")
+        settings=CullingSettings(workflow_version=3,decision_policy=profile)
+        for kind,count,cap in (("SOLO",1,5),("DUO",2,3),("GROUP",4,1),("SCENE",0,1)):
+            with self.subTest(kind=kind):
+                rows=[]
+                for i in range(6):
+                    k=str(i)
+                    a=PhotoAsset(k,Path("fixture")/(k+".jpg"),Path("fixture"),k)
+                    r=PhotoAnalysis(asset=a,decision=PhotoDecision(asset_id=k),status="OK")
+                    r.source_fingerprints={str(a.path):{"sha256":"a"*64}}
+                    r.quality_evidence={"policy_result":{"profile":profile,"action":"keep","winning":"NO_ISSUE"},
+                        "variant_observation":{"status":"MEASURED"},
+                        "delivery_roster_v9":{"kind":kind,"actual_count":count}}
+                    rows.append(r)
+                # Pure branch contract: six verified independent pose representatives.
+                with patch("otis_culling.culling.delivery_context._relation",return_value="MAJOR"), \
+                     patch("otis_culling.culling.delivery_context._rank",return_value=[str(i) for i in range(6)]):
+                    plan=_select_context(rows,{},settings,profile["delivery_options"],defaultdict(list),None)
+                self.assertEqual(len(plan["selected"]),cap)
+                self.assertEqual(len(plan["drops"]),6-cap)
+                self.assertTrue(all(target in plan["selected"] for _,target in plan["drops"].values()))
+
+    def test_guarded_closed_eye_fallback(self):
+        from otis_culling.core import PhotoDecision, policy_disposition
+        profile=factory_snapshot("less_review")
+        d=PhotoDecision(asset_id="a",auto_keep=True,issues={"EYES_CLOSED"})
+        q={"policy_result":{"profile":profile,"action":"reject","winning":"EYES_CLOSED",
+                "raw_winning":"EYES_CLOSED","positive_signs":["SHARP_SUBJECT"],
+                "rules":[{"applies":True,"code":"EYES_CLOSED","enabled":True,"sufficient":True,"action":"reject"}]},
+           "burst_v3":{"set_id":"s","state":"CONFIRMED","representative_id":"a",
+                       "representative_fallback":{"version":1,"set_id":"s","representative_id":"a"}},
+           "delivery_v9":{"version":1,"context_id":"ctx","reason":"CONTEXT_CAP","replacement_asset_id":"b"}}
+        self.assertEqual(policy_disposition("OK",d,q),("keep","LESS_REVIEW_BEST_AVAILABLE"))
+        q["policy_result"]["rules"].append({"applies":True,"code":"BLUR","enabled":False,"sufficient":True,"action":"reject"})
+        self.assertEqual(policy_disposition("OK",d,q),("reject","EYES_CLOSED"))
+
+
 if __name__ == "__main__":
     unittest.main()
