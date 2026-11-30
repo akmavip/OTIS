@@ -1,6 +1,6 @@
 # OTIS V9 — Execution Progress (Phase 1: P1/P2/P3)
 
-**Status:** EXECUTING / CODE_COMPLETE / DATA_CHECKS_PASS (targeted) / BUILD_NOT_STARTED / UI_PENDING_OWNER.
+**Status:** READY_FOR_OWNER_UI_TEST / CODE_COMPLETE / DATA_CHECKS_PASS (targeted) / BUILD_PASS / UI_PENDING_OWNER.
 
 - Ngày lập plan: 2026-11-30. Plan: `docs/superpowers/plans/2026-11-30-otis-v9-exec/00-README.md`.
 - Source đang quan sát: `v8/update`, HEAD `2b44693`. Nhánh thực thi v9/update.
@@ -10,10 +10,10 @@
 
 | Gate | Status | Evidence/Commit |
 |---|---|---|
-| G1 — P1 zoom/crop, sample_024–sample_029 | PASS (targeted replay) | G1 commit; replay_g1.log; 12 passed |
-| G2 — P2 body-count, sample_025–sample_030 | PASS (targeted replay) | G2 commit; replay_g2.log; 11 focused passed |
-| G3 — P3 Gu cap2 xuyên set_id, sample_019–sample_022 | PASS (targeted replay) | replay_g3-final.log; sample_027/37/38: 3→2 |
-| G4 — QA non-Qt trọng điểm, build + bàn giao | QA PASS (focused); BUILD_PENDING | 25 + 1 tests; G2 legacy fixture NOT_VERIFIED |
+| G1 — P1 zoom/crop, sample_024–sample_029 | PASS (targeted replay) | 2238364; replay_g1.log; 12 passed |
+| G2 — P2 body-count, sample_025–sample_030 | PASS (targeted replay) | 2e86273; replay_g2.log; 11 focused passed |
+| G3 — P3 Gu cap2 xuyên set_id, sample_019–sample_022 | PASS (targeted replay) | 0c825d7; replay_g3-final.log; sample_027/37/38: 3→2 |
+| G4 — QA non-Qt trọng điểm, build + bàn giao | QA PASS (focused); BUILD_PASS | 25 + 1 tests; G2 legacy fixture NOT_VERIFIED |
 | Owner GUI | UI_PENDING_OWNER | Owner kiểm tra 100% sau khi build |
 
 ## Khi tiếp tục
@@ -48,3 +48,10 @@
 - sample_020/sample_027/sample_023/sample_028: 4→3, verified complete-link subset sample_027/sample_023/sample_028 C-[private-id]: 3→2. sample_027 singleton becomes COMPACT_SHOOT reject, replacement sample_023; sample_023 and sample_028 kept, original M-[private-id]/M-[private-id] unchanged; sample_020 retained outside clique (no proof with 37/38). This is real subset replay with saved V8 records, not a fresh whole-album run.
 - Tests: targeted combined non-Qt 25 passed (test_v9_phase1.py, test_burst_rule.py, test_v3_scene_duplicates.py, test_decision_profiles032.py, test_transfer_plan_preflight.py); additional direct copy-plan + filter-count test 1 passed. Initial G3 snapshot fixture used invalid source_mode="JPG"; corrected fixture to supported JPG_PLUS_RAW; no production thresholds changed. Old editorial fixture failure remains NOT_VERIFIED (G2).
 - Evidence: OTIS_QA_V6/v9-phase1-20261130/replay_g3-final.log, g3-g4-final-tests.log, probe_g3.log, g3-contact.jpg, g3-geometry.log, wrist_probe.py. Source image and original AppData/DB read-only. No Qt/GUI/whole-album inference; owner verifies visual flow and full album output.
+
+## G4 — Handoff
+- Build source [private-id] on clean checkout pushed origin/v9/update. No product changes after build commit; subsequent handoff commit documentation only.
+- First supervisor interrupted before receipt/EXE; bounded retry (same source and candidate path) succeeded, exit 0, duration 159.09s, cleanup COMPLETE.
+- Candidate dist/v9-candidate-0c825d7151ff/OTIS_CULLING.exe, 169918953 bytes, SHA-256 aa360d66ace54e5718dbde47dad15860e841e84beda8444a8c5a2c78573686ed. AMD64 PE32+, 37 pins, 5 model assets, 4 native groups, V9 Python modules present. V8 candidate SHA-256 unchanged. No native GUI smoke/launch.
+- Files: build-report.json, README.md, REPORT.md, MANUAL_REVIEW.md, SHA256SUMS.txt; verification JSON and receipt in %USERPROFILE%\Desktop\mcp-workspace\OTIS_QA_V6\v9-phase1-20261130.
+- 26 focused non-Qt tests pass; 30 editorial assertions NOT_VERIFIED due baseline fixture validation failure; no full-album rerun. Owner UI pending.
