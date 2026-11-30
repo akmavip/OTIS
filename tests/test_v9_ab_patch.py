@@ -127,3 +127,29 @@ class ABContracts(unittest.TestCase):
                 self.assertIn("face-0",result)
             self.assertIsNone(cache.get(identity_key("a"*64,scope,"face-0",box)))
             self.assertEqual(db.execute("select count(*) from face_identity_v9_v1").fetchone()[0],1)
+
+    def test_recovered_clock_survives_saved_refilter(self):
+        from dataclasses import replace
+        from otis_culling.core import CullingSettings,PhotoDecision
+        from otis_culling.engine import PhotoAnalysis
+        from otis_culling.otis_profiles import factory_snapshot
+        from otis_culling.storage.session_catalog import SessionCatalog
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"a.jpg").write_bytes(b"fixture")
+            a=PhotoAsset("a",root/"a.jpg",root,"a.jpg")
+            settings=CullingSettings(workflow_version=3,decision_policy=factory_snapshot("less_review"))
+            r=PhotoAnalysis(asset=a,decision=PhotoDecision(asset_id="a"),status="OK",workflow_version=3)
+            catalog=SessionCatalog(root/"fixture.db")
+            try:
+                entry=catalog.record_run(root,None,source_mode=settings.source_mode,records=[r],settings=settings)
+                clock=capture_clock({}, {271:"SONY",272:"ILCE-7M5",36867:"2026:11:01 10:31:48",37521:"521",36881:"+08:00"})
+                r.asset=replace(r.asset,capture_clock=clock)
+                # Unattested values must not be persisted.
+                catalog.update_decisions(entry.run_id,[r],persist_analysis=True)
+                self.assertIsNone(list(catalog.load_run(entry.run_id))[0].asset.capture_clock)
+                r.quality_evidence["capture_clock_recovered_v9"]=True
+                catalog.update_decisions(entry.run_id,[r],persist_analysis=True)
+                self.assertEqual(list(catalog.load_run(entry.run_id))[0].asset.capture_clock,clock)
+            finally:
+                catalog.close()

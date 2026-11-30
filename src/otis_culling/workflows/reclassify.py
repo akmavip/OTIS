@@ -82,6 +82,7 @@ class CachedReclassifier:
                     from .reclassification_evidence import source_matches_saved
                     if header.capture_clock and source_matches_saved(record,should_cancel=should_cancel):
                         record.asset=replace(record.asset,capture_clock=header.capture_clock)
+                        record.quality_evidence["capture_clock_recovered_v9"]=True
                 except (OSError,ValueError,KeyError,SyntaxError):
                     pass
             if source_changed or model_changed:

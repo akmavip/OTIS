@@ -445,6 +445,16 @@ class SessionCatalog:
                         "sharpness": record.sharpness,
                         "color_signature": record.color_signature,
                     })
+                    # V9_AB_PATCH: refilter may recover missing clock metadata
+                    # after source fingerprint validation. Do not replace a
+                    # saved clock or promote stale evidence.
+                    from ..sources.capture_timeline import clock_for
+                    if (obj.get("capture_clock") is None and
+                            record.quality_evidence.get("capture_clock_recovered_v9") is True and
+                            not record.quality_evidence.get("source_requires_reanalysis") and
+                            "METRICS_CACHE_STALE_REANALYZE" not in record.diagnostics and
+                            clock_for(record.asset) is not None):
+                        obj["capture_clock"] = record.asset.capture_clock
                 if manual_review and "burst_v3" in record.quality_evidence:
                     # A review can change a whole confirmed set's representative.
                     obj.setdefault("quality_evidence", {})["burst_v3"] = record.quality_evidence["burst_v3"]
