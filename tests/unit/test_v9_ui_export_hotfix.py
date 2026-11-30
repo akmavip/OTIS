@@ -66,3 +66,69 @@ def test_default_ui_profile_migration_once_and_preserves_snapshots():
         assert db.execute("SELECT COUNT(*) FROM ui_migrations WHERE name=?", (marker,)).fetchone() == (0,)
     assert factory_snapshot() == before["automatic"]
     assert {m: factory_snapshot(m) for m in modes} == before
+
+
+def test_notification_snapshot_migration_and_same_run_history(tmp_path):
+    from types import SimpleNamespace
+    from otis_culling.storage.notification_snapshot import (
+        ensure_schema, insert_notification, read_notifications, result_snapshot, snapshot_lines,
+    )
+
+    db = sqlite3.connect(tmp_path / "notifications.db")
+    db.execute("""CREATE TABLE otis_notifications(
+        id INTEGER PRIMARY KEY, job_id TEXT, kind TEXT NOT NULL,
+        status TEXT NOT NULL, dest TEXT, run_id TEXT, diagnostic TEXT,
+        copied INTEGER, created_utc TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0)""")
+    fields = ("id", "job_id", "kind", "status", "dest", "run_id", "diagnostic",
+              "copied", "created_utc", "read")
+    old = [(8, None, "analysis", "COMMITTED", None, "run", "", 0, "old-time", 0),
+           (9, "copy-job", "copy", "COMMITTED", "out", "run", "", 12, "copy-time", 1)]
+    db.executemany("INSERT INTO otis_notifications VALUES (?,?,?,?,?,?,?,?,?,?)", old)
+    db.execute("CREATE TABLE saved_runs (id TEXT, payload TEXT)")
+    db.execute("INSERT INTO saved_runs VALUES ('run', 'unchanged')")
+    db.commit()
+    ensure_schema(db)
+    ensure_schema(db)
+    columns = db.execute("PRAGMA table_info(otis_notifications)").fetchall()
+    assert [c[1] for c in columns].count("result_json") == 1
+    assert next(c for c in columns if c[1] == "result_json")[3] == 0
+    assert db.execute("SELECT " + ",".join(fields) + " FROM otis_notifications ORDER BY id").fetchall() == old
+
+    def event(kind, status="COMMITTED", **kwargs):
+        return dict(job_id=None, kind=kind, status=status, dest=None, run_id="run",
+                    diagnostic="", copied=0, created_utc="new-time", read=False, **kwargs)
+
+    policy = factory_snapshot("automatic")
+    entry = SimpleNamespace(total=844, kept=451, review_count=0, rejected=393)
+    first = result_snapshot(entry, SimpleNamespace(decision_policy=policy))
+    first_id = insert_notification(db, event("analysis", result=first))
+    first["kept"] = 1
+    policy["mode"] = "cautious"
+    entry.kept, entry.rejected = 446, 398
+    second = result_snapshot(entry, SimpleNamespace(decision_policy=factory_snapshot("less_review")))
+    second_id = insert_notification(db, event("refilter", result=second))
+    unknown = insert_notification(db, event("analysis", result=result_snapshot(entry, None)))
+    copy_id = insert_notification(db, event("copy", result=second))
+    failed_id = insert_notification(db, event("analysis", "FAILED", result=second))
+    malformed_id = insert_notification(db, event("analysis"))
+    db.execute("UPDATE otis_notifications SET result_json='[broken' WHERE id=?", (malformed_id,))
+    db.commit()
+    got = {item["id"]: item for item in read_notifications(db, 20)}
+    assert got[first_id]["result"]["mode"] == "automatic"
+    assert got[first_id]["result"]["kept"] == 451
+    assert got[first_id]["result"]["total"] == 844
+    assert got[first_id]["result"]["rejected"] == 393
+    assert got[second_id]["result"] == second
+    assert got[second_id]["result"]["mode"] == "less_review"
+    assert got[second_id]["result"]["kept"] == 446
+    assert "451" in " ".join(snapshot_lines(got[first_id]))
+    assert "446" in " ".join(snapshot_lines(got[second_id]))
+    assert got[unknown]["result"]["mode"] is None
+    assert "không xác định" in " ".join(snapshot_lines(got[unknown])).casefold()
+    for i in (8, 9, copy_id, failed_id, malformed_id):
+        assert got[i].get("result") is None
+        assert not snapshot_lines(got[i])
+    for original in old:
+        assert tuple(got[original[0]][k] for k in fields) == original
+    assert db.execute("SELECT * FROM saved_runs").fetchall() == [("run", "unchanged")]
+    db.close()

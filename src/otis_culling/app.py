@@ -1991,8 +1991,7 @@ class MainWindow(QMainWindow):
         self.grid.viewport().update()
         timing.mark("DONE_SHOWN")
         if self.launch_workflow_version >= 3 and self._active_catalog_run_id:
-            self._task_finished(self.task_manager.notify(kind="analysis", status="COMMITTED",
-                                                        run_id=self._active_catalog_run_id))
+            self._notify_committed_result("analysis", self._active_catalog_run_id, run_settings, entry=entry)
 
     def _make_error_dialog(self):
         from .desktop.errors_page import ErrorDialog
@@ -3179,8 +3178,20 @@ class MainWindow(QMainWindow):
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
         if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
                 and self._active_catalog_run_id == run_id):
-            self._task_finished(self.task_manager.notify(kind="refilter", status="COMMITTED", run_id=run_id))
+            self._notify_committed_result("refilter", run_id, self.settings)
         return True
+
+    def _notify_committed_result(self, kind, run_id, settings, *, entry=None):
+        from .storage.notification_snapshot import result_snapshot
+        result = None
+        try:
+            result = result_snapshot(entry if entry is not None else self.session_catalog._entry(run_id), settings)
+            if result is None:
+                raise ValueError("NOTIFICATION_SNAPSHOT_INVALID")
+        except Exception as exc:
+            # A secondary notification must not reverse a durable result.
+            self.task_manager.notificationWarning.emit(str(exc))
+        self._task_finished(self.task_manager.notify(kind=kind, status="COMMITTED", run_id=run_id, result=result))
 
     def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None,
                          require_current_evidence=False):

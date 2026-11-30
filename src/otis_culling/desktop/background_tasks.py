@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..storage.transactions import atomic_write
+from ..storage.notification_snapshot import ensure_schema, insert_notification, read_notifications, snapshot_lines
 from ..transfers.journal import TornJournal, read_events, validate_transaction_id
 from ..transfers.preflight import _reject_reparse
 from .transfer_dialog import CopyWorker
@@ -110,12 +111,7 @@ class TaskManager(QObject):
         self._jobs = {}
         self._locks = {}
         self._accepting = True
-        with atomic_write(connection):
-            connection.execute("""CREATE TABLE IF NOT EXISTS otis_notifications(
-                id INTEGER PRIMARY KEY, job_id TEXT, kind TEXT NOT NULL,
-                status TEXT NOT NULL, dest TEXT, run_id TEXT, diagnostic TEXT,
-                copied INTEGER, created_utc TEXT NOT NULL,
-                read INTEGER NOT NULL DEFAULT 0)""")
+        ensure_schema(connection)
 
     def running(self) -> bool:
         # Queued finished handling must complete before the database can close.
@@ -248,19 +244,15 @@ class TaskManager(QObject):
 
     def notify(self, *, kind: str, status: str, run_id: str | None,
                dest: str | None = None, diagnostic: str = "", job_id: str | None = None,
-               copied: int = 0) -> dict:
+               copied: int = 0, result: dict | None = None) -> dict:
         event = dict(id=None, job_id=job_id, kind=kind, status=status,
                      dest=dest if status == "COMMITTED" else None, run_id=run_id,
                      diagnostic=diagnostic, copied=int(copied),
                      created_utc=datetime.now(timezone.utc).isoformat(), read=False)
+        if result is not None and kind in ("analysis", "refilter") and status == "COMMITTED":
+            event["result"] = deepcopy(result)
         try:
-            with atomic_write(self.connection):
-                cursor = self.connection.execute(
-                    """INSERT INTO otis_notifications(job_id,kind,status,dest,run_id,diagnostic,copied,created_utc,read)
-                       VALUES (?,?,?,?,?,?,?,?,0)""",
-                    tuple(event[k] for k in ("job_id","kind","status","dest","run_id",
-                                            "diagnostic","copied","created_utc")))
-                event["id"] = cursor.lastrowid
+            event["id"] = insert_notification(self.connection, event)
         except sqlite3.Error as exc:
             # The copy journal is authoritative even if this secondary DB fails.
             event["id"] = None
@@ -271,11 +263,7 @@ class TaskManager(QObject):
 
     def notifications(self, limit: int = 20) -> list[dict]:
         try:
-            cursor = self.connection.execute(
-                """SELECT id,job_id,kind,status,dest,run_id,diagnostic,copied,created_utc,read
-                   FROM otis_notifications ORDER BY id DESC LIMIT ?""", (max(0, int(limit)),))
-            fields = [item[0] for item in cursor.description]
-            return [dict(zip(fields, row)) for row in cursor]
+            return read_notifications(self.connection, limit)
         except sqlite3.Error:
             LOG.exception("Notification read failed")
             return []
@@ -555,7 +543,9 @@ class NotificationBell(QToolButton):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(3)
+        details = snapshot_lines(event)
         for text, role in ((title, "noticeHeading"), (content, "noticeMessage"),
+                           *((line, "noticeMessage") for line in details),
                            (path, "noticePath"), (f"{time} · {status}", "noticeTime")):
             if not text:
                 continue
@@ -567,7 +557,7 @@ class NotificationBell(QToolButton):
             label.setText(label.fontMetrics().elidedText(text, elide, self._NOTICE_WIDTH - 62))
             layout.addWidget(label)
 
-        description = "\n".join(filter(None, (content, path, f"{time} · {status}")))
+        description = "\n".join(filter(None, (content, *details, path, f"{time} · {status}")))
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, event)
         item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}, {status}")
