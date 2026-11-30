@@ -1,6 +1,6 @@
 # V9 Phase 2 execution checkpoint
 
-Status: G5_BUILD_READY / CODE_PARTIAL / LOGIC_CHECKS_PARTIAL / G2_STATIC_NOT_VERIFIED / BUILD_PENDING / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
+Status: G5_HANDOFF_COMPLETE / CODE_PARTIAL / LOGIC_CHECKS_PARTIAL / G2_STATIC_NOT_VERIFIED / BUILD_PASS / READY_FOR_OWNER_TEST / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
 
 Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. Owner authorized plan only at creation. Do not execute until coding agent receives prompt.
 
@@ -11,7 +11,7 @@ Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. 
 | G2 Roster/occlusion/static roles | PARTIAL / NOT_VERIFIED | 2 fixture tests PASS; positive static/printed-role evidence unavailable; conservative abstention |
 | G3 Two-stage delivery | PASS | 3 small deterministic contracts PASS; selector/legacy dispatcher/precedence |
 | G4 Integration/minimal GUI | PASS (code/fixtures only) | 3 focused contracts; GUI code inspection only |
-| G5 QA/build/handoff | BUILD_READY | 2 focused contracts, AST 32 Python files, pinned package inputs verified |
+| G5 QA/build/handoff | PASS (package only) | f976c8c839e2; build retry1 exit 0, EXE and portable runtime hashes verified |
 
 Update only this checkpoint per gate: code changes, rationale, targeted commands/exit, normal push result, disabled legacy callsites and blockers. No repeated plan rewrite or long activity narration. No album efficacy/GUI/performance tests. No product PASS without owner acceptance.
 
@@ -51,3 +51,58 @@ Update only this checkpoint per gate: code changes, rationale, targeted commands
 - Two G5Contracts pass (independent 5/3/1 caps with stubbed verified relations; closed-eye fallback remains protected and hard fault prevents rescue), exit 0; all 32 changed Python files AST parse; git diff --check pass. Total 13 focused contracts across gates, no full suite.
 - Source review: legacy compact path guarded by V9_PHASE2; P1/P2 and closed-eye/posed-closed rules retained. New context requires trustworthy temporal and identity/content evidence. Static printed role detection remains unverified/unimplemented beyond conservative UNKNOWN (G2 partial); no model accuracy claim. Production behavior, actual output and GUI NOT_TESTED.
 - Build preflight PASS: 37 pinned dependencies, five bundled assets, 12 existing/pinned runtime files incl SFace license/manifest/provenance. New isolated candidate copies exactly those local runtime assets and pins checksums; packaged executable prefers its adjacent manifest-marked models folder. No extra model binaries committed or pushed. SFace published model Apache-2.0 verified; underlying training-data clearance NOT_VERIFIED. Build from next clean source commit; separate documentation receipt commit after verification.
+
+## G5 final receipt
+- Build source commit: f976c8c839e2830de9e90d537be72bee3441d269 (normal push confirmed before build; clean tracked inputs).
+- First invocation lost its process session; empty candidate directory preserved, no active build process remained. Bounded retry in dist/v9-phase2-candidate-f976c8c839e2-retry1 succeeded; no root EXE or older candidate overwritten.
+- Command: pinned Python 3.12.10 -B tools/package_windows.py --dist-dir dist/v9-phase2-candidate-f976c8c839e2-retry1; retry exit 0. Build started 2026-11-30T09:55:48.939608+00:00, finished 2026-11-30T09:58:06.905730+00:00.
+- EXE path: %USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING\dist\v9-phase2-candidate-f976c8c839e2-retry1\OTIS_CULLING.exe
+- EXE SHA-256: ea3e441b458e34a05a2b6e47c4a417904e85e8ded8437ceec2f8296dfc9612bf; size 170160198 bytes; Authenticode NotSigned.
+- Portable runtime manifest SHA-256: [private-digest]; 12 model/sidecar files verified, 5 embedded model assets verified; archive native rawpy/LibRaw/ONNXRuntime/MediaPipe/OpenCV and new Python modules present. Frozen model resolution checked without launching EXE; source interpreter initialized SFace+YuNet against copied model directory, PASS. OpenCV reported graph-engine target selection warning; no inference tested. Other model runtime inference NOT_VERIFIED.
+- build-report.json, README.md, REPORT.md, MANUAL_REVIEW.md, SHA256SUMS.txt and models/runtime-model-manifest.json exist; 18 file checksums independently verified. Candidate unsigned as existing workflow.
+- CODE_PARTIAL (G2 static roles unknown), LOGIC_CHECKS_PARTIAL (13 focused contracts passed; other legacy/native behavior only source review), BUILD_PASS, EFFECTIVENESS_NOT_TESTED, GUI_NOT_TESTED, READY_FOR_OWNER_TEST. No target outcome assertion. No actual images/cache/AppData touched by QA. No full suite, replay, benchmark or GUI test.
+- Only this checkpoint documentation changes after build; actual build source commit remains f976c8c839e2830de9e90d537be72bee3441d269.
+
+### Modified files from baseline
+- `.gitignore`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/00-README.md`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/01-SOURCE-IMPACT-MAP.md`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/02-DECISION-CONTRACT.md`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/06-QA-VA-BAN-GIAO.md`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/PROGRESS.md`
+- `docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/PROMPT-CODEX.md`
+- `models/SFACE-LICENSE.txt`
+- `models/SFACE-PROVENANCE.json`
+- `models/face_recognition_sface_[private-id].onnx.manifest.json`
+- `src/otis_culling/app.py`
+- `src/otis_culling/core.py`
+- `src/otis_culling/culling/compact_shoot.py`
+- `src/otis_culling/culling/decision_policy.py`
+- `src/otis_culling/culling/delivery_context.py`
+- `src/otis_culling/culling/groups.py`
+- `src/otis_culling/culling/merge_review.py`
+- `src/otis_culling/culling/scenes.py`
+- `src/otis_culling/culling/v9_source.py`
+- `src/otis_culling/desktop/detail_decision.py`
+- `src/otis_culling/desktop/issue_presentation.py`
+- `src/otis_culling/desktop/profile_editor.py`
+- `src/otis_culling/desktop/reclassification_worker.py`
+- `src/otis_culling/desktop/review_filters.py`
+- `src/otis_culling/desktop/subject_controls.py`
+- `src/otis_culling/domain/contracts.py`
+- `src/otis_culling/domain/settings.py`
+- `src/otis_culling/engine.py`
+- `src/otis_culling/models/delivery_roster.py`
+- `src/otis_culling/models/face_identity.py`
+- `src/otis_culling/models/installed.py`
+- `src/otis_culling/models/scene_subjects.py`
+- `src/otis_culling/otis_profiles.py`
+- `src/otis_culling/sources/capture_timeline.py`
+- `src/otis_culling/sources/compat.py`
+- `src/otis_culling/sources/exif.py`
+- `src/otis_culling/sources/scanner.py`
+- `src/otis_culling/storage/identity_cache.py`
+- `src/otis_culling/storage/session_catalog.py`
+- `src/otis_culling/workflows/reclassify.py`
+- `tests/test_v9_phase2_contracts.py`
+- `tools/package_windows.py`
