@@ -80,6 +80,7 @@ class PhotoListModel(QAbstractListModel):
         self._by_asset_id: dict[str, int] = {}
         self.active_filter = "ALL"
         self.issue_filter = "ANY"
+        self.excluded_keep_keys = frozenset()
         self.context_ids = set()
         self._has_links = False
         self._order_signatures = {}
@@ -130,8 +131,10 @@ class PhotoListModel(QAbstractListModel):
             self.visible.insert(row, index)
             self.endInsertRows()
 
-    def replace(self, records: list[PhotoAnalysis], *, reset_filters=False):
+    def replace(self, records: list[PhotoAnalysis], *, reset_filters=False, reset_exclusions=False):
         self.beginResetModel()
+        if reset_exclusions or (reset_filters and not records):
+            self.excluded_keep_keys = frozenset()
         if reset_filters:
             self.active_filter = "ALL"
             self.issue_filter = "ANY"
@@ -230,6 +233,9 @@ class PhotoListModel(QAbstractListModel):
             self.visible = [i for i, row in enumerate(self.analyses) if self._accept(row)]
             return
         rows, self.context_ids = review_order(self.analyses, self._accept, include_context=not self.strict_categories or self.active_filter == "ALL")
+        if self.excluded_keep_keys:
+            rows = [r for r in rows if not self._keep_excluded(r)]
+            self.context_ids.intersection_update(r.asset.asset_id for r in rows)
         self.visible = [self._by_asset_id[r.asset.asset_id] for r in rows]
         self._has_links = any(self._linked(r) for r in self.analyses)
 
@@ -238,6 +244,9 @@ class PhotoListModel(QAbstractListModel):
             visible, context = self._category_rows(), set()
         else:
             rows, context = review_order(self.analyses, self._accept)
+            if self.excluded_keep_keys:
+                rows = [r for r in rows if not self._keep_excluded(r)]
+                context.intersection_update(r.asset.asset_id for r in rows)
             visible = [self._by_asset_id[r.asset.asset_id] for r in rows]
         if visible != self.visible or context != self.context_ids:
             self.beginResetModel()
@@ -255,10 +264,25 @@ class PhotoListModel(QAbstractListModel):
             return needs_review(item)
         return record_outcome(item) is (self.active_filter == "KEEP")
 
+    def _keep_excluded(self, item):
+        if not self.excluded_keep_keys or self.filter_index is None:
+            return False
+        entry = self.filter_index.photos[item.asset.asset_id]
+        return entry.category == "KEEP" and not entry.keys.isdisjoint(self.excluded_keep_keys)
+
+    def set_excluded_keep_keys(self, keys):
+        if self.filter_index is None:
+            return
+        excluded = frozenset(keys) - {"ANY"}
+        if excluded != self.excluded_keep_keys:
+            self.excluded_keep_keys = excluded
+            self._apply_filter()
+
     def _accept(self, item: PhotoAnalysis) -> bool:
         if self.filter_index is not None:
             entry = self.filter_index.photos[item.asset.asset_id]
-            return (self.active_filter == "ALL" or entry.category == self.active_filter) and self.issue_filter in entry.keys
+            return ((self.active_filter == "ALL" or entry.category == self.active_filter)
+                    and self.issue_filter in entry.keys and not self._keep_excluded(item))
         return self.matches_outcome(item) and matches(item, self.issue_filter)
 
     def set_filter(self, name: str):

@@ -1961,10 +1961,10 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
             return
         self._active_catalog_run_id = entry.run_id
-        if hasattr(self, "profiles"):
-            self.profiles.set_active_policy(run_settings)
         current = self.model.get(self.grid.currentIndex())
         self.model.replace(results)
+        if hasattr(self, "profiles"):
+            self.profiles.set_active_policy(run_settings)
         if self.settings.workflow_version >= 3:
             if current is not None:
                 anchored = self.model.visible_index(current.asset.asset_id)
@@ -2834,6 +2834,10 @@ class MainWindow(QMainWindow):
         self._discard_analysis_events()
         self.set_show_filter_results(False)
         self.live_lanes.setVisible(False)
+        reset_exclusions = (entry.run_id != self._active_catalog_run_id
+                            or getattr(saved_settings, "decision_policy", None) != getattr(self.settings, "decision_policy", None)
+                            or {r.asset.asset_id: r.decision.revision for r in records}
+                            != {r.asset.asset_id: r.decision.revision for r in self.model.analyses})
         self._active_catalog_run_id = entry.run_id
         # These diagnostics describe the current scan, never a different saved run.
         self._scan_diagnostics = []
@@ -2894,7 +2898,7 @@ class MainWindow(QMainWindow):
             return
         self._history_active = True
         self._history_stale_ids.clear()
-        self.model.replace(records, reset_filters=True)
+        self.model.replace(records, reset_filters=True, reset_exclusions=reset_exclusions)
         if hasattr(self, "profiles"):
             self.profiles.set_active_policy(self.settings)
         self.live_progress.select_lane("ANY")
@@ -3240,7 +3244,7 @@ class MainWindow(QMainWindow):
             self._refresh_source_preview()
             return
         if updated is not None:
-            self.model.replace(updated)
+            self.model.replace(updated, reset_exclusions=True)
             if hasattr(self, "profiles") and self._active_catalog_run_id is not None:
                 self.profiles.set_active_policy(draft)
             self._refilter_preserving_selection(selected)
@@ -3301,7 +3305,18 @@ class MainWindow(QMainWindow):
         if not self.otis_actions.can_transfer():
             return
         from .desktop.transfer_dialog import TransferPlanDialog
+        from .desktop.review_filters import eligible_keep_ids
         destination = self.session_store.load_settings().destination_root
+        excluded = self.model.excluded_keep_keys
+        expected_ids = eligible_keep_ids(self.model.filter_index, excluded) if excluded else None
+
+        def validate_keep_scope(records):
+            if self.model.excluded_keep_keys != excluded:
+                raise ValueError("Tag xuất ảnh đã thay đổi. Hãy đóng và mở lại kế hoạch sao chép.")
+            if any(record_outcome(row) is True and self.otis_actions._is_stale(row)
+                   for collection in (records, self.model.analyses) for row in collection):
+                raise ValueError("Có ảnh Đạt đã thay đổi. Hãy phân tích lại trước khi chuyển.")
+
         dialog = TransferPlanDialog(
             source_root=self.source_folder or self.raw_folder,
             raw_root=self.raw_folder if self.source_folder is not None else None,
@@ -3309,6 +3324,8 @@ class MainWindow(QMainWindow):
             app_data_dir=self.session_store.root,
             run_id=self._active_catalog_run_id,
             records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
+            keep_excluded_keys=excluded, expected_keep_ids=expected_ids,
+            keep_scope_validator=validate_keep_scope if excluded else None,
             settings=replace(self.settings, destination_root=destination),
             parent=self,
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,

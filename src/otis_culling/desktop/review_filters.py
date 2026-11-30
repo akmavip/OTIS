@@ -154,6 +154,39 @@ class IndexedPhoto(NamedTuple):
     signs: frozenset[str]
 
 
+def indexed_photo(record):
+    """Shared membership for gallery counts, exclusion and COPY selection."""
+    category = {"keep": "KEEP", "review": "REVIEW", "reject": "REJECT"}.get(disposition(record), "")
+    reason = canonical(primary_reason(record))
+    signs = tags(record, reason=reason) - HIDDEN_GALLERY_SIGNS
+    keys = {"ANY", "why/" + reason, *(canonical(c) for c in record.decision.issues)}
+    keys.update("tag/" + code for code in signs)
+    keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))
+    return IndexedPhoto(category, frozenset(keys), frozenset(signs))
+
+
+def eligible_keep_ids(index, excluded_keys):
+    excluded = frozenset(excluded_keys) - {"ANY"}
+    return frozenset(asset_id for asset_id, entry in index.photos.items()
+                     if entry.category == "KEEP" and entry.keys.isdisjoint(excluded))
+
+
+def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=None):
+    """Never use gallery visibility or modify a persisted decision."""
+    selected = [r for r in records if record_outcome(r) is keep]
+    excluded = frozenset(excluded_keys) - {"ANY"}
+    if keep is not True or not excluded:
+        return selected
+    kept = {}
+    for row in selected:
+        entry = indexed_photo(row)
+        if entry.category == "KEEP" and entry.keys.isdisjoint(excluded):
+            kept.setdefault(row.asset.asset_id, row)
+    if expected_keep_ids is not None and frozenset(kept) != frozenset(expected_keep_ids):
+        raise ValueError("Tập ảnh Đạt đã thay đổi. Hãy đóng và mở lại kế hoạch sao chép.")
+    return list(kept.values())
+
+
 class ReviewFilterIndex:
     """Freeze each asset's contribution so in-place edits can subtract its previous counts."""
 
@@ -163,14 +196,9 @@ class ReviewFilterIndex:
         self.extra_keys = set()
 
     def update(self, record):
-        category = {"keep": "KEEP", "review": "REVIEW", "reject": "REJECT"}.get(disposition(record), "")
-        reason = primary_reason(record)
-        reason = canonical(reason)
-        signs = tags(record, reason=reason) - HIDDEN_GALLERY_SIGNS
-        keys = {"ANY", "why/" + reason, *(canonical(c) for c in record.decision.issues)}
-        keys.update("tag/" + code for code in signs)
-        keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))
-        entry = IndexedPhoto(category, frozenset(keys), frozenset(signs))
+        entry = indexed_photo(record)
+        category, keys, signs = entry
+        reason = next(key[4:] for key in keys if key.startswith("why/"))
         asset_id = record.asset.asset_id
         old = self.photos.get(asset_id)
         if entry == old:

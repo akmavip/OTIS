@@ -4,12 +4,13 @@ from functools import lru_cache
 from pathlib import Path
 import os
 
-from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QDir, QEvent, QModelIndex, QObject, QRect, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedLayout, QTreeView,
+    QStyle, QStyleOptionButton, QStyleOptionViewItem, QStyledItemDelegate,
     QVBoxLayout, QWidget,
 )
 
@@ -229,7 +230,7 @@ class SourceTree(QTreeView):
                 if len(path.drive) != 2 or not path.drive.endswith(":"):
                     return False
                 import ctypes
-                if ctypes.windll.kernel32.GetDriveTypeW(str(Path(path.anchor))) != 3:
+                if ctypes.windll.kernel32.GetDriveTypeW(str(Path(path.anchor))) not in (2, 3):
                     return False
             try:
                 return path.is_dir()
@@ -239,16 +240,13 @@ class SourceTree(QTreeView):
         home = Path.home()
         runs = window.session_catalog.list_runs()
         latest = runs[0] if runs else None
-        target = (latest.source_root or latest.raw_root) if latest else None
-        recent = local_path(target)
-        target = target if recent else home
-        if not local_path(target):
+        candidates = (latest.source_root, latest.raw_root) if latest else ()
+        target = next((p for p in candidates if local_path(p)), None)
+        recent = target is not None
+        fallback = (list(reversed(home.parents)) + [home])[:4] if local_path(home) else []
+        chain = (list(reversed(target.parents)) + [target])[:16] if recent else list(fallback)
+        if not chain:
             return
-        chain = list(reversed(target.parents)) + [target]
-        if not recent:
-            chain = chain[:4]
-        else:
-            chain = chain[:16]
         fs = self.model().sourceModel()
         timer = QTimer(self)
         timer.setInterval(150)
@@ -263,10 +261,19 @@ class SourceTree(QTreeView):
                 pass
 
         def advance(*_):
-            nonlocal attempts
-            if not chain or getattr(window, "_close_pending", False) or attempts >= 40:
+            nonlocal attempts, recent
+            if not chain or getattr(window, "_close_pending", False):
                 stop()
                 return
+            if attempts >= 40:
+                if recent and fallback:
+                    # A valid disk path may still be hidden or inaccessible to the model.
+                    chain[:] = fallback
+                    recent = False
+                    attempts = 0
+                else:
+                    stop()
+                    return
             attempts += 1
             index = self.model().mapFromSource(fs.index(str(chain[0])))
             if not index.isValid():
@@ -411,12 +418,14 @@ def make_sourcebar(window, layout):
 _FILTER_SECTION = Qt.ItemDataRole.UserRole + 1
 _FILTER_LABEL = Qt.ItemDataRole.UserRole + 2
 _FILTER_COUNT = Qt.ItemDataRole.UserRole + 3
+_FILTER_INCLUDED = Qt.ItemDataRole.UserRole + 4
 
 
 class TagFilterProxy(QSortFilterProxyModel):
     def __init__(self, parent):
         super().__init__(parent)
         self.selected_key = "ANY"
+        self.excluded_keys = frozenset()
         self.setSortRole(_FILTER_COUNT)
         self.setFilterRole(_FILTER_COUNT)
 
@@ -428,7 +437,14 @@ class TagFilterProxy(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row, parent):
         index = self.sourceModel().index(source_row, 0, parent)
         count = index.data(_FILTER_COUNT)
-        return count is None or count > 0 or index.data(Qt.ItemDataRole.UserRole) == self.selected_key
+        key = index.data(Qt.ItemDataRole.UserRole)
+        return count is None or count > 0 or key == self.selected_key or key in self.excluded_keys
+
+    def set_exclusions(self, keys):
+        keys = frozenset(keys)
+        if keys != self.excluded_keys:
+            self.excluded_keys = keys
+            self.invalidateFilter()
 
     def lessThan(self, left, right):
         def order(index):
@@ -438,17 +454,45 @@ class TagFilterProxy(QSortFilterProxyModel):
         return order(left) < order(right)
 
 
-class GalleryFilterControls:
+class TagCheckboxDelegate(QStyledItemDelegate):
+    """Paint a distinct checkbox at the right of the reason/tag popup row."""
+
+    @staticmethod
+    def checkbox_rect(rect):
+        return QRect(rect.right() - 21, rect.center().y() - 8, 17, 17)
+
+    def paint(self, painter, option, index):
+        included = index.data(_FILTER_INCLUDED)
+        if included is None:
+            super().paint(painter, option, index)
+            return
+        text_option = QStyleOptionViewItem(option)
+        text_option.rect = option.rect.adjusted(0, 0, -27, 0)
+        super().paint(painter, text_option, index)
+        checkbox = QStyleOptionButton()
+        checkbox.rect = self.checkbox_rect(option.rect)
+        checkbox.state = QStyle.StateFlag.State_Enabled | (
+            QStyle.StateFlag.State_On if included else QStyle.StateFlag.State_Off)
+        widget = option.widget or self.parent()
+        widget.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, checkbox, painter, widget)
+
+
+class GalleryFilterControls(QObject):
     """Maintain stable section headings and rank choices by the selected category counts."""
 
     def __init__(self, window):
         from .review_filters import HIDDEN_CODES, HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS, SIGN_ALIASES
+        super().__init__(window.detail_filter)
         self.window = window
         self.picker = window.detail_filter
         self.source_model = QStandardItemModel(self.picker)
         self.proxy_model = TagFilterProxy(self.picker)
         self.proxy_model.setSourceModel(self.source_model)
         self.picker.setModel(self.proxy_model)
+        self.popup_view = self.picker.view()
+        self.popup_view.setItemDelegate(TagCheckboxDelegate(self.popup_view))
+        self.popup_view.installEventFilter(self)
+        self.popup_view.viewport().installEventFilter(self)
         self._items = {}
         self.labels = {}
         self.buttons = dict(window.issue_buttons)
@@ -488,6 +532,62 @@ class GalleryFilterControls:
         self.labels.update(window._issue_button_labels)
         for chip in window.issue_buttons.values():
             chip.setToolTip("Số ảnh riêng biệt trong mục đang chọn. Một ảnh có thể có nhiều dấu hiệu.")
+        self.checkboxes = {}
+        strip = window.issue_strip.layout()
+        for key, chip in self.buttons.items():
+            if key == "ANY" or self.chip_categories.get(key, "KEEP") != "KEEP":
+                continue
+            check = QCheckBox()
+            check.setChecked(True)
+            check.setAccessibleName("Xuất ảnh · " + self.labels.get(key, key))
+            check.setToolTip("Bỏ tích để ẩn ảnh Đạt có dấu hiệu này và không COPY ảnh đó.")
+            check.toggled.connect(lambda included, k=key: self._toggle_exclusion(k, included))
+            check.hide()
+            strip.insertWidget(strip.indexOf(chip) + 1, check)
+            self.checkboxes[key] = check
+        self.reset_button = action("Đặt lại", lambda: self._set_exclusions(frozenset()), role="ghost")
+        self.reset_button.setAccessibleName("Đặt lại tag xuất ảnh Đạt")
+        self.reset_button.hide()
+        strip.addWidget(self.reset_button)
+
+    def _set_exclusions(self, keys):
+        w = self.window
+        if self.category != "KEEP" or not w.analysis_finished or w._history_loading:
+            w._refresh_issue_counts()
+            return
+        w.model.set_excluded_keep_keys(keys)
+        w._refresh_issue_counts()
+        w.otis_actions._refresh_outcomes()
+        w.otis_actions._refresh_gates()
+
+    def _toggle_exclusion(self, key, included):
+        keys = set(self.window.model.excluded_keep_keys)
+        if included:
+            keys.discard(key)
+        else:
+            keys.add(key)
+        self._set_exclusions(keys)
+
+    def eventFilter(self, watched, event):
+        if self.category == "KEEP":
+            typ = event.type()
+            if watched is self.popup_view.viewport() and typ in (
+                    QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
+                if event.button() == Qt.MouseButton.LeftButton:
+                    pos = event.position().toPoint()
+                    index = self.popup_view.indexAt(pos)
+                    included = index.data(_FILTER_INCLUDED)
+                    if included is not None and TagCheckboxDelegate.checkbox_rect(self.popup_view.visualRect(index)).contains(pos):
+                        if typ == QEvent.Type.MouseButtonRelease:
+                            self._toggle_exclusion(index.data(Qt.ItemDataRole.UserRole), not included)
+                        return True
+            if watched is self.popup_view and typ == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space:
+                index = self.popup_view.currentIndex()
+                included = index.data(_FILTER_INCLUDED)
+                if included is not None:
+                    self._toggle_exclusion(index.data(Qt.ItemDataRole.UserRole), not included)
+                    return True
+        return super().eventFilter(watched, event)
 
     def _add_choice(self, key, label):
         item = QStandardItem(f"{label} · 0")
@@ -520,8 +620,24 @@ class GalleryFilterControls:
                 self.buttons[key].setVisible(category == owner)
             self.category = category
         counts = index.counts[category]
+        excluded = self.window.model.excluded_keep_keys
+        editable = category == "KEEP" and self.window.analysis_finished and not self.window._history_loading
+        self.proxy_model.set_exclusions(excluded if category == "KEEP" else ())
+        self.reset_button.setVisible(category == "KEEP")
+        self.reset_button.setEnabled(editable and bool(excluded))
         for key, label in self.labels.items():
             count = counts[key]
+            checkbox_visible = editable and key != "ANY" and (count > 0 or key in excluded)
+            if (item := self._items.get(key)) is not None and key != "ANY":
+                included = key not in excluded if checkbox_visible else None
+                if item.data(_FILTER_INCLUDED) != included:
+                    item.setData(included, _FILTER_INCLUDED)
+                    item.setData("Tích để xuất ảnh · " + ("đang bật" if included else "đang tắt") if included is not None else "", Qt.ItemDataRole.AccessibleDescriptionRole)
+            if (check := self.checkboxes.get(key)) is not None:
+                check.setVisible(checkbox_visible)
+                was = check.blockSignals(True)
+                check.setChecked(key not in excluded)
+                check.blockSignals(was)
             if self.last_counts.get(key) == count:
                 continue
             self.last_counts[key] = count

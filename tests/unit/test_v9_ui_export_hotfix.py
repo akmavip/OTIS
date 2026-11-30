@@ -132,3 +132,70 @@ def test_notification_snapshot_migration_and_same_run_history(tmp_path):
         assert tuple(got[original[0]][k] for k in fields) == original
     assert db.execute("SELECT * FROM saved_runs").fetchall() == [("run", "unchanged")]
     db.close()
+
+
+def test_tag_exclusion_export_exact_ids_and_revalidation():
+    from pathlib import Path
+    from copy import deepcopy
+    from otis_culling.core import PhotoAsset, PhotoDecision, record_outcome
+    from otis_culling.engine import PhotoAnalysis
+    from otis_culling.desktop.review_filters import ReviewFilterIndex, eligible_keep_ids, select_export_records
+
+    root = Path("synthetic")
+    policy = factory_snapshot("automatic", policy_version=1)
+
+    def record(i, issues=(), *, action="keep", winning="NO_ISSUE", manual=None, status="OK", duplicate=False, family=False):
+        key = str(i)
+        asset = PhotoAsset(key, root / (key + ".jpg"), root, key + ".jpg",
+                           companions=(root / (key + ".raw"),) if family else ())
+        decision = PhotoDecision(key, set(issues), action == "keep", override=manual, revision=7)
+        evidence = {"policy_result": {"action": action, "winning": winning, "profile": policy}}
+        if duplicate:
+            evidence["burst_v3"] = {"set_id": "fixture"}
+        return PhotoAnalysis(asset, decision, status=status, quality_evidence=evidence, workflow_version=3)
+
+    rows = [record(0, ("BLUR",), manual=True, duplicate=True),
+            record(1, ("MOTION_BLUR",), winning="BLUR", duplicate=True),
+            record(2, ("BLUR_SUSPECTED_GLOBAL",)),
+            record(3, manual=True, family=True),
+            record(4, duplicate=True)]
+    rows += [record(i) for i in range(5, 466)]
+    rows += [record("reject", ("BLUR",), action="reject", winning="BLUR"),
+             record("review", action="review", winning="SIMILAR_REVIEW"),
+             record("technical", status="UNREADABLE")]
+    before = deepcopy(rows)
+    index = ReviewFilterIndex()
+    for row in rows:
+        index.update(row)
+    original = frozenset(str(i) for i in range(466))
+    assert index.counts["KEEP"]["ANY"] == 466
+    assert index.counts["KEEP"]["BLUR"] == 3
+    assert index.counts["KEEP"]["DUPLICATE"] == 3
+    assert index.counts["KEEP"]["why/BLUR"] == 1
+    assert index.counts["KEEP"]["tag/BLUR"] == 3
+    keys = frozenset({"BLUR"})
+    ids = eligible_keep_ids(index, keys)
+    assert ids == original - {"0", "1", "2"}
+    assert len(ids) == 463
+    selected = select_export_records(rows, keep=True, excluded_keys=keys, expected_keep_ids=ids)
+    assert [r.asset.asset_id for r in selected] == [str(i) for i in range(3, 466)]
+    assert selected[0] is rows[3] and selected[0].asset.companions == (root / "3.raw",)
+    assert index.counts["KEEP"]["ANY"] == 466
+    assert eligible_keep_ids(index, {"BLUR", "DUPLICATE"}) == original - {"0", "1", "2", "4"}
+    assert eligible_keep_ids(index, {"why/BLUR"}) == original - {"1"}
+    assert eligible_keep_ids(index, {"tag/BLUR"}) == ids
+    assert eligible_keep_ids(index, {"unknown"}) == original
+    assert eligible_keep_ids(index, set()) == original
+    assert not eligible_keep_ids(index, {"why/NO_ISSUE", "tag/MANUAL_KEEP", "BLUR"})
+    assert select_export_records(rows, keep=True) == [r for r in rows if record_outcome(r) is True]
+    assert select_export_records(rows, keep=False, excluded_keys=keys, expected_keep_ids=ids) == [rows[466]]
+    assert rows == before
+    changed = deepcopy(rows)
+    changed[5].decision.issues.add("BLUR")
+    with pytest.raises(ValueError):
+        select_export_records(changed, keep=True, excluded_keys=keys, expected_keep_ids=ids)
+    changed = deepcopy(rows)
+    changed[5].decision.override = False
+    with pytest.raises(ValueError):
+        select_export_records(changed, keep=True, excluded_keys=keys, expected_keep_ids=ids)
+    assert rows == before

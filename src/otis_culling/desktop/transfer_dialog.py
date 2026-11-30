@@ -219,7 +219,8 @@ class TransferPlanDialog(QDialog):
                  app_data_dir: Path, raw_root: Path | None = None, run_id: str | None = None,
                  records_provider: Callable | None = None, settings=None, parent=None,
                  return_album: tuple[Path, Path | None] | None = None,
-                 task_manager=None):
+                 task_manager=None, keep_excluded_keys=(), expected_keep_ids=None,
+                 keep_scope_validator=None):
         super().__init__(parent)
         self.source_root=Path(source_root) if source_root is not None else None
         self.raw_root=Path(raw_root) if raw_root is not None else None
@@ -231,6 +232,9 @@ class TransferPlanDialog(QDialog):
         self._recovery_reservation = None
         self.records=list(records)
         self.records_provider = records_provider
+        self.keep_excluded_keys = frozenset(keep_excluded_keys)
+        self.expected_keep_ids = (None if expected_keep_ids is None else frozenset(expected_keep_ids))
+        self.keep_scope_validator = keep_scope_validator
         self.run_id = run_id
         self.output_settings = settings
         self.app_data_dir=Path(app_data_dir)
@@ -389,7 +393,15 @@ class TransferPlanDialog(QDialog):
     def _target_changed(self, *_args):
         keep = self.selection_box.currentData()
         self.target_label = "ảnh đạt" if keep else "ảnh lỗi"
-        self._listed_records = [r for r in self.records if record_outcome(r) is keep]
+        selection_error = None
+        try:
+            if keep is True and self.keep_excluded_keys:
+                self._listed_records = self._selection()
+            else:
+                self._listed_records = [r for r in self.records if record_outcome(r) is keep]
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self._listed_records = []
+            selection_error = str(exc)
         self.review_files.setText(f"Danh sách {self.target_label} · {len(self._listed_records)}")
         self.review_files.setChecked(False)
         if self.output_settings is not None and self.source_root is not None:
@@ -401,6 +413,8 @@ class TransferPlanDialog(QDialog):
                 name = ""
             self.folder_name.setText(name)
         self._configuration_changed()
+        if selection_error:
+            self.summary_label.setText(selection_error)
 
     def _show_files(self, show):
         self.file_list.clear()
@@ -627,7 +641,11 @@ class TransferPlanDialog(QDialog):
     def _selection(self):
         records = self.records_provider() if self.records_provider is not None else self.records
         expected_keep = self.selection_box.currentData()
-        return [item for item in records if record_outcome(item) is expected_keep]
+        from .review_filters import select_export_records
+        if expected_keep is True and self.keep_excluded_keys and self.keep_scope_validator is not None:
+            self.keep_scope_validator(records)
+        return select_export_records(records, keep=expected_keep, excluded_keys=self.keep_excluded_keys,
+                                     expected_keep_ids=self.expected_keep_ids)
 
     def _destination(self):
         base = Path(self.destination_edit.text().strip())
@@ -688,9 +706,12 @@ class TransferPlanDialog(QDialog):
             return False
         if not self._decision_matches(plan):
             return False
+        logical = (f"{len(self.expected_keep_ids)} ảnh · "
+                   if self.selection_box.currentData() is True and self.keep_excluded_keys
+                   and self.expected_keep_ids is not None else "")
         answer=QMessageBox.question(
             self,"Xác nhận COPY",
-            f"{self.selection_box.currentText()}: sao chép {len(plan.members)} tệp tới "
+            f"{self.selection_box.currentText()}: sao chép {logical}{len(plan.members)} tệp tới "
             f"{plan.dest_root} sau khi xác minh SHA-256? "
             "Ảnh gốc sẽ không bị xóa. Nếu lỗi, kiểm tra journal trước khi thử lại.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,

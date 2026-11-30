@@ -831,7 +831,7 @@ class ProfileEditor(QDialog):
             QMessageBox.warning(self, "Không thể áp dụng", str(exc))
             return
         self.win.settings = settings
-        self.win.model.replace(updated)
+        self.win.model.replace(updated, reset_exclusions=True)
         self.win._refresh_counters()
         self.c.show_history(settings)
         self.changes.setPlainText("Đã áp dụng cho phiên này.")

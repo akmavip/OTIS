@@ -309,6 +309,9 @@ class GalleryActions(QObject):
             elif row.status == "OK":
                 review_count += 1
         self.review_count = review_count
+        if w.model.excluded_keep_keys and w.model.filter_index is not None:
+            from .review_filters import eligible_keep_ids
+            counts[True] = len(eligible_keep_ids(w.model.filter_index, w.model.excluded_keep_keys))
         self.counts = counts[True], counts[False]
         self.stale_targets = stale
 
