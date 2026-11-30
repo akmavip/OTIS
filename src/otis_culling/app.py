@@ -3030,6 +3030,7 @@ class MainWindow(QMainWindow):
         expected = identity()
         worker = ReclassificationWorker(
             self.model.analyses, settings=draft, parent=self,
+            identity_cache_path=self.session_store.root / "analysis-checkpoints.db",
             require_current_evidence=require_current_evidence,
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )

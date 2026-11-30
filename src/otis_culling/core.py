@@ -156,9 +156,11 @@ def policy_disposition(status, decision, quality):
     delivery = quality.get("delivery_v9", {})
     profile = quality.get("policy_result", {}).get("profile", {})
     if (action == "keep" and decision.override is None and not quality.get("merge_protected")
+            and profile.get("id") == "otis" and profile.get("mode") == "less_review"
             and profile.get("delivery_context_version") == 1
             and profile.get("delivery_options", {}).get("enabled") is True
             and delivery.get("version") == 1 and delivery.get("context_id")
+            and not delivery.get("suspended")
             and delivery.get("reason") in {"SMALL_POSE_VARIANT", "CONTEXT_CAP", "DELIVERY_BUDGET"}
             and delivery.get("replacement_asset_id") and delivery["replacement_asset_id"] != decision.asset_id):
         return "reject", delivery["reason"]

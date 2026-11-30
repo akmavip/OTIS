@@ -36,8 +36,10 @@ def identity_key(source_sha, scope, face_id, box, *, model_sha=MODEL_SHA, prepro
 
 
 class IdentityCache:
-    def __init__(self, connection):
+    def __init__(self, connection, *, create=True):
         self.db = connection
+        if not create:
+            return
         with atomic_write(self.db):
             self.db.execute("""CREATE TABLE IF NOT EXISTS face_identity_v9_v1(
                 cache_key TEXT PRIMARY KEY, vector BLOB NOT NULL, digest TEXT NOT NULL,

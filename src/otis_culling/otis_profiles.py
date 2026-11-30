@@ -137,6 +137,14 @@ def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_versi
     return result
 
 
+def factory_delivery_only(old, new):
+    """The default profile permits only its dedicated Phase 2 options to change."""
+    return (delivery_options(old) is not None and new.get("delivery_context_version") == 1
+            and isinstance(new.get("delivery_options"), dict)
+            and {k:v for k,v in old.items() if k != "delivery_options"}
+                == {k:v for k,v in new.items() if k != "delivery_options"})
+
+
 def rule_actions(code, policy_version):
     allowed = ["keep", "review"]
     if (code in LEGACY_REJECTABLE or code in {"CONFIRMED_DUPLICATE", "SAME_MOMENT"}
@@ -237,7 +245,7 @@ class ProfileStore:
                 snapshot["rules"][rule].update(values)
         return snapshot
 
-    def save_factory_delivery(self, draft):
+    def save_factory_delivery(self, draft, *, expected=None):
         """The only editable fields on the protected factory Less Review profile."""
         from .domain.settings import validate_decision_policy
         validate_decision_policy(draft)
@@ -245,6 +253,9 @@ class ProfileStore:
         if options is None:
             raise ValueError("INVALID_SETTING:delivery_scope")
         with atomic_write(self.db):
+            current = self.snapshot(FACTORY, "less_review")
+            if not factory_delivery_only(current, draft) or (expected is not None and current != expected):
+                raise ValueError("INVALID_SETTING:factory_delivery_changed")
             self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",
                             (json.dumps(options, sort_keys=True),))
         return FACTORY

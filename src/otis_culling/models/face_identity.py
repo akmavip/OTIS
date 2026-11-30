@@ -105,7 +105,7 @@ class IdentityRun:
         self.count=0
         if store is not None and getattr(store,"connection",None) is not None:
             try:
-                self.cache=IdentityCache(store.connection)
+                self.cache=IdentityCache(store.connection, create=not cached_only)
             except sqlite3.Error:
                 pass
 

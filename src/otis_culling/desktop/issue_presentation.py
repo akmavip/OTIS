@@ -205,6 +205,13 @@ RELATION_MEANINGS = {
     "Ảnh đối chiếu": "Tấm liên quan nằm ngoài bộ lọc hiện tại và không được tính vào số của tab.",
 }
 
+DELIVERY_LABELS = {
+    "SMALL_POSE_VARIANT": "Biến thể nhỏ cùng dáng chụp",
+    "CONTEXT_CAP": "Thu gọn theo hạn mức cụm chụp",
+    "DELIVERY_BUDGET": "Thu gọn ảnh bổ sung theo mục tiêu giao ảnh",
+}
+
+
 def policy_explanation(record):
     result = record.quality_evidence.get("policy_result")
     if not result:
@@ -226,8 +233,12 @@ def policy_explanation(record):
              "COORDINATED_POSE":"Động tác chung của cả nhóm", "NO_CONFIRMED_DEFECT":"Chưa thấy lỗi rõ trên chủ thể",
              "STALE_MEASUREMENTS":"Phép đo cần cập nhật", "PENDING":"Chờ phân tích"}
     relation = record.quality_evidence.get("burst_v3", {})
+    names.update(DELIVERY_LABELS)
     names["COMPACT_SHOOT"] = relation.get("compact_reason") or "Thu gọn cùng lượt chụp (tối đa 2 ảnh)"
     lines = [action + " · " + names.get(reason, reason)]
+    delivery=record.quality_evidence.get("delivery_v9",{})
+    if reason in DELIVERY_LABELS or (reason in {"CONFIRMED_DUPLICATE","SAME_MOMENT"} and delivery.get("legacy_representative_id") and not delivery.get("suspended")):
+        lines.append("Đã giữ " + delivery.get("replacement_name",""))
     if reason == "COMPACT_SHOOT":
         lines.append("Đã giữ " + record.quality_evidence.get("burst_v3",{}).get("replacement_name",""))
     profile_info = [profile.get("name"), MODE_LABELS.get(profile.get("mode"))]

@@ -40,6 +40,11 @@ def comparison_record(record, lookup, records, focus_issue=None):
     rel = record.quality_evidence.get("burst_v3", {})
     if rel.get("state") == "PROVISIONAL":
         return None
+    delivery=record.quality_evidence.get("delivery_v9",{})
+    if not delivery.get("suspended") and delivery.get("replacement_asset_id") and disposition(record)=="reject":
+        target=lookup(delivery["replacement_asset_id"])
+        if target is not None and disposition(target)=="keep":
+            return target
     replacement = rel.get("replacement_asset_id")
     if rel.get("compact_rejected") and replacement:
         target = lookup(replacement)
@@ -159,6 +164,12 @@ def detail_summary(record, peer):
                         "Bạn có muốn giữ khoảnh khắc này?")
         return "Cần duyệt · " + question
     if action == "reject":
+        if reason in {"SMALL_POSE_VARIANT","CONTEXT_CAP","DELIVERY_BUDGET"}:
+            from .issue_presentation import DELIVERY_LABELS
+            return "Bỏ · " + DELIVERY_LABELS[reason] + ". Đã giữ " + quality.get("delivery_v9",{}).get("replacement_name","")
+        delivery=quality.get("delivery_v9",{})
+        if reason in {"CONFIRMED_DUPLICATE","SAME_MOMENT"} and not delivery.get("suspended") and delivery.get("legacy_representative_id"):
+            return "Bỏ ảnh dư · Đã giữ " + delivery.get("replacement_name","")
         if reason == "COMPACT_SHOOT":
             return "Bỏ · Thu gọn cùng lượt chụp. Đã giữ " + rel.get("replacement_name","")
         kept_peer = (rel.get("state") in ("CONFIRMED", "MOMENT") and peer is not None

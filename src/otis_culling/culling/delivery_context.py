@@ -188,6 +188,9 @@ def _relation(a,b,vectors):
 
 
 def _contexts(records,options,identity,cancel):
+    validated=getattr(identity,"validated_ids",None)
+    # Refilter may not trust an old snapshot without current source/model evidence.
+    # Keep invalid rows as boundaries instead of filtering them out of the timeline.
     for stream in chronological_runs(records):
         # Bound vectors to active chronological episode; do not retain album-wide arrays.
         active=[]
@@ -200,6 +203,13 @@ def _contexts(records,options,identity,cancel):
         while i<len(stream):
             _check(cancel)
             sec,row=stream[i]
+            if validated is not None and _key(row) not in validated:
+                if active:
+                    yield [r for _,r in active],vectors
+                active=[]
+                vectors=EpisodeEvidence(cancel,False)
+                i+=1
+                continue
             load(row)
             if not active:
                 active=[(sec,row)]
@@ -219,8 +229,9 @@ def _contexts(records,options,identity,cancel):
             # when the next frame directly confirms the same complete roster.
             if len(active)+2<=MAX_CONTEXT and within(sec) and i+1<len(stream) and _valid(row):
                 t,next_row=stream[i+1]
-                load(next_row)
-                if (within(t) and t-sec<=options["context_gap_s"] and _relation(anchor,next_row,vectors)
+                if validated is None or _key(next_row) in validated:
+                    load(next_row)
+                if ((validated is None or _key(next_row) in validated) and within(t) and t-sec<=options["context_gap_s"] and _relation(anchor,next_row,vectors)
                         and _relation(last,next_row,vectors)
                         and _visual(last,row) and _visual(row,next_row)
                         and bridged_occlusion(last.quality_evidence[ROSTER],row.quality_evidence[ROSTER],
@@ -368,7 +379,9 @@ def _publish(plan,options,sets):
         d=dict(version=1,context_id=plan["context"],pose_group_id=plan["pose_of"].get(k),
                roster_type=plan["kind"],roster_confidence="VERIFIED_CONTEXT",
                actual_count=plan["count"],visible_count=r.quality_evidence[ROSTER]["visible_count"],
-               cap=plan["cap"],rank=ranks.get(k),options=deepcopy(options))
+               cap=plan["cap"],rank=ranks.get(k),options=deepcopy(options),
+               legacy_set_id=_set_id(r),
+               legacy_rep_id=r.quality_evidence.get("burst_v3",{}).get("representative_id"))
         if k in plan["drops"]:
             reason,peer=plan["drops"][k]
             d.update(reason=reason,replacement_asset_id=peer,replacement_name=by_id[peer].asset.path.name)
@@ -441,3 +454,125 @@ def apply_delivery_contexts(records,settings,identity=None,should_cancel=None):
     # One deterministic run-level summary; no per-record copy of album IDs.
     if records:
         min(records,key=_key).quality_evidence["delivery_summary_v9"]=summary
+
+def _base(row):
+    from ..core import _policy_disposition_without_delivery
+    if not row.quality_evidence.get("policy_result"):
+        return disposition(row), None
+    return _policy_disposition_without_delivery(row.status,row.decision,row.quality_evidence)
+
+
+def _signature(row):
+    return (_set_id(row),row.quality_evidence.get("burst_v3",{}).get("representative_id"))
+
+
+def reconcile_delivery(records):
+    """Recheck stored direct evidence after manual locks, without new comparisons.
+
+    Never rerank an unrelated context. Suspension retains proof for Undo/Redo;
+    structural scene/role/merge refresh uses explicit invalidation instead.
+    """
+    by_id={_key(r):r for r in records}
+    rows=[r for r in records if r.quality_evidence.get(KEY)]
+    for r in rows:
+        data=r.quality_evidence[KEY]
+        if data.get("reason") not in REASONS:
+            continue
+        target=by_id.get(data.get("replacement_asset_id"))
+        peer=target.quality_evidence.get(KEY,{}) if target else {}
+        valid=(target is not None and target is not r and peer.get("context_id")==data.get("context_id")
+               and _base(r)[0]=="keep" and r.decision.override is None
+               and _base(target)[0]=="keep" and not target.quality_evidence.get("merge_protected")
+               and not peer.get("reason") and _replacement_eligible(target)
+               and _signature(r)==(data.get("legacy_set_id"),data.get("legacy_rep_id"))
+               and _signature(target)==(peer.get("legacy_set_id"),peer.get("legacy_rep_id")))
+        data["suspended"]=not valid
+    for r in rows:
+        data=r.quality_evidence[KEY]
+        original=data.get("legacy_representative_id")
+        if original:
+            rep=by_id.get(original)
+            target=by_id.get(data.get("replacement_asset_id"))
+            info=rep.quality_evidence.get(KEY,{}) if rep else {}
+            data["suspended"]=not (rep and target and info.get("reason") in REASONS
+                and not info.get("suspended") and _signature(r)[1]==original
+                and info.get("replacement_asset_id")==_key(target) and disposition(target)=="keep")
+        _sync(r)
+
+
+def delivery_closure(records, staged):
+    """Linear index + dependency BFS for context, legacy set and replacement."""
+    from collections import deque
+    originals={_key(r):r for r in records}
+    changes={_key(r):r for r in staged}
+    relation_index=defaultdict(set)
+    links=defaultdict(set)
+    keys_by_id=defaultdict(set)
+    for r in (*originals.values(),*changes.values()):
+        k=_key(r)
+        data=r.quality_evidence.get(KEY,{})
+        if data.get("context_id"):
+            keys_by_id[k].add(("context",data["context_id"]))
+        if _set_id(r):
+            keys_by_id[k].add(("set",_set_id(r)))
+        if data.get("replacement_asset_id"):
+            target=data["replacement_asset_id"]
+            links[k].add(target)
+            links[target].add(k)
+    for k,keys in keys_by_id.items():
+        for key in keys:
+            relation_index[key].add(k)
+    queue=deque(changes)
+    seen=set(changes)
+    expanded=set()
+    while queue:
+        k=queue.popleft()
+        neighbors=set(links[k])
+        for key in keys_by_id[k]-expanded:
+            expanded.add(key)
+            neighbors.update(relation_index[key])
+        for other in neighbors-seen:
+            if other in originals or other in changes:
+                seen.add(other)
+                queue.append(other)
+    return seen
+
+
+def stage_delivery_changes(records, staged, *, invalidate=False, existing=()):
+    """Clone affected rows before writes, preserve original run snapshot.
+
+    If a local scene/subject/merge edit changes evidence, invalidate only
+    the entire old dependent context, not a newly re-ranked partial scene.
+    """
+    staged=list(staged)
+    changes={_key(r):r for r in existing}
+    changes.update((_key(r),r) for r in staged)
+    if not staged:
+        return list(changes.values())
+    originals={_key(r):r for r in records}
+    affected=delivery_closure(records,staged)
+    has_context=any((changes.get(k) or originals.get(k)).quality_evidence.get(KEY)
+               or (originals.get(k) is not None and originals[k].quality_evidence.get(KEY))
+               for k in affected)
+    for k in sorted(affected if has_context else ()):
+        item=changes.get(k) or originals.get(k)
+        if item is not None:
+            changes[k]=deepcopy(item)
+    peers=[changes[k] for k in sorted(affected) if k in changes] if has_context else []
+    if invalidate:
+        for r in peers:
+            clear_delivery(r)
+    else:
+        reconcile_delivery(peers)
+    # Refresh only aggregate metadata (not ranking) for the current run.
+    summary=next((r for r in records if "delivery_summary_v9" in r.quality_evidence),None)
+    if summary is not None:
+        key=_key(summary)
+        item=deepcopy(changes.get(key) or summary)
+        data=deepcopy(item.quality_evidence.get("delivery_summary_v9")
+                      or summary.quality_evidence["delivery_summary_v9"])
+        data.update(final_keep=sum(disposition(changes.get(_key(r),r))=="keep" for r in records),
+                    reason="MANUAL_OR_CONTEXT_EDIT")
+        item.quality_evidence["delivery_summary_v9"]=data
+        changes[key]=item
+    return list(changes.values())

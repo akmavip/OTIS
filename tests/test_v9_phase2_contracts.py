@@ -210,5 +210,106 @@ class G3Contracts(unittest.TestCase):
         self.assertEqual(policy_disposition("OK",d,q),("review","MERGE_SOURCE"))
 
 
+
+class G4Contracts(unittest.TestCase):
+    def test_factory_edit_and_snapshot(self):
+        from otis_culling.otis_profiles import factory_delivery_only
+        with sqlite3.connect(":memory:", isolation_level=None) as db:
+            store=ProfileStore(db,CullingSettings())
+            old=store.snapshot("otis","less_review")
+            draft=deepcopy(old)
+            draft["delivery_options"]["solo_cap"]=6
+            self.assertTrue(factory_delivery_only(old,draft))
+            self.assertEqual(store.save_factory_delivery(draft,expected=old),"otis")
+            self.assertEqual(store.snapshot("otis","less_review"),draft)
+            self.assertEqual(old["delivery_options"]["solo_cap"],5)
+            with self.assertRaises(ValueError):
+                store.save_factory_delivery(old,expected=old)
+            changed=deepcopy(draft)
+            changed["params"]["eye_sensitivity"]=0
+            self.assertFalse(factory_delivery_only(draft,changed))
+            with self.assertRaises(ValueError):
+                store.save_factory_delivery(changed)
+            self.assertIsNone(delivery_options(store.snapshot("otis","cautious")))
+
+    def test_manual_closure_history_and_outcome(self):
+        import tempfile
+        from otis_culling.core import PhotoDecision, disposition, record_outcome
+        from otis_culling.engine import PhotoAnalysis
+        from otis_culling.culling.delivery_context import KEY, stage_delivery_changes
+        from otis_culling.culling.scenes import stage_related_choices
+        from otis_culling.storage.session_catalog import SessionCatalog
+        profile=factory_snapshot("less_review")
+        settings=CullingSettings(workflow_version=3,decision_policy=profile,eye_sensitivity=0,blur_sensitivity=0)
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            def row(k, context=None, target=None):
+                (root/(k+".jpg")).write_bytes(b"fixture-not-an-image")
+                a=PhotoAsset(k,root/(k+".jpg"),root,k+".jpg")
+                r=PhotoAnalysis(asset=a,decision=PhotoDecision(asset_id=k),status="OK",workflow_version=3)
+                r.quality_evidence={"policy_result":{"profile":deepcopy(profile),"action":"keep","winning":"NO_ISSUE"}}
+                if context:
+                    r.quality_evidence[KEY]={"version":1,"context_id":context,"legacy_set_id":None,"legacy_rep_id":None}
+                if target:
+                    r.quality_evidence[KEY].update(reason="CONTEXT_CAP",replacement_asset_id=target,replacement_name=target+".jpg")
+                return r
+            a,b,c=row("a","ctx","b"),row("b","ctx"),row("c","other")
+            a.quality_evidence["delivery_summary_v9"]={"version":1,"denominator":3,"final_keep":2}
+            rows=[a,b,c]
+            self.assertEqual([record_outcome(r) for r in rows],[False,True,True])
+            catalog=SessionCatalog(root/"fixture.db")
+            try:
+                entry=catalog.record_run(root,None,source_mode=settings.source_mode,records=rows,settings=settings)
+                changed=deepcopy(b);changed.decision.override=False
+                staged=stage_related_choices(rows,[changed])
+                by_id={r.asset.asset_id:r for r in staged}
+                self.assertEqual(set(by_id),{"a","b"})
+                self.assertTrue(by_id["a"].quality_evidence[KEY]["suspended"])
+                self.assertEqual(record_outcome(by_id["a"]),True)
+                self.assertEqual(record_outcome(a),False)
+                catalog.update_decisions(entry.run_id,staged,manual_review=True,manual_asset_ids={"b"})
+                loaded=list(catalog.load_run(entry.run_id))
+                restored={r.asset.asset_id:r for r in loaded}
+                self.assertTrue(restored["a"].quality_evidence[KEY]["suspended"])
+                self.assertEqual([record_outcome(restored[k]) for k in "abc"],[True,False,True])
+                undo=deepcopy(restored["b"]);undo.decision.override=None
+                staged=stage_related_choices(loaded,[undo])
+                by_id={r.asset.asset_id:r for r in staged}
+                self.assertEqual(record_outcome(by_id["a"]),False)
+                self.assertFalse(by_id["a"].quality_evidence[KEY]["suspended"])
+                invalidated=stage_delivery_changes(loaded,[deepcopy(restored["b"])],invalidate=True)
+                self.assertTrue(all(KEY not in r.quality_evidence for r in invalidated))
+                self.assertIn(KEY,restored["a"].quality_evidence)
+            finally:
+                catalog.close()
+
+    def test_cache_readonly_and_missing(self):
+        import tempfile
+        from unittest.mock import patch
+        from otis_culling.models.face_identity import IdentityRun
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"fixture.db"
+            db=sqlite3.connect(path,isolation_level=None)
+            cache=IdentityCache(db)
+            a=PhotoAsset("a",Path("fixture/a.jpg"),Path("fixture"),"a.jpg")
+            box=[.1,.1,.2,.2]
+            from hashlib import sha256
+            key=identity_key("a"*64,sha256(str(a.root).encode()).hexdigest(),"face-0",box)
+            cache.put_many({key:np.ones(128)})
+            db.close()
+            db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)
+            try:
+                record=SimpleNamespace(asset=a,status="OK",quality_evidence={},diagnostics=[],
+                    source_fingerprints={str(a.path):{"sha256":"a"*64}},
+                    face_evidence={"face_observations":[{"face_id":"face-0","validity":"VALID","face_region":box}]})
+                with patch("otis_culling.models.face_identity.SFaceAdapter",side_effect=AssertionError("must not initialize model")):
+                    run=IdentityRun(SimpleNamespace(connection=db),cached_only=True)
+                    self.assertIn("face-0",run.collect(record))
+                    self.assertEqual(IdentityRun(cached_only=True).collect(record),{})
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM face_identity_v9_v1").fetchone()[0],1)
+            finally:
+                db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

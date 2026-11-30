@@ -448,6 +448,13 @@ class SessionCatalog:
                 if manual_review and "burst_v3" in record.quality_evidence:
                     # A review can change a whole confirmed set's representative.
                     obj.setdefault("quality_evidence", {})["burst_v3"] = record.quality_evidence["burst_v3"]
+                if manual_review:
+                    quality = obj.setdefault("quality_evidence", {})
+                    for key in ("delivery_v9","delivery_summary_v9"):
+                        if key in record.quality_evidence:
+                            quality[key] = record.quality_evidence[key]
+                        else:
+                            quality.pop(key, None)
                 if persist_retouch:
                     # Only these plan fields can change as a consequence of a manual
                     # reject or its undo. Keep the saved source measurements intact.

@@ -289,7 +289,9 @@ def open_scene_editor(detail):
     scene_id = record.quality_evidence.get("burst_v3", {}).get("scene_id")
     members = [r for r in window.model.analyses if r.quality_evidence.get("burst_v3", {}).get("scene_id") == scene_id] if scene_id else [record]
     run_id = window._active_catalog_run_id
-    expected = {r.asset.asset_id: r.decision.revision for r in members}
+    from ..culling.delivery_context import delivery_closure, stage_delivery_changes
+    closure = delivery_closure(window.model.analyses,members)
+    expected = {r.asset.asset_id: r.decision.revision for r in window.model.analyses if r.asset.asset_id in closure}
     dialog = SceneSubjectDialog(record, members, detail)
     def save():
         try:
@@ -309,7 +311,9 @@ def open_scene_editor(detail):
                 from ..culling.scenes import refresh_scene_variants
                 protect_complementary_sources(staged)
                 refresh_scene_variants(staged, window.settings)
+            staged=stage_delivery_changes(window.model.analyses,staged,invalidate=True)
             for row in staged:
+                expected.setdefault(row.asset.asset_id,row.decision.revision)
                 row.decision.revision += 1
             window.session_catalog.update_decisions(run_id, staged, expected_revisions=expected, persist_analysis=True)
             for row in staged:

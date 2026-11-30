@@ -38,13 +38,14 @@ class ReclassificationWorker(QThread):
     cancelled = Signal()
 
     def __init__(self, records, *, settings=None, model_paths=None,
-                 require_current_evidence=False, source_scope=None, parent=None):
+                 require_current_evidence=False, source_scope=None, identity_cache_path=None, parent=None):
         super().__init__(parent)
         self._records = tuple(_snapshot_record(record) for record in records)
         self._settings = deepcopy(settings)
         self._model_paths = tuple(model_paths) if model_paths is not None else None
         self._require_current_evidence = require_current_evidence
         self._source_scope = source_scope
+        self._identity_cache_path = identity_cache_path
         self.cancel_token = CancelToken()
         self.contexts = None
         self.updated_records = None
@@ -84,7 +85,8 @@ class ReclassificationWorker(QThread):
                     raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi hoặc không thể kiểm tra.")
             if self._settings is not None and not self.is_cancelled():
                 self.updated_records = CachedReclassifier().reclassify(
-                    self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled
+                    self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
+                    identity_cache_path=self._identity_cache_path
                 )
         except FingerprintCancelled:
             self.cancel_token.cancel()

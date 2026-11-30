@@ -68,7 +68,8 @@ def apply_merge_state(records, staged, merge, settings):
         rerank[key] = row
     include_scene_peers(records, rerank, changes)
     _refresh_decisions(rerank.values(), settings)
-    return list(rerank.values())
+    from .delivery_context import stage_delivery_changes
+    return stage_delivery_changes(records,list(rerank.values()),invalidate=True)
 
 
 
@@ -379,7 +380,9 @@ def stage_review_plans(records, staged, changed_ids, settings):
     if rerank:
         include_scene_peers(records, rerank, by_id)
         _refresh_decisions(rerank.values(), settings)
-        by_id.update(rerank)
+        from .delivery_context import stage_delivery_changes
+        invalidated=stage_delivery_changes(records,list(rerank.values()),invalidate=True,existing=by_id.values())
+        by_id.update((_r.asset.asset_id,_r) for _r in invalidated)
     return list(by_id.values()), bool(rerank)
 
 
@@ -430,6 +433,8 @@ def save_plan(catalog, run_id, records, settings, plan=None, *, undo=False):
         include_scene_peers(all_rows, rerank, {})
         staged = list(rerank.values())
         _refresh_decisions(staged, settings)
+        from .delivery_context import stage_delivery_changes
+        staged=stage_delivery_changes(all_rows,staged,invalidate=True)
         old_revisions = {r.asset.asset_id: r.decision.revision for r in staged}
         for r in staged:
             r.decision.revision += 1

@@ -45,7 +45,8 @@ class CachedReclassifier:
     IMAGE_ISSUES = frozenset({"BLUR_SUSPECTED_GLOBAL", "DARK_IMAGE", "MOTION_BLUR"})
 
     def reclassify(self,cached:Sequence[PhotoAnalysis],settings:CullingSettings,
-                   *,contexts:Mapping[str,EvidenceContext]|None=None, should_cancel=None)->list[PhotoAnalysis]:
+                   *,contexts:Mapping[str,EvidenceContext]|None=None, should_cancel=None,
+                   identity_cache_path=None)->list[PhotoAnalysis]:
         updated=deepcopy(list(cached))
         for record in updated:
             if should_cancel and should_cancel():
@@ -54,6 +55,8 @@ class CachedReclassifier:
             record.quality_evidence.pop("policy_result", None)
             # A new technical decision below supersedes the old pre-group decision.
             record.quality_evidence.pop("burst_v3", None)
+            for key in ("delivery_v9", "delivery_roster_v9", "delivery_summary_v9"):
+                record.quality_evidence.pop(key, None)
             record.decision.issues.discard("DUPLICATE")
             record.decision.reason_codes=[
                 code for code in record.decision.reason_codes
@@ -157,5 +160,28 @@ class CachedReclassifier:
         from ..models.embeddings import CandidateVerifier
         verifier = (CandidateVerifier.configured(cached_only=True)
                     if any(r.quality_evidence.get("group_embedding") for r in updated) else None)
-        DuplicateService(verifier, should_cancel=should_cancel).apply_groups(updated, settings)
+        from ..otis_profiles import delivery_enabled
+        if delivery_enabled(settings):
+            import sqlite3
+            from pathlib import Path
+            from types import SimpleNamespace
+            from ..models.face_identity import IdentityRun
+            db = None
+            try:
+                if identity_cache_path is not None and Path(identity_cache_path).is_file():
+                    try:
+                        db = sqlite3.connect(Path(identity_cache_path).resolve().as_uri()+"?mode=ro",
+                                             uri=True, timeout=2)
+                    except sqlite3.Error:
+                        pass
+                # V9_PHASE2: no SFace inference or cache writes while refiltering.
+                identity = IdentityRun(SimpleNamespace(connection=db), cached_only=True, should_cancel=should_cancel)
+                identity.validated_ids = {r.asset.asset_id for r in updated
+                    if (context := (contexts or {}).get(r.asset.asset_id)) is not None and context.matches(r)}
+                DuplicateService(verifier, should_cancel=should_cancel, identity_run=identity).apply_groups(updated, settings)
+            finally:
+                if db is not None:
+                    db.close()
+        else:
+            DuplicateService(verifier, should_cancel=should_cancel).apply_groups(updated, settings)
         return updated

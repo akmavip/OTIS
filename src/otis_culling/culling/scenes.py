@@ -29,6 +29,11 @@ def duplicate_group_name(record):
 
 def relation_label(record):
     rel = record.quality_evidence.get(KEY, {})
+    delivery = record.quality_evidence.get("delivery_v9",{})
+    if (delivery.get("reason") or delivery.get("legacy_representative_id")) and not delivery.get("suspended") and record.decision.override is None:
+        from ..core import disposition
+        if disposition(record)=="reject":
+            return "Thu gọn cụm chụp · Đã giữ " + delivery.get("replacement_name","")
     if rel.get("compact_rejected") and record.decision.override is None:
         from ..core import disposition
         if disposition(record) == "reject":
@@ -207,14 +212,33 @@ def resolve_manual_choices(records):
     if any(r.quality_evidence.get(KEY,{}).get("compact_shoot_id") for r in records):
         from .compact_shoot import resolve_compact_choices
         resolve_compact_choices(records)
+    from .delivery_context import reconcile_delivery
+    reconcile_delivery(records)
+    for r in records:
+        summary=r.quality_evidence.get("delivery_summary_v9")
+        if summary is not None:
+            from ..core import disposition
+            final=sum(disposition(peer)=="keep" for peer in records)
+            if final != summary["final_keep"]:
+                summary.update(final_keep=final, reason="MANUAL_OR_CONTEXT_EDIT")
 
 
 def stage_related_choices(records, staged):
     """Stage affected peers inside the same catalog transaction as the manual edit."""
+    from .delivery_context import delivery_closure, stage_delivery_changes, KEY as DELIVERY
+    staged = list(staged)
+    affected=delivery_closure(records,staged)
+    if any(r.asset.asset_id in affected and r.quality_evidence.get(DELIVERY) for r in records):
+        from copy import deepcopy
+        current={r.asset.asset_id:r for r in staged}
+        for r in records:
+            if r.asset.asset_id in affected and r.asset.asset_id not in current:
+                current[r.asset.asset_id]=deepcopy(r)
+        staged=list(current.values())
     sets = {r.quality_evidence.get(KEY, {}).get('set_id') for r in staged} - {None}
     compact = {r.quality_evidence.get(KEY, {}).get('compact_shoot_id') for r in staged} - {None}
     if not sets and not compact:
-        return staged
+        return stage_delivery_changes(records,staged)
     if compact:
         sets.update(r.quality_evidence.get(KEY,{}).get("set_id") for r in records
                     if r.quality_evidence.get(KEY,{}).get("compact_shoot_id") in compact)
@@ -239,7 +263,7 @@ def stage_related_choices(records, staged):
     if compact:
         from .compact_shoot import resolve_compact_choices
         resolve_compact_choices(list(changes.values()))
-    return list(changes.values())
+    return stage_delivery_changes(records,list(changes.values()))
 
 
 def _variant_pair_finding(evidence):
@@ -259,6 +283,10 @@ def _variant_pair_finding(evidence):
 
 
 def refresh_scene_variants(records, settings, *, should_cancel=None, compact=True):
+    from .delivery_context import clear_delivery
+    for row in records:
+        if row.quality_evidence.get("delivery_v9"):
+            clear_delivery(row)
     from .ranker import rank_group
     from .groups import DuplicateGroup
     from .moments import STYLES, compare_moment

@@ -16,8 +16,28 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, policy_schema, rule_actions, snapshot_settings,
+    factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
+from ..domain.settings import DELIVERY_DEFAULTS
+
+DELIVERY_FIELDS = {
+    "solo_cap": ("Tối đa ảnh đơn / cụm", 2, 10, " ảnh"),
+    "duo_cap": ("Tối đa ảnh đôi / cụm", 1, 10, " ảnh"),
+    "group_scene_cap": ("Tối đa ảnh nhóm hoặc cảnh / cụm", 1, 10, " ảnh"),
+    "context_gap_s": ("Khoảng gián đoạn cụm", 5, 90, " giây"),
+    "context_max_span_s": ("Thời lượng tối đa cụm", 30, 600, " giây"),
+    "target_min_percent": ("Mục tiêu đầu ra tối thiểu", 1, 100, "%"),
+    "target_max_percent": ("Mục tiêu đầu ra tối đa", 1, 100, "%"),
+}
+
+
+def delivery_lines(options):
+    if options is None:
+        return []
+    return ["Thu gọn theo cụm nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
+        f"{label}: {options[key]}{unit}" for key,(label,_,__,unit) in DELIVERY_FIELDS.items()]
+
 
 # label, limits, step, unit, interpretation
 NUMERIC = {
@@ -77,6 +97,8 @@ def button(text, slot):
 
 def describe_diff(old, new):
     lines = []
+    if old.get("delivery_options") != new.get("delivery_options"):
+        lines.extend(delivery_lines(new.get("delivery_options")) or ["Không dùng thu gọn theo cụm nội dung."])
     if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
         lines.append("Thu gọn cùng lượt chụp: " +
                      ("Bật" if new.get("v9_recipe_version") else "Tắt"))
@@ -195,7 +217,8 @@ class ProfileController:
                 self.history.setText(self.history.text() + " · Chưa lọc theo khoảnh khắc")
             template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
                                         variant_policy_version=saved.get("variant_policy_version", 0),
-                                        less_review_policy_version=saved.get("less_review_policy_version", 0))
+                                        less_review_policy_version=saved.get("less_review_policy_version", 0),
+                                        include_delivery="delivery_context_version" in saved)
             self.history.setToolTip("\n".join(describe_diff(template, saved)) or "Thông số gốc OTIS")
         else:
             self.history.setText("Phiên cũ · Chưa lọc theo khoảnh khắc")
@@ -210,6 +233,7 @@ class ProfileController:
         lines = ["Thu gọn cùng lượt chụp: " +
                  ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
                  f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
+        lines.extend(delivery_lines(saved.get("delivery_options")))
         for key, value in saved["params"].items():
             if key in NUMERIC:
                 label, _, _, _, unit, _ = NUMERIC[key]
@@ -299,6 +323,16 @@ class ProfileEditor(QDialog):
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
         self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
+        self.delivery_enabled = QCheckBox("Bật")
+        self.delivery_enabled.setToolTip("V9 Phase 2: chỉ áp dụng OTIS mặc định – Ít duyệt. Mục tiêu đầu ra là định hướng, không ép bỏ nội dung độc nhất.")
+        form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
+        self.delivery_inputs = {}
+        for key, (label, lo, hi, unit) in DELIVERY_FIELDS.items():
+            spin = QSpinBox()
+            spin.setRange(lo, hi)
+            spin.setSuffix(unit)
+            self.delivery_inputs[key] = spin
+            form.addRow(label, spin)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -346,6 +380,9 @@ class ProfileEditor(QDialog):
         self.modes.currentIndexChanged.connect(self.change_selection)
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
+        self.delivery_enabled.toggled.connect(self.update_diff)
+        for spin in self.delivery_inputs.values():
+            spin.valueChanged.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
                       w.toggled if isinstance(w,QCheckBox) else w.valueChanged)
@@ -389,6 +426,12 @@ class ProfileEditor(QDialog):
         self.v9_compact.setEnabled(policy_schema(snapshot) == 1 and snapshot.get("variant_policy_version", 0) == 0)
         self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
         choose(self.v9_cap, compact_cap(snapshot))
+        options = snapshot.get("delivery_options", DELIVERY_DEFAULTS)
+        allowed = delivery_options(self.original) is not None
+        self.delivery_enabled.setEnabled(allowed)
+        self.delivery_enabled.setChecked(allowed and options["enabled"])
+        for key, spin in self.delivery_inputs.items():
+            spin.setValue(options[key])
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -430,11 +473,14 @@ class ProfileEditor(QDialog):
 
     def draft(self):
         snapshot = deepcopy(self.original)
-        if self.v9_compact.isChecked() and self.v9_compact.isEnabled():
-            snapshot["v9_recipe_version"] = 1
-        else:
-            snapshot.pop("v9_recipe_version", None)
+        if self.delivery_enabled.isEnabled():
+            snapshot["delivery_options"] = dict(enabled=self.delivery_enabled.isChecked(),
+                                                 **{k:w.value() for k,w in self.delivery_inputs.items()})
         if self.v9_compact.isEnabled():
+            if self.v9_compact.isChecked():
+                snapshot["v9_recipe_version"] = 1
+            else:
+                snapshot.pop("v9_recipe_version", None)
             if self.v9_cap.currentData() == 1:
                 snapshot["compact_shoot_cap"] = 1
             else:
@@ -497,7 +543,12 @@ class ProfileEditor(QDialog):
         if self.loading:
             return
         from ..face import _tau
+        phase2 = self.delivery_enabled.isEnabled() and self.delivery_enabled.isChecked()
+        self.v9_compact.setEnabled(not phase2 and policy_schema(self.original) == 1
+                                   and self.original.get("variant_policy_version", 0) == 0)
         self.v9_cap.setEnabled(self.v9_compact.isEnabled() and self.v9_compact.isChecked())
+        for spin in self.delivery_inputs.values():
+            spin.setEnabled(phase2)
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
@@ -516,7 +567,11 @@ class ProfileEditor(QDialog):
                                    less_review_policy_version=self.original.get("less_review_policy_version", 0)))
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
-        custom_factory = snapshot["id"] == FACTORY and snapshot != self.original
+        delivery_only = factory_delivery_only(self.original, snapshot)
+        custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
+        if custom_factory and snapshot.get("delivery_options") != self.original.get("delivery_options"):
+            QMessageBox.warning(self, "Không thể lưu gu", "Hãy lưu riêng cấu hình cụm nội dung trên OTIS mặc định – Ít duyệt trước khi thay đổi các quy tắc khác.")
+            return
         needs_name = new or custom_factory or title == "Đổi tên"
         name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new or custom_factory else snapshot["name"])
                     if needs_name else (snapshot["name"], True))
@@ -525,7 +580,8 @@ class ProfileEditor(QDialog):
         try:
             with atomic_write(self.store.db):
                 if snapshot["id"] == FACTORY and not (new or custom_factory):
-                    identifier = FACTORY
+                    identifier = (self.store.save_factory_delivery(snapshot, expected=self.original)
+                                  if delivery_only and snapshot != self.original else FACTORY)
                 else:
                     identifier = self.store.save(snapshot, name, copy=new)
                 if default:
@@ -574,7 +630,7 @@ class ProfileEditor(QDialog):
     def save(self, default=False):
         draft = self.draft()
         learning = self.learn_preferences.isChecked()
-        self.persist(draft, "Lưu gu", new=(draft["id"] == FACTORY and draft != self.original),
+        self.persist(draft, "Lưu gu", new=(draft["id"] == FACTORY and draft != self.original and not factory_delivery_only(self.original, draft)),
                      default=default, learn_preferences=learning if learning != self.saved_learning else None)
 
     def examples(self):
