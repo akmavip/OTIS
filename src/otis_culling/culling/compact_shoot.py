@@ -6,12 +6,12 @@ from collections import defaultdict
 
 from ..core import disposition, policy_disposition
 from ..analysis import hamming_distance256
+from ..otis_profiles import compact_cap
 from .scenes import KEY, _id, has_deliverable_source
 from .v9_source import enabled, episode_pair, cancelled
 
-CAP = 2
 NEIGHBORS = 8
-FIELDS = ("compact_shoot_id", "compact_anchors", "compact_rank", "compact_rejected",
+FIELDS = ("compact_shoot_id", "compact_anchors", "compact_rank", "compact_shoot_cap", "compact_rejected",
           "replacement_asset_id", "replacement_name", "compact_reason")
 
 
@@ -78,6 +78,17 @@ def resolve_compact_choices(records):
     for members in groups.values():
         by_id = {r.asset.asset_id:r for r in members}
         anchor_ids = tuple(members[0].quality_evidence[KEY].get("compact_anchors",()))
+        # Use the stored episode cap, never today's selected Gu, for history
+        # and manual transactions. Legacy V9 has no field and means two.
+        try:
+            caps = {compact_cap(r.quality_evidence[KEY]) for r in members}
+        except ValueError:
+            caps = set()
+        if len(caps) != 1:
+            for r in members:
+                _sync(r)
+            continue
+        cap = caps.pop()
         available = [r for r in members if disposition(r)=="keep"]
         if not anchor_ids or any(i not in by_id for i in anchor_ids) or any(
                 r.asset.asset_id not in anchor_ids or not _safe(r) for r in available):
@@ -86,7 +97,7 @@ def resolve_compact_choices(records):
             continue
         ordered = sorted(available,key=lambda r:(r.quality_evidence[KEY]["compact_rank"],r.asset.asset_id))
         manual = [r for r in ordered if r.decision.override is True]
-        chosen = manual + [r for r in ordered if r.decision.override is None][:max(0,CAP-len(manual))]
+        chosen = manual + [r for r in ordered if r.decision.override is None][:max(0,cap-len(manual))]
         selected = {r.asset.asset_id for r in chosen}
         dropped = {r.asset.asset_id for r in ordered if r.asset.asset_id not in selected}
         if chosen:
@@ -102,7 +113,7 @@ def resolve_compact_choices(records):
                           and rel.get("representative_id") in dropped))):
                     rel.update(compact_rejected=True,replacement_asset_id=target.asset.asset_id,
                                replacement_name=target.quality_evidence[KEY].get("display_name",target.asset.path.name),
-                               compact_reason="Thu gọn cùng lượt chụp: giữ tối đa 2 ảnh đã xác minh.")
+                               compact_reason=f"Thu gọn cùng lượt chụp: giữ tối đa {cap} ảnh đã xác minh.")
         for r in members:
             _sync(r)
 
@@ -114,6 +125,7 @@ def apply_compact_shoots(records,settings,should_cancel=None):
             _sync(r)
     if not enabled(settings) or not settings.duplicate_sensitivity or settings.decision_policy["params"].get("moment_style")=="off":
         return
+    cap = compact_cap(settings.decision_policy)
     scenes = defaultdict(list)
     for r in records:
         rel = r.quality_evidence.get(KEY,{})
@@ -168,7 +180,7 @@ def apply_compact_shoots(records,settings,should_cancel=None):
             for k in ids:
                 for r in units[_unit(by_id[k])]:
                     rel=r.quality_evidence[KEY]
-                    rel.update(compact_shoot_id=identifier,compact_anchors=list(ids))
+                    rel.update(compact_shoot_id=identifier,compact_anchors=list(ids),compact_shoot_cap=cap)
                     if r.asset.asset_id==k:
                         rel["compact_rank"]=ranked.index(k)+1
     resolve_compact_choices(records)

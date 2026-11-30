@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
-    factory_snapshot, less_review_v7, policy_schema, rule_actions, snapshot_settings,
+    compact_cap, factory_snapshot, less_review_v7, policy_schema, rule_actions, snapshot_settings,
 )
 from ..storage.transactions import atomic_write
 
@@ -78,8 +78,10 @@ def button(text, slot):
 def describe_diff(old, new):
     lines = []
     if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
-        lines.append("Thu gọn cùng lượt chụp (tối đa 2 ảnh/lượt): " +
+        lines.append("Thu gọn cùng lượt chụp: " +
                      ("Bật" if new.get("v9_recipe_version") else "Tắt"))
+    if compact_cap(old) != compact_cap(new):
+        lines.append(f"Số ảnh tối đa mỗi lượt: {compact_cap(old)} → {compact_cap(new)}")
     for key, val in new["params"].items():
         before = old["params"].get(key)
         if before is None and key == "moment_style":
@@ -205,8 +207,9 @@ class ProfileController:
             QMessageBox.information(self.window, "Cấu hình của phiên", "Phiên này được tạo trước khi OTIS lưu gu có tên.")
             return
         saved = self.archived
-        lines = ["Thu gọn cùng lượt chụp (tối đa 2 ảnh/lượt): " +
-                 ("Bật" if saved.get("v9_recipe_version") else "Tắt")]
+        lines = ["Thu gọn cùng lượt chụp: " +
+                 ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
+                 f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
         for key, value in saved["params"].items():
             if key in NUMERIC:
                 label, _, _, _, unit, _ = NUMERIC[key]
@@ -289,9 +292,13 @@ class ProfileEditor(QDialog):
         for key, (label, choices) in CHOICES.items():
             self.inputs[key] = combo(choices)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
-        self.v9_compact = QCheckBox("Tối đa 2 ảnh/lượt")
-        self.v9_compact.setToolTip("V9: xác minh ảnh gốc cùng lượt chụp, giữ tối đa 2 ảnh tự động. Không đổi lựa chọn tay.")
+        self.v9_compact = QCheckBox("Bật")
+        self.v9_compact.setToolTip("V9: chỉ thu gọn lượt chụp đã xác minh. Không đổi lựa chọn tay.")
         form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
+        self.v9_cap = combo({1: "1 ảnh", 2: "2 ảnh"})
+        self.v9_cap.setObjectName("otis-compact-shoot-cap")
+        self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
+        form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -338,6 +345,7 @@ class ProfileEditor(QDialog):
         self.styles.currentIndexChanged.connect(self.change_selection)
         self.modes.currentIndexChanged.connect(self.change_selection)
         self.v9_compact.toggled.connect(self.update_diff)
+        self.v9_cap.currentIndexChanged.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
                       w.toggled if isinstance(w,QCheckBox) else w.valueChanged)
@@ -380,6 +388,7 @@ class ProfileEditor(QDialog):
         self.loading = True
         self.v9_compact.setEnabled(policy_schema(snapshot) == 1 and snapshot.get("variant_policy_version", 0) == 0)
         self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
+        choose(self.v9_cap, compact_cap(snapshot))
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -425,6 +434,11 @@ class ProfileEditor(QDialog):
             snapshot["v9_recipe_version"] = 1
         else:
             snapshot.pop("v9_recipe_version", None)
+        if self.v9_compact.isEnabled():
+            if self.v9_cap.currentData() == 1:
+                snapshot["compact_shoot_cap"] = 1
+            else:
+                snapshot.pop("compact_shoot_cap", None)
         for key, w in self.inputs.items():
             if key not in snapshot["params"]:
                 continue
@@ -483,6 +497,7 @@ class ProfileEditor(QDialog):
         if self.loading:
             return
         from ..face import _tau
+        self.v9_cap.setEnabled(self.v9_compact.isEnabled() and self.v9_compact.isChecked())
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])

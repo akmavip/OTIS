@@ -262,3 +262,102 @@ def test_compact_copy_plan_and_filter_counts(tmp_path):
         index.update(r)
     assert index.counts["KEEP"]["ANY"]==2
     assert index.counts["REJECT"]["why/COMPACT_SHOOT"]==1
+
+
+def test_patch_compact_cap_one_preserves_quality_winner_and_ids(tmp_path):
+    from otis_culling.culling.compact_shoot import apply_compact_shoots
+    from otis_culling.core import record_outcome
+    rows = _compact_rows(tmp_path)
+    opts = _compact_opts()
+    original_sets = [r.quality_evidence[KEY]["set_id"] for r in rows]
+    apply_compact_shoots(rows,opts)
+    assert sum(record_outcome(r) is True for r in rows)==2
+    winner = next(r for r in rows if r.quality_evidence[KEY].get("compact_rank")==1)
+    shoot_ids = [r.quality_evidence[KEY]["compact_shoot_id"] for r in rows]
+    opts.decision_policy["compact_shoot_cap"]=1
+    apply_compact_shoots(rows,opts)
+    assert [r.asset.asset_id for r in rows if record_outcome(r) is True]==[winner.asset.asset_id]
+    assert [r.quality_evidence[KEY]["set_id"] for r in rows]==original_sets
+    assert [r.quality_evidence[KEY]["compact_shoot_id"] for r in rows]==shoot_ids
+    assert all(r.quality_evidence[KEY]["compact_shoot_cap"]==1 for r in rows)
+    assert all(r.quality_evidence[KEY]["replacement_asset_id"]==winner.asset.asset_id
+               for r in rows if record_outcome(r) is False)
+    assert all("1 ảnh" in r.quality_evidence[KEY]["compact_reason"]
+               for r in rows if record_outcome(r) is False)
+    apply_compact_shoots(rows,settings())
+    assert all(record_outcome(r) is True for r in rows)
+    assert all("compact_shoot_cap" not in r.quality_evidence[KEY] for r in rows)
+
+
+def test_patch_compact_cap_manual_and_legacy_episode(tmp_path):
+    from copy import deepcopy
+    from dataclasses import replace
+    from otis_culling.culling.compact_shoot import apply_compact_shoots
+    from otis_culling.culling.scenes import stage_related_choices, resolve_manual_choices
+    from otis_culling.core import record_outcome
+    rows = _compact_rows(tmp_path)
+    opts = _compact_opts()
+    opts.decision_policy["compact_shoot_cap"]=1
+    apply_compact_shoots(rows,opts)
+    assert sum(record_outcome(r) is True for r in rows)==1
+    winner = next(r for r in rows if record_outcome(r) is True)
+    # Reopened records carry the historical cap even without the active Gu.
+    restored=deepcopy(rows)
+    chosen=next(r for r in restored if r.asset.asset_id==winner.asset.asset_id)
+    staged=stage_related_choices(restored,[replace(chosen,decision=replace(chosen.decision,override=False))])
+    assert sum(record_outcome(r) is True for r in staged)==1
+    rejected=next(r for r in staged if r.asset.asset_id==winner.asset.asset_id)
+    assert rejected.decision.override is False
+    undone=stage_related_choices(staged,[replace(rejected,decision=replace(rejected.decision,override=None))])
+    assert [r.asset.asset_id for r in undone if record_outcome(r) is True]==[winner.asset.asset_id]
+    for r in undone[:2]:
+        r.decision.override=True
+    resolve_manual_choices(undone)
+    assert sum(record_outcome(r) is True for r in undone)==2
+    assert all(record_outcome(r) is True for r in undone[:2])
+    # Old V9 evidence had no cap field, so retain its two-photo behavior.
+    old=deepcopy(rows)
+    for r in old:
+        r.quality_evidence[KEY].pop("compact_shoot_cap",None)
+    resolve_manual_choices(old)
+    assert sum(record_outcome(r) is True for r in old)==2
+    # Corrupt mixed-cap metadata cannot create a new rejection.
+    malformed=deepcopy(rows)
+    malformed[0].quality_evidence[KEY]["compact_shoot_cap"]=2
+    resolve_manual_choices(malformed)
+    assert all(record_outcome(r) is True for r in malformed)
+
+
+def test_patch_compact_cap_persists_gu_copy_and_archived_snapshot(tmp_path):
+    import pytest
+    from otis_culling.core import CullingSettings
+    from otis_culling.otis_profiles import ProfileStore, factory_snapshot, snapshot_settings
+    from otis_culling.storage.session_catalog import SessionCatalog
+    catalog=SessionCatalog(tmp_path/"patch.db")
+    store=ProfileStore(catalog.connection,CullingSettings())
+    legacy=store.save(factory_snapshot("automatic",v9_recipe_version=1),"old")
+    assert store.snapshot(legacy,"automatic").get("compact_shoot_cap",2)==2
+    draft=factory_snapshot("automatic",v9_recipe_version=1)
+    draft["compact_shoot_cap"]=1
+    key=store.save(draft,"one")
+    snap=store.snapshot(key,"automatic")
+    assert snap["compact_shoot_cap"]==1
+    copy=store.save(snap,"copy",copy=True)
+    assert store.snapshot(copy,"cautious")["compact_shoot_cap"]==1
+    entry=catalog.record_run(tmp_path,None,source_mode="JPG_PLUS_RAW",records=[],
+                             settings=snapshot_settings(CullingSettings(workflow_version=3),snap))
+    snap.pop("v9_recipe_version")
+    store.save(snap,"one")
+    off=store.snapshot(key,"automatic")
+    assert off["compact_shoot_cap"]==1 and not off.get("v9_recipe_version")
+    off["v9_recipe_version"]=1
+    off["compact_shoot_cap"]=2
+    store.save(off,"one")
+    assert store.snapshot(key,"automatic").get("compact_shoot_cap",2)==2
+    assert catalog.load_run_snapshot(entry.run_id)[2].decision_policy["compact_shoot_cap"]==1
+    for value in (0,3,True,1.0,"1",None):
+        bad=factory_snapshot("automatic",v9_recipe_version=1)
+        bad["compact_shoot_cap"]=value
+        with pytest.raises(ValueError,match="compact_shoot_cap"):
+            snapshot_settings(CullingSettings(),bad)
+    catalog.close()

@@ -148,6 +148,9 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     v9 = policy.get("v9_recipe_version", 0)
     if type(v9) is not int or v9 not in (0, 1) or v9 > version or (v9 and variant):
         raise SettingsValidationError("INVALID_SETTING:v9_recipe_version")
+    cap = policy.get("compact_shoot_cap", 2)
+    if type(cap) is not int or cap not in (1, 2):
+        raise SettingsValidationError("INVALID_SETTING:compact_shoot_cap")
     if "quota_strategy" in policy and policy["quota_strategy"] not in ("hard", "soft", "none"):
         raise SettingsValidationError("INVALID_SETTING:quota_strategy")
     for code, rule in policy["rules"].items():

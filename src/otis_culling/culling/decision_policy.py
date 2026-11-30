@@ -2,7 +2,7 @@
 from math import isfinite
 
 from ..analysis import blur_threshold
-from ..otis_profiles import less_review_v7, policy_schema
+from ..otis_profiles import compact_cap, less_review_v7, policy_schema
 from ..models.face_observations import scene_eye_status, selected_subjects
 from .static_pair import BLUR_KEY, clear_relative_blur, current_relative_blur
 
@@ -336,6 +336,7 @@ def evaluate(record, settings):
         profile["representative_strategy"] = params.get("representative", "quality")
     if policy.get("v9_recipe_version") == 1:
         profile["v9_recipe_version"] = 1
+        profile["compact_shoot_cap"] = compact_cap(policy)
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),

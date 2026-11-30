@@ -54,8 +54,17 @@ def less_review_v7(policy):
     return type(recipe) is int and recipe == 1 and policy_schema(policy) == 1 and policy.get("mode") == "less_review"
 
 
+def compact_cap(policy):
+    """Read a run/Gu/episode cap; old V9 snapshots without it mean two."""
+    value = (policy or {}).get("compact_shoot_cap", 2)
+    if type(value) is not int or value not in (1, 2):
+        raise ValueError("INVALID_SETTING:compact_shoot_cap")
+    return value
+
+
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,
-                     less_review_policy_version=None, v9_recipe_version=0):
+                     less_review_policy_version=None, v9_recipe_version=0, compact_shoot_cap=2):
+    compact_cap({"compact_shoot_cap": compact_shoot_cap})
     recipe = policy_version if less_review_policy_version is None else less_review_policy_version
     if (mode not in ALL_MODES or policy_version not in (0, 1)
             or (mode == "standard" and policy_version == 0)
@@ -102,6 +111,8 @@ def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_versi
         result["variant_policy_version"] = variant_policy_version
     if v9_recipe_version:
         result["v9_recipe_version"] = v9_recipe_version
+    if compact_shoot_cap != 2:
+        result["compact_shoot_cap"] = compact_shoot_cap
     return result
 
 
@@ -187,7 +198,8 @@ class ProfileStore:
         snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0),
                                     variant_policy_version=overrides.get("variant_policy_version", 0),
                                     less_review_policy_version=overrides.get("less_review_policy_version", 0),
-                                    v9_recipe_version=overrides.get("v9_recipe_version", 0))
+                                    v9_recipe_version=overrides.get("v9_recipe_version", 0),
+                                    compact_shoot_cap=compact_cap(overrides))
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
@@ -218,6 +230,8 @@ class ProfileStore:
             changes["variant_policy_version"] = variant_version
         if draft.get("v9_recipe_version"):
             changes["v9_recipe_version"] = draft["v9_recipe_version"]
+        if compact_cap(draft) != 2:
+            changes["compact_shoot_cap"] = compact_cap(draft)
         identifier = draft["id"]
         with atomic_write(self.db):
             # Keep overrides matching this mode's defaults if inherited from a different mode.
