@@ -430,6 +430,9 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
 def apply_scenes(records, settings, service, *, provisional=False):
     from .groups import _CandidateIndex, _evidence
     from .similarity import scene_candidate
+    from .v9_source import enabled, zoom_scene
+    zoom_enabled = enabled(settings) and not provisional and service.verify_ambiguous is not None
+    zoom_seen = set()
     for r in records:
         _restore(r)
     photos = sorted((r for r in records if r.status == 'OK' and r.phash is not None and r.color_signature),
@@ -467,11 +470,31 @@ def apply_scenes(records, settings, service, *, provisional=False):
             bucket = index.all_bands[band]
             mid = bisect_left(bucket,key)
             neighbors.update(bucket[max(0,mid-8):mid+9])
+        zoom_neighbors = set()
+        if zoom_enabled and evidence[key].timestamp_seconds is not None:
+            from .similarity import classify_pair, PairDecision
+            possible = [other for other in neighbors if other != key and find(key) != find(other)
+                        and evidence[other].timestamp_seconds is not None
+                        and abs(evidence[key].timestamp_seconds - evidence[other].timestamp_seconds) <= 5.
+                        and classify_pair(evidence[key], evidence[other], sensitivity=settings.duplicate_sensitivity)
+                        is PairDecision.AMBIGUOUS]
+            zoom_neighbors = set(sorted(possible, key=lambda other: (
+                abs(evidence[key].timestamp_seconds - evidence[other].timestamp_seconds), other))[:6])
+        def verify(other):
+            if service.verify_ambiguous and service.verify_ambiguous(r, by_id[other]):
+                return True
+            if other not in zoom_neighbors:
+                return False
+            pair = tuple(sorted((key, other)))
+            if pair in zoom_seen:
+                return False
+            zoom_seen.add(pair)
+            return zoom_scene(r, by_id[other], service.should_cancel)
         for other in sorted(neighbors):
             if other == key or find(key) == find(other):
                 continue
             if scene_candidate(evidence[key], evidence[other], settings.duplicate_sensitivity,
-                               verify=lambda: service.verify_ambiguous and service.verify_ambiguous(r,by_id[other])):
+                               verify=lambda: verify(other)):
                 join(key,other)
     scenes = defaultdict(list)
     for key,r in by_id.items():

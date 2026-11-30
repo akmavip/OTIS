@@ -59,26 +59,35 @@ def framing_match(a, b, keep_wide_and_close=False):
             second = _source_framing_gray(b)
         if first is None or second is None:
             return False
-    orb = cv2.ORB_create(1500)
-    keys_a, desc_a = orb.detectAndCompute(first, None)
-    keys_b, desc_b = orb.detectAndCompute(second, None)
-    if desc_a is None or desc_b is None:
+    measured = _framing_affine(first, second)
+    if measured is None:
         return False
-    matches = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(desc_a, desc_b)
-    if len(matches) < 30:
-        return False
-    pa = np.float32([keys_a[m.queryIdx].pt for m in matches])
-    pb = np.float32([keys_b[m.trainIdx].pt for m in matches])
-    matrix, inliers = cv2.estimateAffinePartial2D(pa, pb, method=cv2.RANSAC, ransacReprojThreshold=4.0)
-    if matrix is None or inliers is None:
-        return False
-    count = int(inliers.sum())
-    if count < 40 or count < .25 * len(matches):
+    matrix, count, ratio = measured
+    if count < 40 or ratio < .25:
         return False
     scale = hypot(matrix[0, 0], matrix[1, 0])
     angle = degrees(atan2(matrix[1, 0], matrix[0, 0]))
     low, high = (.83, 1.2) if keep_wide_and_close else (.5, 2.)
     return low <= scale <= high and abs(angle) <= 5
+
+
+def _framing_affine(first, second, *, reprojection=4.0):
+    """Bounded ORB geometry shared by the legacy framing and V9 proof."""
+    orb = cv2.ORB_create(1500)
+    keys_a, desc_a = orb.detectAndCompute(first, None)
+    keys_b, desc_b = orb.detectAndCompute(second, None)
+    if desc_a is None or desc_b is None:
+        return None
+    matches = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(desc_a, desc_b)
+    if len(matches) < 30:
+        return None
+    pa = np.float32([keys_a[m.queryIdx].pt for m in matches])
+    pb = np.float32([keys_b[m.trainIdx].pt for m in matches])
+    matrix, inliers = cv2.estimateAffinePartial2D(pa, pb, method=cv2.RANSAC, ransacReprojThreshold=reprojection)
+    if matrix is None or inliers is None or not np.isfinite(matrix).all():
+        return None
+    count = int(inliers.sum())
+    return matrix, count, count / len(matches)
 
 
 def _number(value):
