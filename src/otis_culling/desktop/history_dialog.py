@@ -65,15 +65,17 @@ class HistoryDialog(DetailOverlay):
         layout.addWidget(self.runs_list, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
-        self.open_button = QPushButton("Mở")
-        self.open_button.setObjectName("openHistory")
-        self.open_button.setDefault(True)
-        self.open_button.clicked.connect(self.reopen_selected)
-        buttons.addWidget(self.open_button)
+        self.forget_button = QPushButton("Xóa")
+        self.forget_button.setObjectName("forgetHistory")
+        self.forget_button.setAutoDefault(False)
+        self.forget_button.setDefault(False)
+        self.forget_button.clicked.connect(self.forget_selected)
+        buttons.addWidget(self.forget_button)
         layout.addLayout(buttons)
         self.toast = Toast(self.panel)
         self.runs_list.currentItemChanged.connect(self._update_actions)
         self.refresh()
+        self.runs_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
     @staticmethod
     def _roots(entry):
@@ -120,7 +122,7 @@ class HistoryDialog(DetailOverlay):
 
     def _update_actions(self, *_):
         selected = self.runs_list.currentItem() is not None
-        self.open_button.setEnabled(selected)
+        self.forget_button.setEnabled(selected)
 
     def copy_selected_path(self, item=None) -> bool:
         item = item if item is not None else self.runs_list.currentItem()

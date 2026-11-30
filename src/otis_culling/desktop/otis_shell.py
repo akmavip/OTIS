@@ -157,14 +157,12 @@ def row(name="", *, margins=(0, 0, 0, 0), spacing=6):
     return frame, layout
 
 
-def segments(parent_layout, controls, *, spacing=1, horizontal_padding=None):
+def segments(parent_layout, controls, *, spacing=1):
     frame, layout = row("otisSegments", margins=(2, 2, 2, 2), spacing=spacing)
     group = QButtonGroup(frame)
     for control in controls:
         control.setCheckable(True)
         control.setMinimumHeight(25)
-        if horizontal_padding is not None:
-            control.setStyleSheet(f"QPushButton {{padding:3px {horizontal_padding}px;}}")
         group.addButton(control)
         layout.addWidget(control)
     parent_layout.addWidget(frame)
@@ -621,12 +619,18 @@ class GalleryFilterControls(QObject):
             self.category = category
         counts = index.counts[category]
         excluded = self.window.model.excluded_keep_keys
+        # Only the overview label follows the export mask; tag and outcome counts
+        # stay anchored to the original result so excluded tags can be restored.
+        any_count = counts["ANY"]
+        if category == "KEEP" and excluded:
+            from .review_filters import eligible_keep_ids
+            any_count = len(eligible_keep_ids(index, excluded))
         editable = category == "KEEP" and self.window.analysis_finished and not self.window._history_loading
         self.proxy_model.set_exclusions(excluded if category == "KEEP" else ())
         self.reset_button.setVisible(category == "KEEP")
         self.reset_button.setEnabled(editable and bool(excluded))
         for key, label in self.labels.items():
-            count = counts[key]
+            count = any_count if key == "ANY" else counts[key]
             checkbox_visible = editable and key != "ANY" and (count > 0 or key in excluded)
             if (item := self._items.get(key)) is not None and key != "ANY":
                 included = key not in excluded if checkbox_visible else None
@@ -673,7 +677,7 @@ def make_toolbar(window, layout):
     window.review_btn.setObjectName("otisNeedsReview")
     compact = window.launch_workflow_version >= 3
     if compact:
-        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn], spacing=8, horizontal_padding=10)
+        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn], spacing=8)
         window.all_btn.setParent(frame)
         window.all_btn.hide()
     else:
