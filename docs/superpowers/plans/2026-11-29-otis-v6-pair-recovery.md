@@ -1,5 +1,7 @@
 # OTIS V6 ? Pair recovery follow-up (owner approved 2026-11-29)
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 Goal: transfer the successful in-memory simulation into the existing v6/update source.
 Baseline: 0ff54e39dc2638df67ce3594c6982d322abe6b21.
 One repo, one agent, three isolated commits, one final candidate. No reset/rebase/force/main.

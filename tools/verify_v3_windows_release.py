@@ -26,7 +26,12 @@ def main():
     parser.add_argument("--legacy-catalog", type=Path, required=True)
     parser.add_argument("--raw-fixtures", type=Path, required=True)
     parser.add_argument("--vision", action="store_true", help="Run the optional, prestarted loopback model last")
+    parser.add_argument("--legacy-full-qa", action="store_true",
+                        help="Explicit opt-in for historical full suite, real album and GUI QA; owner approval required")
     opts = parser.parse_args()
+    if not opts.legacy_full_qa:
+        parser.error("Legacy full QA is disabled by default; read AGENTS.md and the shared execution contract. "
+                     "Use --legacy-full-qa only with explicit owner approval.")
     if sys.platform != "win32":
         parser.error("Requires an interactive Windows desktop")
     album, catalog, raw = (p.resolve(strict=True) for p in (opts.album, opts.legacy_catalog, opts.raw_fixtures))

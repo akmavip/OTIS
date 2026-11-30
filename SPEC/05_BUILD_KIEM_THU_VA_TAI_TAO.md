@@ -18,8 +18,8 @@ Repository vừa là mã nguồn vừa là bản chạy: clone về là có `OTI
 | `SPEC/` | Bộ đặc tả này và ảnh minh họa giao diện trong `SPEC/assets/`. |
 | `OTIS_CULLING.spec` | Cấu hình PyInstaller. |
 | `requirements-windows-build.txt` | Danh sách khóa phiên bản đầy đủ cho môi trường build Windows. |
-| `build.cmd` | Build lại EXE bằng một lệnh. |
-| `run_source.cmd` | Chạy ứng dụng trực tiếp từ mã nguồn (sau khi đã chạy `build.cmd` một lần). |
+| `build.cmd` | Build DEV vào candidate mới trong dist, dùng model chung. |
+| `run_source.cmd` | Chạy ứng dụng trực tiếp từ mã nguồn với môi trường build đã thiết lập. |
 | `launch.py` | Điểm vào chung của bản chạy source và bản EXE. |
 | `.gitattributes` | Khai báo Git LFS cho `*.exe`, `*.onnx`, `*.task`, `*.npz`. |
 
@@ -65,36 +65,37 @@ Các biến môi trường còn lại chỉ dành cho phát triển: `OTIS_CULLI
 - Windows 10/11 x64.
 - **CPython đúng 3.12.10 x64** cài bằng trình cài đặt của python.org (có lệnh `py`). Bộ build từ chối phiên bản khác để giữ tái lập.
 - Git for Windows trong `PATH` (bộ build đọc commit hiện tại và kiểm tra cây làm việc sạch).
-- Kết nối mạng ở lần build đầu để `pip` tải đúng các gói trong `requirements-windows-build.txt`.
+- Kết nối mạng chỉ khi thiết lập môi trường lần đầu được duyệt để `pip` tải đúng các gói trong `requirements-windows-build.txt`.
 
-### 5.2 Thực hiện
+### 5.2 Thực hiện — DEV_CANDIDATE (quy chuẩn v1.1)
 
-Mở thư mục repository và chạy:
+Chỉ thiết lập môi trường lần đầu khi được owner cho phép, trên máy có CPython 3.12.10 x64 và Git:
 
-```bat
+~~~bat
+py -3.12 -m venv .venv-build
+.venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements-windows-build.txt
+~~~
+
+Không chạy lại các lệnh setup trên môi trường hiện có chỉ để build. Nếu venv bị hỏng, kiểm tra Python portable/pinned và thư viện hiện có; không tự reinstall hoặc nâng phiên bản.
+
+~~~bat
+build.cmd --check
 build.cmd
-```
+~~~
 
-`build.cmd` làm ba việc:
+`build.cmd` mặc định chỉ tạo một DEV candidate mới dưới `dist/dev-candidate-<commit12>-<suffix>/`. Nó ưu tiên venv hiện có; nếu cần, dùng Python 3.12.10 portable đã có tại `build/eta-python/cpython-3.12.10-windows-x86_64-none/python.exe` cùng site-packages hiện có. Không cài dependency, không xóa candidate, không copy đè EXE gốc. `--check` không build và chỉ kiểm tra entrypoint cơ bản. AI phải dùng supervisor có giới hạn khi thực sự được yêu cầu build.
 
-1. Tạo môi trường ảo `.venv-build` (chỉ lần đầu) bằng `py -3.12`.
-2. Cài đúng từng phiên bản trong `requirements-windows-build.txt` (PySide6 6.9.3, numpy 2.2.6, opencv-contrib-python 5.1.0.95, Pillow 12.3.0, mediapipe 0.10.35, onnxruntime 1.24.4, rawpy 0.28.0, PyInstaller 6.22.3 cùng toàn bộ dependency bắc cầu).
-3. Chạy [tools/package_windows.py](../tools/package_windows.py) với `--dist-dir dist\release`, rồi chép `dist\release\OTIS_CULLING.exe` ra gốc repository, thay bản cũ.
+`tools/package_windows.py` xác minh Windows AMD64, CPython 3.12.10, phiên bản gói theo lock, cv2 đúng wheel, model nhúng/provenance/giấy phép, shared model hashes trước/sau, tracked inputs sạch và source commit. Sau build, mở archive xác minh payload/native libraries và resolver đóng gói thực sự trỏ về `repo/models`; không có thư mục models cạnh DEV EXE. Ghi `build-report.json` cạnh candidate với build mode, hash và kết quả. BUILD_PASS không đồng nghĩa GUI hoặc chất lượng lọc đã được nghiệm thu. Không build mới chỉ để kiểm tra tài liệu.
 
-`package_windows.py` kiểm trước khi build: đúng Windows AMD64 và CPython 3.12.10, từng gói đúng phiên bản khóa, `cv2` đến từ wheel opencv-contrib, Face Landmarker/manifest/giấy phép/PROVENANCE đúng hash, cây Git không có thay đổi chưa commit (trừ chính `OTIS_CULLING.exe`). Sau khi build, nó mở archive của EXE để xác nhận đủ năm tệp model nhúng đúng hash, đủ native library của rawpy, LibRaw, onnxruntime, mediapipe và module `otis_culling.models.isolated_face`, `otis_culling.models.embeddings`. Kết quả ghi vào `dist\release\build-report.json` với trạng thái `PACKAGE_CONTENTS_VERIFIED`, SHA-256 và kích thước EXE, commit nguồn, phiên bản các gói và trạng thái chữ ký Authenticode (hiện chưa ký).
+Build dùng `PYTHONHASHSEED=0` và `SOURCE_DATE_EPOCH` từ commit; không cam kết byte giống nhau giữa toolchain khác nhau.
 
-Build dùng `PYTHONHASHSEED=0` và `SOURCE_DATE_EPOCH` lấy từ thời điểm commit, nên cùng commit, cùng toolchain thường cho cùng byte. Đổi phiên bản Python, gói, PyInstaller hay model có thể đổi hash EXE; khi đó đánh giá theo nội dung archive và hành vi, không theo hash.
+### 5.3 Phát hành hoặc handoff (chỉ khi owner yêu cầu)
 
-### 5.3 Phát hành một bản EXE mới
-
-1. Commit mọi thay đổi mã nguồn.
-2. Chạy `build.cmd`.
-3. Mở thử `OTIS_CULLING.exe` vừa tạo (mục 7.3).
-4. `git add OTIS_CULLING.exe` rồi commit và push. Git LFS lưu tệp EXE.
+DEV candidate không phải bản phát hành. Không tự copy về EXE gốc, commit EXE, hay tạo portable package. Khi owner yêu cầu HANDOFF_PORTABLE, áp dụng [03-BUILD-HANDOFF.md](../docs/engineering-contract/03-BUILD-HANDOFF.md): một folder độc lập ngoài repo, verified EXE/model/hash/license, manifest và hướng dẫn. Phát hành thay EXE gốc là quyền riêng cần được duyệt. Owner kiểm GUI và chạy thực tế; AI phân tích logs liên kết đúng phiên chạy.
 
 ## 6. Chạy từ mã nguồn
 
-Sau khi đã chạy `build.cmd` ít nhất một lần (để có `.venv-build`):
+Sau khi đã thiết lập môi trường `.venv-build` đúng phiên bản (mục 5.2):
 
 ```bat
 run_source.cmd
@@ -111,7 +112,9 @@ $env:PYTHONPATH = (Join-Path $PWD 'src')
 
 ## 7. Kiểm thử
 
-### 7.1 Chạy bộ test
+### 7.1 Lệnh test lịch sử — không phải quy trình mặc định
+
+Các lệnh toàn bộ pytest/Qt dưới đây là tham chiếu lịch sử. Không chạy tự động khi thực hiện plan mới. Chỉ khi owner phê duyệt QA mở rộng cụ thể; mặc định kiểm tra AST/diff và exact non-Qt selector theo manifest. Owner tự nghiệm thu GUI, hiệu năng và album. Entry point `tools/verify_v3_windows_release.py` yêu cầu `--legacy-full-qa` và phê duyệt riêng.
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
@@ -136,18 +139,18 @@ Ba mươi hai ca không đạt **trùng khớp từng ca** với baseline và đ
 
 Kết quả build và chạy thử trên Windows được ghi ở mục 7.4.
 
-### 7.3 Kiểm tra nhanh một EXE mới
+### 7.3 Owner kiểm tra một EXE DEV mới
 
-1. Copy cả thư mục repository sang một vị trí khác (ví dụ ổ khác, đường dẫn có dấu).
-2. Mở thẳng `OTIS_CULLING.exe`: tiêu đề cửa sổ là `OTIS_CULLING`, header có logo và chữ OTIS_CULLING.
-3. Chọn một thư mục ảnh nhỏ, bấm **Phân tích**, chờ xong. Mở **Kiểm tra lỗi**: không được có diagnostic `VARIANT_MODEL_UNAVAILABLE` hay báo thiếu model.
-4. Kiểm `%LOCALAPPDATA%\OTIS_CULLING` đã được tạo; thư mục ảnh nguồn không có tệp mới.
+1. Mở đúng candidate trong `dist/<candidate>/OTIS_CULLING.exe` của repo, không copy source/EXE/models sang thư mục khác.
+2. Owner kiểm tiêu đề, header, GUI và các thay đổi được yêu cầu.
+3. Owner chọn album phù hợp, chạy phân tích (fresh/cached theo mục tiêu), giữ nguyên source và dữ liệu cũ. Ghi run ID, Gu, kết quả, lỗi và timing theo bộ quy chuẩn.
+4. AI đọc logs/snapshot đúng phiên chạy; chỉ kết luận từ bằng chứng. Không coi build-report là bằng chứng GUI hay chất lượng lọc.
 
-Công cụ tự động sâu hơn: [tools/smoke_windows_package.ps1](../tools/smoke_windows_package.ps1) điều khiển EXE qua UI Automation với sáu ảnh RAW mẫu CC0 (danh tính ảnh mẫu trong [tools/reference/cc0_raw_reference.json](../tools/reference/cc0_raw_reference.json); bản thân các ảnh RAW không nằm trong repository).
+`tools/smoke_windows_package.ps1` là công cụ QA native lịch sử, không được tự chạy. Kiểm di động chỉ trong một HANDOFF_PORTABLE do owner yêu cầu.
 
 ### 7.4 Nhật ký kiểm tra trên Windows
 
-Ghi lại mỗi lần build phát hành: ngày, commit, SHA-256 EXE, kết quả mục 7.3 và kết quả pytest trên Windows.
+Giữ nhật ký lịch sử dưới đây. Với build mới, ghi commit, hash EXE/model, kết quả kiểm tra thực sự chạy và trạng thái owner GUI/logs; không mặc định chạy pytest toàn bộ.
 
 | Ngày | Commit nguồn | EXE | Kết quả |
 |---|---|---|---|
@@ -178,10 +181,4 @@ Tên tệp catalog bên trong thư mục dữ liệu (`sessions-v3.db`, `manual_
 
 ## 9. Quy tắc cho người hoặc AI phát triển tiếp
 
-1. Đọc README rồi SPEC 01 đến 05 trước khi sửa. SPEC 06 là lộ trình chưa triển khai.
-2. Tạo nhánh riêng; giữ nhánh chính là baseline có thể build lại.
-3. Không nâng phiên bản gói, đổi model hay đổi ngưỡng trong cùng một thay đổi “cho chạy được”. Đổi model phải đổi hash pin, ghi lý do và đo lại.
-4. Khi tài liệu và mã khác nhau, mã và test là chuẩn; sửa tài liệu cho đúng.
-5. Giữ các ranh giới dữ liệu: không ghi vào thư mục nguồn, COPY xác minh và không ghi đè, MOVE production bị khóa.
-6. Phân biệt module có trong source với chức năng người dùng mở được (ví dụ VisionDialog/Qwen chưa nối menu).
-7. Mỗi thay đổi hành vi cần test mới; trước khi phát hành chạy lại toàn bộ test, build bằng `build.cmd`, kiểm theo mục 7.3 và ghi nhật ký mục 7.4. Không chép kết quả xanh của commit cũ làm bằng chứng cho commit mới.
+Nguồn quy tắc thực thi hiện hành: [AGENTS.md](../AGENTS.md), [engineering-contract v1.1](../docs/engineering-contract/00-START-HERE.md), [Decision Registry](../docs/engineering-contract/06-DECISION-REGISTRY.md), [Review Gates](../docs/engineering-contract/07-REVIEW-GATES.md). Tài liệu/spec lịch sử không được phép vượt các quyết định đã duyệt. Giữ nguyên source, model, cache, history, manual decisions và giao dịch; dùng đúng nhánh đã duyệt, không tự tạo repo khác. Chỉ chỉnh trong impact map, kiểm thử tối thiểu, ghi checkpoint và dùng logs thực của owner để đánh giá. Không tự chạy full suite, GUI, benchmark, full album, build/handoff hoặc thay EXE gốc. Nếu code và tài liệu mâu thuẫn, xác minh source và ghi blocker, không lấy hành vi sai hiện tại làm quyền thay đổi chính sách.

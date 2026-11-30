@@ -300,4 +300,4 @@ Trước khi có bộ đặc tả này, dự án từng có hồ sơ thiết k�
 11. Các hàng Settings chưa tích hợp phải disabled và có lý do; không hiển thị thông báo kết nối/xuất album thành công.
 12. Đối chiếu cả giao diện và dữ liệu: ảnh đúng nhưng count sai, hoặc count đúng nhưng target thao tác sai đều chưa đạt parity.
 
-Bằng chứng test nền tảng nằm trong các đường dẫn đã gắn từng mục. Kết quả chạy cụ thể, phạm vi fixture tổng hợp/ảnh thật và hash build được ghi ở tài liệu 05 và trong `dist/release/build-report.json` sau mỗi lần build.
+Bằng chứng test nền tảng nằm trong các đường dẫn đã gắn từng mục. Kết quả chạy cụ thể, phạm vi fixture tổng hợp/ảnh thật và hash build được ghi ở tài liệu 05 và trong `dist/<candidate>/build-report.json` cho mỗi DEV build được yêu cầu; các báo cáo dist/release cũ là bằng chứng lịch sử.

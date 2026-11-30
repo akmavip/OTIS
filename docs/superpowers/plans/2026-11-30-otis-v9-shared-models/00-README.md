@@ -1,5 +1,7 @@
 # V9 shared-model remediation
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** read AGENTS.md and docs/engineering-contract/00–04, 06–07 before further work. Cite D002/D003/D008/D009 and use the current build gate. Historical v1.0 receipt below stays unchanged; this patch was committed as 6b5f7b6. No new DEV build was run.
+
 Contract: docs/engineering-contract/00-START-HERE.md v1.0 and 01/02/03/04/05 read; AGENTS.md read. PLAN_CONTRACT_ACK=v1.0.
 Owner scope: fix checkout dist model resolution/packaging, consolidate verified duplicates only; no algorithm/model weights/threshold/cache/history changes, no portable handoff. Existing embedded Face Landmarker layout remains unchanged.
 Baseline: v9/update 32ae2311e1b74ca0d68322b9ce5489e6ef3bbb11; concurrent owner documentation edits preserved. Build mode NO_BUILD for this scoped source/layout repair: existing binaries retain checkout fallback after sidecars are removed; new build requires committed tracked inputs and is not explicitly requested. No commit/push of concurrent work. GUI and real album owner only.

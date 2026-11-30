@@ -1,5 +1,7 @@
 # OTIS CULLING V7 Implementation Plan — Revision 1
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 > For agentic workers: REQUIRED SUB-SKILL superpowers:executing-plans, inline, một agent chính. Thực hiện checkbox theo nhóm; hợp đồng owner bên dưới ưu tiên hơn mặc định skill. Model thực thi được owner chọn: Codex 6.2 Sol, reasoning High.
 
 **Goal:** Hoàn thành V7.01–V7.06, giữ automatic/cautious/standard và dữ liệu cũ đúng nghĩa, giao một candidate V7 để owner nghiệm thu GUI.

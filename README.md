@@ -1,5 +1,7 @@
 # OTIS_CULLING
 
+**SHARED_EXECUTION_CONTRACT_v1.1:** Mọi AI phải đọc [AGENTS.md](AGENTS.md), bộ quy chuẩn [00-START-HERE.md](docs/engineering-contract/00-START-HERE.md), 06-DECISION-REGISTRY và 07-REVIEW-GATES trước khi lập hoặc thực thi plan. DEV dùng chung models; chỉ HANDOFF khi owner yêu cầu.
+
 Ứng dụng Windows lọc ảnh cho studio và nhiếp ảnh gia: phân tích bộ ảnh JPG/RAW, loại ảnh lỗi (mờ, nhắm mắt, cúi đầu, tối, không đọc được…), gom các tấm cùng cảnh hoặc cùng khoảnh khắc, chọn tấm đại diện, cho người dùng duyệt lại với bằng chứng và COPY các ảnh đạt sang thư mục giao khách. Mọi xử lý chạy cục bộ trên máy, không gửi ảnh lên mạng. Trạng thái “Bỏ” chỉ là quyết định duyệt; ứng dụng không xóa hay sửa ảnh gốc.
 
 ## Dùng ngay
@@ -51,31 +53,32 @@ git lfs ls-files
 
 Lưu ý: **không dùng nút Download ZIP trên GitHub** để lấy repo này. File ZIP chỉ chứa con trỏ LFS, không chứa exe và models thật; muốn đủ file phải clone bằng git như trên.
 
-Dữ liệu của ứng dụng (lịch sử, cài đặt, cache) nằm ở `%LOCALAPPDATA%\OTIS_CULLING`. Xóa thư mục này để làm sạch ứng dụng.
+Dữ liệu của ứng dụng (lịch sử, cài đặt, cache) nằm ở `%LOCALAPPDATA%\OTIS_CULLING`. Giữ nguyên dữ liệu cũ; khi cần phân tích mới, sử dụng chế độ fresh/cách ly đã xác minh theo quy chuẩn, không tự xóa AppData.
 
 ## Cấu trúc
 
 | Đường dẫn | Nội dung |
 |---|---|
 | `OTIS_CULLING.exe` | Ứng dụng đã đóng gói |
-| `models/` | Model chạy cạnh EXE (tư thế, tay, vùng tóc, DINO, CLIP, YuNet, Blink, PCA) |
+| `models/` | Model dùng chung cho source và DEV candidate; EXE phát hành ở gốc cũng dùng thư mục này |
 | `assets/models/` | Face Landmarker, được nhúng vào EXE khi build |
 | `src/otis_culling/` | Mã nguồn Python (PySide6) |
 | `tests/` | Bộ kiểm thử pytest |
 | `tools/` | Công cụ build, smoke test, so sánh và benchmark |
 | `SPEC/` | Bộ đặc tả đầy đủ để phát triển tiếp |
-| `build.cmd` | Build lại `OTIS_CULLING.exe` bằng một lệnh |
+| `build.cmd` | Build DEV vào candidate mới trong dist, dùng model chung |
 | `run_source.cmd` | Chạy từ mã nguồn |
 
-## Build lại EXE
+## Build EXE phát triển
 
-Cần Windows x64, Python 3.12.10 (bản cài của python.org) và Git. Mở thư mục repository rồi chạy:
+Cần Windows x64, Python 3.12.10, Git và môi trường build đã được cấu hình đúng các phiên bản khóa. Hướng dẫn thiết lập lần đầu có trong [SPEC 05](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md).
 
-```bat
+~~~bat
+build.cmd --check
 build.cmd
-```
+~~~
 
-Lệnh này tạo môi trường `.venv-build`, cài đúng phiên bản thư viện đã khóa, đóng gói, kiểm tra nội dung EXE và chép `OTIS_CULLING.exe` mới ra thư mục gốc. Chi tiết ở [SPEC 05](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md).
+`--check` chỉ kiểm tra Python hiện có, khả năng tìm PyInstaller và đường dẫn dự kiến; không tạo EXE. Lệnh build tạo một DEV candidate mới tại `dist/dev-candidate-<commit12>-<suffix>/`, dùng chung `models/` tại gốc repo, không cài lại dependency, không xóa candidate cũ và không ghi đè EXE gốc. Packager yêu cầu tracked inputs đã commit; báo cáo nằm cạnh EXE mới. Không tự chạy full suite/GUI/benchmark. Handoff portable hoặc phát hành EXE gốc cần yêu cầu riêng.
 
 ## Bộ đặc tả
 
@@ -90,4 +93,4 @@ Lệnh này tạo môi trường `.venv-build`, cài đúng phiên bản thư vi
 
 ## Lời nhắn cho người hoặc AI phát triển tiếp
 
-Đọc README này và SPEC 01–05 trước khi sửa. Ứng dụng chạy workflow 3 (`app.main()` tạo `MainWindow(workflow_version=3)`). Khi tài liệu và mã khác nhau, mã và test là chuẩn. Giữ nguyên model theo đúng byte và tiền xử lý; mọi thay đổi hành vi cần test mới, build lại bằng `build.cmd` và ghi lại kết quả kiểm tra. Quy tắc đầy đủ ở [SPEC 05 mục 9](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md#9-quy-tắc-cho-người-hoặc-ai-phát-triển-tiếp).
+Đọc AGENTS.md và bộ quy chuẩn engineering-contract v1.1 trước khi lập plan, thực hiện, build hoặc điều tra logs. SPEC 01–05 là tài liệu tham chiếu kỹ thuật; các chỉ dẫn thực thi cũ không được dùng để vượt quy chuẩn đã duyệt. Workflow 3 hiện hành giữ nguyên. Không tự thay model/ngưỡng, xóa cache, chạy full suite, test Qt/GUI hoặc build khi không cần. Owner tự chạy app và nghiệm thu GUI; AI kiểm tra logic tối thiểu và logs thực tế. Xem [SPEC 05](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) và [quy chuẩn build/handoff](docs/engineering-contract/03-BUILD-HANDOFF.md).

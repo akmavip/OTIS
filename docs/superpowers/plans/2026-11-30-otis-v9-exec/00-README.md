@@ -1,5 +1,7 @@
 # OTIS CULLING V9 — Phase 1 Implementation Plan (P1 / P2 / P3)
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 > PLAN-ONLY. Phong cách V8: một master plan + một checkpoint, ba nhóm code, một nhóm QA/build; 1 agent, QA chọn lọc, owner tự test GUI 100%. Có thể dùng Superpowers executing-plans inline nếu sẵn, không bắt buộc cài thêm.
 
 **Repo duy nhất:** `%USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING`.

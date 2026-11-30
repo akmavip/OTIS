@@ -1,5 +1,7 @@
 # OTIS V9 Patch 1 — Adjustable compact shoot cap
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 > Execute inline, one agent; Superpowers executing-plans; targeted non-Qt TDD only.
 
 **Goal:** in Thiết lập Gu, enable "Thu gọn cùng lượt chụp" and select exactly 1 or 2 images per verified episode; default 2, legacy OFF unchanged.

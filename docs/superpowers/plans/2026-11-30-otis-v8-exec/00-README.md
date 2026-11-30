@@ -1,5 +1,7 @@
 # OTIS CULLING V8 Implementation Plan
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 > Thực thi inline với `superpowers:executing-plans` trong repo hiện tại. Yêu cầu V8 đã được owner duyệt.
 
 **Mục tiêu** · Thu gọn giao diện, dùng Gu đang chọn cho phân tích mới và giao một candidate Windows. Base `94e10d5d7ea0d125e8e15fae870380e3c629fd01` đã khớp local và origin. Nhánh triển khai `v8/update`.

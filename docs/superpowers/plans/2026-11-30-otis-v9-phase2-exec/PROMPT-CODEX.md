@@ -1,5 +1,7 @@
 # PROMPT — GPT-6.2 Sol High / OTIS V9 Phase 2
 
+> **SHARED_EXECUTION_CONTRACT_v1.1 (mandatory for NEW/RESUMED work):** Before using this historical plan/prompt, read repository AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md (04 for new plans). Record PLAN_CONTRACT_ACK=v1.1 and applicable D IDs. Historical feature scope/evidence stays unchanged; current contract overrides automatic GUI/full-album QA, model copies and auto-handoff. DEV packager fixed in 6b5f7b6; recheck actual layout, block on regression.
+
 Bạn là senior coding agent thực thi OTIS CULLING V9 Phase 2 Big Update. Tôi cấp full access để thực hiện đúng plan; không cần hỏi lại các quyết định đã chốt. Làm trong repo hiện tại %USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING, nhánh v9/update duy nhất.
 
 Đọc docs/superpowers/plans/2026-11-30-otis-v9-phase2-exec/00-README.md, 01-SOURCE-IMPACT-MAP.md, 02-DECISION-CONTRACT.md, 06-QA-VA-BAN-GIAO.md và PROGRESS.md. Đây là authoritative plan; không dùng plan Phase 1 hoặc K4 để mở rộng hay phủ định phạm vi. Kiểm tra Git/status/HEAD/upstream; baseline quan sát e01f7c3. Giữ nguyên owner changes. Nếu checkpoint đã tiến triển, tiếp tục gate chưa xong, không làm lại.
