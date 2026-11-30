@@ -121,7 +121,8 @@ class FaceParser:
         if self.session is None:
             return None
         try:
-            return _frame_labels(rgb, self.session)
+            from ..diagnostics.timing import measure_call
+            return measure_call("SELFIE_FRAME",_frame_labels,rgb,self.session)
         except Exception:
             # Provider failures are optional evidence failures, not unreadable photos.
             self.status = "INFERENCE_ERROR"
@@ -141,7 +142,8 @@ class FaceParser:
         crop = Image.fromarray(rgb[tile[1]:tile[3],tile[0]:tile[2]]).resize((256,256),Image.Resampling.BILINEAR)
         inputs = (np.asarray(crop, dtype=np.float32) / 255.)[None]
         try:
-            logits = self.session.run(["Identity"], {"input_29":inputs})[0][0]
+            from ..diagnostics.timing import measure_call
+            logits = measure_call("SELFIE_FACE",self.session.run,["Identity"],{"input_29":inputs})[0][0]
         except Exception:
             self.status = "INFERENCE_ERROR"
             self.session = None

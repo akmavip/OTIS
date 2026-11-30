@@ -211,7 +211,8 @@ class LocalFaceAnalyzer:
                 crop = blinkcnn_eye_tensor(rgb, [points[i] for i in indices])
                 if crop is None:
                     return None
-                y = self._session.run(None, {self._blink_input_name: crop})[0]
+                from .diagnostics.timing import measure_call
+                y = measure_call("BLINKCNN",self._session.run,None,{self._blink_input_name:crop})[0]
                 values = np.asarray(y)
                 if values.size != 1 or not np.isfinite(values).all():
                     self._blink_failure = "BLINK_OUTPUT_SCHEMA"
@@ -359,14 +360,16 @@ class LocalFaceAnalyzer:
                 continue
             left, top, side = square_crop(box,width,height)
             crop = extract_square(data,left,top,side)
-            result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=crop))
+            from .diagnostics.timing import measure_call
+            result = measure_call("FACE_LANDMARKER",self._detector.detect,mp.Image(image_format=mp.ImageFormat.SRGB,data=crop))
             sets = [[(float(p.x),float(p.y)) for p in lm] for lm in result.face_landmarks]
             k = pick_center(sets)
             if k is None:
                 missing.append(box)
             else:
                 add(extract(result,k,to_frame(sets[k],left,top,side)))
-        result = self._detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=data))
+        from .diagnostics.timing import measure_call
+        result = measure_call("FACE_LANDMARKER",self._detector.detect,mp.Image(image_format=mp.ImageFormat.SRGB,data=data))
         for k,lm in enumerate(result.face_landmarks):
             add(extract(result,k,[(float(p.x*width),float(p.y*height)) for p in lm]))
         missing = [b for b in missing if not any(same(b,prev) for prev in measured_boxes)]

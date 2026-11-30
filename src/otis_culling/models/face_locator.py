@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .pilot_assets import pilot_path, verified_pilot_file
+from ..diagnostics.timing import timed
 
 
 class FaceLocator:
@@ -23,6 +24,7 @@ class FaceLocator:
                 self.model = None
                 self.failure = f"YUNET_LOAD_FAILED:{type(exc).__name__}"
 
+    @timed("YUNET_LOCATOR")
     def locate(self, rgb):
         if self.model is None:
             return []

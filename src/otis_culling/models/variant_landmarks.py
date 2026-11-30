@@ -147,7 +147,8 @@ class VariantAnalyzer:
         crop = rgb[low[1]:hi[1],low[0]:hi[0]]
         if min(crop.shape[:2]) < 28:
             return None
-        result = self.hand.detect(self.image(crop))
+        from ..diagnostics.timing import measure_call
+        result = measure_call("HAND_LANDMARKER",self.hand.detect,self.image(crop))
         candidates = []
         for landmarks in result.hand_landmarks:
             points = _unit_points(landmarks)*(hi-low)+low
@@ -172,7 +173,8 @@ class VariantAnalyzer:
             return dict(version=1,status='UNAVAILABLE',people=[],diagnostic=self.problem)
         try:
             h,w = rgb.shape[:2]
-            result = self.pose.detect(self.image(rgb))
+            from ..diagnostics.timing import measure_call
+            result = measure_call("POSE_LANDMARKER",self.pose.detect,self.image(rgb))
             people = [self._person(lm,w,h,record.face_evidence.get('face_observations',[])) for lm in result.pose_landmarks]
             incomplete = None in people or len(people) >= 12
             people = [p for p in people if p is not None]

@@ -86,7 +86,8 @@ class EmbeddingAdapter:
             rgb = np.asarray(frame, dtype=np.float32) / 255.0
             rgb = (rgb - np.asarray(mean, np.float32)) / np.asarray(std, np.float32)
             x = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None])
-            y, = self.session.run([output], {"pixel_values": x})
+            from ..diagnostics.timing import measure_call
+            y, = measure_call("DINO_INFERENCE" if self.kind=="dino" else "CLIP_INFERENCE",self.session.run,[output],{"pixel_values":x})
             if self.kind == "dino":
                 if y.shape != (1, 257, 384):
                     raise ValueError("MODEL_OUTPUT_SCHEMA")
@@ -167,6 +168,8 @@ class CandidateVerifier:
         code = model.failure
         if code is None:
             cached = self.store.get_vector(digest, model.identity) if self.read_vectors and self.store and digest else None
+            from ..diagnostics import timing
+            timing.mark("GROUP_VECTOR_LOOKUP", kind=model.kind, hit=cached is not None)
             if cached is None:
                 try:
                     png = rec.thumbnail_png

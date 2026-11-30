@@ -150,6 +150,8 @@ class IdentityRun:
                         result[fid]=v
             except sqlite3.Error:
                 result={}
+        from ..diagnostics import timing
+        timing.mark("SFACE_CACHE_LOOKUP", candidates=len(keys), hits=len(result))
         if self.cached_only or len(result)==len(keys):
             self.count+=len(result)
             return result

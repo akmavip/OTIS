@@ -70,6 +70,12 @@ def _serve_face(connection, face_path: str, blink_path: str | None, settings: di
         connection.close()
 
 
+def _serve_face_logged(connection, face_path, blink_path, settings, log):
+    from ..diagnostics.timing import run_log
+    with run_log(log):
+        _serve_face(connection,face_path,blink_path,settings)
+
+
 class IsolatedFaceAnalyzer:
     """Review-only provider whose native crash, hang or cancel cannot kill Qt."""
 
@@ -132,11 +138,13 @@ class IsolatedFaceAnalyzer:
         context = multiprocessing.get_context("spawn")
         parent, child = context.Pipe(duplex=True)
         self._connection = parent
+        from ..diagnostics.timing import current_log_path
+        log=current_log_path()
+        args=(child,str(self.landmarker_path),str(self.blinkcnn_path) if self.blinkcnn_path else None,asdict(self.settings))
+        # Separate files prevent interleaving two processes' JSONL writes.
         self._process = context.Process(
-            target=_serve_face,
-            args=(child, str(self.landmarker_path),
-                  str(self.blinkcnn_path) if self.blinkcnn_path else None,
-                  asdict(self.settings)),
+            target=_serve_face_logged if log else _serve_face,
+            args=args+(str(Path(log).with_suffix(".face.jsonl")),) if log else args,
             daemon=True,
         )
         try:

@@ -94,3 +94,36 @@ class ABContracts(unittest.TestCase):
             saved_fresh_token([record,SimpleNamespace(quality_evidence={"fresh_cache_token_v9":"../x"})])
         w._live_generation=8
         self.assertFalse(fresh_run_active(w))
+
+    def test_timing_scope_and_call(self):
+        from otis_culling.diagnostics import timing
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"trace.jsonl"
+            with timing.run_log(path):
+                self.assertEqual(timing.current_log_path(),path)
+                self.assertEqual(timing.measure_call("MODEL_TEST",lambda x:x+1,2),3)
+            self.assertIsNone(timing.current_log_path())
+            row=json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(row["event"],"MODEL_TEST")
+            self.assertGreaterEqual(row["elapsed_ms"],0)
+
+    def test_sface_fallback_cache_only_and_no_legacy_overwrite(self):
+        import numpy as np
+        from hashlib import sha256
+        from otis_culling.models.face_identity import IdentityRun
+        from otis_culling.storage.identity_cache import IdentityCache,identity_key,FALLBACK_PREPROCESS
+        with sqlite3.connect(":memory:",isolation_level=None) as db:
+            cache=IdentityCache(db)
+            a=PhotoAsset("a",Path("fixture/a.jpg"),Path("fixture"),"a.jpg")
+            box=[.1,.1,.2,.2];scope=sha256(str(a.root).encode()).hexdigest()
+            k=identity_key("a"*64,scope,"face-0",box,preprocess=FALLBACK_PREPROCESS)
+            cache.put_many({k:np.ones(128)})
+            record=SimpleNamespace(asset=a,status="OK",quality_evidence={},diagnostics=[],
+                 source_fingerprints={str(a.path):{"sha256":"a"*64}},
+                 face_evidence={"face_observations":[{"face_id":"face-0","validity":"VALID","face_region":box}]})
+            with patch("otis_culling.models.face_identity.SFaceAdapter",side_effect=AssertionError("no inference")):
+                result=IdentityRun(SimpleNamespace(connection=db),cached_only=True).collect(record)
+                self.assertIn("face-0",result)
+            self.assertIsNone(cache.get(identity_key("a"*64,scope,"face-0",box)))
+            self.assertEqual(db.execute("select count(*) from face_identity_v9_v1").fetchone()[0],1)

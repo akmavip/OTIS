@@ -16,17 +16,23 @@ def run_log(path):
     finally:
         _run_path.reset(token)
 
+def current_log_path():
+    return _run_path.get()
+
+def measure_call(stage, fn, *args, **kwargs):
+    if not (_run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")):
+        return fn(*args, **kwargs)
+    start=time.perf_counter()
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        mark(stage, elapsed_ms=round((time.perf_counter()-start)*1000,3))
+
 def timed(stage):
     def decorate(fn):
         @wraps(fn)
         def call(*args, **kwargs):
-            if not (_run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")):
-                return fn(*args, **kwargs)
-            start=time.perf_counter()
-            try:
-                return fn(*args, **kwargs)
-            finally:
-                mark(stage, elapsed_ms=round((time.perf_counter()-start)*1000,3))
+            return measure_call(stage, fn, *args, **kwargs)
         return call
     return decorate
 

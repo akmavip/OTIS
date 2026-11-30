@@ -217,6 +217,8 @@ def _contexts(records,options,identity,cancel,reasons=None):
     # Refilter may not trust an old snapshot without current source/model evidence.
     # Keep invalid rows as boundaries instead of filtering them out of the timeline.
     for stream in chronological_runs(records):
+        if reasons is not None and len(stream)==1:
+            reasons["NO_CAPTURE_CLOCK" if stream[0][0] is None else "SINGLE_CLOCK_STREAM"]+=1
         # Bound vectors to active chronological episode; do not retain album-wide arrays.
         active=[]
         vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons,identity)
@@ -450,6 +452,8 @@ def apply_delivery_contexts(records,settings,identity=None,should_cancel=None):
         plan=_select_context(rows,vectors,settings,options,sets,should_cancel)
         if plan:
             plans.append(plan)
+        elif len(rows)>1:
+            reasons["NO_SELECTABLE_CONTEXT"]+=1
     denominator=len({_key(r) for r in records})
     baseline=sum(disposition(r)=="keep" for r in records)
     kept=baseline-sum(len(p["drops"]) for p in plans)
