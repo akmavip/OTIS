@@ -10,6 +10,7 @@ from .transactions import atomic_write
 
 MODEL_SHA = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
 PREPROCESS = "sface-yunet-5point-bgr112-v1"
+FALLBACK_PREPROCESS = "sface-yunet-5point-bgr112-jpeg-source-v1"
 MAX_ROWS = 20000
 
 

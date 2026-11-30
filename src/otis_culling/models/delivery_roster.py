@@ -21,6 +21,19 @@ def annotate_roster(record):
     body_ids = set(ctx.get("body_ids", ()))
     missing = set(ctx.get("unmeasured_body_ids", ()))
     uncertain = False
+    # V9_AB_PATCH: retain independent high-confidence primary/secondary role
+    # evidence even if legacy primary-only quality scope did not select a face.
+    extra_faces=set()
+    for face in faces:
+        fid=face.get("face_id")
+        role=roles.get(fid,{})
+        if (fid not in chosen and face.get("validity")=="VALID" and valid_box(face.get("face_region"))
+                and role.get("role") in {"PRIMARY","SECONDARY"} and role.get("confidence")=="HIGH"
+                and set(role.get("supporting_signals",())) & {"BODY_HEAD_LINK","STANDING_ROW"}):
+            extra_faces.add(fid)
+    chosen.update(extra_faces)
+    unresolved_faces=[]
+    unresolved_bodies=[]
     linked = {}
     bodies = {}
     for i, body in enumerate(people):
@@ -31,6 +44,7 @@ def annotate_roster(record):
             continue
         if key not in body_ids:
             uncertain = True
+            unresolved_bodies.append(key)
         elif valid_box(body.get("region")):
             bodies[key] = list(body["region"])
             if fid in chosen:
@@ -48,6 +62,7 @@ def annotate_roster(record):
             continue
         if fid not in chosen:
             uncertain = True
+            unresolved_faces.append(fid)
             continue
         if valid_box(f.get("face_region")):
             selected[fid] = list(f["face_region"])
@@ -70,7 +85,11 @@ def annotate_roster(record):
     roster = dict(kind=kind, visible_count=visible, actual_count=total,
                   confidence="UNKNOWN" if kind == "UNKNOWN" or missing else "OBSERVED",
                   faces=selected, bodies=bodies, linked=linked, missing=sorted(missing),
-                  static_role="UNKNOWN")
+                  static_role="UNKNOWN",
+                  unresolved_faces=sorted(x for x in unresolved_faces if isinstance(x,str)),
+                  unresolved_bodies=sorted(unresolved_bodies),
+                  unlinked_faces=sorted(set(selected)-set(linked)),
+                  independently_supported_faces=sorted(extra_faces))
     q["delivery_roster_v9"] = roster
     return roster
 

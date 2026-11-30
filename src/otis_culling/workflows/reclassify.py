@@ -48,6 +48,7 @@ class CachedReclassifier:
                    *,contexts:Mapping[str,EvidenceContext]|None=None, should_cancel=None,
                    identity_cache_path=None)->list[PhotoAnalysis]:
         updated=deepcopy(list(cached))
+        from ..otis_profiles import delivery_enabled
         for record in updated:
             if should_cancel and should_cancel():
                 raise FingerprintCancelled()
@@ -69,6 +70,20 @@ class CachedReclassifier:
             context = (contexts or {}).get(record.asset.asset_id)
             source_changed = context is not None and not context.source_matches(record)
             model_changed = context is not None and not context.model_matches(record)
+            # V9_AB_PATCH: a verified saved JPEG may recover missing clock metadata
+            # without rerunning any model. Never rewrite source or old raw cache.
+            if (delivery_enabled(settings) and context is not None and context.matches(record)
+                    and record.asset.capture_clock is None and record.asset.media_type!="RAW"):
+                from dataclasses import replace
+                from ..sources.exif import inspect_jpeg
+                try:
+                    fp=record.source_fingerprints[str(record.asset.path)]
+                    header=inspect_jpeg(record.asset.path,fp["mtime_ns"]/1e9)
+                    from .reclassification_evidence import source_matches_saved
+                    if header.capture_clock and source_matches_saved(record,should_cancel=should_cancel):
+                        record.asset=replace(record.asset,capture_clock=header.capture_clock)
+                except (OSError,ValueError,KeyError,SyntaxError):
+                    pass
             if source_changed or model_changed:
                 record.quality_evidence.get("variant_observation", {}).pop("body_edge_mask", None)
                 if context is not None and not context.measurement_valid:

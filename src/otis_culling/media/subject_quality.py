@@ -92,6 +92,29 @@ def _body_raw(body,rgb):
                 regions={},occlusion=_unknown("BODY_OCCLUSION_NOT_MEASURED"))
 
 
+def linked_focus_state(selected, bodies, faces):
+    """Summary only: a linked measured face covers focus of its person, not body sharpness."""
+    if not selected:
+        return "UNKNOWN"
+    from collections import Counter
+    links=Counter(b.get("face_index") for b in bodies if type(b.get("face_index")) is int)
+    for key,item in selected.items():
+        if item.get("focus",{}).get("state")=="VALID":
+            continue
+        if not key.startswith("body-"):
+            return "UNKNOWN"
+        try:
+            idx=bodies[int(key[5:])].get("face_index")
+            if type(idx) is not int or idx<0 or links[idx]!=1:
+                return "UNKNOWN"
+            face=selected.get(faces[idx].get("face_id"),{})
+        except (IndexError,ValueError):
+            return "UNKNOWN"
+        if face.get("focus",{}).get("state")!="VALID":
+            return "UNKNOWN"
+    return "VALID"
+
+
 def measure_subject_quality(record, rgb=None):
     """Capture each ROI once, then derive a fresh view from current subject selection.
 
@@ -140,6 +163,10 @@ def measure_subject_quality(record, rgb=None):
     subject_state=("VALID" if selected and all(x["focus"]["state"]=="VALID" for x in selected.values()) else
                    "UNKNOWN" if selected else
                    "NOT_APPLICABLE" if validity.get("state")=="NOT_APPLICABLE" else "UNKNOWN")
+    if q.get("delivery_roster_v9") and selected:
+        # V9_AB_PATCH: only the derived Phase 2 coverage summary changes.
+        # Per-region values and legacy decisions are not changed.
+        subject_state=linked_focus_state(selected,bodies,faces)
     if validity.get("state")=="FAILED":
         subject_state="FAILED"
     out=dict(version=VERSION,subject_state=subject_state,selected_face_ids=face_ids,

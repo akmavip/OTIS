@@ -14,9 +14,21 @@ def capture_clock(exif, camera):
     raw = value(36867)  # DateTimeOriginal only, not edit timestamp.
     serial = value(42033)
     make, model = value(271), value(272)
-    if not isinstance(serial, str) or not serial.strip() or not raw:
+    if not raw:
         return None
-    stream = sha256("|".join(str(v or "").strip() for v in (make, model, serial)).encode()).hexdigest()
+    has_serial = isinstance(serial, str) and bool(serial.strip())
+    subsec = str(value(37521) or "").strip()
+    offset = value(36881)
+    number = value(37393)
+    has_sequence = type(number) is int and number >= 0
+    # V9_AB_PATCH: EXIF original + precise clock and camera model within one
+    # folder can propose candidates, not prove a unique physical camera.
+    if not has_serial and (not all(isinstance(v,str) and v.strip() for v in (make,model))
+                           or not isinstance(offset,str) or not offset.strip()
+                           or not (subsec.isdigit() or has_sequence)):
+        return None
+    stream_parts = (make,model,serial) if has_serial else ("MODEL_FOLDER",make,model,offset)
+    stream = sha256("|".join(str(v or "").strip() for v in stream_parts).encode()).hexdigest()
     try:
         parsed = datetime.strptime(str(raw).strip(), "%Y:%m:%d %H:%M:%S")
         subsec = str(value(37521) or "").strip()
@@ -36,7 +48,8 @@ def capture_clock(exif, camera):
         return None
     number = value(37393)  # EXIF ImageNumber; no arbitrary filename inference.
     return dict(version=1, stream=stream, kind=kind, seconds=seconds,
-                sequence=number if type(number) is int and number >= 0 else None)
+                sequence=number if type(number) is int and number >= 0 else None,
+                confidence="SERIAL" if has_serial else "MODEL_FOLDER")
 
 
 def clock_for(asset):

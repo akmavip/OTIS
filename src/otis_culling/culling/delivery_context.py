@@ -123,12 +123,13 @@ def _pose_relation(a,b,pairs):
 
 class EpisodeEvidence(dict):
     """Private local comparison cache, bounded to the active episode."""
-    def __init__(self, cancel, allow_orb=True, reasons=None):
+    def __init__(self, cancel, allow_orb=True, reasons=None, identity=None):
         super().__init__()
         self.proofs = {}
         self.orb_remaining = MAX_ORB_PER_EPISODE if allow_orb else 0
         self.cancel = cancel
         self.reasons = reasons
+        self.identity = identity
 
     def note(self, reason):
         if self.reasons is not None:
@@ -192,6 +193,13 @@ def _relation(a,b,vectors):
     if pose not in {"MINOR","MAJOR"}:
         return blocked("POSE_"+pose)
     visual=_visual(a,b,scene=ra["kind"]=="SCENE")
+    if (not visual and pairs and isinstance(vectors,EpisodeEvidence) and vectors.identity is not None
+            and a.color_signature and b.color_signature and len(a.color_signature)==len(b.color_signature)
+            and dist(a.color_signature,b.color_signature)<=50):
+        cached_pair=getattr(vectors.identity,"cached_visual_pair",None)
+        if cached_pair is not None and cached_pair(a,b):
+            visual=True
+            vectors.note("CACHED_VISUAL_MATCH")
     if not visual:
         # Bounded ORB only on ambiguous person pairs with independent SFace
         # matches and color corroboration. Never use backdrop alone for identity.
@@ -211,7 +219,7 @@ def _contexts(records,options,identity,cancel,reasons=None):
     for stream in chronological_runs(records):
         # Bound vectors to active chronological episode; do not retain album-wide arrays.
         active=[]
-        vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons)
+        vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons,identity)
         def load(row):
             k=_key(row)
             if k not in vectors:
@@ -224,7 +232,7 @@ def _contexts(records,options,identity,cancel,reasons=None):
                 if active:
                     yield [r for _,r in active],vectors
                 active=[]
-                vectors=EpisodeEvidence(cancel,False,reasons)
+                vectors=EpisodeEvidence(cancel,False,reasons,identity)
                 i+=1
                 continue
             if not active:
@@ -261,7 +269,7 @@ def _contexts(records,options,identity,cancel,reasons=None):
                     continue
             yield [r for _,r in active], vectors
             previous=vectors.get(_key(row))
-            vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons)
+            vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons,identity)
             if previous is not None:
                 vectors[_key(row)]=previous
             active=[(sec,row)]

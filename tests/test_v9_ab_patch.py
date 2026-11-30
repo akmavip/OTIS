@@ -1,0 +1,76 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from otis_culling.core import PhotoAsset
+from otis_culling.sources.capture_timeline import capture_clock, chronological_runs
+from otis_culling.culling.delivery_context import _contexts
+
+
+class ABContracts(unittest.TestCase):
+    def test_clock_fallback(self):
+        tags={271:"SONY",272:"ILCE-7M5",36867:"2026:11:01 10:31:48",37521:"521",36881:"+08:00"}
+        c=capture_clock({},tags)
+        self.assertEqual(c["confidence"],"MODEL_FOLDER")
+        self.assertEqual(c["kind"],"UTC")
+        self.assertIsNone(capture_clock({}, {k:v for k,v in tags.items() if k!=36881}))
+        self.assertIsNone(capture_clock({}, {k:v for k,v in tags.items() if k!=37521}))
+        self.assertIsNone(capture_clock({},tags | {36881:"bad"}))
+        def row(k,clock,folder="one"):
+            root=Path(folder)
+            return SimpleNamespace(asset=PhotoAsset(k,root/(k+".jpg"),root,k+".jpg",capture_clock=clock))
+        self.assertEqual(len(list(chronological_runs([row("a",c),row("b",c | {"seconds":c["seconds"]+1})]))),1)
+        self.assertEqual(len(list(chronological_runs([row("a",c),row("b",c,"two")]))),2)
+        self.assertEqual(len(list(chronological_runs([row("a",c),row("b",c)]))),2)
+        self.assertNotEqual(c["stream"],capture_clock({},tags | {42033:"serial"})["stream"])
+
+    def test_no_identity_for_singleton_or_gap(self):
+        def row(k,sec):
+            clock=None if sec is None else {"version":1,"stream":"a"*64,"kind":"UTC","seconds":sec,"sequence":None}
+            return SimpleNamespace(asset=PhotoAsset(k,Path("fixture")/(k+".jpg"),Path("fixture"),k,capture_clock=clock))
+        class Identity:
+            cached_only=True
+            def collect(self,rec):
+                raise AssertionError("no candidate, no identity inference")
+        with patch("otis_culling.culling.delivery_context._valid",return_value=True):
+            self.assertEqual(len(list(_contexts([row("a",None),row("b",100),row("c",200)],{"context_gap_s":30,"context_max_span_s":180},Identity(),None))),3)
+
+    def test_diagnostics_reasons_and_fresh_path(self):
+        from otis_culling.diagnostics.delivery_patch import keep_explanation, fresh_cache_path
+        entries=[dict(code="EYE_UNCERTAIN",action="keep",enabled=True,sufficient=False,applies=True),
+                 dict(code="AWAY_FROM_CAMERA",action="keep",enabled=True,sufficient=True,applies=False)]
+        explanation=keep_explanation({"rules":entries})
+        self.assertIn("m\u1eaft",explanation.lower())
+        self.assertIn("b\u1ed1i c\u1ea3nh",explanation.lower())
+        self.assertEqual(fresh_cache_path(Path("root"),"a"*32).name,"analysis-fresh-"+"a"*32+".db")
+        with self.assertRaises(ValueError):
+            fresh_cache_path(Path("root"),"../other")
+
+    def test_linked_focus_coverage(self):
+        from otis_culling.media.subject_quality import linked_focus_state
+        selected={"face-0":{"focus":{"state":"VALID"}},"body-0":{"focus":{"state":"UNKNOWN"}}}
+        self.assertEqual(linked_focus_state(selected,[{"face_index":0}], [{"face_id":"face-0"}]),"VALID")
+        self.assertEqual(linked_focus_state(selected,[{"face_index":None}], [{"face_id":"face-0"}]),"UNKNOWN")
+        self.assertEqual(selected["body-0"]["focus"]["state"],"UNKNOWN")
+
+    def test_roster_supported_role_not_unknown(self):
+        from otis_culling.models.delivery_roster import annotate_roster
+        r=SimpleNamespace(face_evidence={"face_observations":[{"face_id":"a","face_region":[.1,.1,.2,.2],"validity":"VALID"},
+            {"face_id":"b","face_region":[.5,.1,.2,.2],"validity":"VALID"}]},quality_evidence={
+            "subject_context":{"face_ids":["a"],"body_ids":[],"unmeasured_body_ids":[]},
+            "subject_roles_v5":{"a":{"role":"PRIMARY"},"b":{"role":"PRIMARY","confidence":"HIGH","supporting_signals":["STANDING_ROW"]}},
+            "variant_observation":{"people":[]}})
+        self.assertEqual(annotate_roster(r)["kind"],"DUO")
+        self.assertEqual(r.quality_evidence["subject_context"]["face_ids"],["a"])
+        r.quality_evidence["subject_roles_v5"]["b"]["confidence"]="LOW"
+        self.assertEqual(annotate_roster(r)["kind"],"UNKNOWN")
+
+    def test_distinct_sface_fallback_key(self):
+        from otis_culling.storage.identity_cache import identity_key, PREPROCESS, FALLBACK_PREPROCESS
+        self.assertNotEqual(PREPROCESS,FALLBACK_PREPROCESS)
+        box=[.1,.2,.3,.4]
+        self.assertNotEqual(identity_key("a"*64,"scope","face",box),
+                            identity_key("a"*64,"scope","face",box,preprocess=FALLBACK_PREPROCESS))
