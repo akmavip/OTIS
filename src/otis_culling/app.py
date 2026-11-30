@@ -1212,6 +1212,8 @@ class MainWindow(QMainWindow):
             self.set_source_folder(path)
 
     def _tree_clicked(self, index):
+        if index.model() is self.tree.model():
+            index = self.tree.model().mapToSource(index)
         path = self.folder_model.filePath(index)
         if path and self.folder_model.isDir(index):
             self._select_active_source(Path(path))
@@ -1589,7 +1591,7 @@ class MainWindow(QMainWindow):
                     run_settings = replace(run_settings,learn_preferences=False,studio_pitch_deg=None)
                 run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
             self.settings = run_settings
-            self.profiles.history.hide()
+            self.profiles.set_running_policy(run_settings)
             self.model.replace([], reset_filters=True)
             self.preview_complete = False
             self._preview_assets = []
@@ -1911,6 +1913,8 @@ class MainWindow(QMainWindow):
             self._resume_available = True
             self.resume_button.setEnabled(True)
             self.live_lanes.hide()
+            if hasattr(self, "profiles"):
+                self.profiles.finish_running_policy()
             scan_failed = {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(self._scan_diagnostics)
             self.status_label.setText(
                 "Không đọc được ảnh nguồn. Hãy kiểm tra quyền truy cập và thử lại."
@@ -1952,9 +1956,13 @@ class MainWindow(QMainWindow):
             self._show_progress()
             self.live_lanes.hide()
             self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
+            if hasattr(self, "profiles"):
+                self.profiles.finish_running_policy()
             self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
             return
         self._active_catalog_run_id = entry.run_id
+        if hasattr(self, "profiles"):
+            self.profiles.set_active_policy(run_settings)
         current = self.model.get(self.grid.currentIndex())
         self.model.replace(results)
         if self.settings.workflow_version >= 3:
@@ -2051,6 +2059,8 @@ class MainWindow(QMainWindow):
         self._resume_available = True
         self.resume_button.setEnabled(self.preview_complete or self.settings.workflow_version >= 3)
         self.analyze_button.setEnabled(self.preview_complete)
+        if hasattr(self, "profiles"):
+            self.profiles.finish_running_policy()
         self.status_label.setText("Có lỗi khi xử lý ảnh.")
         self._error_box = QMessageBox(
             QMessageBox.Icon.Warning, "Lọc ảnh", message,
@@ -2748,7 +2758,7 @@ class MainWindow(QMainWindow):
         self._discard_analysis_events()
         self._history_active=False
         if hasattr(self, "profiles"):
-            self.profiles.history.hide()
+            self.profiles.clear_active_policy()
         self._active_catalog_run_id=None
         self._live_run_id=None
         self._selected_jpg = self._selected_raw = None
@@ -2838,8 +2848,6 @@ class MainWindow(QMainWindow):
         self.raw_folder = entry.raw_root
         self.settings = saved_settings or replace(self.settings, source_mode=entry.source_mode, workflow_version=2,
                                                    decision_policy=None)
-        if hasattr(self, "profiles"):
-            self.profiles.show_history(self.settings)
         if self.launch_workflow_version >= 3:
             if entry.source_mode == "RAW_ONLY":
                 self._selected_jpg = None
@@ -2855,6 +2863,8 @@ class MainWindow(QMainWindow):
         self._refresh_raw_source_label()
         self.review_now_button.setEnabled(False)
         if not records:
+            if hasattr(self, "profiles"):
+                self.profiles.clear_active_policy()
             if self.launch_workflow_version >= 3:
                 self._history_active = False
                 self._cancel_history_loading()
@@ -2886,6 +2896,8 @@ class MainWindow(QMainWindow):
         self._history_active = True
         self._history_stale_ids.clear()
         self.model.replace(records, reset_filters=True)
+        if hasattr(self, "profiles"):
+            self.profiles.set_active_policy(self.settings)
         self.live_progress.select_lane("ANY")
         self._preview_assets = [record.asset for record in records]
         self.preview_complete = True
@@ -3218,6 +3230,8 @@ class MainWindow(QMainWindow):
             return
         if updated is not None:
             self.model.replace(updated)
+            if hasattr(self, "profiles") and self._active_catalog_run_id is not None:
+                self.profiles.set_active_policy(draft)
             self._refilter_preserving_selection(selected)
             self._refresh_counters()
             self.grid.viewport().update()
@@ -3385,6 +3399,8 @@ class MainWindow(QMainWindow):
         self.analysis_finished = False
         self._refresh_counters()
         self.live_lanes.hide()
+        if hasattr(self, "profiles"):
+            self.profiles.finish_running_policy()
         self.status_label.setText("Đã yêu cầu dừng. Kết quả tạm đã lưu; bấm Tiếp tục sau khi worker dừng.")
         self._analysis_idle()
 

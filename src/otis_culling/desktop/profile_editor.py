@@ -139,7 +139,8 @@ def describe_diff(old, new):
 class ProfileController:
     def __init__(self, window, layout):
         self.window = window
-        self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False)
+        self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False,
+                                  ui_less_review_default=True)
         self.identifier, self.mode = self.store.default()
         # Standard was not selectable in V7. Retain it only for a saved selection.
         self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES
@@ -159,14 +160,66 @@ class ProfileController:
         selector_layout.addWidget(self.mode_box)
         self.status = QLabel()
         layout.addWidget(self.status)
-        self.update_status()
+        self.pending_status = QLabel()
+        layout.addWidget(self.pending_status)
         self.history = button("", self.show_snapshot)
         self.archived = None
+        self._has_active_policy = False
+        self._running_policy = None
+        self._run_pending = False
         self.history.hide()
         layout.addWidget(self.history)
+        self.update_status()
+
+    @staticmethod
+    def _policy_label(policy):
+        if not policy:
+            return "Phiên cũ · Không xác định Gu"
+        mode = policy.get("mode")
+        return f"{policy.get('name', 'Không xác định Gu')} · {MODE_LABELS.get(mode, mode or 'Không xác định')}"
 
     def update_status(self):
-        self.status.setText("Lọc theo gu · " + self.profile_box.currentText() + " · " + self.mode_box.currentText())
+        selected = self.snapshot()
+        if self._has_active_policy:
+            active = self.archived
+            prefix = "Đang hiện"
+        elif self._running_policy is not None:
+            active = self._running_policy
+            prefix = "Đang phân tích" if self._run_pending else "Kết quả tạm"
+        else:
+            self.status.setText("Gu chuẩn bị · " + self._policy_label(selected))
+            self.pending_status.hide()
+            return
+        self.status.setText(prefix + " · " + self._policy_label(active))
+        different = selected != active
+        pending = "Chờ lọc lại · " + self._policy_label(selected)
+        if different and self._policy_label(selected) == self._policy_label(active):
+            pending += " · Thông số khác"
+        self.pending_status.setText(pending)
+        self.pending_status.setVisible(different)
+
+    def clear_active_policy(self):
+        self.archived = None
+        self._has_active_policy = False
+        self._running_policy = None
+        self._run_pending = False
+        self.history.hide()
+        self.update_status()
+
+    def set_running_policy(self, settings):
+        self.archived = None
+        self._has_active_policy = False
+        self.history.hide()
+        self._running_policy = deepcopy(getattr(settings, "decision_policy", None))
+        self._run_pending = True
+        self.update_status()
+
+    def finish_running_policy(self):
+        self._run_pending = False
+        self.update_status()
+
+    def set_active_policy(self, settings):
+        self.show_history(settings)
 
     def configure_run(self, settings):
         return snapshot_settings(settings, self.snapshot())
@@ -211,6 +264,9 @@ class ProfileController:
     def show_history(self, settings):
         saved = getattr(settings, "decision_policy", None)
         self.archived = deepcopy(saved)
+        self._has_active_policy = True
+        self._running_policy = None
+        self._run_pending = False
         if saved:
             self.history.setText(f"Phiên: {saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
             if "moment_style" not in saved.get("params", {}):
@@ -224,6 +280,7 @@ class ProfileController:
             self.history.setText("Phiên cũ · Chưa lọc theo khoảnh khắc")
             self.history.setToolTip("")
         self.history.show()
+        self.update_status()
 
     def show_snapshot(self):
         if not self.archived:

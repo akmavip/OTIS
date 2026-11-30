@@ -169,7 +169,7 @@ MIGRATION_IGNORED = frozenset({"dark_warning_enabled"})
 class ProfileStore:
     """Store only user overrides, allowing each mode to supply its own defaults."""
 
-    def __init__(self, db, previous, *, migrate_v7_default=True):
+    def __init__(self, db, previous, *, migrate_v7_default=True, ui_less_review_default=False):
         self.db = db
         with atomic_write(db):
             db.execute("CREATE TABLE IF NOT EXISTS decision_profiles "
@@ -191,11 +191,19 @@ class ProfileStore:
                     identifier = self.save(migration, "Cấu hình đang dùng của tôi", copy=True)
                 self.set_default(identifier, migration["mode"])
             marker = "otis_v7_default_automatic_v1"
-            if migrate_v7_default and not db.execute(
+            if migrate_v7_default and not ui_less_review_default and not db.execute(
                 "SELECT 1 FROM ui_migrations WHERE name=?", (marker,)
             ).fetchone():
                 db.execute("UPDATE decision_profile_default SET mode='automatic' "
                            "WHERE slot=1 AND profile=? AND mode='less_review'", (FACTORY,))
+                db.execute("INSERT INTO ui_migrations(name) VALUES(?)", (marker,))
+            # UI-only, one-time default selection; no profile payload or saved policy changes.
+            marker = "otis_v9_ui_default_less_review_v1"
+            if ui_less_review_default and not db.execute(
+                "SELECT 1 FROM ui_migrations WHERE name=?", (marker,)
+            ).fetchone():
+                db.execute("UPDATE decision_profile_default SET mode='less_review' "
+                           "WHERE slot=1 AND profile=? AND mode='automatic'", (FACTORY,))
                 db.execute("INSERT INTO ui_migrations(name) VALUES(?)", (marker,))
 
     def personal_enabled(self):

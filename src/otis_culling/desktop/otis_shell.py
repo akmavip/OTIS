@@ -1,6 +1,8 @@
 """Native OTIS review workspace. Commands still use MainWindow's workflow methods."""
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
+import os
 
 from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel
@@ -154,12 +156,14 @@ def row(name="", *, margins=(0, 0, 0, 0), spacing=6):
     return frame, layout
 
 
-def segments(parent_layout, controls):
-    frame, layout = row("otisSegments", margins=(2, 2, 2, 2), spacing=1)
+def segments(parent_layout, controls, *, spacing=1, horizontal_padding=None):
+    frame, layout = row("otisSegments", margins=(2, 2, 2, 2), spacing=spacing)
     group = QButtonGroup(frame)
     for control in controls:
         control.setCheckable(True)
         control.setMinimumHeight(25)
+        if horizontal_padding is not None:
+            control.setStyleSheet(f"QPushButton {{padding:3px {horizontal_padding}px;}}")
         group.addButton(control)
         layout.addWidget(control)
     parent_layout.addWidget(frame)
@@ -191,18 +195,93 @@ def make_header(window, outer):
     return header
 
 
+class SourceDirectoryProxy(QSortFilterProxyModel):
+    """Filter dot-prefixed directory basenames, including nested folders."""
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        fs = self.sourceModel()
+        index = fs.index(source_row, 0, source_parent)
+        return not fs.fileName(index).startswith(".")
+
+
 class SourceTree(QTreeView):
     """Only an explicit confirmation emits a source directory."""
 
     sourceSelected = Signal(QModelIndex)
 
     def can_confirm(self):
-        index = self.currentIndex()
-        return index.isValid() and bool(self.model().filePath(index)) and self.model().isDir(index)
+        proxy = self.model()
+        index = proxy.mapToSource(self.currentIndex())
+        fs = proxy.sourceModel()
+        return index.isValid() and bool(fs.filePath(index)) and fs.isDir(index)
 
     def confirm_selection(self):
         if self.can_confirm():
             self.sourceSelected.emit(self.currentIndex())
+
+    def expand_startup_path(self, window):
+        """Expand a single local ancestor chain, without setting current selection."""
+        def local_path(path):
+            if not path or not path.is_absolute() or any(p.startswith(".") for p in path.parts):
+                return False
+            if os.name == "nt":
+                # Do not probe UNC or mapped network shares at startup.
+                if len(path.drive) != 2 or not path.drive.endswith(":"):
+                    return False
+                import ctypes
+                if ctypes.windll.kernel32.GetDriveTypeW(str(Path(path.anchor))) != 3:
+                    return False
+            try:
+                return path.is_dir()
+            except OSError:
+                return False
+
+        home = Path.home()
+        runs = window.session_catalog.list_runs()
+        latest = runs[0] if runs else None
+        target = (latest.source_root or latest.raw_root) if latest else None
+        recent = local_path(target)
+        target = target if recent else home
+        if not local_path(target):
+            return
+        chain = list(reversed(target.parents)) + [target]
+        if not recent:
+            chain = chain[:4]
+        else:
+            chain = chain[:16]
+        fs = self.model().sourceModel()
+        timer = QTimer(self)
+        timer.setInterval(150)
+        attempts = 0
+
+        def stop(*_):
+            timer.stop()
+            chain.clear()
+            try:
+                fs.directoryLoaded.disconnect(advance)
+            except (RuntimeError, TypeError):
+                pass
+
+        def advance(*_):
+            nonlocal attempts
+            if not chain or getattr(window, "_close_pending", False) or attempts >= 40:
+                stop()
+                return
+            attempts += 1
+            index = self.model().mapFromSource(fs.index(str(chain[0])))
+            if not index.isValid():
+                return
+            self.expand(index)
+            chain.pop(0)
+            if not chain:
+                stop()
+
+        timer.timeout.connect(advance)
+        fs.directoryLoaded.connect(advance)
+        self.collapsed.connect(stop)
+        self.sourceSelected.connect(stop)
+        self.pressed.connect(stop)
+        timer.start()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -227,7 +306,9 @@ def make_sidebar(window, body):
     window.folder_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Drives | QDir.Filter.NoDotAndDotDot)
     window.folder_model.setRootPath("")
     window.tree = SourceTree()
-    window.tree.setModel(window.folder_model)
+    window.folder_proxy = SourceDirectoryProxy(window.tree)
+    window.folder_proxy.setSourceModel(window.folder_model)
+    window.tree.setModel(window.folder_proxy)
     window.tree.setAccessibleName("This PC")
     window.tree.setHeaderHidden(True)
     window.tree.setIndentation(13)
@@ -235,6 +316,8 @@ def make_sidebar(window, body):
     for column in (1, 2, 3):
         window.tree.hideColumn(column)
     window.tree.sourceSelected.connect(window._tree_clicked)
+    if window.launch_workflow_version >= 3:
+        window.tree.expand_startup_path(window)
     side.addWidget(window.tree, 1)
 
     history, history_row = row()
@@ -474,7 +557,7 @@ def make_toolbar(window, layout):
     window.review_btn.setObjectName("otisNeedsReview")
     compact = window.launch_workflow_version >= 3
     if compact:
-        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn])
+        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn], spacing=8, horizontal_padding=10)
         window.all_btn.setParent(frame)
         window.all_btn.hide()
     else:

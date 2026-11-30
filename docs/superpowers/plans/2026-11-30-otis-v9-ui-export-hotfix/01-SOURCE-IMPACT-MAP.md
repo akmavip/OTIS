@@ -35,3 +35,5 @@ Contract v1.1: [01](../../../engineering-contract/01-SOURCE-SAFETY.md), [06](../
 | Governance | READ_ONLY AGENTS.md, contract and historical plans; D001–D016 apply. D007 permits only approved feature semantics; D015 exact commit/push; D013 checkpoint; D014 bounded retry. |
 
 Conditional edit rule: exact symbol/caller, reason and witness must be added here before editing; cannot use conditional as blanket permission. No source edits during plan authoring.
+
+G1 execution conditional evidence (A3): desktop/otis_actions.py::SourceFolders.set_sources uses QFileSystemModel.index then QTreeView.setCurrentIndex/scrollTo; _search_paths traverses fs.rowCount/index using tree.rootIndex and tree.isExpanded. Introducing the approved dot-folder proxy requires mapping source indexes to proxy for those callers and traversing proxy indexes for search, mapping back for filePath. EDIT only this adapter; preserve explicit direct path selection/search, no scan or selection triggered by startup expansion. Static witness / owner U06-U07. No other scope expansion.

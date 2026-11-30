@@ -61,7 +61,7 @@ class HistoryDialog(DetailOverlay):
         self.runs_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.runs_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.runs_list.openRequested.connect(self.reopen_selected)
-        self.runs_list.itemDoubleClicked.connect(self.copy_selected_path)
+        self.runs_list.itemDoubleClicked.connect(self._reopen_clicked)
         layout.addWidget(self.runs_list, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -69,12 +69,7 @@ class HistoryDialog(DetailOverlay):
         self.open_button.setObjectName("openHistory")
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(self.reopen_selected)
-        self.forget_button = QPushButton("Xóa")
-        self.forget_button.setObjectName("forgetHistory")
-        self.forget_button.setAutoDefault(False)
-        self.forget_button.clicked.connect(self.forget_selected)
         buttons.addWidget(self.open_button)
-        buttons.addWidget(self.forget_button)
         layout.addLayout(buttons)
         self.toast = Toast(self.panel)
         self.runs_list.currentItemChanged.connect(self._update_actions)
@@ -126,7 +121,6 @@ class HistoryDialog(DetailOverlay):
     def _update_actions(self, *_):
         selected = self.runs_list.currentItem() is not None
         self.open_button.setEnabled(selected)
-        self.forget_button.setEnabled(selected)
 
     def copy_selected_path(self, item=None) -> bool:
         item = item if item is not None else self.runs_list.currentItem()
@@ -149,6 +143,10 @@ class HistoryDialog(DetailOverlay):
     def selected_missing_source(self) -> bool:
         entry = self.current_entry()
         return entry is not None and bool(self._missing_roots(entry, check_access=True))
+
+    def _reopen_clicked(self, item):
+        self.runs_list.setCurrentItem(item)
+        self.reopen_selected()
 
     def reopen_selected(self):
         entry = self.current_entry()

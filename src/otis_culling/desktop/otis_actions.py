@@ -92,7 +92,7 @@ class SourceFolders(QObject):
         self.current_roots = roots
         self.current_source = source
         if source is not None:
-            current = self.fs.index(str(source))
+            current = self.tree.model().mapFromSource(self.fs.index(str(source)))
             if current.isValid():
                 self.tree.setCurrentIndex(current)
                 self.tree.scrollTo(current)
@@ -107,9 +107,10 @@ class SourceFolders(QObject):
         parent_indexes = [self.tree.rootIndex()]
         while parent_indexes:
             parent = parent_indexes.pop()
-            for row in range(self.fs.rowCount(parent)):
-                index = self.fs.index(row, 0, parent)
-                path = self.fs.filePath(index)
+            proxy = self.tree.model()
+            for row in range(proxy.rowCount(parent)):
+                index = proxy.index(row, 0, parent)
+                path = self.fs.filePath(proxy.mapToSource(index))
                 if path:
                     paths.append(Path(path))
                 if self.tree.isExpanded(index):
