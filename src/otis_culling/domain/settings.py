@@ -128,6 +128,29 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
     return CullingSettings(**data)
 
 
+DELIVERY_DEFAULTS = {
+    "enabled": True, "solo_cap": 5, "duo_cap": 3, "group_scene_cap": 1,
+    "context_gap_s": 30, "context_max_span_s": 180,
+    "target_min_percent": 25, "target_max_percent": 30,
+}
+
+
+def validate_delivery_options(options: Mapping[str, Any]) -> None:
+    if not isinstance(options, Mapping) or set(options) != set(DELIVERY_DEFAULTS):
+        raise SettingsValidationError("INVALID_SETTING:delivery_options")
+    _require_bool("delivery.enabled", options["enabled"])
+    for name, lo, hi in (
+        ("solo_cap", 2, 10), ("duo_cap", 1, 10), ("group_scene_cap", 1, 10),
+        ("context_gap_s", 5, 90), ("context_max_span_s", 30, 600),
+        ("target_min_percent", 1, 100), ("target_max_percent", 1, 100),
+    ):
+        _require_integer("delivery." + name, options[name], lo, hi)
+    if (options["solo_cap"] <= options["duo_cap"]
+            or options["context_max_span_s"] < options["context_gap_s"]
+            or options["target_min_percent"] > options["target_max_percent"]):
+        raise SettingsValidationError("INVALID_SETTING:delivery_order")
+
+
 def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     from ..otis_profiles import ALL_MODES, RULES, rule_actions
 
@@ -148,6 +171,16 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     v9 = policy.get("v9_recipe_version", 0)
     if type(v9) is not int or v9 not in (0, 1) or v9 > version or (v9 and variant):
         raise SettingsValidationError("INVALID_SETTING:v9_recipe_version")
+    delivery_version = policy.get("delivery_context_version", 0)
+    if type(delivery_version) is not int or delivery_version not in (0, 1):
+        raise SettingsValidationError("INVALID_SETTING:delivery_context_version")
+    if delivery_version:
+        if (version != 1 or variant != 0 or recipe != 1
+                or policy["id"] != "otis" or policy["mode"] != "less_review"):
+            raise SettingsValidationError("INVALID_SETTING:delivery_scope")
+        validate_delivery_options(policy.get("delivery_options"))
+    elif "delivery_options" in policy:
+        raise SettingsValidationError("INVALID_SETTING:delivery_context_version")
     cap = policy.get("compact_shoot_cap", 2)
     if type(cap) is not int or cap not in (1, 2):
         raise SettingsValidationError("INVALID_SETTING:compact_shoot_cap")

@@ -55,6 +55,7 @@ class PhotoAsset:
     source_dimensions_known: bool = False  # Upright source pixels, before analysis resizing.
     timestamp_confidence: str = "PROVIDED"  # Explicit timestamps supplied by API callers.
     pair_conflict: bool = False
+    capture_clock: dict | None = None
 
 
 @dataclass

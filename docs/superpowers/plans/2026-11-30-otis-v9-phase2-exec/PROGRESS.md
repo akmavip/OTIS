@@ -1,13 +1,13 @@
 # V9 Phase 2 execution checkpoint
 
-Status: G0_PREFLIGHT_PASS / CODE_NOT_STARTED / LOGIC_TEST_NOT_RUN / BUILD_NOT_STARTED / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
+Status: G1_PASS / CODE_IN_PROGRESS / G1_LOGIC_PASS / BUILD_NOT_STARTED / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
 
 Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. Owner authorized plan only at creation. Do not execute until coding agent receives prompt.
 
 | Gate | Status | Commit / evidence |
 |---|---|---|
 | G0 Preflight | PASS | Baseline e01f7c3; upstream and remote match; only new plan docs untracked; source and build paths inspected |
-| G1 Settings/timeline/model/cache | PENDING | |
+| G1 Settings/timeline/model/cache | PASS | G1 commit; 3 synthetic unittest checks + AST/import/diff; SFace initialization PASS |
 | G2 Roster/occlusion/static roles | PENDING | |
 | G3 Two-stage delivery | PENDING | |
 | G4 Integration/minimal GUI | PENDING | |
@@ -21,3 +21,9 @@ Update only this checkpoint per gate: code changes, rationale, targeted commands
 - Audited engine/streaming/reclassifier, scanner/EXIF/compat, profile/store/settings, scene and role evaluation, selector and core precedence, checkpoint/session serialization, model lookup and package archive. Preserve legacy raw schema, group vectors, P1/P2 and closed-eye rescue; separate identity data and final selection.
 - Local SFace asset SHA256 [private-id] matches official OpenCV Zoo Git LFS pointer (38696353 bytes): https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_[private-id].onnx ; model directory LICENSE and README publish Apache-2.0. Upstream training-data provenance clarification issue #313 remains open; do not claim independent training data clearance. Model runtime/alignment check in G1; retain license/provenance alongside model; do not push binary/private data.
 - No album, cache, real AppData, Qt or effectiveness test used.
+## G1 evidence
+- Defaults only for new factory Less Review snapshot: 5/3/1, gap 30, span 180, target 25?30%, enabled. Dedicated factory-options persistence, validates ranges and order; old snapshots without version unchanged. GUI wiring deferred to G4.
+- Capture clock from DateTimeOriginal/subseconds/offset and verified camera serial; RAW-only, missing serial and ambiguous order abstain. No mtime-derived timeline. Legacy captured_at and history identity preserved.
+- Separate bounded face_identity_v9_v1 cache, SHA/model/preprocess/scope/face/ROI keys; source fingerprint rechecked before/after decode. No vectors in result/history or Git. SFace local official weight ignored by Git, pinned manifest/provenance/license committed. OpenCV model initialization PASS (no real-image inference). Independent training-data provenance NOT_VERIFIED.
+- Bounded direct unittest G1Contracts: 3 PASS, exit 0. AST and git diff --check PASS. No real cache/AppData/album/Qt accessed. Adapter/selector integration follows G2/G3.
+- Normal push to origin/v9/update required for this checkpoint; verify upstream after commit.

@@ -44,6 +44,7 @@ def to_legacy_assets(
                     if logical.captured_at_utc is not None else 0.0
                 ),
                 timestamp_confidence=logical.timestamp_confidence,
+                capture_clock=logical.capture_clock,
                 is_readable=logical.read_status == PhotoReadStatus.OK,
                 media_type=logical.media_type,
                 companions=member_paths,

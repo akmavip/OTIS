@@ -146,6 +146,7 @@ class PhotoAsset:
     timestamp_confidence: str = "UNKNOWN"
     family_id: str | None = None
     read_status: PhotoReadStatus = PhotoReadStatus.OK
+    capture_clock: dict | None = None
 
 
 @dataclass(frozen=True)

@@ -261,6 +261,7 @@ class SessionCatalog:
             "companions":companions,
             "captured_at":asset.captured_at,
             "timestamp_confidence":asset.timestamp_confidence,
+            "capture_clock":asset.capture_clock,
             "media_type":asset.media_type,
             "width":asset.width,
             "height":asset.height,
@@ -606,6 +607,7 @@ class SessionCatalog:
                 source_dimensions_known=obj.get("source_dimensions_known") is True,
                 captured_at=float(obj["captured_at"]),
                 timestamp_confidence=obj.get("timestamp_confidence", "UNKNOWN"),
+                capture_clock=obj.get("capture_clock"),
                 is_readable=bool(obj["is_readable"]),
                 pair_conflict=obj.get("pair_conflict") is True,
                 media_type=obj["media_type"],companions=companions

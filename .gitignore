@@ -15,3 +15,6 @@ data/
 *.sqlite3
 *.log
 /eval/
+
+# Local optional Phase 2 weight: copy verified official asset, never private research data.
+/models/face_recognition_sface_2021dec.onnx

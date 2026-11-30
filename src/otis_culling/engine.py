@@ -94,12 +94,12 @@ def _refresh_source_metadata(asset, fingerprints, frame_size, workflow_version):
         return measured
     timestamp = fingerprints[str(asset.path)]["mtime_ns"] / 1_000_000_000
     if asset.media_type == "RAW":
-        return replace(measured, captured_at=timestamp)
+        return replace(measured, captured_at=timestamp, capture_clock=None)
     from .sources.exif import inspect_jpeg
 
     header = inspect_jpeg(asset.path, timestamp)
     return replace(measured, is_readable=True, captured_at=header.captured_at_utc.timestamp(),
-                   timestamp_confidence=header.timestamp_confidence)
+                   timestamp_confidence=header.timestamp_confidence, capture_clock=header.capture_clock)
 
 
 def _apply_frame_warnings(record, settings):

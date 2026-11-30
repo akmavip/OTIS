@@ -62,8 +62,26 @@ def compact_cap(policy):
     return value
 
 
+def delivery_options(policy):
+    """Historical snapshots without an explicit recipe never acquire Phase 2."""
+    if (policy and policy.get("id") == FACTORY and policy.get("mode") == "less_review"
+            and policy.get("delivery_context_version") == 1 and less_review_v7(policy)
+            and policy.get("variant_policy_version", 0) == 0):
+        from .domain.settings import validate_delivery_options
+        options = policy.get("delivery_options")
+        validate_delivery_options(options)
+        return options
+    return None
+
+
+def delivery_enabled(settings):
+    options = delivery_options(getattr(settings, "decision_policy", None))
+    return bool(getattr(settings, "workflow_version", 2) == 3 and options and options["enabled"])
+
+
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,
-                     less_review_policy_version=None, v9_recipe_version=0, compact_shoot_cap=2):
+                     less_review_policy_version=None, v9_recipe_version=0, compact_shoot_cap=2,
+                     include_delivery=True):
     compact_cap({"compact_shoot_cap": compact_shoot_cap})
     recipe = policy_version if less_review_policy_version is None else less_review_policy_version
     if (mode not in ALL_MODES or policy_version not in (0, 1)
@@ -113,6 +131,9 @@ def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_versi
         result["v9_recipe_version"] = v9_recipe_version
     if compact_shoot_cap != 2:
         result["compact_shoot_cap"] = compact_shoot_cap
+    if include_delivery and new_less and not variant_policy_version:
+        from .domain.settings import DELIVERY_DEFAULTS
+        result.update(delivery_context_version=1, delivery_options=dict(DELIVERY_DEFAULTS))
     return result
 
 
@@ -150,6 +171,8 @@ class ProfileStore:
             db.execute("CREATE TABLE IF NOT EXISTS personal_filter_switch "
                        "(slot INTEGER PRIMARY KEY CHECK(slot=1), enabled INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS ui_migrations (name TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE IF NOT EXISTS factory_delivery_options "
+                       "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
             if not db.execute("SELECT 1 FROM decision_profile_default").fetchone():
                 migration = factory_snapshot()
                 changed = {k: getattr(previous, k) for k, v in PARAMS.items()
@@ -190,6 +213,13 @@ class ProfileStore:
     def snapshot(self, identifier, mode):
         snapshot = factory_snapshot(mode)
         if identifier == FACTORY:
+            if delivery_options(snapshot) is not None:
+                row = self.db.execute("SELECT payload FROM factory_delivery_options WHERE slot=1").fetchone()
+                if row is not None:
+                    from .domain.settings import validate_delivery_options
+                    options = json.loads(row[0])
+                    validate_delivery_options(options)
+                    snapshot["delivery_options"] = options
             return snapshot
         row = self.db.execute("SELECT name,version,payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()
         if row is None:
@@ -199,13 +229,25 @@ class ProfileStore:
                                     variant_policy_version=overrides.get("variant_policy_version", 0),
                                     less_review_policy_version=overrides.get("less_review_policy_version", 0),
                                     v9_recipe_version=overrides.get("v9_recipe_version", 0),
-                                    compact_shoot_cap=compact_cap(overrides))
+                                    compact_shoot_cap=compact_cap(overrides), include_delivery=False)
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
             if rule in snapshot["rules"]:
                 snapshot["rules"][rule].update(values)
         return snapshot
+
+    def save_factory_delivery(self, draft):
+        """The only editable fields on the protected factory Less Review profile."""
+        from .domain.settings import validate_decision_policy
+        validate_decision_policy(draft)
+        options = delivery_options(draft)
+        if options is None:
+            raise ValueError("INVALID_SETTING:delivery_scope")
+        with atomic_write(self.db):
+            self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",
+                            (json.dumps(options, sort_keys=True),))
+        return FACTORY
 
     def save(self, draft, name, *, copy=False):
         from .domain.settings import validate_decision_policy
@@ -218,7 +260,7 @@ class ProfileStore:
         variant_version = draft.get("variant_policy_version", 0)
         recipe = draft.get("less_review_policy_version", 0)
         template = factory_snapshot(draft["mode"], policy_version=schema, variant_policy_version=variant_version,
-                                    less_review_policy_version=recipe)
+                                    less_review_policy_version=recipe, include_delivery=False)
         changes = {"policy_version": schema, "less_review_policy_version": recipe,
                    "params": {k: v for k, v in draft["params"].items() if k not in template["params"] or template["params"][k] != v},
                    "rules": {}}

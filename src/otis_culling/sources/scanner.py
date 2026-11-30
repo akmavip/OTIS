@@ -164,6 +164,7 @@ class SourceScanner:
                         width = height = orientation = None
                         captured = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
                         confidence = "FALLBACK_MTIME"
+                        clock = None
                         read_status = PhotoReadStatus.OK
                         if role in ("JPG", "OTHER"):
                             try:
@@ -175,6 +176,7 @@ class SourceScanner:
                                 )
                                 captured = observations.captured_at_utc
                                 confidence = observations.timestamp_confidence
+                                clock = observations.capture_clock
                             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                                 read_status = PhotoReadStatus.UNREADABLE
                                 diagnostics.append("IMAGE_UNREADABLE:" + relative)
@@ -193,7 +195,7 @@ class SourceScanner:
                                 exif_orientation=orientation,
                                 captured_at_utc=captured,
                                 timestamp_confidence=confidence,
-                                read_status=read_status,
+                                read_status=read_status, capture_clock=clock,
                             )
                         )
                         if on_batch:
