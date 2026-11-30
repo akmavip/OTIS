@@ -2,10 +2,37 @@
 import json
 import os
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+
+_run_path = ContextVar("otis_timing_path", default=None)
+
+@contextmanager
+def run_log(path):
+    token = _run_path.set(path)
+    try:
+        yield
+    finally:
+        _run_path.reset(token)
+
+def timed(stage):
+    def decorate(fn):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            if not (_run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")):
+                return fn(*args, **kwargs)
+            start=time.perf_counter()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                mark(stage, elapsed_ms=round((time.perf_counter()-start)*1000,3))
+        return call
+    return decorate
 
 
 def mark(event, **values):
-    path = os.environ.get("OTIS_CULLING_TIMING_LOG")
+    path = _run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")
     if not path:
         return
     try:

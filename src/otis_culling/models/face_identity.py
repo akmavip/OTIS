@@ -13,6 +13,7 @@ from .manifest import verify_model_manifest
 from .pilot_assets import pilot_path, verified_pilot_file
 from ..storage.identity_cache import IdentityCache, MODEL_SHA, PREPROCESS, identity_key, normalize_vector
 from ..sources.fingerprints import FingerprintCancelled
+from ..diagnostics.timing import timed
 
 MODEL_NAME = "face_recognition_sface_2021dec.onnx"
 MAX_FACES = 32
@@ -55,6 +56,7 @@ class SFaceAdapter:
             self.recognizer = self.detector = None
             self.failure = "SFACE_LOAD_FAILED"
 
+    @timed("SFACE_VECTOR")
     def vector(self, rgb, box):
         if self.failure or not valid_box(box):
             return None

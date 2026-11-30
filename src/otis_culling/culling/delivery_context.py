@@ -5,12 +5,13 @@ Private face vectors are ephemeral; only local relation IDs and decisions persis
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, Counter
 from hashlib import sha256
 from math import dist, isfinite
 from copy import deepcopy
 
 from ..analysis import hamming_distance256
+from ..diagnostics import timing
 from ..core import policy_disposition, disposition
 from ..models.delivery_roster import complete_match, bridged_occlusion
 from ..models.embeddings import saved_pair
@@ -122,12 +123,18 @@ def _pose_relation(a,b,pairs):
 
 class EpisodeEvidence(dict):
     """Private local comparison cache, bounded to the active episode."""
-    def __init__(self, cancel, allow_orb=True):
+    def __init__(self, cancel, allow_orb=True, reasons=None):
         super().__init__()
         self.proofs = {}
         self.orb_remaining = MAX_ORB_PER_EPISODE if allow_orb else 0
         self.cancel = cancel
+        self.reasons = reasons
 
+    def note(self, reason):
+        if self.reasons is not None:
+            self.reasons[reason] += 1
+
+    @timing.timed("DELIVERY_ORB")
     def geometry(self,a,b):
         key=tuple(sorted((_key(a),_key(b))))
         if key in self.proofs:
@@ -163,17 +170,27 @@ class EpisodeEvidence(dict):
 
 
 def _relation(a,b,vectors):
-    if not _valid(a) or not _valid(b):
+    def blocked(reason):
+        if isinstance(vectors,EpisodeEvidence):
+            vectors.note(reason)
         return None
+    if not _valid(a) or not _valid(b):
+        return blocked("INVALID_OR_UNKNOWN_ROSTER")
     ra,rb=a.quality_evidence[ROSTER],b.quality_evidence[ROSTER]
     pairs=complete_match(ra,rb,vectors.get(_key(a),{}),vectors.get(_key(b),{}))
     if pairs is None:
-        return None
+        if ra["missing"] or rb["missing"]:
+            return blocked("MISSING_SUBJECT")
+        if ra["actual_count"] != rb["actual_count"]:
+            return blocked("ROSTER_COUNT_DIFF")
+        if any(k not in vectors.get(_key(a),{}) for k in ra["faces"]) or any(k not in vectors.get(_key(b),{}) for k in rb["faces"]):
+            return blocked("IDENTITY_VECTOR_MISSING")
+        return blocked("IDENTITY_NOT_MATCHED")
     if a.quality_evidence.get("effective_scene_intent") != b.quality_evidence.get("effective_scene_intent"):
-        return None
+        return blocked("INTENT_DIFF")
     pose=_pose_relation(a,b,pairs)
     if pose not in {"MINOR","MAJOR"}:
-        return None
+        return blocked("POSE_"+pose)
     visual=_visual(a,b,scene=ra["kind"]=="SCENE")
     if not visual:
         # Bounded ORB only on ambiguous person pairs with independent SFace
@@ -183,18 +200,18 @@ def _relation(a,b,vectors):
                 or len(a.color_signature)!=len(b.color_signature)
                 or dist(a.color_signature,b.color_signature)>45
                 or not vectors.geometry(a,b)):
-            return None
+            return blocked("VISUAL_UNVERIFIED")
     return pose
 
 
-def _contexts(records,options,identity,cancel):
+def _contexts(records,options,identity,cancel,reasons=None):
     validated=getattr(identity,"validated_ids",None)
     # Refilter may not trust an old snapshot without current source/model evidence.
     # Keep invalid rows as boundaries instead of filtering them out of the timeline.
     for stream in chronological_runs(records):
         # Bound vectors to active chronological episode; do not retain album-wide arrays.
         active=[]
-        vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only)
+        vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons)
         def load(row):
             k=_key(row)
             if k not in vectors:
@@ -207,10 +224,9 @@ def _contexts(records,options,identity,cancel):
                 if active:
                     yield [r for _,r in active],vectors
                 active=[]
-                vectors=EpisodeEvidence(cancel,False)
+                vectors=EpisodeEvidence(cancel,False,reasons)
                 i+=1
                 continue
-            load(row)
             if not active:
                 active=[(sec,row)]
                 i+=1
@@ -220,6 +236,10 @@ def _contexts(records,options,identity,cancel):
             def within(t):
                 return (None not in (start,prev,t) and 0<=t-prev<=options["context_gap_s"]
                         and 0<=t-start<=options["context_max_span_s"])
+            if len(active)<MAX_CONTEXT and within(sec) and _valid(anchor) and _valid(last) and _valid(row):
+                load(anchor); load(last); load(row)
+            if not within(sec):
+                vectors.note("TIME_BOUNDARY")
             if (len(active)<MAX_CONTEXT and within(sec)
                     and _relation(anchor,row,vectors) and _relation(last,row,vectors)):
                 active.append((sec,row))
@@ -229,8 +249,8 @@ def _contexts(records,options,identity,cancel):
             # when the next frame directly confirms the same complete roster.
             if len(active)+2<=MAX_CONTEXT and within(sec) and i+1<len(stream) and _valid(row):
                 t,next_row=stream[i+1]
-                if validated is None or _key(next_row) in validated:
-                    load(next_row)
+                if within(t) and t-sec<=options["context_gap_s"] and _valid(anchor) and _valid(last) and _valid(next_row) and (validated is None or _key(next_row) in validated):
+                    load(anchor); load(last); load(row); load(next_row)
                 if ((validated is None or _key(next_row) in validated) and within(t) and t-sec<=options["context_gap_s"] and _relation(anchor,next_row,vectors)
                         and _relation(last,next_row,vectors)
                         and _visual(last,row) and _visual(row,next_row)
@@ -240,9 +260,10 @@ def _contexts(records,options,identity,cancel):
                     i+=2
                     continue
             yield [r for _,r in active], vectors
-            previous=vectors.get(_key(row),{})
-            vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only)
-            vectors[_key(row)]=previous
+            previous=vectors.get(_key(row))
+            vectors=EpisodeEvidence(cancel, identity is not None and not identity.cached_only,reasons)
+            if previous is not None:
+                vectors[_key(row)]=previous
             active=[(sec,row)]
             i+=1
         if active:
@@ -413,7 +434,10 @@ def apply_delivery_contexts(records,settings,identity=None,should_cancel=None):
         if _set_id(r):
             sets[_set_id(r)].append(r)
     plans=[]
-    for rows,vectors in _contexts(records,options,identity,should_cancel):
+    reasons=Counter()
+    context_sizes=Counter()
+    for rows,vectors in _contexts(records,options,identity,should_cancel,reasons):
+        context_sizes["single" if len(rows)==1 else "multi"]+=1
         _check(should_cancel)
         plan=_select_context(rows,vectors,settings,options,sets,should_cancel)
         if plan:
@@ -450,8 +474,12 @@ def apply_delivery_contexts(records,settings,identity=None,should_cancel=None):
     final=sum(disposition(r)=="keep" for r in records)
     summary=dict(version=1,denominator=denominator,final_keep=final,baseline_keep=baseline,
                  target_min=options["target_min_percent"],target_max=options["target_max_percent"],
+                 selected_contexts=len(plans), automatic_drops=baseline-final,
+                 clock_valid=sum(r.asset.capture_clock is not None for r in records),
+                 context_sizes=dict(context_sizes), blocked_relation_calls=dict(reasons),
                  reason="NO_SAFE_EXTRA" if final>upper else "NO_DUPLICATE_FILL" if final<lower else "WITHIN_SOFT_RANGE")
     # One deterministic run-level summary; no per-record copy of album IDs.
+    timing.mark("DELIVERY_SUMMARY", **summary)
     if records:
         min(records,key=_key).quality_evidence["delivery_summary_v9"]=summary
 

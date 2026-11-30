@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from ..domain.contracts import Diagnostic
+from ..diagnostics.timing import timed
 from .manifest import verify_model_manifest
 from .pilot_assets import REFERENCE_FILES, group_mode, pilot_path, verified_pilot_file
 
@@ -66,6 +67,7 @@ class EmbeddingAdapter:
         self.identity = f"{kind}/{digest}/{VERSION}/{pca_id}"
         self.failure = None
 
+    @timed("GROUP_EMBEDDING")
     def embed(self, image_rgb):
         if self.failure:
             return Diagnostic(self.failure, "Chưa có đặc trưng ảnh cho cặp này.")

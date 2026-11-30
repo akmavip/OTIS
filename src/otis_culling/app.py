@@ -468,8 +468,25 @@ class AnalysisWorker(QThread):
         return False
 
     def run(self):
-        with self.progress_clock.participant():
-            self._run_analysis()
+        from .diagnostics import timing
+        from .otis_profiles import delivery_enabled
+        from uuid import uuid4
+        log = None
+        if self.checkpoint_path is not None and delivery_enabled(self.settings):
+            try:
+                folder = self.checkpoint_path.parent / "diagnostics"
+                folder.mkdir(parents=True, exist_ok=True)
+                log = folder / ("v9-"+uuid4().hex+".jsonl")
+            except OSError:
+                pass
+        with timing.run_log(log), self.progress_clock.participant():
+            timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
+                        force_cold=self.force_cold, resume_cached=self.resume_cached,
+                        gpu_requested=self.settings.use_gpu)
+            try:
+                self._run_analysis()
+            finally:
+                timing.mark("ANALYSIS_END", success=self._completed_results is not None)
 
     def _run_analysis(self):
         analyzer = None
@@ -2102,6 +2119,10 @@ class MainWindow(QMainWindow):
                 summary += " · Có lỗi quét thư mục; mở Kiểm tra lỗi"
             if summary_note:
                 summary += f" · {summary_note}"
+            from .diagnostics.delivery_patch import delivery_status
+            delivery_note = delivery_status(self.model.analyses)
+            if delivery_note:
+                summary += " · " + delivery_note
             self.status_label.setText(summary)
         run_id = self._active_catalog_run_id or ""
         asset_ids = self.model.asset_ids()

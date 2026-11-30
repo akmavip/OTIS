@@ -236,6 +236,9 @@ def policy_explanation(record):
     names.update(DELIVERY_LABELS)
     names["COMPACT_SHOOT"] = relation.get("compact_reason") or "Thu gọn cùng lượt chụp (tối đa 2 ảnh)"
     lines = [action + " · " + names.get(reason, reason)]
+    if reason == "NO_CONFIRMED_DEFECT":
+        from ..diagnostics.delivery_patch import keep_explanation
+        lines.append(keep_explanation(result))
     delivery=record.quality_evidence.get("delivery_v9",{})
     if reason in DELIVERY_LABELS or (reason in {"CONFIRMED_DUPLICATE","SAME_MOMENT"} and delivery.get("legacy_representative_id") and not delivery.get("suspended")):
         lines.append("Đã giữ " + delivery.get("replacement_name",""))

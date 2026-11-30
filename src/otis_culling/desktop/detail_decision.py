@@ -192,7 +192,8 @@ def detail_summary(record, peer):
             and rel.get("representative_id") == record.asset.asset_id):
         return "Giữ làm ảnh đại diện."
     if reason == "NO_CONFIRMED_DEFECT":
-        return "Giữ lại · Chưa có bằng chứng lỗi trên chủ thể."
+        from ..diagnostics.delivery_patch import keep_explanation
+        return "Giữ lại · " + keep_explanation(quality.get("policy_result",{}))
     if reason in _EYE:
         return "Giữ lại · Gu lọc cho phép biểu cảm mắt này."
     return "Giữ lại theo gu lọc."

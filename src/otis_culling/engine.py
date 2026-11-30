@@ -183,6 +183,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                   on_sample=None, active_time=None):
     """Score one logical asset. Late sidecars only require new member fingerprints."""
     from .storage.analysis_checkpoints import retryable_analysis
+    from time import perf_counter
+    stage_start = perf_counter()
     if on_sample is not None:
         from time import monotonic
         active_time = active_time or monotonic
@@ -288,10 +290,15 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                         record.diagnostics.append(
                             face_analyzer.model_diagnostic
                         )
+                    face_start = perf_counter()
                     details = face_analyzer.analyze(rgb)
+                    timing.mark("FACE_STACK", elapsed_ms=round((perf_counter()-face_start)*1000,3),
+                                provider=details.get("model_provider","UNKNOWN"))
                     if opts.workflow_version >= 3:
                         from .models.face_detail import refine_face_detail
+                        detail_start = perf_counter()
                         refine_face_detail(details, asset.path, rgb, face_analyzer, opts, should_cancel)
+                        timing.mark("FACE_DETAIL", elapsed_ms=round((perf_counter()-detail_start)*1000,3))
                     record.face_evidence = json.loads(json.dumps(details, allow_nan=False))
                     if opts.workflow_version >= 3:
                         from .media.quality_metrics import FaceBlurObservation, classify_face_blur
@@ -324,7 +331,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 record.eye_status = "UNAVAILABLE"
             if getattr(opts, "workflow_version", 2) >= 3:
                 from .models.variant_landmarks import measure_variants
+                pose_start = perf_counter()
                 measure_variants(record, rgb, should_cancel=should_cancel)
+                timing.mark("POSE_HAND_STACK", elapsed_ms=round((perf_counter()-pose_start)*1000,3))
             if opts.workflow_version >= 3:
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.
@@ -374,6 +383,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         from .workflows.events import progress_outcome
 
         on_sample((asset.asset_id, started, active_time(), progress_outcome(record), origin))
+    timing.mark("ASSET_DONE", origin=origin, status=record.status, elapsed_ms=round((perf_counter()-stage_start)*1000,3))
     return record
 
 
