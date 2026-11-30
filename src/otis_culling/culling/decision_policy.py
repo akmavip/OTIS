@@ -341,6 +341,10 @@ def evaluate(record, settings):
         from copy import deepcopy
         profile["delivery_context_version"] = 1
         profile["delivery_options"] = deepcopy(policy["delivery_options"])
+        if policy.get("delivery_selector_version") == 2:
+            profile["delivery_selector_version"] = 2
+            profile["variant_policy_version"] = policy.get("variant_policy_version", 0)
+            profile["shoot_options"] = deepcopy(policy["shoot_options"])
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),

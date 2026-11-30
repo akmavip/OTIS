@@ -164,7 +164,7 @@ def detail_summary(record, peer):
                         "Bạn có muốn giữ khoảnh khắc này?")
         return "Cần duyệt · " + question
     if action == "reject":
-        if reason in {"SMALL_POSE_VARIANT","CONTEXT_CAP","DELIVERY_BUDGET"}:
+        if reason in {"SMALL_POSE_VARIANT","CONTEXT_CAP","DELIVERY_BUDGET","SHOOT_CONTEXT_REDUNDANT"}:
             from .issue_presentation import DELIVERY_LABELS
             return "Bỏ · " + DELIVERY_LABELS[reason] + ". Đã giữ " + quality.get("delivery_v9",{}).get("replacement_name","")
         delivery=quality.get("delivery_v9",{})

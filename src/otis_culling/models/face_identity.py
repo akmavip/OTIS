@@ -119,7 +119,7 @@ class IdentityRun:
         if self.should_cancel and self.should_cancel():
             raise FingerprintCancelled()
 
-    def collect(self, record):
+    def collect(self, record, *, requested_face_ids=None):
         self.check()
         if (record.status!="OK" or record.asset.pair_conflict or record.quality_evidence.get("source_requires_reanalysis")
                 or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
@@ -130,7 +130,10 @@ class IdentityRun:
         digest=record.source_fingerprints.get(str(record.asset.path),{}).get("sha256")
         scope=sha256(str(record.asset.root).encode()).hexdigest()
         keys={}
+        requested = None if requested_face_ids is None else frozenset(requested_face_ids)
         for face in faces:
+            if requested is not None and face.get("face_id") not in requested:
+                continue
             if face.get("validity")=="VALID" and valid_box(face.get("face_region")):
                 fid=face.get("face_id")
                 key=identity_key(digest,scope,fid,face["face_region"])

@@ -206,6 +206,7 @@ RELATION_MEANINGS = {
 }
 
 DELIVERY_LABELS = {
+    "SHOOT_CONTEXT_REDUNDANT": "Ảnh dư cùng cụm chụp đã xác minh",
     "SMALL_POSE_VARIANT": "Biến thể nhỏ cùng dáng chụp",
     "CONTEXT_CAP": "Thu gọn theo hạn mức cụm chụp",
     "DELIVERY_BUDGET": "Thu gọn ảnh bổ sung theo mục tiêu giao ảnh",

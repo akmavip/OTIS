@@ -54,7 +54,7 @@ POSITIVE = {"REPRESENTATIVE", "MERGE_PROTECTED", "VARIANT", "COORDINATED_POSE", 
             "LESS_REVIEW_BEST_AVAILABLE"}
 HIDDEN_CODES = frozenset({"NO_ISSUE", "NO_CONFIRMED_DEFECT", "SHARP_SUBJECT", "OPEN_EYES", "KEPT",
                           "REJECTED", "UNDECIDED", "FACE_NOT_VISIBLE", "EYE_UNCERTAIN", "TILT_WARNING"})
-SIGN_ALIASES = {"SMALL_POSE_VARIANT":"COMPACT_SHOOT", "CONTEXT_CAP":"COMPACT_SHOOT", "DELIVERY_BUDGET":"COMPACT_SHOOT",
+SIGN_ALIASES = {"SHOOT_CONTEXT_REDUNDANT":"COMPACT_SHOOT", "SMALL_POSE_VARIANT":"COMPACT_SHOOT", "CONTEXT_CAP":"COMPACT_SHOOT", "DELIVERY_BUDGET":"COMPACT_SHOOT",
                 "BLUR_SUSPECTED_GLOBAL": "BLUR", "MOTION_BLUR": "BLUR", "SAME_MOMENT": "DUPLICATE",
                 "CONFIRMED_DUPLICATE": "DUPLICATE", "REVIEW_PAIR": "SIMILAR_REVIEW",
                 "EDGE_INTRUDER": "POSSIBLE_OUTSIDER", "REPRESENTATIVE_MOMENT": "REPRESENTATIVE",
@@ -176,6 +176,9 @@ def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=
     selected = [r for r in records if record_outcome(r) is keep]
     excluded = frozenset(excluded_keys) - {"ANY"}
     if keep is not True or not excluded:
+        if keep is True and expected_keep_ids is not None and (
+                frozenset(r.asset.asset_id for r in selected)!=frozenset(expected_keep_ids)):
+            raise ValueError("KEEP_SELECTION_CHANGED")
         return selected
     kept = {}
     for row in selected:

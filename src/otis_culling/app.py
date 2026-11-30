@@ -473,11 +473,15 @@ class AnalysisWorker(QThread):
         from .otis_profiles import delivery_enabled
         from uuid import uuid4
         log = None
+        self.trace_path = None
+        self.trace_id = None
         if self.checkpoint_path is not None and delivery_enabled(self.settings):
             try:
                 folder = self.checkpoint_path.parent / "diagnostics"
                 folder.mkdir(parents=True, exist_ok=True)
-                log = folder / ("v9-"+uuid4().hex+".jsonl")
+                self.trace_id = uuid4().hex
+                log = folder / ("v9-"+self.trace_id+".jsonl")
+                self.trace_path = log
             except OSError:
                 pass
         # V9_AB_HOTFIX: the runtime CullingSettings has no use_gpu field.
@@ -485,6 +489,9 @@ class AnalysisWorker(QThread):
         try:
             with timing.run_log(log), self.progress_clock.participant():
                 timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
+                            trace_id=self.trace_id, generation=self.run_generation,
+                            selector_version=(self.settings.decision_policy or {}).get("delivery_selector_version", 1),
+                            **timing.build_identity(),
                             force_cold=self.force_cold, resume_cached=self.resume_cached,
                             cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token))
                 try:
@@ -493,7 +500,9 @@ class AnalysisWorker(QThread):
                     self._completed_results = None
                     self._failure_message = f"ANALYSIS_WORKER_FAILED:{type(exc).__name__}:{exc}"
                 finally:
-                    timing.mark("ANALYSIS_END", success=self._completed_results is not None)
+                    timing.mark("ANALYSIS_END", trace_id=self.trace_id,
+                                generation=self.run_generation,
+                                success=self._completed_results is not None)
         except Exception as exc:
             # Preserve the worker's ordinary terminal signal contract even if
             # startup/diagnostics/context cleanup itself fails.
@@ -1937,6 +1946,9 @@ class MainWindow(QMainWindow):
                 by_id = {r.asset.asset_id: r for r in updated}
                 results = [by_id.get(r.asset.asset_id, r) for r in results]
             resolve_manual_choices(results)
+            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version")==2 for r in results):
+                from .culling.delivery_context import reconcile_delivery
+                reconcile_delivery(results)
             if source_root is None and raw_root is None:
                 raise ValueError("MISSING_SOURCE_SCOPE")
             entry = self.session_catalog.record_run(
@@ -1945,6 +1957,10 @@ class MainWindow(QMainWindow):
                 records=results,
                 settings=run_settings,
             )
+            timing.mark_committed(getattr(self._analysis_worker, "trace_path", None),
+                kind="analysis", run_id=entry.run_id, generation=self._live_generation,
+                trace_id=getattr(self._analysis_worker, "trace_id", None),
+                records=results, settings=run_settings)
             timing.mark("DONE_SAVED")
         except Exception as exc:
             # The visible completion/transfer gate follows durable persistence.
@@ -3182,6 +3198,17 @@ class MainWindow(QMainWindow):
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
         if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
                 and self._active_catalog_run_id == run_id):
+            from .diagnostics import timing
+            try:
+                from uuid import uuid4
+                trace_id = uuid4().hex
+                folder = self.session_store.root / "diagnostics"
+                folder.mkdir(parents=True, exist_ok=True)
+                timing.mark_committed(folder / ("v9-refilter-" + trace_id + ".jsonl"),
+                    kind="refilter", run_id=run_id, generation=self._live_generation,
+                    trace_id=trace_id, records=self.model.analyses, settings=self.settings)
+            except Exception:
+                pass
             self._notify_committed_result("refilter", run_id, self.settings)
         return True
 

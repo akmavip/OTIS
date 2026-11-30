@@ -155,7 +155,38 @@ def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_without_delivery(status, decision, quality)
     delivery = quality.get("delivery_v9", {})
     profile = quality.get("policy_result", {}).get("profile", {})
+    if profile.get("delivery_selector_version") == 2:
+        proof = delivery.get("proof", {})
+        if not isinstance(proof, dict):
+            return action, reason
+        witnesses = proof.get("witness_ids", ())
+        signatures = proof.get("signatures", {})
+        target = delivery.get("replacement_asset_id")
+        if (action == "keep" and decision.override is None and not quality.get("merge_protected")
+                and type(profile.get("delivery_selector_version")) is int
+                and profile.get("id") == "otis" and profile.get("mode") == "less_review"
+                and profile.get("policy_version") == 1 and profile.get("version", 0) >= 1
+                and profile.get("variant_policy_version") == 0
+                and profile.get("less_review_policy_version") == 1
+                and profile.get("delivery_context_version") == 1
+                and profile.get("delivery_options", {}).get("enabled") is True
+                and profile.get("shoot_options", {}).get("enabled") is True
+                and delivery.get("version") == 1 and delivery.get("selector_version") == 2
+                and delivery.get("context_id") and delivery.get("content_unit_id")
+                and delivery.get("reason") == "SHOOT_CONTEXT_REDUNDANT"
+                and delivery.get("suspended") is False
+                and isinstance(target, str) and target and target != decision.asset_id
+                and proof.get("version") == 1 and proof.get("roster") == "DIRECT"
+                and proof.get("background") == "DIRECT" and proof.get("content") == "SAME_SETUP_ALTERNATIVE"
+                and proof.get("replacement") == "SAFE"
+                and isinstance(witnesses, (list, tuple)) and 2 <= len(witnesses) <= 128
+                and isinstance(signatures, dict) and all(isinstance(w, str) for w in witnesses)
+                and set(witnesses) == set(signatures) and {decision.asset_id, target} <= set(witnesses)
+                and (reason != "LESS_REVIEW_BEST_AVAILABLE" or proof.get("fallback_verified") is True)):
+            return "reject", "SHOOT_CONTEXT_REDUNDANT"
+        return action, reason
     if (action == "keep" and reason != "LESS_REVIEW_BEST_AVAILABLE"
+            and "delivery_selector_version" not in profile and "selector_version" not in delivery
             and decision.override is None and not quality.get("merge_protected")
             and profile.get("id") == "otis" and profile.get("mode") == "less_review"
             and profile.get("delivery_context_version") == 1

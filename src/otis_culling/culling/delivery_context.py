@@ -15,7 +15,7 @@ from ..diagnostics import timing
 from ..core import policy_disposition, disposition
 from ..models.delivery_roster import complete_match, bridged_occlusion
 from ..models.embeddings import saved_pair
-from ..otis_profiles import delivery_enabled, delivery_options
+from ..otis_profiles import delivery_enabled, delivery_options, delivery_selector_version
 from ..sources.capture_timeline import chronological_runs
 from ..sources.fingerprints import FingerprintCancelled
 from .scenes import has_deliverable_source
@@ -433,6 +433,14 @@ def _publish(plan,options,sets):
 
 
 def apply_delivery_contexts(records,settings,identity=None,should_cancel=None):
+    if delivery_selector_version(settings.decision_policy) == 2:
+        if delivery_enabled(settings):
+            from .shoot_selector_v2 import apply_shoot_selector
+            return apply_shoot_selector(records,settings,identity,should_cancel)
+        for r in records:
+            clear_delivery(r)
+            r.quality_evidence.pop("delivery_summary_v9",None)
+        return
     for r in records:
         clear_delivery(r)
         r.quality_evidence.pop("delivery_summary_v9",None)
@@ -513,7 +521,12 @@ def reconcile_delivery(records):
     structural scene/role/merge refresh uses explicit invalidation instead.
     """
     by_id={_key(r):r for r in records}
-    rows=[r for r in records if r.quality_evidence.get(KEY)]
+    v2=[r for r in records if r.quality_evidence.get(KEY,{}).get("selector_version")==2]
+    if v2:
+        from .shoot_selector_v2 import reconcile_shoot
+        reconcile_shoot(records)
+    rows=[r for r in records if r.quality_evidence.get(KEY)
+          and r.quality_evidence[KEY].get("selector_version")!=2]
     for r in rows:
         data=r.quality_evidence[KEY]
         if data.get("reason") not in REASONS:
@@ -559,6 +572,11 @@ def delivery_closure(records, staged):
             target=data["replacement_asset_id"]
             links[k].add(target)
             links[target].add(k)
+        if data.get("selector_version")==2:
+            for witness in data.get("proof",{}).get("witness_ids",())[:128]:
+                if isinstance(witness,str):
+                    links[k].add(witness)
+                    links[witness].add(k)
     for k,keys in keys_by_id.items():
         for key in keys:
             relation_index[key].add(k)
@@ -613,6 +631,9 @@ def stage_delivery_changes(records, staged, *, invalidate=False, existing=()):
                       or summary.quality_evidence["delivery_summary_v9"])
         data.update(final_keep=sum(disposition(changes.get(_key(r),r))=="keep" for r in records),
                     reason="MANUAL_OR_CONTEXT_EDIT")
+        if data.get("selector_version")==2:
+            data["active_drops"]=sum(policy_disposition(x.status,x.decision,x.quality_evidence)[1]=="SHOOT_CONTEXT_REDUNDANT"
+                                      for r in records if (x:=changes.get(_key(r),r)).quality_evidence.get("policy_result"))
         item.quality_evidence["delivery_summary_v9"]=data
         changes[key]=item
     return list(changes.values())

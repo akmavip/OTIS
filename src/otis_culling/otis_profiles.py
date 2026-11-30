@@ -74,8 +74,27 @@ def delivery_options(policy):
     return None
 
 
+def delivery_selector_version(policy):
+    if policy is None or "delivery_selector_version" not in policy:
+        if policy and "shoot_options" in policy:
+            raise ValueError("INVALID_SETTING:delivery_selector_version")
+        return 1
+    from .domain.settings import validate_decision_policy
+    validate_decision_policy(policy)
+    return 2
+
+
+def shoot_options(policy):
+    return policy["shoot_options"] if delivery_selector_version(policy) == 2 else None
+
+
 def delivery_enabled(settings):
-    options = delivery_options(getattr(settings, "decision_policy", None))
+    policy = getattr(settings, "decision_policy", None)
+    if delivery_selector_version(policy) == 2:
+        if getattr(settings, "workflow_version", 2) != 3:
+            raise ValueError("INVALID_SETTING:shoot_workflow")
+        return shoot_options(policy)["enabled"]
+    options = delivery_options(policy)
     return bool(getattr(settings, "workflow_version", 2) == 3 and options and options["enabled"])
 
 
@@ -139,6 +158,14 @@ def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_versi
 
 def factory_delivery_only(old, new):
     """The default profile permits only its dedicated Phase 2 options to change."""
+    if delivery_selector_version(old) == 2 or delivery_selector_version(new) == 2:
+        if delivery_selector_version(old) != delivery_selector_version(new):
+            return False
+        unchanged = {k: v for k, v in old.items() if k not in {"delivery_options", "shoot_options"}} == {
+            k: v for k, v in new.items() if k not in {"delivery_options", "shoot_options"}}
+        return unchanged and {
+            k: v for k, v in old["delivery_options"].items() if k != "enabled"
+        } == {k: v for k, v in new["delivery_options"].items() if k != "enabled"}
     return (delivery_options(old) is not None and new.get("delivery_context_version") == 1
             and isinstance(new.get("delivery_options"), dict)
             and {k:v for k,v in old.items() if k != "delivery_options"}
@@ -159,6 +186,8 @@ def snapshot_settings(settings, snapshot):
     from .domain.settings import validate_decision_policy
 
     validate_decision_policy(snapshot)
+    if delivery_selector_version(snapshot) == 2 and getattr(settings, "workflow_version", 2) != 3:
+        raise ValueError("INVALID_SETTING:shoot_workflow")
     mapped = {k: v for k, v in snapshot["params"].items() if k in PARAMS and hasattr(settings, k)}
     return replace(settings, **mapped, decision_policy=deepcopy(snapshot))
 
@@ -169,8 +198,12 @@ MIGRATION_IGNORED = frozenset({"dark_warning_enabled"})
 class ProfileStore:
     """Store only user overrides, allowing each mode to supply its own defaults."""
 
-    def __init__(self, db, previous, *, migrate_v7_default=True, ui_less_review_default=False):
+    def __init__(self, db, previous, *, migrate_v7_default=True, ui_less_review_default=False,
+                 enable_shoot_v2=False):
         self.db = db
+        # R2 activation is an explicit current-selection opt-in. Passive/history
+        # consumers and older callers keep V1 until the selector integration gate.
+        self.enable_shoot_v2 = enable_shoot_v2
         with atomic_write(db):
             db.execute("CREATE TABLE IF NOT EXISTS decision_profiles "
                        "(id TEXT PRIMARY KEY, name TEXT COLLATE NOCASE UNIQUE, version INTEGER, payload TEXT)")
@@ -180,6 +213,8 @@ class ProfileStore:
                        "(slot INTEGER PRIMARY KEY CHECK(slot=1), enabled INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS ui_migrations (name TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS factory_delivery_options "
+                       "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS factory_shoot_options "
                        "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
             if not db.execute("SELECT 1 FROM decision_profile_default").fetchone():
                 migration = factory_snapshot()
@@ -226,8 +261,11 @@ class ProfileStore:
             self.snapshot(identifier, mode)
             self.db.execute("INSERT OR REPLACE INTO decision_profile_default VALUES(1,?,?)", (identifier, mode))
 
-    def snapshot(self, identifier, mode):
+    def snapshot(self, identifier, mode, *, selector_version=None):
         snapshot = factory_snapshot(mode)
+        requested = (2 if self.enable_shoot_v2 else 1) if selector_version is None else selector_version
+        if type(requested) is not int or requested not in (1, 2):
+            raise ValueError("INVALID_SETTING:delivery_selector_version")
         if identifier == FACTORY:
             if delivery_options(snapshot) is not None:
                 row = self.db.execute("SELECT payload FROM factory_delivery_options WHERE slot=1").fetchone()
@@ -236,6 +274,20 @@ class ProfileStore:
                     options = json.loads(row[0])
                     validate_delivery_options(options)
                     snapshot["delivery_options"] = options
+                if requested == 2:
+                    from .domain.settings import SHOOT_DEFAULTS, validate_shoot_options
+                    with atomic_write(self.db):
+                        row = self.db.execute("SELECT payload FROM factory_shoot_options WHERE slot=1").fetchone()
+                        if row is None:
+                            options = dict(SHOOT_DEFAULTS, enabled=snapshot["delivery_options"]["enabled"])
+                            self.db.execute("INSERT INTO factory_shoot_options VALUES(1,?)",
+                                            (json.dumps(options, sort_keys=True),))
+                        else:
+                            options = json.loads(row[0])
+                            validate_shoot_options(options)
+                    snapshot.update(delivery_selector_version=2, shoot_options=options)
+                    # Only the frozen snapshot carries the V2 mirror; the V1 row is immutable here.
+                    snapshot["delivery_options"]["enabled"] = options["enabled"]
             return snapshot
         row = self.db.execute("SELECT name,version,payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()
         if row is None:
@@ -261,11 +313,16 @@ class ProfileStore:
         if options is None:
             raise ValueError("INVALID_SETTING:delivery_scope")
         with atomic_write(self.db):
-            current = self.snapshot(FACTORY, "less_review")
+            version = delivery_selector_version(draft)
+            current = self.snapshot(FACTORY, "less_review", selector_version=version)
             if not factory_delivery_only(current, draft) or (expected is not None and current != expected):
                 raise ValueError("INVALID_SETTING:factory_delivery_changed")
-            self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",
-                            (json.dumps(options, sort_keys=True),))
+            if version == 2:
+                self.db.execute("INSERT OR REPLACE INTO factory_shoot_options VALUES(1,?)",
+                                (json.dumps(shoot_options(draft), sort_keys=True),))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",
+                                (json.dumps(options, sort_keys=True),))
         return FACTORY
 
     def save(self, draft, name, *, copy=False):

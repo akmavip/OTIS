@@ -125,6 +125,8 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
     policy = data["decision_policy"]
     if policy is not None:
         validate_decision_policy(policy)
+        if policy.get("delivery_selector_version") == 2 and data["workflow_version"] != 3:
+            raise SettingsValidationError("INVALID_SETTING:shoot_workflow")
     return CullingSettings(**data)
 
 
@@ -149,6 +151,25 @@ def validate_delivery_options(options: Mapping[str, Any]) -> None:
             or options["context_max_span_s"] < options["context_gap_s"]
             or options["target_min_percent"] > options["target_max_percent"]):
         raise SettingsValidationError("INVALID_SETTING:delivery_order")
+
+
+# R2 uses a separate namespace; V1 limits and defaults above remain frozen.
+SHOOT_DEFAULTS = {
+    "enabled": True, "solo_cap": 1, "duo_cap": 2, "group_cap": 1, "static_cap": 1,
+    "context_gap_s": 30, "context_max_span_s": 180,
+}
+
+
+def validate_shoot_options(options: Mapping[str, Any]) -> None:
+    if not isinstance(options, Mapping) or set(options) != set(SHOOT_DEFAULTS):
+        raise SettingsValidationError("INVALID_SETTING:shoot_options")
+    _require_bool("shoot.enabled", options["enabled"])
+    for name in ("solo_cap", "duo_cap", "group_cap", "static_cap"):
+        _require_integer("shoot." + name, options[name], 1, 10)
+    _require_integer("shoot.context_gap_s", options["context_gap_s"], 5, 90)
+    _require_integer("shoot.context_max_span_s", options["context_max_span_s"], 30, 600)
+    if options["context_max_span_s"] < options["context_gap_s"]:
+        raise SettingsValidationError("INVALID_SETTING:shoot_order")
 
 
 def validate_decision_policy(policy: Mapping[str, Any]) -> None:
@@ -181,6 +202,17 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
         validate_delivery_options(policy.get("delivery_options"))
     elif "delivery_options" in policy:
         raise SettingsValidationError("INVALID_SETTING:delivery_context_version")
+    if "delivery_selector_version" in policy:
+        selector = policy["delivery_selector_version"]
+        if (type(selector) is not int or selector != 2 or delivery_version != 1
+                or policy["id"] != "otis" or policy["mode"] != "less_review"
+                or version != 1 or variant != 0 or recipe != 1 or policy["version"] < 1):
+            raise SettingsValidationError("INVALID_SETTING:shoot_scope")
+        validate_shoot_options(policy.get("shoot_options"))
+        if policy["shoot_options"]["enabled"] is not policy["delivery_options"]["enabled"]:
+            raise SettingsValidationError("INVALID_SETTING:shoot_enabled_mirror")
+    elif "shoot_options" in policy:
+        raise SettingsValidationError("INVALID_SETTING:delivery_selector_version")
     cap = policy.get("compact_shoot_cap", 2)
     if type(cap) is not int or cap not in (1, 2):
         raise SettingsValidationError("INVALID_SETTING:compact_shoot_cap")

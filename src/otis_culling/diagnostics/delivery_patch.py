@@ -35,7 +35,9 @@ def delivery_status(records):
     contexts=summary.get("selected_contexts")
     if contexts is None:
         return "Phase 2: đã chạy (phiên cũ)"
-    return f"Phase 2: {contexts} cụm xét chọn, giảm {summary.get('automatic_drops',0)} ảnh"
+    prefix = "R2" if summary.get("selector_version")==2 else "Phase 2"
+    drops=summary.get("active_drops",summary.get("automatic_drops",0))
+    return f"{prefix}: {contexts} cụm xét chọn, giảm {drops} ảnh"
 
 def fresh_run_active(window):
     worker=getattr(window,"_analysis_worker",None)

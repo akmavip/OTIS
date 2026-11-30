@@ -19,7 +19,7 @@ from ..otis_profiles import (
     factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
-from ..domain.settings import DELIVERY_DEFAULTS
+from ..domain.settings import DELIVERY_DEFAULTS, SHOOT_DEFAULTS, validate_decision_policy
 
 DELIVERY_FIELDS = {
     "solo_cap": ("Tối đa ảnh đơn / cụm", 2, 10, " ảnh"),
@@ -32,7 +32,21 @@ DELIVERY_FIELDS = {
 }
 
 
-def delivery_lines(options):
+SHOOT_FIELDS = {
+    "solo_cap": ("Tối đa ảnh đơn / cụm", 1, 10, " ảnh"),
+    "duo_cap": ("Tối đa ảnh đôi / cụm", 1, 10, " ảnh"),
+    "group_cap": ("Tối đa ảnh nhóm / cụm", 1, 10, " ảnh"),
+    "static_cap": ("Tối đa ảnh tĩnh / cụm", 1, 10, " ảnh"),
+    "context_gap_s": ("Khoảng gián đoạn cụm", 5, 90, " giây"),
+    "context_max_span_s": ("Thời lượng tối đa cụm", 30, 600, " giây"),
+}
+
+
+def delivery_lines(options, shoot=None):
+    if shoot is not None:
+        return ["R2 · Thu gọn theo cụm chụp: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
+            f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()] + [
+            "Mục tiêu tham khảo 25–30% (không ép bỏ hoặc bù ảnh)."]
     if options is None:
         return []
     return ["Thu gọn theo cụm nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
@@ -97,8 +111,10 @@ def button(text, slot):
 
 def describe_diff(old, new):
     lines = []
-    if old.get("delivery_options") != new.get("delivery_options"):
-        lines.extend(delivery_lines(new.get("delivery_options")) or ["Không dùng thu gọn theo cụm nội dung."])
+    if (old.get("delivery_options") != new.get("delivery_options")
+            or old.get("shoot_options") != new.get("shoot_options")):
+        lines.extend(delivery_lines(new.get("delivery_options"),new.get("shoot_options"))
+                     or ["Không dùng thu gọn theo cụm nội dung."])
     if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
         lines.append("Thu gọn cùng lượt chụp: " +
                      ("Bật" if new.get("v9_recipe_version") else "Tắt"))
@@ -140,7 +156,7 @@ class ProfileController:
     def __init__(self, window, layout):
         self.window = window
         self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False,
-                                  ui_less_review_default=True)
+                                  ui_less_review_default=True, enable_shoot_v2=True)
         self.identifier, self.mode = self.store.default()
         # Standard was not selectable in V7. Retain it only for a saved selection.
         self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES
@@ -290,7 +306,7 @@ class ProfileController:
         lines = ["Thu gọn cùng lượt chụp: " +
                  ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
                  f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
-        lines.extend(delivery_lines(saved.get("delivery_options")))
+        lines.extend(delivery_lines(saved.get("delivery_options"),saved.get("shoot_options")))
         for key, value in saved["params"].items():
             if key in NUMERIC:
                 label, _, _, _, unit, _ = NUMERIC[key]
@@ -383,13 +399,18 @@ class ProfileEditor(QDialog):
         self.delivery_enabled = QCheckBox("Bật")
         self.delivery_enabled.setToolTip("V9 Phase 2: chỉ áp dụng OTIS mặc định – Ít duyệt. Mục tiêu đầu ra là định hướng, không ép bỏ nội dung độc nhất.")
         form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
+        self.delivery_form = form
         self.delivery_inputs = {}
-        for key, (label, lo, hi, unit) in DELIVERY_FIELDS.items():
-            spin = QSpinBox()
-            spin.setRange(lo, hi)
-            spin.setSuffix(unit)
-            self.delivery_inputs[key] = spin
-            form.addRow(label, spin)
+        self.shoot_inputs = {}
+        for fields, controls in ((DELIVERY_FIELDS,self.delivery_inputs),(SHOOT_FIELDS,self.shoot_inputs)):
+            for key, (label, lo, hi, unit) in fields.items():
+                spin = QSpinBox()
+                spin.setRange(lo, hi)
+                spin.setSuffix(unit)
+                controls[key] = spin
+                form.addRow(label, spin)
+        self.shoot_reference = QLabel("25–30% · chỉ tham khảo, không ép tỷ lệ")
+        form.addRow("Mục tiêu đầu ra",self.shoot_reference)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -438,7 +459,7 @@ class ProfileEditor(QDialog):
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
         self.delivery_enabled.toggled.connect(self.update_diff)
-        for spin in self.delivery_inputs.values():
+        for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
@@ -484,11 +505,18 @@ class ProfileEditor(QDialog):
         self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
         choose(self.v9_cap, compact_cap(snapshot))
         options = snapshot.get("delivery_options", DELIVERY_DEFAULTS)
+        v2 = self.original.get("delivery_selector_version")==2
+        shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
         allowed = delivery_options(self.original) is not None
         self.delivery_enabled.setEnabled(allowed)
-        self.delivery_enabled.setChecked(allowed and options["enabled"])
+        self.delivery_enabled.setChecked(allowed and (shoot if v2 else options)["enabled"])
         for key, spin in self.delivery_inputs.items():
             spin.setValue(options[key])
+            self.delivery_form.setRowVisible(spin,not v2)
+        for key, spin in self.shoot_inputs.items():
+            spin.setValue(shoot[key])
+            self.delivery_form.setRowVisible(spin,v2)
+        self.delivery_form.setRowVisible(self.shoot_reference,v2)
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -531,8 +559,13 @@ class ProfileEditor(QDialog):
     def draft(self):
         snapshot = deepcopy(self.original)
         if self.delivery_enabled.isEnabled():
-            snapshot["delivery_options"] = dict(enabled=self.delivery_enabled.isChecked(),
-                                                 **{k:w.value() for k,w in self.delivery_inputs.items()})
+            if snapshot.get("delivery_selector_version")==2:
+                snapshot["shoot_options"]=dict(enabled=self.delivery_enabled.isChecked(),
+                                               **{k:w.value() for k,w in self.shoot_inputs.items()})
+                snapshot["delivery_options"]["enabled"]=snapshot["shoot_options"]["enabled"]
+            else:
+                snapshot["delivery_options"] = dict(enabled=self.delivery_enabled.isChecked(),
+                                                     **{k:w.value() for k,w in self.delivery_inputs.items()})
         if self.v9_compact.isEnabled():
             if self.v9_compact.isChecked():
                 snapshot["v9_recipe_version"] = 1
@@ -601,11 +634,14 @@ class ProfileEditor(QDialog):
             return
         from ..face import _tau
         phase2 = self.delivery_enabled.isEnabled() and self.delivery_enabled.isChecked()
-        self.v9_compact.setEnabled(not phase2 and policy_schema(self.original) == 1
+        v2=self.original.get("delivery_selector_version")==2
+        self.v9_compact.setEnabled(not v2 and not phase2 and policy_schema(self.original) == 1
                                    and self.original.get("variant_policy_version", 0) == 0)
         self.v9_cap.setEnabled(self.v9_compact.isEnabled() and self.v9_compact.isChecked())
         for spin in self.delivery_inputs.values():
-            spin.setEnabled(phase2)
+            spin.setEnabled(phase2 and not v2)
+        for spin in self.shoot_inputs.values():
+            spin.setEnabled(phase2 and v2)
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
@@ -619,14 +655,25 @@ class ProfileEditor(QDialog):
             self.impact.setText("Thử trên phiên đang xem để tính số ảnh đổi nhóm.")
 
     def reset(self):
-        self.fill(factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
-                                   variant_policy_version=self.original.get("variant_policy_version", 0),
-                                   less_review_policy_version=self.original.get("less_review_policy_version", 0)))
+        snapshot=factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
+                                  variant_policy_version=self.original.get("variant_policy_version", 0),
+                                  less_review_policy_version=self.original.get("less_review_policy_version", 0))
+        if self.original.get("delivery_selector_version")==2:
+            snapshot.update(delivery_selector_version=2,shoot_options=dict(SHOOT_DEFAULTS),
+                            delivery_options=deepcopy(self.original["delivery_options"]))
+            snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
+        self.fill(snapshot)
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
-        delivery_only = factory_delivery_only(self.original, snapshot)
+        try:
+            validate_decision_policy(snapshot)
+            delivery_only = factory_delivery_only(self.original, snapshot)
+        except ValueError as exc:
+            QMessageBox.warning(self,"Không thể lưu gu",str(exc))
+            return
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
-        if custom_factory and snapshot.get("delivery_options") != self.original.get("delivery_options"):
+        if custom_factory and (snapshot.get("delivery_options") != self.original.get("delivery_options")
+                               or snapshot.get("shoot_options") != self.original.get("shoot_options")):
             QMessageBox.warning(self, "Không thể lưu gu", "Hãy lưu riêng cấu hình cụm nội dung trên OTIS mặc định – Ít duyệt trước khi thay đổi các quy tắc khác.")
             return
         needs_name = new or custom_factory or title == "Đổi tên"
