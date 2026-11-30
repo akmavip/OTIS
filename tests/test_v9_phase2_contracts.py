@@ -78,5 +78,43 @@ class G1Contracts(unittest.TestCase):
         self.assertIsNotNone(SFaceAdapter(Path("nonexistent-fixture")).failure)
 
 
+class G2Contracts(unittest.TestCase):
+    def test_roster_and_occlusion(self):
+        from otis_culling.models.delivery_roster import complete_match, bridged_occlusion, match_faces
+        def roster(ids, missing=False):
+            boxes = {"A":[.1,.1,.2,.5],"B":[.5,.1,.2,.5],"C":[.7,.1,.2,.5]}
+            faces = {k:boxes[k] for k in ids}
+            bodies = dict(faces)
+            if missing:
+                bodies["hidden"]=boxes["B"]
+            count=len(ids)+int(missing)
+            return dict(kind="DUO" if count==2 else "GROUP", actual_count=count,
+                        visible_count=len(ids), faces=faces,bodies=bodies,
+                        linked={k:k for k in ids},missing=["hidden"] if missing else [])
+        vectors={k:np.eye(128)[i] for i,k in enumerate("ABC")}
+        a,b=roster("AB"),roster("AB")
+        self.assertEqual(complete_match(a,b,vectors,vectors),{"A":"A","B":"B"})
+        self.assertIsNone(complete_match(a,roster("AC"),vectors,vectors))
+        self.assertIsNone(complete_match(a,roster("ABC"),vectors,vectors))
+        self.assertTrue(bridged_occlusion(a,roster("A",True),b,vectors,vectors,vectors))
+        self.assertFalse(bridged_occlusion(a,roster("A",True),roster("AC"),vectors,vectors,vectors))
+        ambiguous={"A":vectors["A"],"B":vectors["A"]}
+        self.assertEqual(match_faces(a["faces"],b["faces"],ambiguous,ambiguous),{})
+        self.assertIsNone(complete_match(a,b,{},vectors))
+
+    def test_role_unknown_does_not_remove_defects(self):
+        from otis_culling.models.delivery_roster import annotate_roster
+        r=SimpleNamespace(face_evidence={"face_observations":[{"face_id":"A","face_region":[.1,.2,.2,.2]},
+                    {"face_id":"B","face_region":[.5,.2,.2,.2]}]},quality_evidence={
+                    "subject_context":{"face_ids":["A"],"body_ids":[],"unmeasured_body_ids":[]},
+                    "subject_roles_v5":{"A":{"role":"PRIMARY"},"B":{"role":"UNKNOWN"}},
+                    "variant_observation":{"people":[]}})
+        self.assertEqual(annotate_roster(r)["kind"],"UNKNOWN")
+        r.quality_evidence["subject_roles_v5"]["B"]["role"]="BACKGROUND"
+        self.assertEqual(annotate_roster(r)["kind"],"SOLO")
+        self.assertEqual(annotate_roster(r)["static_role"],"UNKNOWN")
+        self.assertEqual(len(r.face_evidence["face_observations"]),2)
+
+
 if __name__ == "__main__":
     unittest.main()

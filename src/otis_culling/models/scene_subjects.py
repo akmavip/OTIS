@@ -389,6 +389,12 @@ def analyze_scene_subjects(scene_members, settings):
             row.quality_evidence["subject_context"] = select_context(row, intent, params.get("subject_scope", "primary"))
         else:
             row.quality_evidence.pop("subject_context", None)
+        from ..otis_profiles import delivery_enabled
+        if delivery_enabled(settings):
+            from .delivery_roster import annotate_roster
+            annotate_roster(row)
+        else:
+            row.quality_evidence.pop("delivery_roster_v9", None)
     if snapshot:
         mark_coordinated_motion(scene_members)
     for row in scene_members:
