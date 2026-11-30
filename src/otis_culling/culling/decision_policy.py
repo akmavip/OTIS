@@ -337,6 +337,10 @@ def evaluate(record, settings):
     if policy.get("v9_recipe_version") == 1:
         profile["v9_recipe_version"] = 1
         profile["compact_shoot_cap"] = compact_cap(policy)
+    if policy.get("delivery_context_version") == 1:
+        from copy import deepcopy
+        profile["delivery_context_version"] = 1
+        profile["delivery_options"] = deepcopy(policy["delivery_options"])
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),

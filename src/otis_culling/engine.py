@@ -384,7 +384,13 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
     verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel,
                                              read_vectors=not force_cold)
                 if opts.duplicate_sensitivity > 0 else None)
-    DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress).apply_groups(results, opts)
+    from .otis_profiles import delivery_enabled
+    identity = None
+    if delivery_enabled(opts):
+        from .models.face_identity import IdentityRun
+        identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
+    DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
+                     identity_run=identity).apply_groups(results, opts)
 
 
 def analyze_folder(

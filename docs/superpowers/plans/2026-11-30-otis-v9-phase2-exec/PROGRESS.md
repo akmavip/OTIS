@@ -1,6 +1,6 @@
 # V9 Phase 2 execution checkpoint
 
-Status: G2_PARTIAL / CODE_IN_PROGRESS / G2_LOGIC_PASS / BUILD_NOT_STARTED / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
+Status: G3_PASS / CODE_IN_PROGRESS / G3_LOGIC_PASS / G2_STATIC_NOT_VERIFIED / BUILD_NOT_STARTED / EFFECTIVENESS_NOT_TESTED / GUI_NOT_TESTED.
 
 Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. Owner authorized plan only at creation. Do not execute until coding agent receives prompt.
 
@@ -9,7 +9,7 @@ Baseline observed: v9/update e01f7c3, aligned tracking, clean before plan docs. 
 | G0 Preflight | PASS | Baseline e01f7c3; upstream and remote match; only new plan docs untracked; source and build paths inspected |
 | G1 Settings/timeline/model/cache | PASS | G1 commit; 3 synthetic unittest checks + AST/import/diff; SFace initialization PASS |
 | G2 Roster/occlusion/static roles | PARTIAL / NOT_VERIFIED | 2 fixture tests PASS; positive static/printed-role evidence unavailable; conservative abstention |
-| G3 Two-stage delivery | PENDING | |
+| G3 Two-stage delivery | PASS | 3 small deterministic contracts PASS; selector/legacy dispatcher/precedence |
 | G4 Integration/minimal GUI | PENDING | |
 | G5 QA/build/handoff | PENDING | |
 
@@ -32,3 +32,8 @@ Update only this checkpoint per gate: code changes, rationale, targeted commands
 - G1 push confirmed 1e67c4f0aca025bdf42350ab2ba2e3c27156a095. Roster annotated from existing selected role/body/face context before quality warnings. Keep raw evidence and quality policy; unknown participant prevents roster match. Actual vs visible count separate. One-to-one mutual cosine >= .64 with margin .09, no named identity or transitive identity. Occlusion only with two complete matching anchors and independently similar missing-body region; new guest blocks bridge. Integrate context/identity run in G3.
 - Static/printed roles NOT_VERIFIED: no independent positive print/statue evidence is available from current measured schema; do not infer from blur, stationary position or missing pose. Preserve existing quality rules rather than suppress real defects. Continue independent gates.
 - G2Contracts direct unittest 2 PASS, exit 0; AST and git diff --check PASS. No image inference or efficacy test.
+
+## G3 evidence
+- G2 push confirmed b271b0838317b595a1cd271d5a054ea4f5be28e9. New delivery_context selector runs after scene/set and review policy on finalized runs only. Retain old compact_shoot code, guard dispatcher/old disposition V9_PHASE2; P1/P2 enabled independently. Separate roster/pose/context metadata, original set IDs/reasons untouched.
+- Context: trusted streams and gap/span, max 64 observations per episode; all usable observations incl rejected/review boundaries. Independent SFace roster, existing DINO/color/frame/pose, up to 6 ambiguous ORB preview checks per episode (no new full resolution read for geometry). Unknown/unsafe action/identity splits. Complete-link small pose groups, rank_group, 5/3/1 configurable caps; manual/fallback/source protections, optional budget extra only and never fill to minimum. Direct kept peer required including legacy duplicate spare dependencies, no chained replacement. Summary counts logical assets and achievable final rate; not a real-album outcome.
+- G3Contracts direct unittest 3 PASS, exit 0; AST, imports, diff --check PASS. Synthetic scene/roster/guest boundary, unknown, manual, technical/merge priority, budget and direct replacement contracts. No image efficacy test. Actual action/framing diversity and thresholds NOT_VERIFIED; conservative abstention can exceed target. G4 must wire closure/UI and refilter.

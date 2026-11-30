@@ -119,6 +119,9 @@ def resolve_compact_choices(records):
 
 
 def apply_compact_shoots(records,settings,should_cancel=None):
+    from ..otis_profiles import delivery_enabled
+    if delivery_enabled(settings):
+        return  # V9_PHASE2: new selector exclusively owns final delivery.
     for r in records:
         if r.quality_evidence.get(KEY, {}).get("compact_shoot_id"):
             clear_compact(r)

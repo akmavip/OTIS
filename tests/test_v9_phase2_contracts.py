@@ -116,5 +116,99 @@ class G2Contracts(unittest.TestCase):
         self.assertEqual(len(r.face_evidence["face_observations"]),2)
 
 
+class G3Contracts(unittest.TestCase):
+    def test_selector_precedence_and_budget(self):
+        from otis_culling.core import PhotoDecision, disposition
+        from otis_culling.engine import PhotoAnalysis
+        from otis_culling.culling.delivery_context import apply_delivery_contexts, KEY
+        from base64 import b64encode
+        from otis_culling.models.delivery_roster import annotate_roster
+        snapshot=factory_snapshot("less_review")
+        settings=CullingSettings(workflow_version=3,decision_policy=snapshot)
+        profile={**snapshot}
+        def row(k,sec,action="keep",manual=None):
+            a=PhotoAsset(k,Path("fixture")/(k+".jpg"),Path("fixture"),k,
+                capture_clock={"version":1,"stream":"1"*64,"kind":"LOCAL","seconds":sec,"sequence":None})
+            d=PhotoDecision(asset_id=k,override=manual)
+            r=PhotoAnalysis(asset=a,decision=d,phash=bytes(32),color_signature=(10.,10.,10.),sharpness=100.,
+                status="OK",face_evidence={"eye_status":"NO_FACE","face_observations":[]})
+            r.source_fingerprints={str(a.path):{"sha256":"a"*64}}
+            r.quality_evidence={"variant_observation":{"status":"MEASURED","people":[],"size":[32,32],"frame":b64encode(bytes(4096)).decode()},
+                "policy_result":{"profile":profile,"action":action,"winning":"BLUR" if action=="reject" else "NO_ISSUE"}}
+            annotate_roster(r)
+            return r
+        rows=[row("a",100),row("b",101),row("c",102,"reject"),row("d",150),row("e",151,manual=True)]
+        apply_delivery_contexts(rows,settings)
+        self.assertEqual([disposition(r) for r in rows],["keep","reject","reject","reject","keep"])
+        self.assertEqual(rows[1].quality_evidence[KEY]["replacement_asset_id"],"a")
+        self.assertEqual(rows[2].quality_evidence["policy_result"]["final_reason"],"BLUR")
+        self.assertEqual(rows[3].quality_evidence[KEY]["replacement_asset_id"],"e")
+        self.assertEqual(rows[0].quality_evidence["delivery_summary_v9"]["denominator"],5)
+        self.assertEqual(rows[0].quality_evidence["delivery_summary_v9"]["final_keep"],2)
+        # No changes to the input photo family, and no cap when disabled.
+        off=deepcopy(snapshot)
+        off["delivery_options"]["enabled"]=False
+        apply_delivery_contexts(rows,CullingSettings(workflow_version=3,decision_policy=off))
+        self.assertEqual([disposition(r) for r in rows],["keep","keep","reject","keep","keep"])
+
+    def test_person_context_and_safe_budget(self):
+        from otis_culling.core import PhotoDecision, disposition
+        from otis_culling.engine import PhotoAnalysis
+        from otis_culling.culling.delivery_context import apply_delivery_contexts, KEY
+        from base64 import b64encode
+        from otis_culling.models.delivery_roster import annotate_roster
+        snapshot=factory_snapshot("less_review")
+        snapshot["delivery_options"].update(target_min_percent=25,target_max_percent=30)
+        settings=CullingSettings(workflow_version=3,decision_policy=snapshot)
+        def row(k,sec,who,pose=0,manual=None):
+            a=PhotoAsset(k,Path("fixture")/(k+".jpg"),Path("fixture"),k,
+                capture_clock={"version":1,"stream":"2"*64,"kind":"LOCAL","seconds":sec,"sequence":None})
+            d=PhotoDecision(asset_id=k,override=manual)
+            face={"face_id":"face-0","face_region":[.4,.2,.2,.2],"validity":"VALID",
+                  "significance":"SUBJECT","normalized_face_blur":.9,"face_width_px":100}
+            r=PhotoAnalysis(asset=a,decision=d,phash=bytes(32),color_signature=(10.,10.,10.),sharpness=100.,
+                status="OK",face_evidence={"face_observations":[face]})
+            r.source_fingerprints={str(a.path):{"sha256":"a"*64}}
+            r.quality_evidence={"variant_observation":{"status":"MEASURED","people":[{"face_index":0,"region":[.3,.1,.4,.8],
+                "pose":{str(j):[pose if j in (13,14) else 0.,0.] for j in (11,12,13,14,15,16)}}],
+                "size":[32,32],"frame":b64encode(bytes(4096)).decode()},
+                "subject_context":{"face_ids":["face-0"],"body_ids":["body-0"],"unmeasured_body_ids":[]},
+                "subject_roles_v5":{"face-0":{"role":"PRIMARY"},"body-0":{"role":"PRIMARY"}},
+                "policy_result":{"profile":snapshot,"action":"keep","winning":"NO_ISSUE"}}
+            annotate_roster(r)
+            r.who=who
+            return r
+        class Identity:
+            cached_only=True
+            def collect(self,r):
+                return {"face-0":np.eye(128)[r.who]} if r.who is not None else {}
+        rows=[row("a",100,0),row("b",101,0,.1),row("c",102,0,.35),
+              row("d",103,1),row("e",104,0),row("f",105,None)]
+        apply_delivery_contexts(rows,settings,Identity())
+        self.assertEqual(disposition(rows[0]),"keep")
+        self.assertEqual(disposition(rows[1]),"reject")
+        self.assertEqual(disposition(rows[2]),"reject")
+        self.assertEqual(rows[2].quality_evidence[KEY]["reason"],"DELIVERY_BUDGET")
+        self.assertTrue(all(disposition(r)=="keep" for r in rows[3:]))
+        for r in rows:
+            if r.quality_evidence.get(KEY,{}).get("reason"):
+                target=r.quality_evidence[KEY]["replacement_asset_id"]
+                self.assertEqual(disposition(next(p for p in rows if p.asset.asset_id==target)),"keep")
+
+    def test_core_priority(self):
+        from otis_culling.core import policy_disposition, PhotoDecision
+        p=factory_snapshot("less_review")
+        q={"policy_result":{"profile":p,"action":"keep","winning":"NO_ISSUE"},
+           "delivery_v9":{"version":1,"context_id":"context","reason":"CONTEXT_CAP","replacement_asset_id":"b"}}
+        d=PhotoDecision(asset_id="a")
+        self.assertEqual(policy_disposition("OK",d,q),("reject","CONTEXT_CAP"))
+        d.override=True
+        self.assertEqual(policy_disposition("OK",d,q),("keep","MANUAL"))
+        self.assertEqual(policy_disposition("ERROR",d,q),("technical","ERROR"))
+        d.override=None
+        q["merge_protected"]=True
+        self.assertEqual(policy_disposition("OK",d,q),("review","MERGE_SOURCE"))
+
+
 if __name__ == "__main__":
     unittest.main()

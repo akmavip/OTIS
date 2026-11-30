@@ -77,7 +77,8 @@ class _CandidateIndex:
 
 
 class DuplicateService:
-    def __init__(self, verify_ambiguous=None, *, should_cancel=None, on_progress=None):
+    def __init__(self, verify_ambiguous=None, *, should_cancel=None, on_progress=None, identity_run=None):
+        self.identity_run = identity_run
         self.should_cancel = should_cancel
         self.on_progress = on_progress
         self.verify_ambiguous = verify_ambiguous
@@ -96,6 +97,9 @@ class DuplicateService:
                      settings: CullingSettings) -> tuple[DuplicateGroup,...]:
         if getattr(settings, "workflow_version", 2) >= 3:
             from copy import deepcopy
+            from ..otis_profiles import delivery_enabled
+            if delivery_enabled(settings):
+                return self.apply_groups(deepcopy(records), settings)
             from .scenes import apply_scenes
             return apply_scenes(deepcopy(records), settings, self)
         if settings.duplicate_sensitivity <= 0:
@@ -141,6 +145,10 @@ class DuplicateService:
                      settings: CullingSettings, *, provisional=False) -> tuple[DuplicateGroup,...]:
         if getattr(settings, "workflow_version", 2) >= 3:
             from .scenes import apply_scenes
+            from .delivery_context import clear_delivery
+            for record in records:
+                clear_delivery(record)
+                record.quality_evidence.pop("delivery_summary_v9", None)
             groups = apply_scenes(records, settings, self, provisional=provisional, compact=False)
             if settings.decision_policy:
                 from .decision_policy import evaluate
@@ -150,8 +158,14 @@ class DuplicateService:
                 if not provisional:
                     from .review_quota import apply_review_quota
                     apply_review_quota(records, settings)
-                    from .compact_shoot import apply_compact_shoots
-                    apply_compact_shoots(records,settings,self.should_cancel)
+                    from ..otis_profiles import delivery_enabled
+                    if delivery_enabled(settings):
+                        from .delivery_context import apply_delivery_contexts
+                        apply_delivery_contexts(records, settings, self.identity_run, self.should_cancel)
+                    else:
+                        # V9_PHASE2: retain Phase 1 selector only for old/OFF snapshots.
+                        from .compact_shoot import apply_compact_shoots
+                        apply_compact_shoots(records,settings,self.should_cancel)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

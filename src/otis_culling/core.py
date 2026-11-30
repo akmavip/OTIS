@@ -152,6 +152,20 @@ def visible_override(record):
 
 
 def policy_disposition(status, decision, quality):
+    action, reason = _policy_disposition_without_delivery(status, decision, quality)
+    delivery = quality.get("delivery_v9", {})
+    profile = quality.get("policy_result", {}).get("profile", {})
+    if (action == "keep" and decision.override is None and not quality.get("merge_protected")
+            and profile.get("delivery_context_version") == 1
+            and profile.get("delivery_options", {}).get("enabled") is True
+            and delivery.get("version") == 1 and delivery.get("context_id")
+            and delivery.get("reason") in {"SMALL_POSE_VARIANT", "CONTEXT_CAP", "DELIVERY_BUDGET"}
+            and delivery.get("replacement_asset_id") and delivery["replacement_asset_id"] != decision.asset_id):
+        return "reject", delivery["reason"]
+    return action, reason
+
+
+def _policy_disposition_without_delivery(status, decision, quality):
     result = quality["policy_result"]
     relation = quality.get("burst_v3", {})
     fallback = relation.get("representative_fallback")
@@ -170,6 +184,7 @@ def policy_disposition(status, decision, quality):
         if quality.get("merge_protected"):
             return "review", "MERGE_SOURCE"
         if (result.get("profile", {}).get("v9_recipe_version") == 1
+                and not result.get("profile", {}).get("delivery_options", {}).get("enabled")  # V9_PHASE2: legacy cap only when OFF
                 and result["action"] == "keep" and relation.get("compact_rejected") is True
                 and relation.get("replacement_asset_id") and relation["replacement_asset_id"] != decision.asset_id):
             return "reject", "COMPACT_SHOOT"

@@ -12,6 +12,9 @@ from ..sources.fingerprints import FingerprintCancelled
 
 
 def enabled(settings):
+    from ..otis_profiles import delivery_enabled
+    if delivery_enabled(settings):
+        return True  # V9_PHASE2: keep P1/P2 independent of legacy compact cap.
     policy = getattr(settings, "decision_policy", None) or {}
     return (getattr(settings, "workflow_version", None) == 3
             and policy.get("policy_version") == 1
