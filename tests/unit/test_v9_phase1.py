@@ -113,3 +113,152 @@ def test_body_count_recovery_abstains_for_changed_person_pixels(tmp_path):
     opts = settings()
     opts.decision_policy["v9_recipe_version"] = 1
     assert not body_count_recovery(a,b,opts)
+
+
+def _compact_rows(root):
+    from otis_culling.otis_profiles import factory_snapshot
+    a, _ = _zoom_pair(root)
+    rgb = np.array(Image.open(a.asset.path))
+    rows = []
+    for i in range(3):
+        pixels = np.clip(rgb.astype(np.int16) + i, 0, 255).astype(np.uint8)
+        r = _write_photo(root, f"compact-{i}.jpg", pixels, 100.+i,
+                         (.42,.32,.13,.14), (.36,.28,.24,.46), bytes([i]*32))
+        r.face_evidence["face_observations"][0].update(
+            scene_person_id="one", match_confidence="HIGH",
+            normalized_face_blur=.30-.01*i)
+        aid = r.asset.asset_id
+        r.quality_evidence[KEY] = dict(
+            scene_id="s", set_id=f"M-{i}" if i!=1 else None,
+            state="MOMENT" if i!=1 else "VARIANT",
+            representative_id=aid if i!=1 else None, display_name=r.asset.path.name,
+            representative_name=r.asset.path.name, original_auto_keep=True,
+            representative_eligible=True, single_clean_pick=True)
+        r.decision.machine_rank = 1
+        r.quality_evidence["policy_result"] = dict(
+            action="keep", winning="NO_ISSUE", profile=factory_snapshot(v9_recipe_version=1),
+            moment_action="reject", duplicate_action="reject")
+        rows.append(r)
+    return rows
+
+
+def _compact_opts():
+    opts = settings()
+    opts.decision_policy["v9_recipe_version"] = 1
+    return opts
+
+
+def test_compact_opt_in_preserves_sets_and_delivery(tmp_path):
+    from otis_culling.culling.compact_shoot import apply_compact_shoots
+    from otis_culling.core import record_outcome
+    rows = _compact_rows(tmp_path)
+    sets = [r.quality_evidence[KEY]["set_id"] for r in rows]
+    apply_compact_shoots(rows,settings())
+    assert all(record_outcome(r) is True for r in rows)
+    assert all(not r.quality_evidence[KEY].get("compact_shoot_id") for r in rows)
+    apply_compact_shoots(rows,_compact_opts())
+    kept = {r.asset.asset_id for r in rows if record_outcome(r) is True}
+    assert len(kept)==2
+    assert [r.quality_evidence[KEY]["set_id"] for r in rows]==sets
+    assert len({r.quality_evidence[KEY]["compact_shoot_id"] for r in rows})==1
+    dropped = next(r for r in rows if record_outcome(r) is False)
+    assert dropped.quality_evidence[KEY]["replacement_asset_id"] in kept
+    assert dropped.quality_evidence["policy_result"]["final_reason"]=="COMPACT_SHOOT"
+    apply_compact_shoots(rows,settings())
+    assert all(record_outcome(r) is True for r in rows)
+    assert all(r.quality_evidence["policy_result"]["final_action"]=="keep" for r in rows)
+
+
+def test_compact_manual_transaction_undo_and_priority(tmp_path):
+    from dataclasses import replace
+    from otis_culling.culling.compact_shoot import apply_compact_shoots
+    from otis_culling.culling.scenes import stage_related_choices, resolve_manual_choices
+    from otis_culling.core import record_outcome
+    rows = _compact_rows(tmp_path)
+    apply_compact_shoots(rows,_compact_opts())
+    original = {r.asset.asset_id for r in rows if record_outcome(r) is True}
+    assert len(original)==2
+    chosen = next(r for r in rows if r.asset.asset_id in original)
+    staged = stage_related_choices(rows,[replace(chosen,decision=replace(chosen.decision,override=False))])
+    assert len(staged)==3
+    assert {r.asset.asset_id for r in rows if record_outcome(r) is True}==original
+    assert sum(record_outcome(r) is True for r in staged)==2
+    rejected = next(r for r in staged if r.asset.asset_id==chosen.asset.asset_id)
+    assert record_outcome(rejected) is False and rejected.decision.override is False
+    undone = stage_related_choices(staged,[replace(rejected,decision=replace(rejected.decision,override=None))])
+    assert {r.asset.asset_id for r in undone if record_outcome(r) is True}==original
+    for r in undone:
+        r.decision.override=True
+    resolve_manual_choices(undone)
+    assert all(record_outcome(r) is True for r in undone)
+
+
+def test_compact_no_transitive_or_unproven_replacement(tmp_path,monkeypatch):
+    from otis_culling.culling import compact_shoot
+    from otis_culling.culling.v9_source import episode_pair
+    from otis_culling.core import record_outcome
+    a,b,c = rows = _compact_rows(tmp_path)
+    opts = _compact_opts()
+    assert episode_pair(a,b,opts)
+    c.face_evidence["face_observations"][0]["scene_person_id"]="new-person"
+    assert not episode_pair(a,c,opts)
+    c.face_evidence["face_observations"][0]["scene_person_id"]="one"
+    c.asset.path.write_bytes(b"stale")
+    assert not episode_pair(a,c,opts)
+    monkeypatch.setattr(compact_shoot,"episode_pair",
+                        lambda left,right,*args: b.asset.asset_id in {left.asset.asset_id,right.asset.asset_id})
+    compact_shoot.apply_compact_shoots(rows,opts)
+    assert all(record_outcome(r) is True for r in rows)
+
+
+def test_compact_gu_roundtrip_and_history_snapshot(tmp_path):
+    import sqlite3
+    import pytest
+    from otis_culling.core import CullingSettings
+    from otis_culling.otis_profiles import ProfileStore, factory_snapshot, snapshot_settings
+    from otis_culling.storage.session_catalog import SessionCatalog
+    catalog = SessionCatalog(tmp_path/"catalog.db")
+    store = ProfileStore(catalog.connection,CullingSettings())
+    legacy = store.save(factory_snapshot("automatic"),"legacy")
+    enabled = store.save(factory_snapshot("automatic",v9_recipe_version=1),"compact")
+    assert "v9_recipe_version" not in store.snapshot(legacy,"automatic")
+    snap = store.snapshot(enabled,"automatic")
+    assert snap["v9_recipe_version"]==1
+    copied = store.save(snap,"copied",copy=True)
+    assert store.snapshot(copied,"cautious")["v9_recipe_version"]==1
+    opts = snapshot_settings(CullingSettings(workflow_version=3),snap)
+    entry = catalog.record_run(tmp_path,None,source_mode="JPG_PLUS_RAW",records=[],settings=opts)
+    snap.pop("v9_recipe_version")
+    store.save(snap,"compact")
+    assert "v9_recipe_version" not in store.snapshot(enabled,"automatic")
+    assert catalog.load_run_snapshot(entry.run_id)[2].decision_policy["v9_recipe_version"]==1
+    for marker in (True,2):
+        bad = factory_snapshot("automatic")
+        bad["v9_recipe_version"]=marker
+        with pytest.raises(ValueError,match="v9_recipe_version"):
+            snapshot_settings(CullingSettings(),bad)
+    catalog.close()
+
+
+def test_compact_copy_plan_and_filter_counts(tmp_path):
+    from otis_culling.culling.compact_shoot import apply_compact_shoots
+    from otis_culling.core import record_outcome
+    from otis_culling.desktop.review_filters import ReviewFilterIndex, gallery_tags
+    from otis_culling.transfers.multi_root_copy import prepare_dual_root_copy
+    source=tmp_path/"jpg"
+    raw=tmp_path/"raw"
+    source.mkdir()
+    raw.mkdir()
+    rows=_compact_rows(source)
+    apply_compact_shoots(rows,_compact_opts())
+    kept={r.asset.path.name for r in rows if record_outcome(r) is True}
+    rejected=next(r for r in rows if record_outcome(r) is False)
+    plan=prepare_dual_root_copy(source,raw,tmp_path/"export",rows)
+    assert {m.source_path.name for m in plan.members}==kept
+    assert len(kept)==2
+    assert gallery_tags(rejected)=={"COMPACT_SHOOT"}
+    index=ReviewFilterIndex()
+    for r in rows:
+        index.update(r)
+    assert index.counts["KEEP"]["ANY"]==2
+    assert index.counts["REJECT"]["why/COMPACT_SHOOT"]==1

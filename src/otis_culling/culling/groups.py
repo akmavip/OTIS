@@ -141,7 +141,7 @@ class DuplicateService:
                      settings: CullingSettings, *, provisional=False) -> tuple[DuplicateGroup,...]:
         if getattr(settings, "workflow_version", 2) >= 3:
             from .scenes import apply_scenes
-            groups = apply_scenes(records, settings, self, provisional=provisional)
+            groups = apply_scenes(records, settings, self, provisional=provisional, compact=False)
             if settings.decision_policy:
                 from .decision_policy import evaluate
                 for record in records:
@@ -150,6 +150,8 @@ class DuplicateService:
                 if not provisional:
                     from .review_quota import apply_review_quota
                     apply_review_quota(records, settings)
+                    from .compact_shoot import apply_compact_shoots
+                    apply_compact_shoots(records,settings,self.should_cancel)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

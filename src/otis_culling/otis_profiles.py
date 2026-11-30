@@ -55,13 +55,15 @@ def less_review_v7(policy):
 
 
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,
-                     less_review_policy_version=None):
+                     less_review_policy_version=None, v9_recipe_version=0):
     recipe = policy_version if less_review_policy_version is None else less_review_policy_version
     if (mode not in ALL_MODES or policy_version not in (0, 1)
             or (mode == "standard" and policy_version == 0)
             or type(variant_policy_version) is not int or variant_policy_version not in (0, 1)
             or variant_policy_version > policy_version
-            or type(recipe) is not int or recipe not in (0, 1) or recipe > policy_version):
+            or type(recipe) is not int or recipe not in (0, 1) or recipe > policy_version
+            or type(v9_recipe_version) is not int or v9_recipe_version not in (0, 1)
+            or v9_recipe_version > policy_version or (v9_recipe_version and variant_policy_version)):
         raise ValueError("Chế độ lọc không hợp lệ.")
     new_less = mode == "less_review" and recipe == 1
     rules = {}
@@ -98,6 +100,8 @@ def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_versi
             "name": "OTIS mặc định", "mode": mode, "params": params, "rules": rules}
     if variant_policy_version == 1:
         result["variant_policy_version"] = variant_policy_version
+    if v9_recipe_version:
+        result["v9_recipe_version"] = v9_recipe_version
     return result
 
 
@@ -182,7 +186,8 @@ class ProfileStore:
         overrides = json.loads(row[2])
         snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0),
                                     variant_policy_version=overrides.get("variant_policy_version", 0),
-                                    less_review_policy_version=overrides.get("less_review_policy_version", 0))
+                                    less_review_policy_version=overrides.get("less_review_policy_version", 0),
+                                    v9_recipe_version=overrides.get("v9_recipe_version", 0))
         snapshot.update(id=identifier, name=row[0], version=row[1])
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
@@ -211,6 +216,8 @@ class ProfileStore:
                 changes["rules"][key] = delta
         if variant_version:
             changes["variant_policy_version"] = variant_version
+        if draft.get("v9_recipe_version"):
+            changes["v9_recipe_version"] = draft["v9_recipe_version"]
         identifier = draft["id"]
         with atomic_write(self.db):
             # Keep overrides matching this mode's defaults if inherited from a different mode.

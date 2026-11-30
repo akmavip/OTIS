@@ -31,7 +31,7 @@ def safe_pair(a, b, seconds):
     for r in (a, b):
         if (r.status != "OK" or r.asset.media_type == "RAW" or r.asset.companions
                 or r.asset.pair_conflict or r.asset.timestamp_confidence not in {"EXIF", "PROVIDED"}
-                or not isfinite(r.asset.captured_at) or r.asset.captured_at <= 0
+                or type(r.asset.captured_at) not in (int,float) or not isfinite(r.asset.captured_at) or r.asset.captured_at <= 0
                 or r.quality_evidence.get("source_requires_reanalysis")
                 or r.quality_evidence.get("merge_protected")
                 or "PAIR_CONFLICT" in r.decision.issues
@@ -59,7 +59,7 @@ def _resize(rgb):
     return cv2.resize(rgb, (max(1, round(w*f)), max(1, round(h*f))), interpolation=cv2.INTER_AREA)
 
 
-def _alignment(left, right, *, zoom):
+def _alignment(left, right, *, zoom, episode=False):
     from .burst import _framing_affine
 
     left, right = _resize(left), _resize(right)
@@ -80,14 +80,17 @@ def _alignment(left, right, *, zoom):
         return aligned, support
     aligned, support = warp(left, right, matrix)
     reverse, reverse_support = warp(right, left, inverse)
-    if min(support.mean(), reverse_support.mean()) < (.45 if zoom else .85):
+    if min(support.mean(), reverse_support.mean()) < (.70 if episode else .45 if zoom else .85):
         return None
     lh, lw = left.shape[:2]
     rh, rw = right.shape[:2]
     delta = matrix[:, :2] @ np.array([lw/2, lh/2]) + matrix[:, 2] - np.array([rw/2, rh/2])
     if zoom and .89 <= scale <= 1.12 and hypot(delta[0]/rw, delta[1]/rh) < .06:
         return None
-    if not zoom and not .88 <= scale <= 1.14:
+    if episode:
+        if not .70 <= scale <= 1.45:
+            return None
+    elif not zoom and not .88 <= scale <= 1.14:
         return None
     return left, right, matrix, inverse, aligned, support, reverse, reverse_support
 
@@ -279,4 +282,130 @@ def body_count_recovery(a,b,settings,should_cancel=None):
     if ids and significant_change(a,b,subjects=([p for p in sa if _identity(a,p) in ids],
                                                  [p for p in sb if _identity(b,p) in ids])) is not None:
         return False
+    return True
+
+
+def _episode_measure(left,right,faces_a,bodies_a,hands_a,faces_b,bodies_b,hands_b,wide,body_change):
+    orig_a,orig_b = left,right
+    result = _alignment(left,right,zoom=False,episode=True)
+    if result is None:
+        return None
+    left,right,m,inv,aligned,support,reverse,reverse_support = result
+    if wide and not .88 <= hypot(*m[:,0]) <= 1.14:
+        return None
+    for first,second,mask in ((aligned,right,support),(reverse,left,reverse_support)):
+        agreement = _image_agreement(first,second,4,mask)
+        if not agreement or agreement[0]<.90 or agreement[1]<.55 or agreement[2]>18 or agreement[3]:
+            return None
+    pairs = _face_pairs(left,right,m,inv,faces_a,faces_b)
+    if pairs is None:
+        return None
+    if {dict(pairs).get(i) for _,i in bodies_a}!={i for _,i in bodies_b}:
+        return None
+    for i,j in pairs:
+        for first,second,boxes in ((orig_a,orig_b,(faces_a[i],faces_b[j])),
+                                   (orig_b,orig_a,(faces_b[j],faces_a[i]))):
+            metric = _compare_regions(first,second,boxes)
+            if not metric or metric[0]<.80 or metric[1]>42:
+                return None
+    if body_change and not (hands_a or hands_b):
+        return None
+    for first,second,mask,bodies,hands in (
+            (aligned,right,support,bodies_b,hands_b),(reverse,left,reverse_support,bodies_a,hands_a)):
+        if not all(_region_agrees(first,second,mask,box,corr=.80,residual=46) for box,_ in bodies):
+            return None
+        # A detector-only wrist change may be benign if the actual hand pixels
+        # agree strongly. A meaningful new gesture is not compactable.
+        if not all(_region_agrees(first,second,mask,box,corr=.90,residual=25) for box in hands):
+            return None
+    return tuple(pairs)
+
+
+def episode_pair(a,b,settings,should_cancel=None):
+    from .burst import significant_change
+    from .scenes import KEY
+    cancelled(should_cancel)
+    # Fit one deterministic affine, then verify image and ROIs in both directions.
+    # Re-fitting in reverse introduces independent RANSAC sampling noise.
+    if (a.asset.captured_at or 0,a.asset.asset_id) > (b.asset.captured_at or 0,b.asset.asset_id):
+        a,b=b,a
+    if not safe_pair(a,b,8.) or not enabled(settings):
+        return False
+    scene=a.quality_evidence.get(KEY,{}).get("scene_id")
+    if not scene or scene!=b.quality_evidence.get(KEY,{}).get("scene_id"):
+        return False
+    if (not a.phash or not b.phash or not a.color_signature or not b.color_signature
+            or len(a.color_signature)!=len(b.color_signature) or dist(a.color_signature,b.color_signature)>24):
+        return False
+    change=significant_change(a,b)
+    if change and (change.region!="body" or change.person is None):
+        return False
+    regions=[_regions(r) for r in (a,b)]
+    if any(x is None for x in regions) or len(regions[0][1])!=len(regions[1][1]):
+        return False
+    args=[]
+    for record,(faces,bodies) in zip((a,b),regions):
+        if record.quality_evidence.get("edge_regions") or {"EDGE_INTRUDER","FACE_REGION_UNCERTAIN","FACE_NOT_VISIBLE"} & record.decision.issues:
+            return False
+        if record.quality_evidence.get(KEY,{}).get("review_conflict"):
+            return False
+        indices=[i for _,i in bodies]
+        if any(type(i) is not int or not 0<=i<len(faces) for i in indices) or len(set(indices))!=len(indices):
+            return False
+        people=record.quality_evidence["variant_observation"]["people"]
+        hands=tuple(_in_frame_box(h.get("region")) for p in people
+                    for h in (p.get("hands") or {}).values())
+        if any(h is None for h in hands):
+            return False
+        if change:
+            # When shoulder normalization exaggerates wrist motion, check the
+            # actual image around absolute wrist coordinates (face-scaled).
+            # Every body must have a measured wrist in both frames.
+            wrist_boxes=[]
+            for person in people:
+                wrists=person.get("wrists") or {}
+                if not wrists:
+                    return False
+                fw,fh=faces[person["face_index"]][2:]
+                for point in wrists.values():
+                    if not isinstance(point,(list,tuple)) or len(point)!=2:
+                        return False
+                    x,y=point
+                    w,h=fw*.65,fh*.65
+                    wrist_boxes.append(_in_frame_box((x-w/2,y-h/2,w,h)))
+            if any(box is None for box in wrist_boxes):
+                return False
+            hands+=tuple(wrist_boxes)
+        args.extend((faces,bodies,hands))
+    try:
+        pairs=compare_sources(a,b,_read_preview,_episode_measure,*args,
+                             bool(settings.decision_policy["params"].get("keep_wide_and_close")),bool(change))
+    except (cv2.error,ValueError,TypeError):
+        return False
+    cancelled(should_cancel)
+    if pairs is None:
+        return False
+    obs=[r.face_evidence["face_observations"] for r in (a,b)]
+    associated={i for _,i in regions[0][1]}
+    if change:
+        wrists_by_face = [{p["face_index"]: set((p.get("wrists") or {}))
+                           for p in rec.quality_evidence["variant_observation"]["people"]}
+                          for rec in (a,b)]
+        if any(wrists_by_face[0].get(i) != wrists_by_face[1].get(j)
+               for i,j in pairs if i in associated):
+            return False
+    for i,j in pairs:
+        f,g=obs[0][i],obs[1][j]
+        if i in associated:
+            if (f.get("match_confidence")!="HIGH" or g.get("match_confidence")!="HIGH"
+                    or not f.get("scene_person_id") or f["scene_person_id"]!=g.get("scene_person_id")):
+                return False
+            if {f.get("eye_status"),g.get("eye_status")}=={"OPEN","CLOSED"}:
+                return False
+            for field,limit in (("yaw",25.),("pitch",15.),("smile",.40)):
+                x,y=f.get(field),g.get(field)
+                if isinstance(x,(int,float)) and isinstance(y,(int,float)) and abs(x-y)>limit:
+                    return False
+        elif f.get("match_confidence")==g.get("match_confidence")=="HIGH" and f.get("scene_person_id")!=g.get("scene_person_id"):
+            return False
     return True

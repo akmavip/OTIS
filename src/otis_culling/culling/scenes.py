@@ -29,6 +29,10 @@ def duplicate_group_name(record):
 
 def relation_label(record):
     rel = record.quality_evidence.get(KEY, {})
+    if rel.get("compact_rejected") and record.decision.override is None:
+        from ..core import disposition
+        if disposition(record) == "reject":
+            return "Thu gọn lượt chụp · Đã giữ " + rel.get("replacement_name","")
     state = rel.get('state')
     if state in {'CONFIRMED', 'MOMENT'}:
         if rel.get('exception') == 'NO_USABLE_REP':
@@ -87,6 +91,8 @@ def refresh_display_names(records):
             rel['display_name'] = names[r.asset.asset_id]
             rel['peer_name'] = names.get(rel.get('peer_id'), '')
             rel['representative_name'] = names.get(rel.get('representative_id'), '')
+            if rel.get('replacement_asset_id'):
+                rel['replacement_name'] = names.get(rel['replacement_asset_id'], '')
 
 
 def _restore(record):
@@ -198,18 +204,26 @@ def resolve_manual_choices(records):
             sets[rel['set_id']].append(record)
     for group in sets.values():
         resolve_set(group)
+    if any(r.quality_evidence.get(KEY,{}).get("compact_shoot_id") for r in records):
+        from .compact_shoot import resolve_compact_choices
+        resolve_compact_choices(records)
 
 
 def stage_related_choices(records, staged):
     """Stage affected peers inside the same catalog transaction as the manual edit."""
     sets = {r.quality_evidence.get(KEY, {}).get('set_id') for r in staged} - {None}
-    if not sets:
+    compact = {r.quality_evidence.get(KEY, {}).get('compact_shoot_id') for r in staged} - {None}
+    if not sets and not compact:
         return staged
+    if compact:
+        sets.update(r.quality_evidence.get(KEY,{}).get("set_id") for r in records
+                    if r.quality_evidence.get(KEY,{}).get("compact_shoot_id") in compact)
+        sets.discard(None)
     changes = {r.asset.asset_id:r for r in staged}
     affected = defaultdict(list)
     for current in records:
         rel = current.quality_evidence.get(KEY, {})
-        if rel.get('set_id') not in sets:
+        if rel.get('set_id') not in sets and rel.get("compact_shoot_id") not in compact:
             continue
         item = changes.get(current.asset.asset_id, current)
         evidence = dict(item.quality_evidence)
@@ -218,9 +232,13 @@ def stage_related_choices(records, staged):
         item = replace(item, decision=replace(item.decision, issues=set(item.decision.issues)),
                        quality_evidence={**evidence, KEY:dict(rel)})
         changes[item.asset.asset_id] = item
-        affected[rel['set_id']].append(item)
+        if rel.get('set_id'):
+            affected[rel['set_id']].append(item)
     for group in affected.values():
         resolve_set(group)
+    if compact:
+        from .compact_shoot import resolve_compact_choices
+        resolve_compact_choices(list(changes.values()))
     return list(changes.values())
 
 
@@ -240,7 +258,7 @@ def _variant_pair_finding(evidence):
     return PairFinding("REVIEW", "Chưa đủ bằng chứng xác định hai ảnh cùng khoảnh khắc.")
 
 
-def refresh_scene_variants(records, settings, *, should_cancel=None):
+def refresh_scene_variants(records, settings, *, should_cancel=None, compact=True):
     from .ranker import rank_group
     from .groups import DuplicateGroup
     from .moments import STYLES, compare_moment
@@ -265,6 +283,9 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
     for r in sorted(records, key=lambda x:x.asset.asset_id):
         clear_relative_blur(r)
         rel = r.quality_evidence[KEY]
+        if rel.get("compact_shoot_id"):
+            from .compact_shoot import clear_compact
+            clear_compact(r)
         rel.update(state='SCENE', set_id=None, representative_id=None, representative_name='', exception=None,
                    variant_id=_id('V', [r.asset.asset_id]), reason='', region='frame', peer_id=None)
         for key in ('group_name', 'single_clean_pick', 'mixed_moment', 'family', 'comparisons', 'basis', 'kind', 'representative_eligible', 'review_conflict', 'row_pose_alternative', 'representative_fallback'):
@@ -424,10 +445,13 @@ def refresh_scene_variants(records, settings, *, should_cancel=None):
         for record in records:
             if not record.quality_evidence[KEY].get('set_id'):
                 evaluate(record, settings)
+    if compact:
+        from .compact_shoot import apply_compact_shoots
+        apply_compact_shoots(records,settings,should_cancel)
     return tuple(confirmed)
 
 
-def apply_scenes(records, settings, service, *, provisional=False):
+def apply_scenes(records, settings, service, *, provisional=False, compact=True):
     from .groups import _CandidateIndex, _evidence
     from .similarity import scene_candidate
     from .v9_source import enabled, zoom_scene
@@ -521,7 +545,7 @@ def apply_scenes(records, settings, service, *, provisional=False):
         analyze_scene_subjects(members, settings)
         if len(members) > 1:
             protect_complementary_sources(members)
-        confirmed.extend(refresh_scene_variants(members,settings,should_cancel=service.should_cancel))
+        confirmed.extend(refresh_scene_variants(members,settings,should_cancel=service.should_cancel,compact=compact))
         if service.on_progress:
             service.on_progress(done, len(scenes))
     return tuple(confirmed)

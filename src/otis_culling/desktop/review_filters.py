@@ -15,6 +15,7 @@ LABELS = {
     "SHARP_SUBJECT": "Mặt chủ thể đủ nét", "OPEN_EYES": "Chủ thể mở mắt",
     "REVIEW_PAIR": "Cần chọn 1 trong nhóm", "SIMILAR_REVIEW": "Cần chọn 1 trong nhóm",
     "CONFIRMED_DUPLICATE": "Trùng",
+    "COMPACT_SHOOT": "Thu gọn lượt chụp",
     "PENDING": "Chờ phân tích", "UNSUPPORTED": "Định dạng chưa hỗ trợ",
     "STALE_SOURCE": "Nguồn đã đổi", "STALE_MEASUREMENTS": "Cần cập nhật phép đo",
     "KEPT": "Đạt", "REJECTED": "Lỗi", "UNDECIDED": "Chưa quyết định",
@@ -23,6 +24,7 @@ LABELS = {
 }
 MEANINGS = {
     **ISSUE_MEANINGS,
+    "COMPACT_SHOOT": "Đã giữ ảnh thay thế trong cùng lượt chụp được xác minh.",
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
     "MANUAL_KEEP": "Có lựa chọn Giữ đã lưu cho tấm này.",
@@ -140,7 +142,7 @@ def breakdown(records):
 QUICK_FILTERS = {
     "KEEP": ("VARIANT", "MANUAL_KEEP"),
     "REVIEW": ("SUSPECT_REVIEW", "SIMILAR_REVIEW"),
-    "REJECT": ("DUPLICATE", "MANUAL_REJECT"),
+    "REJECT": ("DUPLICATE", "COMPACT_SHOOT", "MANUAL_REJECT"),
 }
 OVERVIEW_FILTERS = ("BLUR", "EYES_CLOSED", "DUPLICATE")
 

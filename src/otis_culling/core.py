@@ -168,6 +168,10 @@ def policy_disposition(status, decision, quality):
             return ("keep" if decision.override else "reject"), "MANUAL"
         if quality.get("merge_protected"):
             return "review", "MERGE_SOURCE"
+        if (result.get("profile", {}).get("v9_recipe_version") == 1
+                and result["action"] == "keep" and relation.get("compact_rejected") is True
+                and relation.get("replacement_asset_id") and relation["replacement_asset_id"] != decision.asset_id):
+            return "reject", "COMPACT_SHOOT"
         if fallback:
             from .culling.less_review import fallback_keep_allowed
             if fallback_keep_allowed(status, decision, quality):

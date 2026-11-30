@@ -334,6 +334,8 @@ def evaluate(record, settings):
     if "less_review_policy_version" in policy:
         profile["less_review_policy_version"] = policy["less_review_policy_version"]
         profile["representative_strategy"] = params.get("representative", "quality")
+    if policy.get("v9_recipe_version") == 1:
+        profile["v9_recipe_version"] = 1
     quality["policy_result"] = dict(positive_signs=positive,
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),

@@ -225,7 +225,10 @@ def policy_explanation(record):
              "CONFIRMED_DUPLICATE":"Bộ trùng xác nhận", "STALE_SOURCE":"Nguồn đã thay đổi",
              "COORDINATED_POSE":"Động tác chung của cả nhóm", "NO_CONFIRMED_DEFECT":"Chưa thấy lỗi rõ trên chủ thể",
              "STALE_MEASUREMENTS":"Phép đo cần cập nhật", "PENDING":"Chờ phân tích"}
+    names["COMPACT_SHOOT"] = "Thu gọn cùng lượt chụp (tối đa 2 ảnh)"
     lines = [action + " · " + names.get(reason, reason)]
+    if reason == "COMPACT_SHOOT":
+        lines.append("Đã giữ " + record.quality_evidence.get("burst_v3",{}).get("replacement_name",""))
     profile_info = [profile.get("name"), MODE_LABELS.get(profile.get("mode"))]
     if profile.get("version") is not None:
         profile_info.append(f"v{profile['version']}")

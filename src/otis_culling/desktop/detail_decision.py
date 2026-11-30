@@ -40,6 +40,11 @@ def comparison_record(record, lookup, records, focus_issue=None):
     rel = record.quality_evidence.get("burst_v3", {})
     if rel.get("state") == "PROVISIONAL":
         return None
+    replacement = rel.get("replacement_asset_id")
+    if rel.get("compact_rejected") and replacement:
+        target = lookup(replacement)
+        if target is not None and disposition(target) == "keep":
+            return target
     rep = rel.get("representative_id")
     if rel.get("set_id") and rep and rep != record.asset.asset_id:
         if target := lookup(rep):
@@ -154,6 +159,8 @@ def detail_summary(record, peer):
                         "Bạn có muốn giữ khoảnh khắc này?")
         return "Cần duyệt · " + question
     if action == "reject":
+        if reason == "COMPACT_SHOOT":
+            return "Bỏ · Thu gọn cùng lượt chụp. Đã giữ " + rel.get("replacement_name","")
         kept_peer = (rel.get("state") in ("CONFIRMED", "MOMENT") and peer is not None
                      and peer.asset.asset_id == rel.get("representative_id") and record_outcome(peer) is True)
         if reason in {"BLUR", "EYES_CLOSED"}:

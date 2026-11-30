@@ -77,6 +77,9 @@ def button(text, slot):
 
 def describe_diff(old, new):
     lines = []
+    if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
+        lines.append("Thu gọn cùng lượt chụp (tối đa 2 ảnh/lượt): " +
+                     ("Bật" if new.get("v9_recipe_version") else "Tắt"))
     for key, val in new["params"].items():
         before = old["params"].get(key)
         if before is None and key == "moment_style":
@@ -202,7 +205,8 @@ class ProfileController:
             QMessageBox.information(self.window, "Cấu hình của phiên", "Phiên này được tạo trước khi OTIS lưu gu có tên.")
             return
         saved = self.archived
-        lines = []
+        lines = ["Thu gọn cùng lượt chụp (tối đa 2 ảnh/lượt): " +
+                 ("Bật" if saved.get("v9_recipe_version") else "Tắt")]
         for key, value in saved["params"].items():
             if key in NUMERIC:
                 label, _, _, _, unit, _ = NUMERIC[key]
@@ -285,6 +289,9 @@ class ProfileEditor(QDialog):
         for key, (label, choices) in CHOICES.items():
             self.inputs[key] = combo(choices)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
+        self.v9_compact = QCheckBox("Tối đa 2 ảnh/lượt")
+        self.v9_compact.setToolTip("V9: xác minh ảnh gốc cùng lượt chụp, giữ tối đa 2 ảnh tự động. Không đổi lựa chọn tay.")
+        form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -330,6 +337,7 @@ class ProfileEditor(QDialog):
         self.select_profile(controller.identifier, controller.mode)
         self.styles.currentIndexChanged.connect(self.change_selection)
         self.modes.currentIndexChanged.connect(self.change_selection)
+        self.v9_compact.toggled.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
                       w.toggled if isinstance(w,QCheckBox) else w.valueChanged)
@@ -370,6 +378,8 @@ class ProfileEditor(QDialog):
                                     variant_policy_version=snapshot.get("variant_policy_version", 0),
                                     less_review_policy_version=snapshot.get("less_review_policy_version", 0))
         self.loading = True
+        self.v9_compact.setEnabled(policy_schema(snapshot) == 1 and snapshot.get("variant_policy_version", 0) == 0)
+        self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -411,6 +421,10 @@ class ProfileEditor(QDialog):
 
     def draft(self):
         snapshot = deepcopy(self.original)
+        if self.v9_compact.isChecked() and self.v9_compact.isEnabled():
+            snapshot["v9_recipe_version"] = 1
+        else:
+            snapshot.pop("v9_recipe_version", None)
         for key, w in self.inputs.items():
             if key not in snapshot["params"]:
                 continue
