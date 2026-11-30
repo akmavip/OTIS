@@ -153,3 +153,39 @@ class ABContracts(unittest.TestCase):
                 self.assertEqual(list(catalog.load_run(entry.run_id))[0].asset.capture_clock,clock)
             finally:
                 catalog.close()
+
+    def test_worker_entry_without_gpu_setting(self):
+        # Exercise actual worker entry in isolation, without importing Qt.
+        import ast
+        from contextlib import nullcontext
+        from otis_culling.core import CullingSettings
+        from otis_culling.otis_profiles import factory_snapshot
+        tree=ast.parse(Path("src/otis_culling/app.py").read_bytes())
+        cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=="AnalysisWorker")
+        run=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=="run")
+        ns={"__package__":"otis_culling","__name__":"otis_culling.app"}
+        exec(compile(ast.Module(body=[run],type_ignores=[]),"worker_entry_fixture","exec"),ns)
+        with tempfile.TemporaryDirectory() as folder:
+            called=[]
+            worker=SimpleNamespace(checkpoint_path=Path(folder)/"fresh.db",
+                settings=CullingSettings(workflow_version=3,decision_policy=factory_snapshot("less_review")),
+                progress_clock=SimpleNamespace(participant=nullcontext),force_cold=True,resume_cached=False,
+                cpu_fallback=False,fresh_cache_token="a"*32,_completed_results=None,_failure_message=None)
+            def analyze():
+                called.append(True)
+                worker._completed_results=[]
+            worker._run_analysis=analyze
+            ns["run"](worker)
+            self.assertEqual(called,[True])
+            self.assertIsNone(worker._failure_message)
+            logs=list((Path(folder)/"diagnostics").glob("*.jsonl"))
+            self.assertEqual(len(logs),1)
+            import json
+            events=[json.loads(line)["event"] for line in logs[0].read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(events,["ANALYSIS_START","ANALYSIS_END"])
+            def fail():
+                raise RuntimeError("fixture failure")
+            worker._run_analysis=fail
+            worker._completed_results=None
+            ns["run"](worker)
+            self.assertIn("RuntimeError",worker._failure_message)

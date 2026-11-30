@@ -480,14 +480,25 @@ class AnalysisWorker(QThread):
                 log = folder / ("v9-"+uuid4().hex+".jsonl")
             except OSError:
                 pass
-        with timing.run_log(log), self.progress_clock.participant():
-            timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
-                        force_cold=self.force_cold, resume_cached=self.resume_cached,
-                        gpu_requested=self.settings.use_gpu)
-            try:
-                self._run_analysis()
-            finally:
-                timing.mark("ANALYSIS_END", success=self._completed_results is not None)
+        # V9_AB_HOTFIX: the runtime CullingSettings has no use_gpu field.
+        # Report the explicit fallback and actual provider at inference instead.
+        try:
+            with timing.run_log(log), self.progress_clock.participant():
+                timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
+                            force_cold=self.force_cold, resume_cached=self.resume_cached,
+                            cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token))
+                try:
+                    self._run_analysis()
+                except Exception as exc:
+                    self._completed_results = None
+                    self._failure_message = f"ANALYSIS_WORKER_FAILED:{type(exc).__name__}:{exc}"
+                finally:
+                    timing.mark("ANALYSIS_END", success=self._completed_results is not None)
+        except Exception as exc:
+            # Preserve the worker's ordinary terminal signal contract even if
+            # startup/diagnostics/context cleanup itself fails.
+            self._completed_results = None
+            self._failure_message = f"ANALYSIS_START_FAILED:{type(exc).__name__}:{exc}"
 
     def _run_analysis(self):
         analyzer = None
