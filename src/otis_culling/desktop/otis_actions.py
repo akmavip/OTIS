@@ -188,6 +188,10 @@ class GalleryActions(QObject):
             action.triggered.connect(slot)
             self.menu_actions[name] = action
         if window.launch_workflow_version >= 3:
+            fresh = self.menu.addAction("Phân tích mới · Không dùng cache/lựa chọn cũ")
+            fresh.setObjectName("otis-filter-fresh-analysis")
+            fresh.triggered.connect(self.analyze_fresh)
+            self.menu_actions["fresh"] = fresh
             from PySide6.QtWidgets import QWidgetAction
             profiles = window.profiles
             selectors = QWidgetAction(self.menu)
@@ -356,6 +360,8 @@ class GalleryActions(QObject):
     def prepare_menu(self):
         self.refresh()
         self.menu_actions["analyze"].setEnabled(self.can_analyze())
+        if "fresh" in self.menu_actions:
+            self.menu_actions["fresh"].setEnabled(self.can_analyze())
         source = self.window._active_source_folder()
         self.menu_actions["source"].setEnabled(bool(source and source.is_dir()))
         self.menu_actions["source-folders"].setEnabled(self._can_choose_sources())
@@ -446,8 +452,17 @@ class GalleryActions(QObject):
         if self.can_analyze():
             fast = (w.analysis_finished and w._active_catalog_run_id is not None and w.launch_workflow_version >= 3
                     and w._selected_source_matches_run() and len(w._preview_assets) == len(w.model.analyses))
-            if not fast or w.refilter_saved_run() is False:
+            if not fast:
                 w.start_analysis()
+            elif w.refilter_saved_run() is False:
+                from ..diagnostics.delivery_patch import saved_fresh_token
+                # Reanalysis of an isolated run remains isolated.
+                w.start_analysis(fresh=bool(saved_fresh_token(w.model.analyses)))
+        self._refresh_gates()
+
+    def analyze_fresh(self):
+        if self.can_analyze() and self.window.launch_workflow_version >= 3:
+            self.window.start_analysis(fresh=True)
         self._refresh_gates()
 
     def transfer(self):

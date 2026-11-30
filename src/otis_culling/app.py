@@ -402,6 +402,7 @@ class AnalysisWorker(QThread):
         self.checkpoint_path = None
         self.resume_cached = False
         self.force_cold = False
+        self.fresh_cache_token = None
         self.cpu_fallback = False
         self.model_health_provider = None
         self.model_health = []
@@ -1525,8 +1526,14 @@ class MainWindow(QMainWindow):
                 return False
         return True
 
-    def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False):
+    def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False, fresh=False):
         streaming = self.launch_workflow_version >= 3
+        fresh_token = None
+        if fresh and streaming:
+            from uuid import uuid4
+            fresh_token = uuid4().hex
+            force_cold = True
+            resume_cached = False
         if self._close_pending or (self._analysis_worker is not None and self._analysis_worker.isRunning()):
             return
         if not streaming and (self._active_source_folder() is None
@@ -1542,6 +1549,7 @@ class MainWindow(QMainWindow):
                 if (self._resume_available and failed_worker is not None
                         and failed_worker.source_roots == roots):
                     run_settings = failed_worker.settings
+                    fresh_token = getattr(failed_worker,"fresh_cache_token",None)
             else:
                 if not self._has_selected_sources():
                     return
@@ -1566,6 +1574,8 @@ class MainWindow(QMainWindow):
                 run_settings = replace(run_settings, learn_preferences=preferences.learn_preferences,
                                        destination_root=preferences.destination_root)
                 run_settings = self.profiles.configure_run(run_settings)
+                if fresh_token:
+                    run_settings = replace(run_settings,learn_preferences=False,studio_pitch_deg=None)
                 run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
             self.settings = run_settings
             self.profiles.history.hide()
@@ -1601,7 +1611,9 @@ class MainWindow(QMainWindow):
             self.settings, None if streaming else list(self._preview_assets), self
         )
         self._analysis_worker.model_health_provider = self._model_health_provider
-        self._analysis_worker.checkpoint_path = self.session_store.root / "analysis-checkpoints.db"
+        from .diagnostics.delivery_patch import fresh_cache_path
+        self._analysis_worker.fresh_cache_token = fresh_token
+        self._analysis_worker.checkpoint_path = fresh_cache_path(self.session_store.root,fresh_token)
         self._analysis_worker.resume_cached = resume_cached
         self._analysis_worker.force_cold = force_cold
         self._analysis_worker.cpu_fallback = cpu_fallback
@@ -1622,6 +1634,8 @@ class MainWindow(QMainWindow):
         self._analysis_worker.completed.connect(self._analysis_done)
         self._analysis_worker.failed.connect(self._worker_error)
         self._analysis_worker.start()
+        if fresh_token:
+            self.status_label.setText("Phân tích mới độc lập · Không dùng cache hoặc lựa chọn cũ.")
         self.pause_button.setEnabled(True)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -1896,6 +1910,10 @@ class MainWindow(QMainWindow):
         roots = getattr(self._analysis_worker, "source_roots", None)
         source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
         run_settings = getattr(self._analysis_worker, "settings", self.settings)
+        fresh_token = getattr(self._analysis_worker,"fresh_cache_token",None)
+        if fresh_token:
+            for item in results:
+                item.quality_evidence["fresh_cache_token_v9"] = fresh_token
         try:
             from .culling.merge_review import stage_review_plans
             locked = {r.asset.asset_id for r in results if r.decision.override is not None}
@@ -2125,9 +2143,11 @@ class MainWindow(QMainWindow):
                 summary += " · " + delivery_note
             self.status_label.setText(summary)
         run_id = self._active_catalog_run_id or ""
-        asset_ids = self.model.asset_ids()
-        self.undo_button.setEnabled(self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids))
-        self.redo_button.setEnabled(self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids))
+        asset_ids = self._legacy_review_asset_ids()
+        from .diagnostics.delivery_patch import fresh_run_active
+        review_allowed=not fresh_run_active(self)
+        self.undo_button.setEnabled(review_allowed and self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids))
+        self.redo_button.setEnabled(review_allowed and self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids))
         self._shell_state.counts(total, kept, rejected, review)
         self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
 
@@ -2245,7 +2265,7 @@ class MainWindow(QMainWindow):
             run_id = expected[0]
             self.review_history.record_many(
                 [(row.asset.asset_id, row.decision.override, True) for row in current],
-                run_id=run_id, legacy_asset_ids=self.model.asset_ids(),
+                run_id=run_id, legacy_asset_ids=self._legacy_review_asset_ids(),
                 merge={"before": dict.fromkeys(pair), "after": dict.fromkeys(pair, pair)},
             )
             return [(key, True) for key in pair]
@@ -2434,17 +2454,26 @@ class MainWindow(QMainWindow):
                                      for key, value in selected.items()])
 
 
+    def _legacy_review_asset_ids(self):
+        from .diagnostics.delivery_patch import saved_fresh_token
+        # A saved isolated run may only undo/redo events from its own run ID.
+        return set() if saved_fresh_token(self.model.analyses) else self.model.asset_ids()
+
     def _record_changes(self, changes) -> int:
         def record_changes():
             self.review_history.record_many(
                 changes, run_id=self._active_catalog_run_id,
-                legacy_asset_ids=self.model.asset_ids(),
+                legacy_asset_ids=self._legacy_review_asset_ids(),
             )
             return [(asset_id, after) for asset_id, before, after in changes]
         return self._commit_review(record_changes)
 
     def _commit_review(self, operation, *, undo=False) -> int:
         if self._history_loading or self._close_pending:
+            return 0
+        from .diagnostics.delivery_patch import fresh_run_active
+        if fresh_run_active(self):
+            self.status_label.setText("Chờ phân tích mới hoàn tất trước khi duyệt thủ công.")
             return 0
         staged = []
         revisions = {}
@@ -2518,13 +2547,13 @@ class MainWindow(QMainWindow):
 
     def undo_review(self):
         return self._commit_review(lambda: self.review_history.undo(
-            run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids(),
+            run_id=self._active_catalog_run_id or "", legacy_asset_ids=self._legacy_review_asset_ids(),
         ), undo=True)
 
     def redo_review(self):
         if self._history_loading or self._close_pending:
             return 0
-        scope = dict(run_id=self._active_catalog_run_id or "", legacy_asset_ids=self.model.asset_ids())
+        scope = dict(run_id=self._active_catalog_run_id or "", legacy_asset_ids=self._legacy_review_asset_ids())
         try:
             pending = self.review_history.pending_merge_redo(**scope)
             if pending is not None:
@@ -3049,9 +3078,10 @@ class MainWindow(QMainWindow):
             )
 
         expected = identity()
+        from .diagnostics.delivery_patch import fresh_cache_path, saved_fresh_token
         worker = ReclassificationWorker(
             self.model.analyses, settings=draft, parent=self,
-            identity_cache_path=self.session_store.root / "analysis-checkpoints.db",
+            identity_cache_path=fresh_cache_path(self.session_store.root,saved_fresh_token(self.model.analyses)),
             require_current_evidence=require_current_evidence,
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )
@@ -3111,8 +3141,11 @@ class MainWindow(QMainWindow):
         draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
                         destination_root=preferences.destination_root)
         draft = self.profiles.configure_run(draft)
-        draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
+        from .diagnostics.delivery_patch import saved_fresh_token
         try:
+            if saved_fresh_token(self.model.analyses):
+                draft=replace(draft,learn_preferences=False,studio_pitch_deg=None)
+            draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
             self._commit_settings(draft, reclassify=True, prior_settings=preferences, require_current_evidence=True)
         except SavedEvidenceUnavailable as exc:
             self.status_label.setText(f"Cần phân tích lại. {exc}")
@@ -3154,7 +3187,14 @@ class MainWindow(QMainWindow):
                 if ((entry.source_root, entry.raw_root, entry.source_mode)
                         != (self.source_folder, self.raw_folder, self.settings.source_mode)):
                     raise ValueError("Nguồn của phiên đã được nối lại hoặc thay đổi. Hãy mở lại lịch sử.")
-            if not self.session_store.save_settings(draft):
+            from .diagnostics.delivery_patch import saved_fresh_token
+            global_draft=draft
+            if self._active_catalog_run_id is not None and saved_fresh_token(self.model.analyses):
+                # Isolated run disables learned history locally, not the global preference.
+                prior_global=self.session_store.load_settings()
+                global_draft=replace(draft,learn_preferences=prior_global.learn_preferences,
+                                     studio_pitch_deg=prior_global.studio_pitch_deg)
+            if not self.session_store.save_settings(global_draft):
                 raise OSError("Vui lòng kiểm tra quyền ghi và thử lại.")
             if self._active_catalog_run_id is not None and not scope_changed:
                 if updated is not None:

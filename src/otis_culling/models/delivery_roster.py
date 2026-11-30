@@ -27,7 +27,8 @@ def annotate_roster(record):
     for face in faces:
         fid=face.get("face_id")
         role=roles.get(fid,{})
-        if (fid not in chosen and face.get("validity")=="VALID" and valid_box(face.get("face_region"))
+        if (fid not in chosen and face.get("significance") not in {"BACKGROUND","PICTURED"}
+                and face.get("validity")=="VALID" and valid_box(face.get("face_region"))
                 and role.get("role") in {"PRIMARY","SECONDARY"} and role.get("confidence")=="HIGH"
                 and set(role.get("supporting_signals",())) & {"BODY_HEAD_LINK","STANDING_ROW"}):
             extra_faces.add(fid)

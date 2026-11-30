@@ -74,3 +74,23 @@ class ABContracts(unittest.TestCase):
         box=[.1,.2,.3,.4]
         self.assertNotEqual(identity_key("a"*64,"scope","face",box),
                             identity_key("a"*64,"scope","face",box,preprocess=FALLBACK_PREPROCESS))
+
+    def test_fresh_run_never_restores_old_review(self):
+        from otis_culling.storage.review_locks import restore_scan_choice
+        from otis_culling.diagnostics.delivery_patch import fresh_run_active, saved_fresh_token
+        token="b"*32
+        w=SimpleNamespace(_analysis_worker=SimpleNamespace(fresh_cache_token=token,run_generation=7),
+            _live_generation=7,_live_run_id="live",_active_catalog_run_id=None,analysis_finished=False,
+            settings=SimpleNamespace(workflow_version=3))
+        record=SimpleNamespace(decision=SimpleNamespace(override=True,restored_override=True),
+            quality_evidence={"fresh_cache_token_v9":token})
+        self.assertTrue(fresh_run_active(w))
+        self.assertIsNone(restore_scan_choice(w,record,final=True))
+        self.assertIsNone(record.decision.override)
+        self.assertFalse(record.decision.restored_override)
+        self.assertEqual(saved_fresh_token([record]),token)
+        self.assertIsNone(saved_fresh_token([SimpleNamespace(quality_evidence={})]))
+        with self.assertRaises(ValueError):
+            saved_fresh_token([record,SimpleNamespace(quality_evidence={"fresh_cache_token_v9":"../x"})])
+        w._live_generation=8
+        self.assertFalse(fresh_run_active(w))

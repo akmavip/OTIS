@@ -121,7 +121,10 @@ class CachedReclassifier:
                 record.color_signature = None
                 record.sharpness = None
                 record.thumbnail_png = b""
+                fresh_token=record.quality_evidence.get("fresh_cache_token_v9")
                 record.quality_evidence = {}
+                if fresh_token:
+                    record.quality_evidence["fresh_cache_token_v9"]=fresh_token
                 if settings.decision_policy and settings.workflow_version == 3:
                     record.quality_evidence["source_requires_reanalysis"] = True
             else:

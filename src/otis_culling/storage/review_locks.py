@@ -167,6 +167,11 @@ def applied_run_choices(db, run_id):
 
 
 def restore_scan_choice(window, record, *, final=False):
+    from ..diagnostics.delivery_patch import fresh_run_active
+    if fresh_run_active(window):
+        record.decision.override = None
+        record.decision.restored_override = False
+        return None
     if window.settings.workflow_version < 3:
         return window.session_store.load_override(record.asset.asset_id)
     roots = window.source_folder, window.raw_folder

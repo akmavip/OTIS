@@ -36,3 +36,26 @@ def delivery_status(records):
     if contexts is None:
         return "Phase 2: đã chạy (phiên cũ)"
     return f"Phase 2: {contexts} cụm xét chọn, giảm {summary.get('automatic_drops',0)} ảnh"
+
+def fresh_run_active(window):
+    worker=getattr(window,"_analysis_worker",None)
+    return bool(getattr(worker,"fresh_cache_token",None)
+                and getattr(worker,"run_generation",None)==getattr(window,"_live_generation",None)
+                and getattr(window,"_live_run_id",None)
+                and getattr(window,"_active_catalog_run_id",None) is None
+                and not getattr(window,"analysis_finished",False))
+
+def saved_fresh_token(records):
+    tokens=set()
+    for r in records:
+        token=r.quality_evidence.get("fresh_cache_token_v9")
+        if token is not None:
+            fresh_cache_path(Path("."),token)
+        tokens.add(token)
+    if not tokens or tokens=={None}:
+        return None
+    if len(tokens)!=1 or None in tokens:
+        raise ValueError("INCONSISTENT_FRESH_CACHE_TOKEN")
+    token=tokens.pop()
+    fresh_cache_path(Path("."),token)
+    return token
