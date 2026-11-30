@@ -2,8 +2,8 @@
 
 Every model the analysis needs at runtime lives in one ``models`` folder:
 
-* source checkout and legacy dist builds: ``<repository root>/models``
-* verified portable candidate or portable handoff: ``<folder containing OTIS_CULLING.exe>/models``
+* source checkout and ALL checkout dist builds: ``<repository root>/models``
+* standalone portable handoff outside the checkout: ``<folder containing OTIS_CULLING.exe>/models``
 
 The location is always derived from where the program runs, never from a
 recorded absolute path, so the whole folder can be copied or cloned anywhere.
@@ -24,12 +24,8 @@ def model_directory() -> Path:
         return Path(override).resolve()
     if getattr(sys, "frozen", False):
         executable_dir = Path(sys.executable).resolve().parent
-        # V9_PHASE2: a self-contained candidate takes priority over mutable checkout assets.
-        if (executable_dir / "models" / "runtime-model-manifest.json").is_file():
-            return executable_dir / "models"
-        if (executable_dir.name.casefold() == "candidate"
-                and (executable_dir.parent / "RUN_CANDIDATE_ISOLATED.cmd").is_file()):
-            return executable_dir / "models"
+        # DEV_CANDIDATE: checkout dist always shares the root model store,
+        # even if a legacy candidate has a copied manifest or handoff marker.
         for directory in (executable_dir, *executable_dir.parents):
             if directory.name.casefold() == "dist":
                 checkout = directory.parent

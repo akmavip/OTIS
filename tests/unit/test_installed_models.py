@@ -69,7 +69,9 @@ def test_frozen_build_uses_repository_models_only_for_checkout_dist(installed, t
     shared.mkdir()
     build = checkout / "dist" / "win64" / "candidate-output"
     build.mkdir(parents=True)
-    _place_exe(monkeypatch, build).mkdir()
+    local = _place_exe(monkeypatch, build)
+    local.mkdir()
+    (local / "runtime-model-manifest.json").write_text("{}", encoding="utf-8")
     assert pilot_assets.pilot_path("dino").parent == shared
     _place_exe(monkeypatch, checkout / "dist")
     assert installed_models.model_directory() == shared
@@ -79,7 +81,17 @@ def test_frozen_build_uses_repository_models_only_for_checkout_dist(installed, t
     candidate.mkdir(parents=True)
     (handoff / "RUN_CANDIDATE_ISOLATED.cmd").touch()
     sidecars = _place_exe(monkeypatch, candidate)
-    assert installed_models.model_directory() == sidecars
+    sidecars.mkdir()
+    (sidecars / "runtime-model-manifest.json").write_text("{}", encoding="utf-8")
+    assert installed_models.model_directory() == shared
+
+    external = tmp_path / "portable-handoff" / "candidate"
+    external.mkdir(parents=True)
+    (external.parent / "RUN_CANDIDATE_ISOLATED.cmd").touch()
+    external_models = _place_exe(monkeypatch, external)
+    external_models.mkdir()
+    (external_models / "runtime-model-manifest.json").write_text("{}", encoding="utf-8")
+    assert installed_models.model_directory() == external_models
 
     relocated_models = _place_exe(monkeypatch, tmp_path / "dist" / "Xem thử")
     assert installed_models.model_directory() == relocated_models
@@ -201,3 +213,23 @@ def test_repository_models_match_the_pinned_hashes():
     for name, expected in variant_landmarks.MODELS.items():
         assert sha256((repo / name).read_bytes()).hexdigest() == expected, name
     assert sha256((repo / face_parsing.MODEL_NAME).read_bytes()).hexdigest() == face_parsing.MODEL_SHA256
+
+def test_dev_packager_rejects_sidecar_and_requires_shared_lookup(installed, monkeypatch):
+    import runpy
+    package = runpy.run_path(str(Path(installed_models.__file__).resolve().parents[3] / "tools/package_windows.py"))
+    verify = package["verify_shared_model_layout"]
+    monkeypatch.setitem(verify.__globals__, "ROOT", installed)
+    (installed / "pyproject.toml").touch()
+    marker = installed / "src/otis_culling/models/installed.py"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    (installed / "models").mkdir()
+    out = installed / "dist" / "candidate"
+    out.mkdir(parents=True)
+    exe = out / "OTIS_CULLING.exe"
+    assert verify(exe, installed_models.model_directory) == "../../models"
+    with pytest.raises(RuntimeError, match="does not resolve"):
+        verify(exe, lambda: out / "models")
+    (out / "models").mkdir()
+    with pytest.raises(RuntimeError, match="must not contain"):
+        verify(exe, installed_models.model_directory)

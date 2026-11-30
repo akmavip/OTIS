@@ -1,4 +1,4 @@
-"""Build an isolated Windows x64 one-file candidate and verify its payload."""
+"""Build a Windows x64 DEV_CANDIDATE using the shared checkout models."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import platform
 import runpy
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -110,18 +109,18 @@ def verify_runtime_assets():
     return {name: digest(runtime / name) for name in sorted(names)}
 
 
-def copy_runtime_assets(out, assets, revision):
-    destination = out / "models"
-    destination.mkdir(exist_ok=False)
-    for name, expected in assets.items():
-        shutil.copyfile(ROOT / "models" / name, destination / name)
-        if digest(destination / name) != expected:
-            raise RuntimeError(f"Copied runtime asset differs: {name}")
-    manifest = {"version": 1, "source_git_commit": revision, "sha256": assets,
-                "scope": "existing local pinned runtime assets plus Apache-2.0 SFace",
-                "sface_training_data_authorization": "NOT_VERIFIED"}
-    (destination / "runtime-model-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
-    return digest(destination / "runtime-model-manifest.json")
+def verify_shared_model_layout(exe, resolver):
+    """Check the actual frozen resolver without starting the application."""
+    from unittest.mock import patch
+
+    local = exe.parent / "models"
+    if local.exists() or local.is_symlink() or local.is_junction():
+        raise RuntimeError("DEV_CANDIDATE must not contain a local models directory")
+    with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(exe)), patch.dict(os.environ):
+        os.environ.pop("OTIS_CULLING_MODELS", None)
+        if resolver() != (ROOT / "models").resolve():
+            raise RuntimeError("DEV_CANDIDATE does not resolve the shared checkout models")
+    return Path(os.path.relpath(ROOT / "models", exe.parent)).as_posix()
 
 
 def inspect_archive(exe, assets):
@@ -147,14 +146,18 @@ def inspect_archive(exe, assets):
     if not all(native.values()):
         raise RuntimeError(f"Missing native payload: {native}")
     pyz_name = next(name for name in archive.toc if name.lower().endswith(".pyz"))
-    modules = archive.open_embedded_archive(pyz_name).toc
+    pyz = archive.open_embedded_archive(pyz_name)
+    modules = pyz.toc
     for module in ("otis_culling.models.isolated_face", "otis_culling.models.embeddings", "onnxruntime",
                    "mediapipe.tasks.python.vision.face_landmarker",
                    "otis_culling.models.face_identity", "otis_culling.storage.identity_cache",
-                   "otis_culling.culling.delivery_context"):
+                   "otis_culling.culling.delivery_context", "otis_culling.models.installed"):
         if module not in modules:
             raise RuntimeError(f"Missing packaged Python module: {module}")
-    return native
+    resolver_namespace = {"__name__": "otis_frozen_model_layout_check"}
+    exec(pyz.extract("otis_culling.models.installed"), resolver_namespace)
+    shared_path = verify_shared_model_layout(exe, resolver_namespace["model_directory"])
+    return native, shared_path
 
 
 def signature_status(exe):
@@ -196,11 +199,13 @@ def main():
         "spec_sha256": digest(SPEC),
         "dependency_lock_sha256": digest(LOCK),
         "native_gui_smoke": "NOT_RUN",
+        "build_mode": "DEV_CANDIDATE",
+        "runtime_model_layout": "SHARED_CHECKOUT",
     }
     try:
         pins, assets = verify_build_inputs()
         runtime_assets = verify_runtime_assets()
-        report["portable_runtime_model_sha256"] = runtime_assets
+        report["runtime_model_sha256"] = runtime_assets
         report["dependency_versions"] = pins
         report["model_asset_sha256"] = assets
         env = dict(os.environ, PYTHONHASHSEED="0", SOURCE_DATE_EPOCH=report["source_date_epoch"])
@@ -211,8 +216,11 @@ def main():
         )
         if git("rev-parse", "HEAD") != revision or tracked_changes():
             raise RuntimeError("Checkout changed during the build")
-        report["archive_native_entries"] = inspect_archive(exe, assets)
-        report["portable_runtime_manifest_sha256"] = copy_runtime_assets(out, runtime_assets, revision)
+        native, shared_path = inspect_archive(exe, assets)
+        if verify_runtime_assets() != runtime_assets:
+            raise RuntimeError("Shared runtime model files changed during the build")
+        report["archive_native_entries"] = native
+        report["runtime_model_relative_path"] = shared_path
         report.update(
             status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),
             exe_size_bytes=exe.stat().st_size, authenticode_status=signature_status(exe),
