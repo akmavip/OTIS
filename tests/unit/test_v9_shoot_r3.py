@@ -61,7 +61,7 @@ def test_versioned_route_and_frozen_episodes(tmp_path):
             assert "delivery_selector_version" not in s.snapshot(FACTORY,mode,selector_version=3)
         custom=s.save(v2,"fixture custom",copy=True)
         assert "delivery_selector_version" not in s.snapshot(custom,"less_review",selector_version=3)
-        for marker in (True,3.0,4):
+        for marker in (True,3.0,5):
             malformed=deepcopy(v3)
             malformed["delivery_selector_version"]=marker
             with pytest.raises(ValueError):

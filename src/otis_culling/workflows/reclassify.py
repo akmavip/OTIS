@@ -73,14 +73,15 @@ class CachedReclassifier:
             # V9_AB_PATCH: a verified saved JPEG may recover missing clock metadata
             # without rerunning any model. Never rewrite source or old raw cache.
             if (delivery_enabled(settings) and context is not None and context.matches(record)
-                    and record.asset.capture_clock is None and record.asset.media_type!="RAW"):
+                    and record.asset.capture_clock is None and (record.asset.media_type!="RAW" or (settings.decision_policy or {}).get("delivery_selector_version")==4)):
                 from dataclasses import replace
-                from ..sources.exif import inspect_jpeg
+                from ..sources.exif import inspect_jpeg,inspect_raw_capture
                 try:
                     fp=record.source_fingerprints[str(record.asset.path)]
-                    header=inspect_jpeg(record.asset.path,fp["mtime_ns"]/1e9)
+                    reader=inspect_raw_capture if record.asset.media_type=="RAW" else inspect_jpeg
+                    header=reader(record.asset.path,fp["mtime_ns"]/1e9)
                     from .reclassification_evidence import source_matches_saved
-                    if header.capture_clock and source_matches_saved(record,should_cancel=should_cancel):
+                    if header is not None and header.capture_clock and source_matches_saved(record,should_cancel=should_cancel):
                         record.asset=replace(record.asset,capture_clock=header.capture_clock)
                         record.quality_evidence["capture_clock_recovered_v9"]=True
                 except (OSError,ValueError,KeyError,SyntaxError):

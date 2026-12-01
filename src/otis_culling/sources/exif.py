@@ -22,6 +22,31 @@ def upright_size(width: int, height: int, orientation: int | None) -> tuple[int,
     return (height, width) if orientation in (5, 6, 7, 8) else (width, height)
 
 
+def inspect_raw_capture(path: Path, fallback_mtime: float) -> ExifObservation | None:
+    """Header-only compatible reader; unsupported RAW remains weak ordering."""
+    try:
+        with Image.open(path) as image:
+            # No full decode and no file writes. Only original capture tags.
+            exif=dict(image.getexif())
+            camera=dict(image.getexif().get_ifd(34665)) if 34665 in exif else {}
+            for tags in (exif,camera):
+                serial=tags.get(42033)
+                if isinstance(serial,str) and not serial.strip().strip("0"):
+                    tags.pop(42033,None)
+                # ImageNumber/constant shutter metadata are not used as evidence.
+                tags.pop(37393,None)
+            from .capture_timeline import capture_clock
+            clock=capture_clock(exif,camera)
+            if not clock:return None
+            utc=clock["kind"]=="UTC"
+            captured=datetime.fromtimestamp(clock["seconds"] if utc else fallback_mtime,timezone.utc)
+            orientation=exif.get(274)
+            return ExifObservation(image.width,image.height,orientation,captured,
+                                   "EXIF" if utc else "FALLBACK_MTIME",clock)
+    except (OSError,ValueError,TypeError,RuntimeError,OverflowError,SyntaxError,Image.DecompressionBombError):
+        return None
+
+
 def inspect_jpeg(path: Path, fallback_mtime: float) -> ExifObservation:
     # Image.open parses JPEG headers and EXIF; it does not write the source.
     with Image.open(path) as image:

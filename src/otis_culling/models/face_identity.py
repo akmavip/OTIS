@@ -119,7 +119,7 @@ class IdentityRun:
         if self.should_cancel and self.should_cancel():
             raise FingerprintCancelled()
 
-    def collect(self, record, *, requested_face_ids=None):
+    def collect(self, record, *, requested_face_ids=None,compatible_media=False):
         self.check()
         if (record.status!="OK" or record.asset.pair_conflict or record.quality_evidence.get("source_requires_reanalysis")
                 or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
@@ -186,7 +186,7 @@ class IdentityRun:
                 if v is None and fallback and min(w*box[2],h*box[3])<MAX_SMALL_FACE_PX:
                     if not attempted_full:
                         attempted_full=True
-                        full=measured("SHOOT_SFACE_FULL_JPEG",self._full_jpeg,record,rgb)
+                        full=measured("SHOOT_SFACE_FULL_JPEG",self._full_jpeg,record,rgb,**({"compatible_media":True} if compatible_media else {}))
                     if full is not None:
                         v=self.adapter.vector(full,box)
                         used_key=fallback
@@ -207,10 +207,14 @@ class IdentityRun:
         return result
 
     @staticmethod
-    def _full_jpeg(record, preview):
+    def _full_jpeg(record, preview,*,compatible_media=False):
         # Never decode full RAW or an unbounded image. Original source orientation
         # and dimensions must agree with the already verified preview.
-        if record.asset.path.suffix.lower() not in {".jpg",".jpeg"}:
+        if compatible_media:
+            from ..media.analysis_frame_v3 import raster_dimensions
+            if record.asset.media_type=="RAW" or raster_dimensions(record.asset.path) is None:
+                return None
+        elif record.asset.path.suffix.lower() not in {".jpg",".jpeg"}:
             return None
         try:
             from PIL import Image, ImageOps

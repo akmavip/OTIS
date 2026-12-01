@@ -433,6 +433,15 @@ def _publish(plan,options,sets):
 
 
 def apply_delivery_contexts(records,settings,identity=None,should_cancel=None,*,strategy=None):
+    if delivery_selector_version(settings.decision_policy) == 4:
+        if delivery_enabled(settings):
+            from .lean_selector_v10 import apply_shoot_selector_v10
+            from ..diagnostics.timing import current_shoot_trace
+            return apply_shoot_selector_v10(records,settings,identity,should_cancel,current_shoot_trace(),strategy=strategy)
+        for row in records:
+            clear_delivery(row)
+            row.quality_evidence.pop("delivery_summary_v9",None)
+        return
     if delivery_selector_version(settings.decision_policy) == 3:
         if delivery_enabled(settings):
             from .shoot_selector_v3 import apply_shoot_selector_v3
@@ -538,8 +547,11 @@ def reconcile_delivery(records):
     if any(r.quality_evidence.get(KEY,{}).get("selector_version")==3 for r in records):
         from .shoot_selector_v3 import reconcile_shoot_v3
         reconcile_shoot_v3(records)
+    if any(r.quality_evidence.get(KEY,{}).get("selector_version")==4 for r in records):
+        from .lean_selector_v10 import reconcile_shoot_v10
+        reconcile_shoot_v10(records)
     rows=[r for r in records if r.quality_evidence.get(KEY)
-          and r.quality_evidence[KEY].get("selector_version") not in (2,3)]
+          and r.quality_evidence[KEY].get("selector_version") not in (2,3,4)]
     for r in rows:
         data=r.quality_evidence[KEY]
         if data.get("reason") not in REASONS:
@@ -577,7 +589,7 @@ def delivery_closure(records, staged):
     for r in (*originals.values(),*changes.values()):
         k=_key(r)
         data=r.quality_evidence.get(KEY,{})
-        if data.get("selector_version")==3:
+        if data.get("selector_version") in (3,4):
             data={**data,"context_id":data.get("context_id") if isinstance(data.get("context_id"),str) else None,
                   "replacement_asset_id":data.get("replacement_asset_id") if isinstance(data.get("replacement_asset_id"),str) else None}
         if data.get("context_id"):
@@ -593,7 +605,7 @@ def delivery_closure(records, staged):
                 if isinstance(witness,str):
                     links[k].add(witness)
                     links[witness].add(k)
-        elif data.get("selector_version")==3:
+        elif data.get("selector_version") in (3,4):
             proof=data.get("proof")
             witnesses=proof.get("witness_ids") if isinstance(proof,dict) else None
             if isinstance(witnesses,(list,tuple)) and len(witnesses)<=128:
@@ -655,7 +667,7 @@ def stage_delivery_changes(records, staged, *, invalidate=False, existing=()):
                       or summary.quality_evidence["delivery_summary_v9"])
         data.update(final_keep=sum(disposition(changes.get(_key(r),r))=="keep" for r in records),
                     reason="MANUAL_OR_CONTEXT_EDIT")
-        if data.get("selector_version") in (2,3):
+        if data.get("selector_version") in (2,3,4):
             data["active_drops"]=sum(policy_disposition(x.status,x.decision,x.quality_evidence)[1]=="SHOOT_CONTEXT_REDUNDANT"
                                       for r in records if (x:=changes.get(_key(r),r)).quality_evidence.get("policy_result"))
         item.quality_evidence["delivery_summary_v9"]=data

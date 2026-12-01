@@ -12,6 +12,7 @@ from math import isfinite
 DETAIL_CAP=32*1024*1024
 SUMMARY_RESERVE=64*1024
 EVENT_FIELDS={
+    "V10_RETRIEVAL": {"source","state","reason","pair_id"},
     "EPISODE_SUMMARY": {"episode_id","member_ids","excluded","singleton","size","span_s","max_gap_s"},
     "BACKGROUND_PAIR_EVIDENCE": {"episode_id","pair_id","state","reason","route","measurements","elapsed_ms"},
     "ROSTER_PAIR_EVIDENCE": {"episode_id","pair_id","state","reason","matched_count","observed_count","intended_count","unresolved_count","physical_route","count_state","elapsed_ms"},
@@ -19,14 +20,14 @@ EVENT_FIELDS={
     "CONTEXT_SUMMARY": {"episode_id","context_id","group_id","member_ids","confirmed_ids","pending_ids","anchor_ids","reason"},
     "CONTENT_EVIDENCE": {"episode_id","pair_id","state","reason","route","measurements","elapsed_ms"},
     "SELECTION_DECISION": {"episode_id","context_id","group_id","content_unit_id","base_action","final_action","reason","target_id","witness_ids","spare_ids","cap","status","selected","rank","rank_reason","hold_reason"},
-    "ASSET_STAGE_TIMING": {"origin","status","elapsed_ms","stage_counts","stage_elapsed_ms","ordinal"},
+    "ASSET_STAGE_TIMING": {"origin","status","elapsed_ms","stage_counts","stage_elapsed_ms","ordinal","analysis_pass"},
     "ROLE_EVIDENCE": {"episode_id","observed_count","intended_count","support_ids","unresolved_ids","physical_types","count_state","reason"},
     "RESOURCE_SAMPLE": {"processed","phase","total_bytes","available_bytes","cpu_percent","process_cpu_percent","tree_rss_bytes","child_count","workers","queue_depth","reserved_bytes","elapsed_s","status"},
     "MODEL_STAGE_SUMMARY": {"stage_counts","stage_elapsed_ms","cache_hits","cache_misses","providers","models","status"},
 }
 # Only scalar geometry values or fixed nested structures are emitted.
 _METRICS={"matches","inliers","ratio","scale","angle","rms","directions","overlap",
-          "point_spread","agreement","median","p12","color","tiles","spread","conflict","unexplained",
+          "point_spread","agreement","dense_agreement","median","p12","color","tiles","spread","conflict","unexplained",
           "action","hand","crop","focus","unsupported_tiles","frame_support","dino_support","legacy_scene_hint","phash_distance","color_distance"}
 
 
@@ -44,8 +45,9 @@ def _safe_metric(value):
 
 class RunTraceV3:
     """Coordinator-owned append-only run trace; never commits catalog state."""
-    def __init__(self,trace_id,generation,log_path,*,cap=DETAIL_CAP):
+    def __init__(self,trace_id,generation,log_path,*,cap=DETAIL_CAP,selector_version=3):
         self.trace_id=trace_id
+        self.selector_version=selector_version
         self.generation=generation
         self.path=Path(log_path) if log_path else None
         self.cap=max(0,cap)
@@ -106,7 +108,8 @@ class RunTraceV3:
                     self._ordinal+=1
                     self.emit("ASSET_STAGE_TIMING",(aid,),origin=values.get("origin"),
                               status=values.get("status"),elapsed_ms=elapsed,ordinal=self._ordinal,
-                              stage_counts=dict(counts),stage_elapsed_ms={k:round(v,3) for k,v in times.items()})
+                              stage_counts=dict(counts),stage_elapsed_ms={k:round(v,3) for k,v in times.items()},
+                              **({"analysis_pass":values.get("analysis_pass")} if self.selector_version==4 else {}))
                 if type(values.get("hit")) is bool:
                     (self._cache_hits if values["hit"] else self._cache_misses)[event]+=1
                 provider=values.get("provider")
@@ -151,7 +154,7 @@ class RunTraceV3:
             self.omitted[event]+=1
             return False
         try:
-            line=json.dumps(dict(t=time(),event=event,trace_version=3,
+            line=json.dumps(dict(t=time(),event=event,trace_version=self.selector_version,
                                  trace_id=self.trace_id,generation=self.generation,**fields),
                             ensure_ascii=False,allow_nan=False,separators=(",",":"))+"\n"
             data=line.encode("utf-8")
@@ -202,7 +205,7 @@ class RunTraceV3:
                   providers=dict(self._providers),models=self._models,
                   status="PARENT_STAGE_AGGREGATE")
         self.closed=True
-        self._append("R3_TRACE_SUMMARY",dict(counts=dict(self.counts),omitted=dict(self.omitted),
+        self._append("V10_TRACE_SUMMARY" if self.selector_version==4 else "R3_TRACE_SUMMARY",dict(counts=dict(self.counts),omitted=dict(self.omitted),
                     errors=self.errors,detail_bytes=self.used,
                     status="TRACE_NOT_VERIFIED" if self.omitted or self.errors or self.path is None
                     else "TRACE_WRITTEN"),summary=True)

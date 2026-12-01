@@ -88,12 +88,20 @@ def _analyzed_asset(asset: PhotoAsset, frame_width: int, frame_height: int) -> P
     return replace(asset, width=frame_width, height=frame_height, source_dimensions_known=False)
 
 
-def _refresh_source_metadata(asset, fingerprints, frame_size, workflow_version):
+def _refresh_source_metadata(asset, fingerprints, frame_size, workflow_version, *, selector_version=1):
     measured = _analyzed_asset(asset, *frame_size)
     if workflow_version < 3 or asset.timestamp_confidence == "PROVIDED":
         return measured
     timestamp = fingerprints[str(asset.path)]["mtime_ns"] / 1_000_000_000
     if asset.media_type == "RAW":
+        if selector_version==4:
+            from .sources.exif import inspect_raw_capture
+            from .diagnostics import timing
+            header=inspect_raw_capture(asset.path,timestamp)
+            if header is not None:
+                return replace(measured,captured_at=header.captured_at_utc.timestamp(),
+                               timestamp_confidence=header.timestamp_confidence,capture_clock=header.capture_clock)
+            timing.mark("RAW_METADATA_BLOCKED",reason="HEADER_CLOCK_UNAVAILABLE")
         return replace(measured, captured_at=timestamp, capture_clock=None)
     from .sources.exif import inspect_jpeg
 
@@ -185,6 +193,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     from .storage.analysis_checkpoints import retryable_analysis
     from time import perf_counter
     stage_start = perf_counter()
+    selector_version=(opts.decision_policy or {}).get("delivery_selector_version",1)
     if on_sample is not None:
         from time import monotonic
         active_time = active_time or monotonic
@@ -230,7 +239,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             origin = "CACHE"
             record = raw
             frame_size = record.quality_evidence["variant_observation"]["size"]
-            record.asset = _refresh_source_metadata(asset, fingerprints, frame_size, opts.workflow_version)
+            record.asset = _refresh_source_metadata(asset, fingerprints, frame_size, opts.workflow_version,selector_version=selector_version)
             # Use the cold thumbnail pixel path so later embeddings are comparable.
             record.thumbnail_png = _make_thumbnail(load_rgb(asset.path))
             if capture_source_fingerprints(family, should_cancel) != fingerprints:
@@ -262,6 +271,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                                        source_dimensions_known=True)
             else:
                 record.asset = _analyzed_asset(asset, cached.asset.width, cached.asset.height)
+            if selector_version==4 and asset.media_type=="RAW":
+                record.asset=_refresh_source_metadata(record.asset,fingerprints,(record.asset.width,record.asset.height),
+                                                     opts.workflow_version,selector_version=4)
             publish_measured = cached is prior and not from_raw
         else:
             origin = "INFERENCE"
@@ -278,12 +290,12 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 if prepared is not None:
                     timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=False,
                                 reason="FAMILY_MISMATCH")
-            if strategy is not None and strategy.auto and asset.path.suffix.lower() in {".jpg",".jpeg"}:
+            if strategy is not None and strategy.auto and (asset.path.suffix.lower() in {".jpg",".jpeg"} or (selector_version==4 and strategy.compatible_media and asset.media_type!="RAW")):
                 from .media.analysis_frame_v3 import FrameLease
                 frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,load_rgb,
-                                         should_cancel=should_cancel)
+                                         should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media)
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
-                                                    opts.workflow_version)
+                                                    opts.workflow_version,selector_version=selector_version)
             record.phash = compute_phash256(rgb)
             record.sharpness = global_sharpness(rgb)
             record.thumbnail_png = measured("ASSET_THUMBNAIL",_make_thumbnail,rgb)
@@ -412,7 +424,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         from .workflows.events import progress_outcome
 
         on_sample((asset.asset_id, started, active_time(), progress_outcome(record), origin))
-    timing.mark("ASSET_DONE", origin=origin, status=record.status, elapsed_ms=round((perf_counter()-stage_start)*1000,3))
+    timing.mark("ASSET_DONE", origin=origin, status=record.status, elapsed_ms=round((perf_counter()-stage_start)*1000,3),
+                **({"analysis_pass":"final_verify" if publish_raw else "initial"} if selector_version==4 else {}))
     return record
 
 

@@ -45,6 +45,7 @@ class PreparedInput:
 @dataclass(frozen=True)
 class RunStrategy:
     auto: bool = False
+    compatible_media: bool = False
 
 
 def hardware_budget():
@@ -85,12 +86,17 @@ def jpeg_dimensions(asset):
         return None
 
 
-def prepare_input(asset,dimensions,reservation,cancel):
+def media_dimensions(asset):
+    from ..media.analysis_frame_v3 import raster_dimensions
+    return raster_dimensions(asset.path) if asset.media_type!="RAW" else None
+
+
+def prepare_input(asset,dimensions,reservation,cancel,*,compatible=False):
     from ..analysis import load_rgb
     family=(asset.path,*asset.companions)
     try:
         before=capture_source_fingerprints(family,cancel)
-        if jpeg_dimensions(asset)!=dimensions:
+        if (media_dimensions(asset) if compatible else jpeg_dimensions(asset))!=dimensions:
             return None
         rgb=load_rgb(asset.path)
         after=capture_source_fingerprints(family,cancel)
@@ -226,7 +232,9 @@ class OrderedPrefetch:
 def ordered_prepared(assets,eligible,cancel,*,strategy=None,resources=hardware_budget):
     """No reorder on fallback; queue only original initial stable JPEG primaries."""
     assets=list(assets)
-    first=next((size for a in assets if eligible(a) and (size:=jpeg_dimensions(a))),None) if strategy and strategy.auto else None
+    compatible=bool(strategy and strategy.compatible_media)
+    dimensions_for=media_dimensions if compatible else jpeg_dimensions
+    first=next((size for a in assets if eligible(a) and (size:=dimensions_for(a))),None) if strategy and strategy.auto else None
     plan=choose_worker_plan(resources(),*(first or (0,0))) if strategy and strategy.auto else None
     from ..diagnostics import timing
     if plan is not None:
@@ -236,14 +244,16 @@ def ordered_prepared(assets,eligible,cancel,*,strategy=None,resources=hardware_b
         for asset in assets:
             yield asset,None
         return
-    pool=OrderedPrefetch(plan,cancel,resources=resources)
+    from functools import partial
+    loader=partial(prepare_input,compatible=True) if compatible else prepare_input
+    pool=OrderedPrefetch(plan,cancel,loader=loader,resources=resources)
     cursor=0
     try:
         for i,asset in enumerate(assets):
             # Queue lookahead, but never bypass the original coordinator order.
             while cursor<len(assets) and cursor<i+2*pool.limit:
                 candidate=assets[cursor]
-                dimensions=jpeg_dimensions(candidate) if eligible(candidate) else None
+                dimensions=dimensions_for(candidate) if eligible(candidate) else None
                 if dimensions is not None and not pool.submit(cursor,candidate,dimensions):
                     if cursor==i:
                         cursor+=1

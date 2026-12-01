@@ -156,7 +156,7 @@ class ProfileController:
     def __init__(self, window, layout):
         self.window = window
         self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False,
-                                  ui_less_review_default=True, enable_shoot_v2=True, enable_shoot_v3=True)
+                                  ui_less_review_default=True, enable_shoot_v2=True, enable_shoot_v3=True, enable_shoot_v4=True)
         self.identifier, self.mode = self.store.default()
         # Standard was not selectable in V7. Retain it only for a saved selection.
         self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES
@@ -506,7 +506,7 @@ class ProfileEditor(QDialog):
         self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
         choose(self.v9_cap, compact_cap(snapshot))
         options = snapshot.get("delivery_options", DELIVERY_DEFAULTS)
-        v2 = self.original.get("delivery_selector_version") in (2,3)
+        v2 = self.original.get("delivery_selector_version") in (2,3,4)
         shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
         allowed = delivery_options(self.original) is not None
         self.delivery_enabled.setEnabled(allowed)
@@ -560,7 +560,7 @@ class ProfileEditor(QDialog):
     def draft(self):
         snapshot = deepcopy(self.original)
         if self.delivery_enabled.isEnabled():
-            if snapshot.get("delivery_selector_version") in (2,3):
+            if snapshot.get("delivery_selector_version") in (2,3,4):
                 snapshot["shoot_options"]=dict(enabled=self.delivery_enabled.isChecked(),
                                                **{k:w.value() for k,w in self.shoot_inputs.items()})
                 snapshot["delivery_options"]["enabled"]=snapshot["shoot_options"]["enabled"]
@@ -635,14 +635,17 @@ class ProfileEditor(QDialog):
             return
         from ..face import _tau
         phase2 = self.delivery_enabled.isEnabled() and self.delivery_enabled.isChecked()
-        v2=self.original.get("delivery_selector_version") in (2,3)
+        v2=self.original.get("delivery_selector_version") in (2,3,4)
         self.v9_compact.setEnabled(not v2 and not phase2 and policy_schema(self.original) == 1
                                    and self.original.get("variant_policy_version", 0) == 0)
         self.v9_cap.setEnabled(self.v9_compact.isEnabled() and self.v9_compact.isChecked())
         for spin in self.delivery_inputs.values():
             spin.setEnabled(phase2 and not v2)
-        for spin in self.shoot_inputs.values():
-            spin.setEnabled(phase2 and v2)
+        v10=self.original.get("delivery_selector_version")==4
+        for key,spin in self.shoot_inputs.items():
+            legacy_time=v10 and key in {"context_gap_s","context_max_span_s"}
+            spin.setEnabled(phase2 and v2 and not legacy_time)
+            spin.setToolTip("Legacy value retained; V10 has no hard Episode boundary." if legacy_time else "")
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
@@ -659,8 +662,8 @@ class ProfileEditor(QDialog):
         snapshot=factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
                                   variant_policy_version=self.original.get("variant_policy_version", 0),
                                   less_review_policy_version=self.original.get("less_review_policy_version", 0))
-        if self.original.get("delivery_selector_version") in (2,3):
-            snapshot.update(delivery_selector_version=self.original["delivery_selector_version"],shoot_options=dict(SHOOT_DEFAULTS),
+        if self.original.get("delivery_selector_version") in (2,3,4):
+            snapshot.update(delivery_selector_version=self.original["delivery_selector_version"],shoot_options=dict(SHOOT_DEFAULTS,duo_cap=1) if self.original["delivery_selector_version"]==4 else dict(SHOOT_DEFAULTS),
                             delivery_options=deepcopy(self.original["delivery_options"]))
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         self.fill(snapshot)

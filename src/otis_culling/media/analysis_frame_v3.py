@@ -7,19 +7,38 @@ from ..sources.fingerprints import FingerprintCancelled, capture_source_fingerpr
 from ..diagnostics import timing
 
 
+def raster_dimensions(path):
+    """Bounded primary frame of a compatible Pillow raster; never full RAW."""
+    from ..analysis import RAW_EXTENSIONS
+    if path.suffix.lower() in RAW_EXTENSIONS:
+        return None
+    try:
+        with Image.open(path) as im:
+            if im.format not in {"JPEG","MPO","PNG","WEBP","BMP","TIFF"}:
+                return None
+            if im.format!="MPO" and getattr(im,"n_frames",1)!=1:
+                return None
+            if im.width*im.height>80_000_000:
+                return None
+            return im.size
+    except (OSError,ValueError,RuntimeError,MemoryError,Image.DecompressionBombError):
+        return None
+
+
 class FrameLease:
-    def __init__(self,source_key,preview,full_loader,*,should_cancel=None):
+    def __init__(self,source_key,preview,full_loader,*,should_cancel=None,compatible=False):
         self.path,self.fingerprint=source_key
         self.preview=preview
         self.loader=full_loader
         self.cancel=should_cancel
+        self.compatible=compatible
         self.full=None
         self.attempted=False
         self.closed=False
         self.reused=0
 
     def get(self,path):
-        if self.closed or path!=self.path or path.suffix.lower() not in {".jpg",".jpeg"}:
+        if self.closed or path!=self.path or (not self.compatible and path.suffix.lower() not in {".jpg",".jpeg"}):
             return None
         if self.cancel and self.cancel():
             raise FingerprintCancelled()
@@ -29,9 +48,12 @@ class FrameLease:
             return self.full
         self.attempted=True
         try:
-            with Image.open(path) as im:
-                if im.format!="JPEG" or im.width*im.height>80_000_000:
-                    return None
+            if self.compatible:
+                if raster_dimensions(path) is None:return None
+            else:
+                with Image.open(path) as im:
+                    if im.format!="JPEG" or im.width*im.height>80_000_000:
+                        return None
             before=capture_source_fingerprints((path,),self.cancel).get(str(path))
             if before!=self.fingerprint:
                 return None
@@ -47,11 +69,16 @@ class FrameLease:
 
     def face_source(self,path,preview):
         try:
-            with Image.open(path) as im:
-                if im.format!="JPEG":
-                    return None,False
-                if im.width*im.height>80_000_000 or max(im.size)<=max(preview.shape[:2]):
-                    return None,True
+            if self.compatible:
+                size=raster_dimensions(path)
+                if size is None:return None,False
+                if max(size)<=max(preview.shape[:2]):return None,True
+            else:
+                with Image.open(path) as im:
+                    if im.format!="JPEG":
+                        return None,False
+                    if im.width*im.height>80_000_000 or max(im.size)<=max(preview.shape[:2]):
+                        return None,True
             full=self.get(path)
             return (Image.fromarray(full),True) if full is not None else (None,False)
         except (OSError,ValueError,RuntimeError,MemoryError,Image.DecompressionBombError):

@@ -205,10 +205,59 @@ def _r3_delivery_profile(profile):
             and profile["shoot_options"].get("enabled") is True)
 
 
+def _v10_delivery_profile(profile):
+    return (isinstance(profile,dict) and type(profile.get("delivery_selector_version")) is int
+            and profile["delivery_selector_version"]==4
+            and _r3_delivery_profile(dict(profile,delivery_selector_version=3)))
+
+
+def valid_delivery_proof_v4(asset_id,delivery,base_reason):
+    """Versioned positive direct proof shape; signatures checked by reconciliation."""
+    if not isinstance(delivery,dict) or type(delivery.get("version")) is not int or delivery["version"]!=3:
+        return False
+    if type(delivery.get("selector_version")) is not int or delivery["selector_version"]!=4:
+        return False
+    if delivery.get("reason")!="SHOOT_CONTEXT_REDUNDANT" or not all(
+            isinstance(delivery.get(k),str) and delivery[k] for k in ("context_id","background_id","content_unit_id")):
+        return False
+    target=delivery.get("replacement_asset_id");p=delivery.get("proof")
+    if not isinstance(target,str) or not target or target==asset_id or not isinstance(p,dict):
+        return False
+    if (type(p.get("version")) is not int or p["version"]!=3 or p.get("replacement")!="SAFE"
+            or p.get("fallback_verified") is not False or base_reason=="LESS_REVIEW_BEST_AVAILABLE"):
+        return False
+    w,sigs,spares,pairs=(p.get(k) for k in ("witness_ids","signatures","spare_ids","direct_pairs"))
+    if (not isinstance(w,(list,tuple)) or not 2<=len(w)<=128 or not all(isinstance(x,str) and x for x in w)
+            or len(set(w))!=len(w) or not isinstance(sigs,dict) or set(w)!=set(sigs)
+            or not all(isinstance(v,str) and len(v)==64 and all(c in "0123456789abcdef" for c in v) for v in sigs.values())
+            or not isinstance(spares,(list,tuple)) or not all(isinstance(x,str) and x for x in spares)
+            or len(set(spares))!=len(spares) or {asset_id,target}&set(spares)
+            or set(w)!={asset_id,target,*spares} or delivery.get("evidence_signature")!=sigs.get(asset_id)
+            or not isinstance(pairs,(list,tuple)) or len(pairs)!=len(spares)+1):
+        return False
+    sources=set()
+    for pair in pairs:
+        if not isinstance(pair,dict) or not isinstance(pair.get("source_id"),str):
+            return False
+        if (pair.get("target_id")!=target or pair.get("background")!="SAME_BACKGROUND"
+                or pair.get("content")!="ALTERNATIVE" or pair.get("physical_route")!="UNKNOWN"
+                or (pair.get("subject"),pair.get("count_state"),pair.get("content_basis")) not in
+                (("COMPLETE_OBSERVED","OBSERVED","V10_OBSERVED"),("STATIC_OBSERVED","OBSERVED_STATIC","V10_STATIC"))):
+            return False
+        sources.add(pair["source_id"])
+    return sources=={asset_id,*spares}
+
+
 def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_without_delivery(status, decision, quality)
     delivery = quality.get("delivery_v9", {})
     profile = quality.get("policy_result", {}).get("profile", {})
+    if profile.get("delivery_selector_version") == 4:
+        if (action=="keep" and decision.override is None and not quality.get("merge_protected")
+                and _v10_delivery_profile(profile) and valid_delivery_proof_v4(decision.asset_id,delivery,reason)
+                and delivery.get("suspended") is False):
+            return "reject","SHOOT_CONTEXT_REDUNDANT"
+        return action,reason
     if profile.get("delivery_selector_version") == 3:
         if (action == "keep" and decision.override is None and not quality.get("merge_protected")
                 and _r3_delivery_profile(profile)

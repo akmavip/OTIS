@@ -489,9 +489,9 @@ class AnalysisWorker(QThread):
         # Report the explicit fallback and actual provider at inference instead.
         try:
             trace = None
-            if (self.settings.decision_policy or {}).get("delivery_selector_version") == 3:
+            if (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4):
                 from .diagnostics.shoot_trace_v3 import RunTraceV3
-                trace = RunTraceV3(self.trace_id,self.run_generation,log)
+                trace = RunTraceV3(self.trace_id,self.run_generation,log,selector_version=self.settings.decision_policy["delivery_selector_version"])
             with timing.run_log(log), timing.run_shoot_trace(trace), self.progress_clock.participant():
                 timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
                             trace_id=self.trace_id, generation=self.run_generation,
@@ -499,7 +499,7 @@ class AnalysisWorker(QThread):
                             **timing.build_identity(),
                             force_cold=self.force_cold, resume_cached=self.resume_cached,
                             cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token),
-                            **({"selector_revision":"R3","performance_auto":bool(self.strategy and self.strategy.auto),
+                            **({"selector_revision":"V10" if (self.settings.decision_policy or {}).get("delivery_selector_version")==4 else "R3","performance_auto":bool(self.strategy and self.strategy.auto),
                                 "policy_sha256":__import__("hashlib").sha256(json.dumps(
                                     self.settings.decision_policy,sort_keys=True,separators=(",",":")).encode()).hexdigest()}
                                if trace is not None else {}))
@@ -1659,9 +1659,9 @@ class MainWindow(QMainWindow):
         self._analysis_worker.force_cold = force_cold
         self._analysis_worker.cpu_fallback = cpu_fallback
         if (streaming and not (resume_cached or cpu_fallback or retry_current)
-                and (self.settings.decision_policy or {}).get("delivery_selector_version")==3):
+                and (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4)):
             from .workflows.adaptive_prefetch import RunStrategy
-            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto())
+            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4)
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation
         if streaming:
@@ -1969,7 +1969,7 @@ class MainWindow(QMainWindow):
                 by_id = {r.asset.asset_id: r for r in updated}
                 results = [by_id.get(r.asset.asset_id, r) for r in results]
             resolve_manual_choices(results)
-            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version") in (2,3) for r in results):
+            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version") in (2,3,4) for r in results):
                 from .culling.delivery_context import reconcile_delivery
                 reconcile_delivery(results)
             if source_root is None and raw_root is None:

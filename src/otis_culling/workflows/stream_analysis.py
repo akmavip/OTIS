@@ -110,7 +110,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
     cold_prep=(strategy is not None and strategy.auto and not resume_cached and not warm_manifest
                and (force_cold or checkpoint_store is None
                     or not getattr(checkpoint_store,"raw_observations_configured",False))
-               and delivery_selector_version(settings.decision_policy)==3)
+               and delivery_selector_version(settings.decision_policy) in (3,4))
 
     def score(asset, *, final=False, publish=True, prepared=None):
         prior = records.get(asset.asset_id)

@@ -1,0 +1,41 @@
+# V10 — evidence / acceptance baseline (read-only)
+
+## Source and provenance
+Current HEAD/upstream 171ac4a6687f295338b9ebe4c4265dbfe9198ec4, v9/update; source UI b35a35bf5c287469ee7fe82d299c799e64ca9484. R3 real analysis source [private-id]; EXE SHA256 [private-digest]. Run [private-id]; trace [private-id], generation1; committed 2026-12-01 ~16:18:54 VN. Fresh checkpoint analysis-fresh-[private-id].db; logs %LOCALAPPDATA%/OTIS_CULLING/diagnostics/v9-[private-id].jsonl and .face.jsonl; catalog sessions-v3.db, run_photo_snapshots. Read-only mode=ro, no owner data mutation. Later refilters 16:29 and 16:30 same run ID: distinguish current snapshot from original committed trace, don't assume all fields are cold provenance.
+844 logical assets, 451 KEEP / 0 REVIEW / 393 REJECT, selector version3, workflow3, factory less_review policy1 variant0 recipe1, caps1/2/1/1, 30s/180s, Auto ON, force_cold=true/resume_cached=false, CPU, 1838.95s wall, 45.14s selector; 0 additional drop by R3. R2 1897s, R2.1 1875s same 451/0/393, selector168.5/72.35s. Latest UI candidate receipt [Unified Filter R2](../2026-12-01-otis-v9-ui-hotfix-r2-unified-filter/PROGRESS.md) not a separate new analysis.
+
+## Observed blockers and coverage (events, not always unique pairs)
+| Metric | Observation | Task |
+|---|---|---|
+| R3 base Keep unresolved or singleton | 418/451; all rows 786/844; only 23 CONTENT_EVIDENCE events, 0 alternative | A/B |
+| Background 1860 events | 177 SAME; 902 ORB_BUDGET; 358 TRANSFORM_SUPPORT; 297 BACKGROUND_AGREEMENT_UNKNOWN (259 at least one direction None); 70 FEATURE_SUPPORT; 56 features missing | A03–06 |
+| R3 role view | 565/821 unresolved; 256 complete; face-count buckets 227/238 solo, 20/131 two, 9/425 >=3, 0/27 zero face | A07–10 |
+| Face/body measurements | 810/844 face, 759/844 body, 754 both; 2409/2793 valid faces; 840/1056 linked bodies; 258/844 full 1:1 | A07; these are detector coverage, not accuracy |
+| Cache | pHash256/color/clock 844; DINO 523 total/267 Keep; SFace collected on 61; ORB feature extraction 823 | A retrieval, no required DINO |
+| Content vetoes | 11 SOURCE_TEXTURE_CROP, 6 ACTION_BOUNDARY, 2 HAND_ACTION_BOUNDARY, 1 HAND_UNRESOLVED, 1 SOURCE_SUBJECT_CROP, other 2; events not distinct photos | B |
+| PERF | face parent720.5s, face stack436.8s, detail341.2s, pose+hand209.8s, decode182.3s, hand81.6s/2595 calls, DINO76s/524 inference, ORB18.5s/902, SFace vector1.5s; nested/parallel sums not wall | D |
+| MPO | 107/107 batch no prefetch; 633 lease attempts, reuse0; previous linked report sampled 5 JPG headers identified MPO (sample_076,sample_053,sample_077,sample_078,sample_079) | D01–02 |
+| RAW | engine._refresh_source_metadata RAW resets clock to None; scanner only inspect_jpeg JPG/OTHER; reclassify excludes RAW; real Sony ARW reference not run on OTIS | D03–05 |
+| Late slowdown | prior linked R3 report: 1.63/3.77/4.53 faces per image by thirds; face detail128/421/663ms; raw observation write15/39/66ms; RAM min available ~6.47GiB on ~15.91GiB machine. No proof leak/CPU saturation | D/E |
+
+Research prior 576 ARW (EPISODE_HYPOTHESIS_VERIFICATION.md / EPISODE_RESEARCH_REPORT.md, retrieved from project Library in conversation): AI labels on 480px, not owner ground truth. M1 episode retrieves 612/612 equivalent-candidate pairs (definition itself includes <=20s), M2 global light pHash64+HSV K5 396/612, K10 504/612, M3 combined 612/612; related != interchangeable, 40% contexts revisit, chain pHash cluster 193 photos/27 contexts. No direct transfer of pHash thresholds, no assumption that global recall or 25–30% verified. RAW source metadata DateTimeOriginal/SubSecTimeOriginal/OffsetTimeOriginal; missing serial/zero internal serial/constant shutter count; +08:00 retained. 524/576 7168x5120 (~105MiB RGB), 52 5120x3584; no bulk full RAW buffers.
+## Critical fence — current owner-approved behavior, not 90% measured accuracy
+Read-only query of current saved snapshot for above run (possibly post-refilter): tags by policy_result.final_action/action, no manual overrides observed. MOTION_BLUR 6 reject / 0 keep; BLUR 22 reject / 3 keep; DARK_IMAGE 2 reject / 0 keep; EDGE_INTRUDER 10 reject / 14 keep; EYES_CLOSED 86 reject / 13 keep; no TILT_WARNING or BLUR_SUSPECTED_GLOBAL tags in queried snapshot. Counts overlap; tag != sufficient rule; not ground truth or cold immutable per-photo outcome. Freeze actual raw metrics, base action/winning/sufficiency/priority and known critical reject IDs (hash/list locally during G0), not just counts. Source factory PARAMS tilt_enabled=False, intentional_tilt_deg=10; TILT_WARNING not in current allowed_reject set; do not claim excessive tilt auto-reject is already active. Existing global blur warning and sharp-face motion veto, sufficient subject/relative static blur, darkness criteria, manual/closed-eye fallback and edge safeguards stay exactly. New critical proposal must give concrete image/run evidence, current decision, reason, suggested narrow rule, negatives (intentional tilted composition, shallow depth of field, dark artistic lighting, sharp primary with moving background), and separate owner approval. No regression by changing threshold, suppressing tag or promotion.
+## Acceptance cases from current owner feedback (expected, not measured V10)
+| Case | R3 evidence | Acceptance |
+|---|---|---|
+| sample_080/sample_081/sample_082 | same episode/background; intended2 each; detected2/3/2, unresolved; all keep | direct eligible variant, 3->1 if proof, do not count extra unverified background face as real person |
+| sample_083/sample_084 | dt3.487s, ORB107/396 inliers .270<.35, scale .691, counts6/7 | zoom/crop candidate, 2->1 if direct positive, no global threshold lowering |
+| Horizontal/vertical | owner requirement, no exact pair supplied | generated equivalence + owner actual pair, orientation/crop not standalone veto |
+| sample_085/sample_086 | dt7.608s, 329/462 inliers .712, RMS1.22, agreement .984 one way, other None; intended4 each | 2->1, ordinary hand/pose difference not protected |
+| sample_087/sample_088 | TRANSFORM_SUPPORT | 2->1 if direct evidence |
+| sample_089/sample_090 | ORB_BUDGET | candidate priority; 2->1 if equivalent |
+| sample_091/sample_092 | agreement None both ways | recover or report evidence, 2->1 if equivalent |
+| sample_093/sample_094 | one-way agreement .936, other None | 2->1 if equivalent |
+| sample_095/sample_096 | dt.716s, same background, different subject group | 2->1 if equivalent |
+| sample_075 | smile ~4.2e-7, expression -.0035, main eye OPEN, blur OK, NO_ISSUE keep | rank below better comparable expression; reject only approved sufficient adverse rule/direct replacement, else keep (+ sign if validated); never Duyệt |
+
+Also prior R3 [03-EVIDENCE](../2026-12-01-otis-v9-r3-export-hotfix/03-EVIDENCE.md) W01–W09 (sample_097/sample_098,sample_077/sample_099,sample_100/sample_099,sample_101/sample_102,sample_014/sample_103,sample_078/sample_104,sample_105/sample_106,sample_107/sample_108,sample_109/sample_110), sample_111/sample_112 SECONDARY/MEDIUM, sample_113/sample_094 crop viền, K4 21 rows/7 Keep goal1–2 if safe; E42 distinct roster must not cap whole scene/episode. W01–09 are owner-confirmed membership not fixed survivor. sample_078/sample_104 inliers472/~.956 ratio, one agreement None; K4 sample_053/sample_114 inliers109/114, both agreement None. Old regression sample_010/sample_013/sample_011 edge intruder, sample_071 missing body, sample_003/sample_004/sample_005/sample_006/sample_007 representative fallback (other albums; do not confuse with same basename). Preserve manual overrides, static/printed portrait/tượng/mirror, people occluded/back view, different subject same count, different rituals same couple, decor unique/no face, stale/pair conflicts, chain A~B~C not direct A~C. Owner supplies ground truth; no auto benchmark or fake labels.
+
+## Baseline limits
+Data supports redesign of routing and prioritization, not guaranteed new effectiveness. No fresh inference or simulation performed during authoring. Historical report figures are references; direct current read-only query and actual trace distinguished above. Critical baseline is owner assessment; no claim of precision/recall without labeled truth. If candidate/evidence gate fails, retain image and diagnose, do not force Review/Reject or quota.

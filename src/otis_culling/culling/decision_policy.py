@@ -341,7 +341,7 @@ def evaluate(record, settings):
         from copy import deepcopy
         profile["delivery_context_version"] = 1
         profile["delivery_options"] = deepcopy(policy["delivery_options"])
-        if policy.get("delivery_selector_version") in (2, 3):
+        if policy.get("delivery_selector_version") in (2, 3, 4):
             profile["delivery_selector_version"] = policy["delivery_selector_version"]
             profile["variant_policy_version"] = policy.get("variant_policy_version", 0)
             profile["shoot_options"] = deepcopy(policy["shoot_options"])
