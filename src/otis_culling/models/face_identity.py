@@ -165,10 +165,13 @@ class IdentityRun:
             return result
         from ..analysis import load_rgb
         from ..workflows.reclassification_evidence import source_matches_saved
-        if not source_matches_saved(record,should_cancel=self.should_cancel):
+        def measured(stage,fn,*args,**kwargs):
+            return timing.measure_call(stage,fn,*args,**kwargs) if requested is not None else fn(*args,**kwargs)
+
+        if not measured("SHOOT_SFACE_SOURCE_VERIFY",source_matches_saved,record,should_cancel=self.should_cancel):
             return {}
         try:
-            rgb=load_rgb(record.asset.path)
+            rgb=measured("SHOOT_SFACE_PREVIEW_DECODE",load_rgb,record.asset.path)
         except (OSError,ValueError,RuntimeError,MemoryError):
             return {}
         pending={}
@@ -183,14 +186,14 @@ class IdentityRun:
                 if v is None and fallback and min(w*box[2],h*box[3])<MAX_SMALL_FACE_PX:
                     if not attempted_full:
                         attempted_full=True
-                        full=self._full_jpeg(record,rgb)
+                        full=measured("SHOOT_SFACE_FULL_JPEG",self._full_jpeg,record,rgb)
                     if full is not None:
                         v=self.adapter.vector(full,box)
                         used_key=fallback
                 if v is not None:
                     pending[used_key]=v
                     result[fid]=v
-        if not source_matches_saved(record,should_cancel=self.should_cancel):
+        if not measured("SHOOT_SFACE_SOURCE_VERIFY",source_matches_saved,record,should_cancel=self.should_cancel):
             return {}
         self.check()
         if self.cache:

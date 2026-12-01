@@ -24,11 +24,12 @@ def _id(row):
 def _direct(proof):
     return (proof.context == "DIRECT" and proof.roster.state in {"DIRECT","PARTIAL"}
             and proof.background.state == "DIRECT" and proof.route != "UNKNOWN"
+            and (proof.route != "OBSERVED" or (proof.roster.state=="PARTIAL" and not proof.cap_key))
             and proof.content != "PROTECTED_DISTINCT")
 
 
 def _same(proof):
-    return (_direct(proof) and proof.roster.state=="DIRECT" and proof.roster.count_status == "VERIFIED"
+    return (_direct(proof) and proof.route!="OBSERVED" and proof.roster.state=="DIRECT" and proof.roster.count_status == "VERIFIED"
             and proof.content == "SAME_SETUP_ALTERNATIVE" and proof.replacement == "SAFE")
 
 

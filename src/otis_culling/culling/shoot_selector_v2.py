@@ -217,8 +217,12 @@ def apply_shoot_selector(records,settings,identity=None,should_cancel=None):
             stats["singleton_episodes"]+=1
             continue
         evidence=ShootEpisodeEvidence(episode,settings,identity,valid,should_cancel)
+        prepare=getattr(evidence,"prepare",None)
+        if prepare is not None:
+            prepare()
         for context in build_shoot_contexts(episode,evidence,options,should_cancel):
             stats["contexts"]+=1
+            stats["observed_contexts"]+=int(context.route=="OBSERVED")
             if len(context.member_ids)<2 or not context.cap_key:
                 stats["unverified_contexts"]+=1
                 continue
@@ -237,7 +241,7 @@ def apply_shoot_selector(records,settings,identity=None,should_cancel=None):
         invalid_contexts=set()
         for k,info in prepared.items():
             _check(should_cancel)
-            if not source_matches_saved(by_id[k],should_cancel=should_cancel):
+            if not timing.measure_call("SHOOT_PUBLISH_SOURCE_VERIFY",source_matches_saved,by_id[k],should_cancel=should_cancel):
                 invalid_contexts.add(info["context_id"])
         if invalid_contexts:
             prepared={k:v for k,v in prepared.items() if v["context_id"] not in invalid_contexts}
@@ -250,7 +254,7 @@ def apply_shoot_selector(records,settings,identity=None,should_cancel=None):
             row.quality_evidence["delivery_v9"]=prepared[_id(row)]
         _sync(row)
     final=sum(disposition(r)=="keep" for r in records)
-    summary=dict(version=1,selector_version=2,denominator=len(by_id),baseline_keep=baseline,
+    summary=dict(version=1,selector_version=2,selector_revision="R2.1",denominator=len(by_id),baseline_keep=baseline,
                  final_keep=final,automatic_drops=baseline-final,active_drops=baseline-final,
                  target_min=25,target_max=30,
                  selected_contexts=len({v["context_id"] for v in prepared.values() if v.get("reason")==REASON}),

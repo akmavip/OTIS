@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, degrees, hypot
 
 from ..diagnostics import timing
@@ -22,6 +22,9 @@ class BackgroundEvidence:
     state: str = "UNKNOWN"
     full_coverage: bool = False
     reason: str = ""
+    support_ratios: tuple[float, ...] = ()
+    content_coverage: bool = False
+    whole_frame_agreement: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def background_geometry(a, b):
     """Masked existing thumbnail ORB; no full source or model inference.
 
     Common background proves context, not interchangeable foreground/content.
-    Coverage stays UNKNOWN whenever either camera view has unseen pixels.
+    Overlap alone never proves interchangeable content.
     """
     import cv2
     import numpy as np
@@ -152,12 +155,13 @@ def background_geometry(a, b):
         if count < 120 or count/len(matches) < .40 or abs(angle) > 4 or not .5 <= scale <= 2:
             return BackgroundEvidence(reason="BACKGROUND_TRANSFORM_UNKNOWN")
         reverse = cv2.invertAffineTransform(matrix)
-        coverage = []
+        coverage, ratios, covered_content, whole = [], [], [], []
         for source,target,sm,tm,mat in ((rgb[0],rgb[1],masks[0],masks[1],matrix),
                                         (rgb[1],rgb[0],masks[1],masks[0],reverse)):
             size = target.shape[1],target.shape[0]
             support = cv2.warpAffine(np.ones(source.shape[:2],np.float32),mat,size) >= 1.-1e-6
-            if support.mean() < .45:
+            ratios.append(float(support.mean()))
+            if ratios[-1] < .45:
                 return BackgroundEvidence(reason="BACKGROUND_SUPPORT_UNKNOWN")
             overlap = (cv2.warpAffine((sm>0).astype(np.float32),mat,size) >= 1.-1e-6) & (tm>0)
             aligned = cv2.warpAffine(source,mat,size)
@@ -165,7 +169,16 @@ def background_geometry(a, b):
             if not agreement or agreement[0] < .90 or agreement[1] < .72 or agreement[2] > 18 or agreement[3]:
                 return BackgroundEvidence(reason="BACKGROUND_CONTENT_UNKNOWN")
             coverage.append(bool(support.all()))
-        return BackgroundEvidence("DIRECT", all(coverage), "MASKED_ORB")
+            # Missing warped pixels need independent exact same-coordinate
+            # corroboration; a high overlap fraction by itself is insufficient.
+            covered = coverage[-1] or (source.shape == target.shape
+                and np.array_equal(source[~support],target[~support]))
+            covered_content.append(bool(covered))
+            detail = _image_agreement(aligned,target,4,support) if covered else None
+            whole.append(bool(detail and detail[0]>=.94 and detail[1]>=.85
+                              and detail[2]<=12 and not detail[3]))
+        return BackgroundEvidence("DIRECT", all(coverage), "MASKED_ORB",
+                                  tuple(ratios), all(covered_content) and all(whole), all(whole))
     except (OSError, ValueError, TypeError, cv2.error):
         return BackgroundEvidence(reason="BACKGROUND_UNAVAILABLE")
 
@@ -238,9 +251,15 @@ def _content_proof(a,b,roster,background,route):
         return "PROTECTED_DISTINCT"
     # A downsampled whole-frame signature cannot certify unseen crop
     # content. Geometry may establish membership but not replacement.
-    if not background.full_coverage or roster.count_status != "VERIFIED":
+    if (background.state != "DIRECT" or roster.state != "DIRECT" or roster.count_status != "VERIFIED"
+            or not (background.full_coverage or background.content_coverage)):
         return "UNKNOWN"
-    if route == "LIVE":
+    natural = intent_a == "NATURAL"
+    if route == "LIVE" and roster.matched_ids:
+        if natural and any("EDGE_INTRUDER" in row.decision.issues
+                           or row.quality_evidence.get("edge_regions") for row in (a,b)):
+            return "UNKNOWN"
+        minor = True
         # Preserve known large action changes independently of missing limbs.
         from .variants import _vector_distance
         for x,y in roster.matched_ids:
@@ -254,12 +273,35 @@ def _content_proof(a,b,roster,background,route):
                 return "PROTECTED_DISTINCT"
             if any(distances[j] is None for j in ("11","12","13","14","15","16")):
                 return "UNKNOWN"
+            if natural:
+                # Reuse existing V1 minor-pose limits, not its quota.
+                box_a,box_b = p[0]["region"],q[0]["region"]
+                scale = max(box_a[3]/box_b[3],box_b[3]/box_a[3])
+                if (max(distances[j] for j in ("11","12","13","14"))>.24
+                        or max(distances[j] for j in ("15","16"))>.48 or scale>1.4
+                        or any(distances[j] is not None and distances[j]>.30 for j in ("23","24"))):
+                    minor = False
+                from .burst import HAND
+                for side in ("left","right"):
+                    ha,hb = ((body.get("hands") or {}).get(side) for body in (p[0],q[0]))
+                    if bool(ha)!=bool(hb):
+                        return "UNKNOWN"
+                    if ha and hb:
+                        distance = _vector_distance(ha.get("shape"),hb.get("shape"))
+                        if distance is None:
+                            return "UNKNOWN"
+                        if distance>HAND[1]:
+                            return "PROTECTED_DISTINCT"
+                        if distance>HAND[0]:
+                            minor = False
         # Existing legacy intent is the only available semantic evidence.
         # In reportage/natural contexts, preserve material action unless strict
         # whole-frame detail independently corroborates interchangeability.
+        from .delivery_context import _visual
+        if natural and minor and background.whole_frame_agreement and _strict_frame(a,b) and _visual(a,b):
+            return "SAME_SETUP_ALTERNATIVE"
         if intent_a in {"GROUP","PORTRAIT"}:
-            from .delivery_context import _visual
-            if background.full_coverage and _visual(a,b):
+            if _visual(a,b):
                 return "SAME_SETUP_ALTERNATIVE"
         if intent_a in {"GROUP","PORTRAIT"} and _strict_frame(a,b):
             return "SAME_SETUP_ALTERNATIVE"
@@ -277,15 +319,16 @@ class ShootEpisodeEvidence:
         self.validated = frozenset(validated_ids)
         self.cancel = should_cancel
         self.cache = EpisodePairCache(should_cancel)
-        self.epoch = ("shoot-v2", repr(settings.decision_policy))
+        self.epoch = ("shoot-v2-r2.1", repr(settings.decision_policy))
         self.stats = Counter()
         self.vectors = {}
-        self.views = {}
+        self.role_proofs = {k:{} for k in self.rows}
+        self.prepared = False
         self.source_checks = {}
         self.orb_remaining = MAX_ORB if identity is not None and not identity.cached_only else 0
 
     def role_view(self, row):
-        return self.views.get(_key(row)) or resolve_role_view(row)
+        return resolve_role_view(row,self.role_proofs.get(_key(row),{}))
 
     def _collect(self,row):
         key = _key(row)
@@ -301,7 +344,87 @@ class ShootEpisodeEvidence:
     def pair(self,a,b):
         if _key(a) not in self.rows or _key(b) not in self.rows:
             return PairEvidence(reason="OUTSIDE_EPISODE")
-        return self.cache.get_or_compute(a,b,self.epoch,self._compute)
+        first,second = _canonical(a,b)
+        base = self.cache.get_or_compute(first,second,self.epoch,self._compute)
+        if base.reason != "OBSERVED_FACE_MATCH":
+            return base
+        # A cached observed pair is immutable. Resolve current per-row role
+        # evidence again, since another direct pair may have witnessed it.
+        left,right = self.role_view(first),self.role_view(second)
+        roster = match_roster(left,right,self.vectors)
+        if (roster.state!="DIRECT" or roster.count_status!="VERIFIED"
+                or left.route!="LIVE" or right.route!="LIVE"):
+            self.stats["resolved_role_or_roster_hold"] += 1
+            return base
+        witnesses = {_key(first),_key(second)}
+        for view in (left,right):
+            for entry in view.entries:
+                witnesses.update(entry.evidence_ids)
+        content = _content_proof(first,second,roster,base.background,left.route)
+        count = len(left.participants)
+        cap = "solo_cap" if count==1 else "duo_cap" if count==2 else "group_cap"
+        self.stats["resolved_"+content] += 1
+        return replace(base,roster=roster,content=content,
+                       replacement="SAFE" if content=="SAME_SETUP_ALTERNATIVE" else "NONE",
+                       witness_ids=tuple(sorted(witnesses)),reason="DIRECT_"+content,
+                       route=left.route,cap_key=cap)
+
+    def _candidate_reason(self,a,b):
+        if not {_key(a),_key(b)} <= self.validated or self.identity is None:
+            return "SOURCE_UNVERIFIED"
+        if self.identity.cached_only:
+            return "CACHED_BACKGROUND_PROOF_UNAVAILABLE"
+        counts=[]
+        for row in (a,b):
+            faces=row.face_evidence.get("face_observations",())
+            if not faces:
+                return "STATIC_SEMANTIC_HOLD"
+            if (len(faces)!=row.face_count or any(
+                    not isinstance(f.get("face_id"),str) or not f["face_id"]
+                    or f.get("validity")!="VALID" or not valid_box(f.get("face_region"))
+                    for f in faces) or len(_observations(row))!=len(faces)):
+                return "OBSERVED_ROSTER_UNRESOLVED"
+            counts.append(len(faces))
+        if counts[0]!=counts[1]:
+            return "OBSERVED_COUNT_MISMATCH"
+        if (a.quality_evidence.get("effective_scene_intent")!=b.quality_evidence.get("effective_scene_intent")
+                or any(r.quality_evidence.get("burst_v3",{}).get("review_conflict") for r in (a,b))):
+            return "CONTENT_BOUNDARY"
+        return None
+
+    def prepare(self):
+        """Bounded adjacent/skip-one probes, reserving half the ORB budget."""
+        if self.prepared:
+            return
+        self.prepared = True
+        if self.identity is None or self.identity.cached_only or len(self.rows)<3:
+            return
+        from ..core import _policy_disposition_without_delivery, disposition
+        from .delivery_context import _visual
+        rows = list(self.rows.values())
+        keeps = {k:(_policy_disposition_without_delivery(r.status,r.decision,r.quality_evidence)[0]
+                    if r.quality_evidence.get("policy_result") else disposition(r))=="keep"
+                 for k,r in self.rows.items()}
+        candidates=[]
+        for i,a in enumerate(rows):
+            _check(self.cancel)
+            for j in (i+1,i+2):
+                if j>=len(rows):
+                    continue
+                b=rows[j]
+                if not (keeps[_key(a)] or keeps[_key(b)]) or self._candidate_reason(a,b):
+                    continue
+                # Visual evidence is only a scheduling preference.
+                if not _visual(a,b):
+                    continue
+                candidates.append((-(int(keeps[_key(a)])+int(keeps[_key(b)])),j-i,i,j))
+        limit=min(MAX_ORB//2,self.orb_remaining)
+        start=self.orb_remaining
+        for _,_,i,j in sorted(candidates):
+            if start-self.orb_remaining>=limit:
+                break
+            self.pair(rows[i],rows[j])
+        self.stats["preprobe_orb_attempts"] += start-self.orb_remaining
 
     def _current_source(self,row):
         key=_key(row)
@@ -310,60 +433,47 @@ class ShootEpisodeEvidence:
                 self.source_checks[key]=key in self.validated
             else:
                 from ..workflows.reclassification_evidence import source_matches_saved
-                self.source_checks[key]=source_matches_saved(row,should_cancel=self.cancel)
+                self.source_checks[key]=timing.measure_call("SHOOT_SOURCE_VERIFY",source_matches_saved,
+                                                            row,should_cancel=self.cancel)
                 self.stats["source_checks"]+=1
         return self.source_checks[key]
 
     def _compute(self,a,b):
         _check(self.cancel)
-        if not {_key(a),_key(b)} <= self.validated or self.identity is None:
-            return PairEvidence(reason="SOURCE_UNVERIFIED")
-        if not _observations(a) or not _observations(b):
-            return PairEvidence(reason="STATIC_SEMANTIC_HOLD")
-        # No persisted independently verified background proof on this path;
-        # do not even initialize the descriptor adapter during a refilter.
-        if self.identity.cached_only:
-            return PairEvidence(reason="CACHED_BACKGROUND_PROOF_UNAVAILABLE")
+        reason = self._candidate_reason(a,b)
+        if reason:
+            self.stats["cheap_holds"] += 1
+            return PairEvidence(reason=reason)
         if not self.orb_remaining:
             return PairEvidence(reason="ORB_BUDGET",stable=False)
+        # Thumbnail geometry before source hashing, decode or SFace, even on
+        # descriptor-supported pairs. A thumbnail miss never rejects a row.
+        self.orb_remaining -= 1
+        self.stats["orb_attempts"] += 1
+        background = background_geometry(a,b)
+        if background.state != "DIRECT":
+            return PairEvidence(background=background,reason=background.reason)
+        self.stats["direct_background_pairs"] += 1
+        self.stats["partial_background_pairs"] += int(not background.full_coverage)
+        self.stats["content_coverage_pairs"] += int(background.content_coverage)
         if not self._current_source(a) or not self._current_source(b):
             return PairEvidence(reason="SOURCE_STALE")
-        # Cached descriptors are candidate support, never proof by themselves.
-        from .delivery_context import _visual
-        support = _visual(a,b) or self.identity.cached_visual_pair(a,b)
-        self.stats["visual_support"] += int(support)
-
-        def geometry():
-            _check(self.cancel)
-            self.orb_remaining -= 1
-            self.stats["orb_attempts"] += 1
-            return background_geometry(a,b)
-
-        # A failed descriptor is not a zoom veto. Require positive geometry
-        # before spending identity inference on unsupported pairs.
-        background = None if support else geometry()
-        if background is not None and background.state != "DIRECT":
-            return PairEvidence(background=background,reason=background.reason)
         av,bv = self._collect(a),self._collect(b)
         pairs = match_faces(tuple(_observations(a)),tuple(_observations(b)),av,bv)
         if pairs is None or len(pairs)!=len(_observations(a)) or len(pairs)!=len(_observations(b)):
             return PairEvidence(reason="ROSTER_UNRESOLVED")
-        if background is None:
-            background = geometry()
-        if background.state != "DIRECT":
-            return PairEvidence(background=background,reason=background.reason)
         proofs = _live_proofs(a,b,pairs,background,self.settings)
-        left,right = resolve_role_view(a,proofs[_key(a)]),resolve_role_view(b,proofs[_key(b)])
-        roster = match_roster(left,right,self.vectors)
-        if roster.state=="PARTIAL":
-            return PairEvidence("DIRECT",roster,background,"UNKNOWN","NONE",
-                                (_key(a),_key(b)),roster.reason,True,"LIVE","")
-        if roster.state != "DIRECT" or left.route != right.route:
-            return PairEvidence(roster=roster,background=background,reason="ROLE_OR_ROSTER_HOLD")
-        self.views[_key(a)],self.views[_key(b)] = left,right
-        content = _content_proof(a,b,roster,background,left.route)
-        count = len(left.participants)
-        cap = "solo_cap" if count == 1 else "duo_cap" if count == 2 else "group_cap"
-        return PairEvidence("DIRECT",roster,background,content,
-                            "SAFE" if content == "SAME_SETUP_ALTERNATIVE" else "NONE",
-                            (_key(a),_key(b)), "DIRECT_" + content, True,left.route,cap)
+        for key,entries in proofs.items():
+            for fid,proof in entries.items():
+                old=self.role_proofs[key].get(fid)
+                if old is None:
+                    self.role_proofs[key][fid]=proof
+                    self.stats["verified_live_observations"] += 1
+                elif old.physical_type!=proof.physical_type or old.importance!=proof.importance:
+                    self.role_proofs[key][fid]=replace(old,conflict=True)
+        # Direct observation of matched face competitors is not verified
+        # physical participant count or a content/replacement license.
+        roster=RosterEvidence("PARTIAL","UNKNOWN",tuple(sorted(pairs.items())),
+                              reason="OBSERVED_FACE_MATCH")
+        return PairEvidence("DIRECT",roster,background,"UNKNOWN","NONE",
+                            (_key(a),_key(b)),"OBSERVED_FACE_MATCH",True,"OBSERVED","")
