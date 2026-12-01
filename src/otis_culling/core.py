@@ -151,10 +151,71 @@ def visible_override(record):
     return record.decision.override
 
 
+def valid_delivery_proof_v3(asset_id, delivery, base_reason):
+    """R3 proof shape only; dependency signatures are rechecked on reconciliation."""
+    if not isinstance(delivery, dict) or type(delivery.get("version")) is not int or delivery["version"] != 2:
+        return False
+    if type(delivery.get("selector_version")) is not int or delivery["selector_version"] != 3:
+        return False
+    if delivery.get("reason") != "SHOOT_CONTEXT_REDUNDANT" or not all(
+            isinstance(delivery.get(k), str) and delivery[k]
+            for k in ("context_id", "background_id", "content_unit_id")):
+        return False
+    target = delivery.get("replacement_asset_id")
+    proof = delivery.get("proof")
+    if not isinstance(target, str) or not target or target == asset_id or not isinstance(proof, dict):
+        return False
+    if (type(proof.get("version")) is not int or proof["version"] != 2
+            or proof.get("background") != "SAME_BACKGROUND"
+            or proof.get("content") != "ALTERNATIVE" or proof.get("replacement") != "SAFE"
+            or proof.get("content_basis") not in ("LOCALIZED_EDITORIAL", "V1_SUPPORTED")):
+        return False
+    if (proof.get("subject"), proof.get("count_state"), proof.get("physical_route")) not in (
+            ("COMPLETE_OBSERVED", "OBSERVED", "UNKNOWN"), ("COMPLETE_VERIFIED", "VERIFIED", "LIVE")):
+        return False
+    witnesses, sigs, spares = (proof.get(k) for k in ("witness_ids", "signatures", "spare_ids"))
+    if (not isinstance(witnesses, (list, tuple)) or not 2 <= len(witnesses) <= 128
+            or not all(isinstance(w, str) and w for w in witnesses)
+            or len(set(witnesses)) != len(witnesses) or not isinstance(sigs, dict)
+            or set(witnesses) != set(sigs) or not {asset_id, target} <= set(witnesses)
+            or not all(isinstance(v, str) and len(v) == 64
+                       and all(c in "0123456789abcdef" for c in v) for v in sigs.values())
+            or not isinstance(spares, (list, tuple)) or len(spares) > len(witnesses) - 2
+            or not all(isinstance(s, str) for s in spares)
+            or len(set(spares)) != len(spares) or not set(spares) <= set(witnesses) - {asset_id, target}):
+        return False
+    if delivery.get("evidence_signature")!=sigs[asset_id]:
+        return False
+    fallback = proof.get("fallback_verified")
+    return (type(fallback) is bool and fallback == (base_reason == "LESS_REVIEW_BEST_AVAILABLE")
+            and (not fallback or bool(spares)))
+
+
+def _r3_delivery_profile(profile):
+    return (isinstance(profile,dict) and type(profile.get("delivery_selector_version")) is int
+            and profile["delivery_selector_version"] == 3
+            and profile.get("id") == "otis" and profile.get("mode") == "less_review"
+            and profile.get("policy_version") == 1 and type(profile.get("version")) is int
+            and profile["version"] >= 1 and profile.get("variant_policy_version") == 0
+            and profile.get("less_review_policy_version") == 1
+            and profile.get("delivery_context_version") == 1
+            and isinstance(profile.get("delivery_options"), dict)
+            and profile["delivery_options"].get("enabled") is True
+            and isinstance(profile.get("shoot_options"), dict)
+            and profile["shoot_options"].get("enabled") is True)
+
+
 def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_without_delivery(status, decision, quality)
     delivery = quality.get("delivery_v9", {})
     profile = quality.get("policy_result", {}).get("profile", {})
+    if profile.get("delivery_selector_version") == 3:
+        if (action == "keep" and decision.override is None and not quality.get("merge_protected")
+                and _r3_delivery_profile(profile)
+                and valid_delivery_proof_v3(decision.asset_id, delivery, reason)
+                and delivery.get("suspended") is False):
+            return "reject", "SHOOT_CONTEXT_REDUNDANT"
+        return action, reason
     if profile.get("delivery_selector_version") == 2:
         proof = delivery.get("proof", {})
         if not isinstance(proof, dict):

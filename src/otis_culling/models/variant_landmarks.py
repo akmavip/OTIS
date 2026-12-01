@@ -38,7 +38,7 @@ def _summary(rgb):
     return b64encode(np.dstack((small,texture)).tobytes()).decode('ascii')
 
 
-def _source_rgb(record, preview):
+def _source_rgb(record, preview, frame_lease=None):
     from ..analysis import RAW_EXTENSIONS, load_rgb
     path = record.asset.path
     if path.suffix.lower() in RAW_EXTENSIONS:
@@ -46,7 +46,9 @@ def _source_rgb(record, preview):
         with rawpy.imread(str(path)) as raw:
             full = raw.postprocess(use_camera_wb=True,no_auto_bright=True,output_bps=8,output_color=rawpy.ColorSpace.sRGB)
     else:
-        full = load_rgb(path, max_side=0)
+        full = frame_lease.get(path) if frame_lease is not None else None
+        if full is None:
+            full = load_rgb(path, max_side=0)
     h,w = full.shape[:2]
     if abs((w/h) / (preview.shape[1]/preview.shape[0]) - 1) > .015:
         raise ValueError('FULL_SOURCE_ORIENTATION_UNCERTAIN')
@@ -168,7 +170,7 @@ class VariantAnalyzer:
                                    region=np.r_[start,length].round(5).tolist(),palm_px=round(palm,1)))
         return candidates[0] if len(candidates)==1 else None
 
-    def measure(self, record, rgb):
+    def measure(self, record, rgb, *, frame_lease=None):
         if self.problem:
             return dict(version=1,status='UNAVAILABLE',people=[],diagnostic=self.problem)
         try:
@@ -190,7 +192,7 @@ class VariantAnalyzer:
                         if not high_attempted:
                             high_attempted = True
                             try:
-                                full = _source_rgb(record,rgb)
+                                full = _source_rgb(record,rgb) if frame_lease is None else _source_rgb(record,rgb,frame_lease)
                             except (OSError, ValueError, RuntimeError, MemoryError, ImportError):
                                 full = None
                         if full is not None and full.shape[1] > w:
@@ -203,13 +205,14 @@ class VariantAnalyzer:
             return dict(version=1,status='UNKNOWN',people=[],diagnostic='VARIANT_EVIDENCE_FAILED:'+type(exc).__name__)
 
 
-def measure_variants(record, rgb, *, should_cancel=None):
+def measure_variants(record, rgb, *, should_cancel=None, frame_lease=None):
     ident = model_identity()
     if getattr(_worker,'identity',None) != ident:
         close_variant_worker()
         _worker.analyzer = VariantAnalyzer()
         _worker.identity = ident
-    observation = _worker.analyzer.measure(record,rgb)
+    observation = (_worker.analyzer.measure(record,rgb) if frame_lease is None
+                   else _worker.analyzer.measure(record,rgb,frame_lease=frame_lease))
     from .body_edge_mask import match_body_edge_components, needs_body_edge_mask
     if needs_body_edge_mask(observation):
         if should_cancel is not None and should_cancel():

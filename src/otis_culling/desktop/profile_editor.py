@@ -505,7 +505,7 @@ class ProfileEditor(QDialog):
         self.v9_compact.setChecked(snapshot.get("v9_recipe_version", 0) == 1)
         choose(self.v9_cap, compact_cap(snapshot))
         options = snapshot.get("delivery_options", DELIVERY_DEFAULTS)
-        v2 = self.original.get("delivery_selector_version")==2
+        v2 = self.original.get("delivery_selector_version") in (2,3)
         shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
         allowed = delivery_options(self.original) is not None
         self.delivery_enabled.setEnabled(allowed)
@@ -559,7 +559,7 @@ class ProfileEditor(QDialog):
     def draft(self):
         snapshot = deepcopy(self.original)
         if self.delivery_enabled.isEnabled():
-            if snapshot.get("delivery_selector_version")==2:
+            if snapshot.get("delivery_selector_version") in (2,3):
                 snapshot["shoot_options"]=dict(enabled=self.delivery_enabled.isChecked(),
                                                **{k:w.value() for k,w in self.shoot_inputs.items()})
                 snapshot["delivery_options"]["enabled"]=snapshot["shoot_options"]["enabled"]
@@ -634,7 +634,7 @@ class ProfileEditor(QDialog):
             return
         from ..face import _tau
         phase2 = self.delivery_enabled.isEnabled() and self.delivery_enabled.isChecked()
-        v2=self.original.get("delivery_selector_version")==2
+        v2=self.original.get("delivery_selector_version") in (2,3)
         self.v9_compact.setEnabled(not v2 and not phase2 and policy_schema(self.original) == 1
                                    and self.original.get("variant_policy_version", 0) == 0)
         self.v9_cap.setEnabled(self.v9_compact.isEnabled() and self.v9_compact.isChecked())
@@ -658,8 +658,8 @@ class ProfileEditor(QDialog):
         snapshot=factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
                                   variant_policy_version=self.original.get("variant_policy_version", 0),
                                   less_review_policy_version=self.original.get("less_review_policy_version", 0))
-        if self.original.get("delivery_selector_version")==2:
-            snapshot.update(delivery_selector_version=2,shoot_options=dict(SHOOT_DEFAULTS),
+        if self.original.get("delivery_selector_version") in (2,3):
+            snapshot.update(delivery_selector_version=self.original["delivery_selector_version"],shoot_options=dict(SHOOT_DEFAULTS),
                             delivery_options=deepcopy(self.original["delivery_options"]))
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         self.fill(snapshot)

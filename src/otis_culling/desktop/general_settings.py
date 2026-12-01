@@ -83,6 +83,12 @@ class GeneralSettingsDialog(QDialog):
         window.thumb_slider.valueChanged.connect(self._gallery_width_changed)
         window.thumb_slider.sliderReleased.connect(lambda: self._gallery_width_changed(window.thumb_slider.value()))
 
+    def performance_auto(self):
+        value=self.store.value("performance/auto",True)
+        if type(value) is bool:
+            return value
+        return value!="false" if isinstance(value,str) and value in ("true","false") else True
+
     def show_settings(self):
         self.set_destination(self.review.session_store.load_settings().destination_root)
         self.open()

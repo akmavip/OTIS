@@ -7,6 +7,39 @@ from contextvars import ContextVar
 from functools import wraps
 
 _run_path = ContextVar("otis_timing_path", default=None)
+_shoot_trace = ContextVar("otis_shoot_trace", default=None)
+_fields = ContextVar("otis_timing_fields", default=None)
+
+
+@contextmanager
+def scoped_fields(**fields):
+    token=_fields.set({**(_fields.get() or {}),**fields})
+    try:
+        yield
+    finally:
+        _fields.reset(token)
+
+
+def correlation():
+    fields=dict(_fields.get() or {})
+    trace=_shoot_trace.get()
+    if trace is not None:
+        fields.update(trace_id=trace.trace_id,generation=trace.generation)
+    return fields if fields.get("trace_id") else {}
+
+
+
+@contextmanager
+def run_shoot_trace(trace):
+    token=_shoot_trace.set(trace)
+    try:
+        yield
+    finally:
+        _shoot_trace.reset(token)
+
+
+def current_shoot_trace():
+    return _shoot_trace.get()
 
 @contextmanager
 def run_log(path):
@@ -41,6 +74,8 @@ def mark(event, **values):
     path = _run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")
     if not path:
         return
+    for key,value in correlation().items():
+        values.setdefault(key,value)
     try:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"t": time.time(), "event": event, **values}, ensure_ascii=False) + "\n")

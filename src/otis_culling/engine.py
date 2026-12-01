@@ -180,7 +180,7 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 
 def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
-                  on_sample=None, active_time=None):
+                  on_sample=None, active_time=None, prepared=None, strategy=None):
     """Score one logical asset. Late sidecars only require new member fingerprints."""
     from .storage.analysis_checkpoints import retryable_analysis
     from time import perf_counter
@@ -195,6 +195,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     rgb = None
     observation_key = None
     publish_measured = False
+    frame_lease = None
     family = (asset.path, *asset.companions)
     from .diagnostics import timing
 
@@ -262,7 +263,21 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             origin = "INFERENCE"
             if raw_reused is not None:
                 raw_reused.discard(asset.asset_id)
-            rgb = load_rgb(asset.path)
+            if prepared is not None:
+                from .workflows.adaptive_prefetch import PreparedInput
+            if (prepared is not None and isinstance(prepared, PreparedInput) and prepared.asset_id == asset.asset_id
+                    and prepared.family_fingerprints == fingerprints):
+                rgb = prepared.preview_RGB
+                timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=True)
+            else:
+                rgb = load_rgb(asset.path)
+                if prepared is not None:
+                    timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=False,
+                                reason="FAMILY_MISMATCH")
+            if strategy is not None and strategy.auto and asset.path.suffix.lower() in {".jpg",".jpeg"}:
+                from .media.analysis_frame_v3 import FrameLease
+                frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,load_rgb,
+                                         should_cancel=should_cancel)
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
                                                     opts.workflow_version)
             record.phash = compute_phash256(rgb)
@@ -297,7 +312,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                     if opts.workflow_version >= 3:
                         from .models.face_detail import refine_face_detail
                         detail_start = perf_counter()
-                        refine_face_detail(details, asset.path, rgb, face_analyzer, opts, should_cancel)
+                        if frame_lease is None:
+                            refine_face_detail(details, asset.path, rgb, face_analyzer, opts, should_cancel)
+                        else:
+                            refine_face_detail(details, asset.path, rgb, face_analyzer, opts, should_cancel,
+                                               frame_lease=frame_lease)
                         timing.mark("FACE_DETAIL", elapsed_ms=round((perf_counter()-detail_start)*1000,3))
                     record.face_evidence = json.loads(json.dumps(details, allow_nan=False))
                     if opts.workflow_version >= 3:
@@ -332,7 +351,10 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             if getattr(opts, "workflow_version", 2) >= 3:
                 from .models.variant_landmarks import measure_variants
                 pose_start = perf_counter()
-                measure_variants(record, rgb, should_cancel=should_cancel)
+                if frame_lease is None:
+                    measure_variants(record, rgb, should_cancel=should_cancel)
+                else:
+                    measure_variants(record, rgb, should_cancel=should_cancel,frame_lease=frame_lease)
                 timing.mark("POSE_HAND_STACK", elapsed_ms=round((perf_counter()-pose_start)*1000,3))
             if opts.workflow_version >= 3:
                 # Tie newly measured pixels to their hash even when the camera
@@ -356,6 +378,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         record.decision.auto_keep = False
         record.decision.issues.add("UNREADABLE")
         record.diagnostics.append(f"IMAGE_READ_FAILED:{type(exc).__name__}:{exc}")
+    finally:
+        if frame_lease is not None:
+            frame_lease.close()
     record.workflow_version = opts.workflow_version
     update_face_check_issue(record.decision, record.diagnostics, record.quality_evidence,
                             opts.workflow_version, opts.eye_sensitivity or opts.blur_sensitivity, record.face_evidence)
@@ -388,7 +413,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
 
 
 def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None,
-                    *, force_cold=False):
+                    *, force_cold=False, strategy=None):
     from .culling.groups import DuplicateService
     from .models.embeddings import CandidateVerifier
     verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel,
@@ -400,7 +425,7 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
         from .models.face_identity import IdentityRun
         identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
     DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
-                     identity_run=identity).apply_groups(results, opts)
+                     identity_run=identity, **({"strategy":strategy} if strategy is not None else {})).apply_groups(results, opts)
 
 
 def analyze_folder(

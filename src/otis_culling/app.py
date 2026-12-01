@@ -404,6 +404,7 @@ class AnalysisWorker(QThread):
         self.force_cold = False
         self.fresh_cache_token = None
         self.cpu_fallback = False
+        self.strategy = None
         self.model_health_provider = None
         self.model_health = []
         self.runtime_model_problems = []
@@ -487,13 +488,19 @@ class AnalysisWorker(QThread):
         # V9_AB_HOTFIX: the runtime CullingSettings has no use_gpu field.
         # Report the explicit fallback and actual provider at inference instead.
         try:
-            with timing.run_log(log), self.progress_clock.participant():
+            trace = None
+            if (self.settings.decision_policy or {}).get("delivery_selector_version") == 3:
+                from .diagnostics.shoot_trace_v3 import RunTraceV3
+                trace = RunTraceV3(self.trace_id,self.run_generation,log)
+            with timing.run_log(log), timing.run_shoot_trace(trace), self.progress_clock.participant():
                 timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
                             trace_id=self.trace_id, generation=self.run_generation,
                             selector_version=(self.settings.decision_policy or {}).get("delivery_selector_version", 1),
                             **timing.build_identity(),
                             force_cold=self.force_cold, resume_cached=self.resume_cached,
-                            cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token))
+                            cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token),
+                            **({"selector_revision":"R3","performance_auto":bool(self.strategy and self.strategy.auto)}
+                               if trace is not None else {}))
                 try:
                     self._run_analysis()
                 except Exception as exc:
@@ -503,6 +510,8 @@ class AnalysisWorker(QThread):
                     timing.mark("ANALYSIS_END", trace_id=self.trace_id,
                                 generation=self.run_generation,
                                 success=self._completed_results is not None)
+                    if trace is not None:
+                        trace.summary()
         except Exception as exc:
             # Preserve the worker's ordinary terminal signal contract even if
             # startup/diagnostics/context cleanup itself fails.
@@ -593,7 +602,8 @@ class AnalysisWorker(QThread):
                 )
                 results = analyze_stream(roots, self.settings, on_found=self.found.emit,
                                          on_manifest=self.manifest.emit, progress_clock=self.progress_clock,
-                                         on_discovery_complete=on_discovery_complete, **callbacks)
+                                         on_discovery_complete=on_discovery_complete,
+                                         **({"strategy":self.strategy} if self.strategy is not None else {}), **callbacks)
             else:
                 results = analyze_folder(self.folder, self.settings,
                                          assets_override=self.assets_override,
@@ -1639,6 +1649,10 @@ class MainWindow(QMainWindow):
         self._analysis_worker.resume_cached = resume_cached
         self._analysis_worker.force_cold = force_cold
         self._analysis_worker.cpu_fallback = cpu_fallback
+        if (streaming and not (resume_cached or cpu_fallback or retry_current)
+                and (self.settings.decision_policy or {}).get("delivery_selector_version")==3):
+            from .workflows.adaptive_prefetch import RunStrategy
+            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto())
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation
         if streaming:
@@ -1946,7 +1960,7 @@ class MainWindow(QMainWindow):
                 by_id = {r.asset.asset_id: r for r in updated}
                 results = [by_id.get(r.asset.asset_id, r) for r in results]
             resolve_manual_choices(results)
-            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version")==2 for r in results):
+            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version") in (2,3) for r in results):
                 from .culling.delivery_context import reconcile_delivery
                 reconcile_delivery(results)
             if source_root is None and raw_root is None:

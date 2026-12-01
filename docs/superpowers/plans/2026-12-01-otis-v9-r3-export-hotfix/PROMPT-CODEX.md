@@ -1,0 +1,9 @@
+# Execution prompt — use only after owner approval
+Repo: %USERPROFILE%/Desktop/mcp-workspace/OTIS_CULLING
+Plan: docs/superpowers/plans/2026-12-01-otis-v9-r3-export-hotfix/00-README.md
+
+Use Superpowers executing-plans, one primary agent. Before any change read AGENTS.md, Shared Execution Contract in docs/engineering-contract/ in mandatory order (including 04 if plan revised), then the master, 01 impact map, 02 owner decisions, 03 evidence, 04/05 task details, 06 sole QA manifest and PROGRESS.md. Record PLAN_CONTRACT_ACK=v1.1, applicable D001–D016, actual Git baseline/remote/status and approved T31–T40. If owner has not approved plan/technical decisions and execution, stop at approval boundary without editing code.
+
+Execute the approved scope continuously by checkpoint, lean tokens, no unnecessary tests, no subagents/worktrees. Protect concurrent changes. Entire Episode logic frozen (including admission, defaults, singleton/cached-only, no reconnection); accepted Export UI/transfer behavior unchanged. No unapproved quality/model/provider/cache changes; no quota pressure. Use real evidence only. PERF-C conditional; PERF-E/F require measured bottleneck and specific owner approval, otherwise HOLD. Continue independent approved work and report actual blockers; do not ask again for already approved decisions.
+
+Run only named affected QA from 06; owner runs GUI, album, COPY, performance, AI reads actual logs. At successful freeze, commit only authorized files, normal push v9/update, build DEV_CANDIDATE with build.cmd/shared models, no original EXE overwrite or duplicate models. No HANDOFF unless explicitly requested. Record exact receipt, source SHA, EXE path/hash, known limitations and owner checklist. If evidence or build gate fails, report distinct statuses instead of claiming success. Do not execute this prompt in the plan-authoring turn.

@@ -77,8 +77,9 @@ class _CandidateIndex:
 
 
 class DuplicateService:
-    def __init__(self, verify_ambiguous=None, *, should_cancel=None, on_progress=None, identity_run=None):
+    def __init__(self, verify_ambiguous=None, *, should_cancel=None, on_progress=None, identity_run=None, strategy=None):
         self.identity_run = identity_run
+        self.strategy = strategy
         self.should_cancel = should_cancel
         self.on_progress = on_progress
         self.verify_ambiguous = verify_ambiguous
@@ -161,7 +162,8 @@ class DuplicateService:
                     from ..otis_profiles import delivery_enabled
                     if delivery_enabled(settings):
                         from .delivery_context import apply_delivery_contexts
-                        apply_delivery_contexts(records, settings, self.identity_run, self.should_cancel)
+                        apply_delivery_contexts(records, settings, self.identity_run, self.should_cancel,
+                                                **({"strategy":self.strategy} if self.strategy is not None else {}))
                     else:
                         # V9_PHASE2: retain Phase 1 selector only for old/OFF snapshots.
                         from .compact_shoot import apply_compact_shoots

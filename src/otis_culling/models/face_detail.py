@@ -43,7 +43,7 @@ def _global_box(box, crop, size):
             w * (right - left) / width, h * (bottom - top) / height]
 
 
-def refine_face_detail(details, source_path, rgb, analyzer, settings, should_cancel=None):
+def refine_face_detail(details, source_path, rgb, analyzer, settings, should_cancel=None, *, frame_lease=None):
     faces = details.get("face_observations", [])
     needs = [f for f in faces if f.get("face_region") and (f.get("measurement") == "DETECTION_ONLY"
              or f.get("facial_measurement_version") == 3 and
@@ -51,7 +51,9 @@ def refine_face_detail(details, source_path, rgb, analyzer, settings, should_can
     if not needs:
         return
     try:
-        source = _source(source_path, rgb)
+        source,handled = frame_lease.face_source(source_path,rgb) if frame_lease is not None else (None,False)
+        if not handled:
+            source = _source(source_path, rgb)
     except (ImportError, OSError, ValueError, RuntimeError, Image.DecompressionBombError):
         source = None
     if source is None:

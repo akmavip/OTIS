@@ -40,11 +40,17 @@ def _serve_face(connection, face_path: str, blink_path: str | None, settings: di
             message = connection.recv()
             if message[0] == "close":
                 return
-            _, name, shape = message
+            _, name, shape = message[:3]
+            fields=message[3] if len(message)==4 else {}
             segment = shared_memory.SharedMemory(name=name)
             try:
                 frame = np.ndarray(tuple(shape), dtype=np.uint8, buffer=segment.buf)
-                result = analyzer.analyze(frame)
+                if fields:
+                    from ..diagnostics import timing
+                    with timing.scoped_fields(**fields):
+                        result=timing.measure_call("FACE_CHILD_REQUEST",analyzer.analyze,frame)
+                else:
+                    result = analyzer.analyze(frame)
                 result["model_provider"] = "CPU"
                 result["worker_pid"] = os.getpid()
                 result["model_sha256"] = authorization.manifest.sha256
@@ -180,8 +186,17 @@ class IsolatedFaceAnalyzer:
             del target
             # Send only bounded metadata. Large RGB bytes cannot block a pipe
             # when a native provider becomes unresponsive.
-            self._connection.send(("analyze", segment.name, frame.shape))
-            kind, result = self._receive(self.inference_timeout_s)
+            from ..diagnostics import timing
+            fields=timing.correlation()
+            if fields:
+                from uuid import uuid4
+                fields["request_id"]=uuid4().hex
+                with timing.scoped_fields(**fields):
+                    self._connection.send(("analyze",segment.name,frame.shape,fields))
+                    kind,result=timing.measure_call("FACE_PARENT_REQUEST",self._receive,self.inference_timeout_s)
+            else:
+                self._connection.send(("analyze", segment.name, frame.shape))
+                kind, result = self._receive(self.inference_timeout_s)
             if kind != "result":
                 raise RuntimeError(str(result or "MODEL_WORKER_EXCEPTION"))
             return result

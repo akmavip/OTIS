@@ -125,7 +125,7 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
     policy = data["decision_policy"]
     if policy is not None:
         validate_decision_policy(policy)
-        if policy.get("delivery_selector_version") == 2 and data["workflow_version"] != 3:
+        if policy.get("delivery_selector_version") in (2, 3) and data["workflow_version"] != 3:
             raise SettingsValidationError("INVALID_SETTING:shoot_workflow")
     return CullingSettings(**data)
 
@@ -204,7 +204,7 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
         raise SettingsValidationError("INVALID_SETTING:delivery_context_version")
     if "delivery_selector_version" in policy:
         selector = policy["delivery_selector_version"]
-        if (type(selector) is not int or selector != 2 or delivery_version != 1
+        if (type(selector) is not int or selector not in (2, 3) or delivery_version != 1
                 or policy["id"] != "otis" or policy["mode"] != "less_review"
                 or version != 1 or variant != 0 or recipe != 1 or policy["version"] < 1):
             raise SettingsValidationError("INVALID_SETTING:shoot_scope")
