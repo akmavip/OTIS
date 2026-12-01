@@ -35,7 +35,7 @@ def delivery_status(records):
     contexts=summary.get("selected_contexts")
     if contexts is None:
         return "Phase 2: đã chạy (phiên cũ)"
-    prefix = "R2" if summary.get("selector_version")==2 else "Phase 2"
+    prefix = {2:"R2",3:"R3"}.get(summary.get("selector_version"),"Phase 2")
     drops=summary.get("active_drops",summary.get("automatic_drops",0))
     return f"{prefix}: {contexts} cụm xét chọn, giảm {drops} ảnh"
 

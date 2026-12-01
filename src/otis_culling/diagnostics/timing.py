@@ -76,6 +76,12 @@ def mark(event, **values):
         return
     for key,value in correlation().items():
         values.setdefault(key,value)
+    trace=_shoot_trace.get()
+    if trace is not None:
+        try:
+            trace.observe_timing(event,values)
+        except Exception:
+            trace.errors+=1
     try:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"t": time.time(), "event": event, **values}, ensure_ascii=False) + "\n")

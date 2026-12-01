@@ -228,6 +228,10 @@ def ordered_prepared(assets,eligible,cancel,*,strategy=None,resources=hardware_b
     assets=list(assets)
     first=next((size for a in assets if eligible(a) and (size:=jpeg_dimensions(a))),None) if strategy and strategy.auto else None
     plan=choose_worker_plan(resources(),*(first or (0,0))) if strategy and strategy.auto else None
+    from ..diagnostics import timing
+    if plan is not None:
+        timing.mark("PREFETCH_PLAN",workers=plan.workers,budget_bytes=plan.bytes_budget,
+                    reservation_per_item=plan.reservation_per_item,dimensions=first,reason=plan.reason)
     if not plan or plan.bytes_budget<plan.reservation_per_item or not plan.reservation_per_item:
         for asset in assets:
             yield asset,None
@@ -254,3 +258,5 @@ def ordered_prepared(assets,eligible,cancel,*,strategy=None,resources=hardware_b
             cursor=max(cursor,i+1)
     finally:
         pool.close()
+        timing.mark("PREFETCH_END",peak_reserved_bytes=pool.peak_reserved,
+                    workers=pool.limit,queue_depth=len(pool.pending),reserved_bytes=pool.reserved)

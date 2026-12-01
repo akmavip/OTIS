@@ -198,9 +198,13 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     frame_lease = None
     family = (asset.path, *asset.companions)
     from .diagnostics import timing
+    def measured(stage,fn,*args,**kwargs):
+        if timing.current_shoot_trace() is not None:
+            return timing.measure_call(stage,fn,*args,**kwargs)
+        return fn(*args,**kwargs)
 
     try:
-        record.source_fingerprints = capture_source_fingerprints(family, should_cancel=should_cancel)
+        record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel)
         fingerprints = record.source_fingerprints
         from_raw = raw_reused is not None and asset.asset_id in raw_reused
         cached = prior
@@ -270,7 +274,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 rgb = prepared.preview_RGB
                 timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=True)
             else:
-                rgb = load_rgb(asset.path)
+                rgb = measured("ASSET_DECODE",load_rgb,asset.path)
                 if prepared is not None:
                     timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=False,
                                 reason="FAMILY_MISMATCH")
@@ -282,11 +286,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                                                     opts.workflow_version)
             record.phash = compute_phash256(rgb)
             record.sharpness = global_sharpness(rgb)
-            record.thumbnail_png = _make_thumbnail(rgb)
+            record.thumbnail_png = measured("ASSET_THUMBNAIL",_make_thumbnail,rgb)
             record.color_signature = _signature(rgb)
             # Darkness is diagnostic only; absence of face evidence is UNKNOWN.
             from .media.quality_metrics import QualityMetricsService
-            metrics = QualityMetricsService().analyze(
+            metrics = measured("ASSET_QUALITY",QualityMetricsService().analyze,
                 rgb, faces=[], blur_sensitivity=opts.blur_sensitivity,
                 dark_warning_enabled=opts.dark_warning_enabled,
                 capture_histogram=bool(opts.workflow_version == 3 and opts.decision_policy),
@@ -360,7 +364,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.
                 verify = family if observation_key is not None and publish_raw else (asset.path,)
-                after = capture_source_fingerprints(verify, should_cancel)
+                after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel)
                 if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
             publish_measured = True
@@ -394,13 +398,13 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         from .domain.evidence_v5 import validate_observation
         from .media.subject_quality import measure_subject_quality
         record.quality_evidence["raw_evidence_v5"] = validate_observation(record)
-        measure_subject_quality(record, rgb if record.status == "OK" else None)
+        measured("ASSET_SUBJECT_QUALITY",measure_subject_quality,record,rgb if record.status == "OK" else None)
     if opts.workflow_version == 3 and opts.decision_policy:
         from .culling.decision_policy import evaluate
         evaluate(record, opts)
     if observation_key is not None and publish_raw and publish_measured and record.status == "OK":
         try:
-            stored = checkpoint_store.put_observation(observation_key, record, should_cancel=should_cancel)
+            stored = measured("ASSET_RAW_STORE",checkpoint_store.put_observation,observation_key,record,should_cancel=should_cancel)
             timing.mark("RAW_OBSERVATION_STORE", stored=stored)
         except sqlite3.Error as exc:
             timing.mark("RAW_OBSERVATION_STORE", stored=False, error=type(exc).__name__)

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 
@@ -51,6 +51,11 @@ class GeneralSettingsDialog(QDialog):
         label.setBuddy(self.destination)
         layout.addWidget(label)
         layout.addWidget(self.destination)
+        self.auto_performance = QCheckBox('Tối ưu hiệu năng tự động')
+        self.auto_performance.setObjectName('gsAutoPerformance')
+        self.auto_performance.setStyleSheet('color:#e8e7e2;')
+        self.auto_performance.setToolTip('Tự chọn số worker theo CPU, RAM và kích thước ảnh; áp dụng cho lần lọc mới R3.')
+        layout.addWidget(self.auto_performance)
         row = QHBoxLayout()
         layout.addLayout(row)
         for caption, name, slot in (
@@ -91,6 +96,7 @@ class GeneralSettingsDialog(QDialog):
 
     def show_settings(self):
         self.set_destination(self.review.session_store.load_settings().destination_root)
+        self.auto_performance.setChecked(self.performance_auto())
         self.open()
 
     def set_destination(self, path):
@@ -110,6 +116,16 @@ class GeneralSettingsDialog(QDialog):
             self.review.save_destination_root(self.destination_root)
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.notice.setText(str(exc))
+            self.notice.show()
+            return
+        previous=self.performance_auto()
+        requested=self.auto_performance.isChecked()
+        if requested!=previous and not self._store({'performance/auto':requested}):
+            # Export destination is already saved by its own transaction.
+            # Do not report success for the preference when its write failed.
+            self.store.setValue('performance/auto',previous)
+            self.store.sync()
+            self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu tùy chọn hiệu năng.')
             self.notice.show()
             return
         self.accept()

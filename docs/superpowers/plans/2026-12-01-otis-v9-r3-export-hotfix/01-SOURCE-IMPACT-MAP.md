@@ -31,3 +31,5 @@ Contract 01/D007,D010,D012, 07 matrix. Paths relative src/otis_culling unless no
 Review matrix 07: source/RAW+JPG/manual/merge/ledger/quality/models/cache/settings/history/export guarded above; GUI owner only. EXIF/time admission, gap/span and singleton skip frozen; hash at G0/G3. No unconditional old test edits. Rollback only authorized scoped revert/dispatch disable, no reset/history rewrite/delete. Keep reader support for saved R3.
 
 Execution T37 actual caller addition (2026-12-01): `app.py::_analysis_done` restores manual choices immediately before `session_catalog.record_run`. Extend existing selector-2 reconciliation condition to (2,3) only; preserve transaction, signal, and export behavior; Q35 + static call-path review. No change outside this condition in commit path.
+
+Resume T31/T39: EDIT diagnostics/delivery_patch.py::delivery_status version label only (R3 vs legacy R2/Phase2); caller app status. No decision/UI layout/transfer change. Q31 display contract. R3 semantic signature excludes UI thumbnail/display names; no catalog schema change. T39 trace stage wrappers in engine/app and adaptive_prefetch allowed; no model/provider changes.

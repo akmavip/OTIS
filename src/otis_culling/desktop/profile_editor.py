@@ -156,7 +156,7 @@ class ProfileController:
     def __init__(self, window, layout):
         self.window = window
         self.store = ProfileStore(window.session_catalog.connection, window.settings, migrate_v7_default=False,
-                                  ui_less_review_default=True, enable_shoot_v2=True)
+                                  ui_less_review_default=True, enable_shoot_v2=True, enable_shoot_v3=True)
         self.identifier, self.mode = self.store.default()
         # Standard was not selectable in V7. Retain it only for a saved selection.
         self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES

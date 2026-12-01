@@ -9,6 +9,7 @@ import numpy as np
 
 from .shoot_evidence_v2 import _background_mask, _thumbnail, _check
 from .variants import family_digest
+from ..diagnostics import timing
 
 SAME = "SAME_BACKGROUND"
 DIFFERENT = "DIFFERENT_BACKGROUND"
@@ -42,7 +43,9 @@ class EpisodeBudget:
             raise ValueError("Episode size outside frozen bound")
         self.pair_limit = min(4*n, n*(n-1)//2, 256)
         self.orb_limit = min(2*n, self.pair_limit, 128)
-        self.membership_limit = self.orb_limit if n == 2 else self.orb_limit-ceil(.4*self.orb_limit)
+        # A small episode still needs n-1 direct comparisons to form a
+        # context. Reuse those proofs during selection; never exceed total G(n).
+        self.membership_limit = min(self.orb_limit, max(0,n-1,self.orb_limit-ceil(.4*self.orb_limit)))
         self.pairs = set()
         self.orb_pairs = set()
         self.replacement = False
@@ -65,6 +68,7 @@ class EpisodeBudget:
         return True
 
 
+@timing.timed("R3_BACKGROUND_FEATURES")
 def extract_background(row):
     """One immutable feature set per source family and R3 episode."""
     digest = family_digest(row)
@@ -141,6 +145,7 @@ def masked_agreement(left, right, support):
                 conflict=adjacent,unexplained=bool(conflicts))
 
 
+@timing.timed("SHOOT_BACKGROUND_ORB")
 def _geometry(first, second):
     ids=(first.asset_id,second.asset_id)
     m={}
@@ -184,7 +189,7 @@ def _geometry(first, second):
             strict=bool(strict and support.mean()>=.45 and old and old[0]>=.90
                         and old[1]>=.72 and old[2]<=18 and not old[3])
             agreement=masked_agreement(aligned,target.preview,overlap)
-            metrics.append(dict(overlap=ratio,point_spread=spread,agreement=agreement))
+            metrics.append(dict(overlap=ratio,frame_support=float(support.mean()),point_spread=spread,agreement=agreement))
         m["directions"]=metrics
         ratios=[v["overlap"] for v in metrics]
         relaxed=(min(ratios)>=.20 and max(ratios)>=.45 and all(

@@ -18,7 +18,7 @@ from ..otis_profiles import shoot_options
 from ..workflows.reclassification_evidence import source_matches_saved
 from .shoot_background_v3 import BackgroundCache, BackgroundProof, EpisodeBudget, SAME, compare_background
 from .shoot_context_v3 import build_background_contexts, build_subject_groups, _context_id
-from .shoot_evidence_v2 import _check, _linked
+from .shoot_evidence_v2 import _check, _linked, _live_proofs, BackgroundEvidence
 from .shoot_selector_v2 import Drop, SelectionPlan, _base, _valid, _legacy, independent_keep, MAX_DEPS, REASON
 from .shoot_timeline_v2 import build_time_episodes
 from .variants import family_digest, _vector_distance
@@ -57,6 +57,7 @@ class ShootEpisodeEvidenceV3:
         self.editorial={}
         self.sources={}
         self.stats=Counter()
+        self.selection_details={}
 
     def _key(self,a,b):
         return tuple(sorted((_id(a),_id(b))))
@@ -68,9 +69,44 @@ class ShootEpisodeEvidenceV3:
                 and not self.identity.cached_only and source_matches_saved(row,should_cancel=self.cancel))
         return self.sources[key]
 
+    def _eligible(self,row):
+        return (_id(row) in self.validated and self.identity is not None
+                and not self.identity.cached_only and _valid(row))
+
     def _available(self,a,b):
         return (_id(a)!=_id(b) and {_id(a),_id(b)}<=self.rows.keys()
-                and self._source(a) and self._source(b))
+                and self._eligible(a) and self._eligible(b))
+
+    def cached_background_pair(self,a,b):
+        return self.background.pairs.get(self._key(a,b))
+
+    def cached_subject_pair(self,a,b):
+        return self.rosters.get(self._key(a,b))
+
+    def visual_hint(self,a,b):
+        from ..models.embeddings import saved_pair
+        from ..analysis import hamming_distance256
+        from math import dist
+        left,right=a.quality_evidence,b.quality_evidence
+        same_scene=bool(left.get("burst_v3",{}).get("scene_id")) and (
+            left.get("burst_v3",{}).get("scene_id")==right.get("burst_v3",{}).get("scene_id"))
+        try:
+            dino=saved_pair(a,b)
+        except (ValueError,TypeError):
+            dino=False
+        h=256
+        if a.phash and b.phash and len(a.phash)==len(b.phash)==32:
+            h=hamming_distance256(a.phash,b.phash)
+        color=1e9
+        if a.color_signature and b.color_signature and len(a.color_signature)==len(b.color_signature):
+            color=dist(a.color_signature,b.color_signature)
+        return (bool(dino),same_scene,-h,-color)
+
+    def transition(self,stage,anchors,candidate,state,reason,lookahead=(),background_id=None):
+        if self.trace:
+            self.trace.emit("CONTEXT_TRANSITION",tuple(anchors)+(candidate,),episode_id=self.episode_id,
+                            stage=stage,anchor_ids=anchors,candidate_id=candidate,
+                            state=state,reason=reason,lookahead_ids=lookahead,context_id=background_id)
 
     def _record(self,stage,key,p,**metrics):
         self.stats[stage+"_"+p.reason]+=1
@@ -81,43 +117,80 @@ class ShootEpisodeEvidenceV3:
     def background_pair(self,a,b):
         _check(self.cancel)
         key=self._key(a,b)
+        start=perf_counter()
         if not self._available(a,b):
             p=BackgroundProof(reason="FRESH_REQUIRED" if self.identity is not None and self.identity.cached_only
                               else "SOURCE_UNVERIFIED",witness_ids=key)
         else:
+            # Geometry first on bounded thumbnails, then verify source families
+            # for positive evidence. Failed geometry never incurs SFace/full SHA.
             p=compare_background(a,b,self.background,self.budget,self.cancel)
-        self._record("BACKGROUND_PAIR_EVIDENCE",key,p,route=p.route,measurements=p.measurements)
+            if p.state==SAME and not (self._source(a) and self._source(b)):
+                p=BackgroundProof(reason="SOURCE_UNVERIFIED",witness_ids=key)
+                self.background.pairs[key]=p
+        hint=self.visual_hint(a,b) if self.trace else ()
+        metrics=dict(p.measurements)
+        if hint:
+            metrics.update(dino_support=hint[0],legacy_scene_hint=hint[1],phash_distance=-hint[2],
+                           color_distance=-hint[3])
+        self._record("BACKGROUND_PAIR_EVIDENCE",key,p,route=p.route,measurements=metrics,
+                     elapsed_ms=round((perf_counter()-start)*1000,3))
         return p
 
     def subject_view(self,row):
         key=_id(row)
         if key not in self.views:
             self.views[key]=subject_view(row)
+            view=self.views[key]
+            if self.trace:
+                self.trace.emit("ROLE_EVIDENCE",(key,),episode_id=self.episode_id,
+                    observed_count=len(view.observed_faces),intended_count=len(view.intended_ids),
+                    support_ids=view.support_ids,unresolved_ids=view.unresolved,
+                    physical_types=view.physical_types,count_state=view.count_state,
+                    reason="OBSERVED_COMPLETE" if view.complete else "MATERIAL_REGION_UNRESOLVED")
         return self.views[key]
 
     def _collect(self,row):
         key=_id(row)
         if key not in self.vectors:
-            self.vectors[key]=(self.identity.collect(row,requested_face_ids=self.subject_view(row).observed_faces)
-                               if self._source(row) else {})
+            with timing.scoped_fields(asset_id=key):
+                self.vectors[key]=(self.identity.collect(row,requested_face_ids=self.subject_view(row).observed_faces)
+                                   if self._source(row) else {})
         return self.vectors[key]
 
     def subject_pair(self,a,b):
         _check(self.cancel)
         key=self._key(a,b)
         if key in self.rosters:
+            self.stats["roster_cache_hits"]+=1
             return self.rosters[key]
-        if not self._available(a,b):
+        start=perf_counter()
+        if not self._available(a,b) or not (self._source(a) and self._source(b)):
             p=SubjectProof(witnesses=key,reason="SOURCE_UNVERIFIED")
         elif not self.budget.admit(key):
             p=SubjectProof(witnesses=key,reason="PAIR_BUDGET")
         else:
             first,second=(self.rows[k] for k in key)
-            p=compare_subject(self.subject_view(first),self.subject_view(second),
-                              self._collect(first),self._collect(second))
+            av,bv=self._collect(first),self._collect(second)
+            va,vb=self.subject_view(first),self.subject_view(second)
+            p=compare_subject(va,vb,av,bv)
+            bg=self.background.pairs.get(key)
+            if p.state=="COMPLETE_OBSERVED" and bg is not None and bg.state==SAME:
+                # This proof is only for this direct pair; no cross-row propagation.
+                live=_live_proofs(first,second,dict(p.matched_ids),BackgroundEvidence(state="DIRECT"),self.settings)
+                if all(live.get(k) for k in key):
+                    verified=compare_subject(subject_view(first,live[key[0]]),
+                                             subject_view(second,live[key[1]]),av,bv)
+                    if verified.state=="COMPLETE_VERIFIED":
+                        p=verified
             self.rosters[key]=p
+        views=[self.subject_view(self.rows[k]) for k in key if k in self.rows]
         self._record("ROSTER_PAIR_EVIDENCE",key,p,matched_count=len(p.matched_ids),
-                     count_state=p.count_state,physical_route=p.physical_route)
+                     observed_count=[len(v.observed_faces) for v in views],
+                     intended_count=[len(v.intended_ids) for v in views],
+                     unresolved_count=[len(v.unresolved) for v in views],
+                     count_state=p.count_state,physical_route=p.physical_route,
+                     elapsed_ms=round((perf_counter()-start)*1000,3))
         return p
 
     def editorial_pair(self,source,target):
@@ -166,20 +239,53 @@ def _editorial_pair(source,target,evidence):
         return result("QUALITY_UNCOMPARABLE")
     pairs=roster.matched_ids if _id(a)<_id(b) else tuple((y,x) for x,y in roster.matched_ids)
     intended=set(va.intended_ids)
+    first,second=evidence.background.feature(a),evidence.background.feature(b)
+    if first is None or second is None or not bg.transform:
+        return result("CONTENT_GEOMETRY_UNAVAILABLE")
+    matrix=np.asarray(bg.transform,dtype=np.float64)
+    if _id(a)>_id(b):
+        matrix=cv2.invertAffineTransform(matrix)
+    scale=float(np.hypot(*matrix[:,0]))
+    params=(evidence.settings.decision_policy or {}).get("params",{})
+    if params.get("keep_wide_and_close",False) and not .83<=scale<=1.2:
+        return result("KEEP_WIDE_CLOSE","PROTECTED_DISTINCT")
+    measurements={"scale":scale,"focus":[_focus(a,va),_focus(b,vb)]}
     from .burst import HAND
     for x,y in pairs:
         if x not in intended:
             continue
         p,q=_linked(a,x),_linked(b,y)
         if len(p)!=1 or len(q)!=1:
-            # Close-up without independently checked ROI alignment stays HOLD.
-            return result("BODY_ACTION_UNMEASURED")
+            # Only two explicitly supported face-only close-ups, with a
+            # directly aligned intended ROI, can replace without body pose.
+            from ..models.delivery_roster import _near_box
+            from ..models.face_identity import valid_box
+            if (p or q or qa.get("variant_observation",{}).get("people")
+                    or qb.get("variant_observation",{}).get("people")):
+                return result("BODY_ACTION_UNMEASURED")
+            fa={f.get("face_id"):f for f in a.face_evidence.get("face_observations",())}
+            fb={f.get("face_id"):f for f in b.face_evidence.get("face_observations",())}
+            la,lb=fa.get(x,{}).get("face_region"),fb.get(y,{}).get("face_region")
+            if not valid_box(la) or not valid_box(lb) or min(*la[2:],*lb[2:])<.18:
+                return result("CLOSEUP_ROI_UNMEASURED")
+            h,w=first.preview.shape[:2]
+            h2,w2=second.preview.shape[:2]
+            x0,y0,bw,bh=la
+            corners=np.array([[x0*w,y0*h],[(x0+bw)*w,y0*h],
+                              [x0*w,(y0+bh)*h],[(x0+bw)*w,(y0+bh)*h]])
+            mapped=corners@matrix[:,:2].T+matrix[:,2]
+            lo,hi=mapped.min(axis=0),mapped.max(axis=0)
+            projected=[float(v) for v in (lo[0]/w2,lo[1]/h2,(hi[0]-lo[0])/w2,(hi[1]-lo[1])/h2)]
+            if not _near_box(projected,lb):
+                return result("CLOSEUP_ROI_UNALIGNED")
+            continue
         p,q=p[0],q[0]
         distances={j:_vector_distance(p.get("pose",{}).get(j),q.get("pose",{}).get(j))
                    for j in ("11","12","13","14","15","16","23","24")}
+        measurements["action"]=max(measurements.get("action",0),max((v for v in distances.values() if v is not None),default=0))
         if any(v is not None and v>(1.15 if j in ("15","16") else .70 if j in ("23","24") else .65)
                for j,v in distances.items()):
-            return result("ACTION_BOUNDARY","PROTECTED_DISTINCT")
+            return result("ACTION_BOUNDARY","PROTECTED_DISTINCT",measurements=measurements)
         if any(distances[j] is None for j in ("11","12")) or not any(
                 distances[j] is not None for j in ("15","16","23","24")):
             return result("INSUFFICIENT_ACTION_SUPPORT")
@@ -191,23 +297,16 @@ def _editorial_pair(source,target,evidence):
                 distance=_vector_distance(ha.get("shape"),hb.get("shape"))
                 if distance is None:
                     return result("HAND_UNRESOLVED")
+                measurements["hand"]=max(measurements.get("hand",0),distance)
                 if distance>HAND[1]:
-                    return result("HAND_ACTION_BOUNDARY","PROTECTED_DISTINCT")
-    first,second=evidence.background.feature(a),evidence.background.feature(b)
-    if first is None or second is None or not bg.transform:
-        return result("CONTENT_GEOMETRY_UNAVAILABLE")
-    matrix=np.asarray(bg.transform,dtype=np.float64)
-    if _id(a)>_id(b):
-        matrix=cv2.invertAffineTransform(matrix)
-    scale=float(np.hypot(*matrix[:,0]))
-    if getattr(evidence.settings,"keep_wide_and_close",False) and not .83<=scale<=1.2:
-        return result("KEEP_WIDE_CLOSE","PROTECTED_DISTINCT")
+                    return result("HAND_ACTION_BOUNDARY","PROTECTED_DISTINCT",measurements=measurements)
     # Directional lost source content: missing subject or textured region
     # cannot be licensed by a background overlap. Low-detail border only.
     reverse=cv2.invertAffineTransform(matrix)
     size=first.preview.shape[1],first.preview.shape[0]
     support=cv2.warpAffine(np.ones(second.mask.shape,np.float32),reverse,size)>=1.-1e-6
     lost=~support
+    measurements["crop"]=float(lost.mean())
     if lost.any():
         if (lost & (first.mask==0)).any():
             return result("SOURCE_SUBJECT_CROP","PROTECTED_DISTINCT")
@@ -232,18 +331,23 @@ def _editorial_pair(source,target,evidence):
     if ra and rb and complete_match(ra,rb,evidence._collect(a),evidence._collect(b)) is not None:
         v1=_visual(a,b) and _pose_relation(a,b,dict(pairs)) in {"MINOR","MAJOR"}
     return result("DIRECT_EDITORIAL_ALTERNATIVE","ALTERNATIVE",
-                  "V1_SUPPORTED" if v1 else "LOCALIZED_EDITORIAL",{"scale":scale})
+                  "V1_SUPPORTED" if v1 else "LOCALIZED_EDITORIAL",measurements)
 
 
 def evidence_signature_v3(row):
     q=row.quality_evidence
+    # UI history restores no analysis PNG and refreshes display names. Source
+    # family SHA binds original pixels; signatures use durable semantic fields.
+    relation={k:v for k,v in q.get("burst_v3",{}).items()
+              if k not in {"display_name","peer_name","representative_name","replacement_name"}}
     data=(family_digest(row),_valid(row),_legacy(row),q.get("subject_policy",{}),
           q.get("effective_scene_intent"),q.get("subject_context",{}),
           q.get("subject_roles_v5",{}),q.get("variant_observation",{}),
-          q.get("edge_regions",()),q.get("burst_v3",{}),q.get("policy_result",{}).get("action"),
-          q.get("policy_result",{}).get("winning"),row.face_evidence.get("face_observations",()),
-          row.phash.hex() if row.phash else None,row.color_signature,
-          sorted(row.decision.issues),sha256(row.thumbnail_png).hexdigest() if row.thumbnail_png else None)
+          q.get("edge_regions",()),relation,q.get("policy_result",{}).get("action"),
+          q.get("policy_result",{}).get("winning"),q.get("policy_result",{}).get("profile",{}),
+          row.face_evidence.get("face_observations",()),row.phash.hex() if row.phash else None,
+          row.color_signature,sorted(row.decision.issues),
+          q.get("group_embedding_profile",[]),q.get("group_embedding",{}))
     return sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
 
 
@@ -305,6 +409,11 @@ def select_editorial(group,rows,evidence,settings,options,legacy_sets,cancel=Non
     ranked=rank_editorial(list(keeps.values()),evidence)
     protected={k for k,r in keeps.items() if k not in ranked or r.decision.override is not None or not _valid(r)}
     selected=set(protected)
+    for k in keeps:
+        evidence.selection_details[k]={"rank":ranked.index(k)+1 if k in ranked else None,
+            "rank_reason":"COMPARABLE_SUBJECT_QUALITY" if k in ranked else "RANK_UNCOMPARABLE"}
+        if k in protected:
+            evidence.selection_details[k]["hold_reason"]="MANUAL_OR_UNMEASURED_RANK"
     units=build_content_units(group,rows,evidence,cancel)
     unit_by_id={k:i for i,u in enumerate(units) for k in u}
     for unit in units:
@@ -322,18 +431,23 @@ def select_editorial(group,rows,evidence,settings,options,legacy_sets,cancel=Non
 
     def proof(k,target):
         row,peer=keeps[k],keeps[target]
-        if unit_by_id.get(k)!=unit_by_id.get(target) or not independent_keep(peer) or peer.decision.override is not None:
+        def hold(reason):
+            evidence.selection_details[k]["hold_reason"]=reason
             return None
+        if unit_by_id.get(k)!=unit_by_id.get(target):
+            return hold("DIFFERENT_CONTENT_UNIT")
+        if not independent_keep(peer) or peer.decision.override is not None:
+            return hold("PEER_NOT_INDEPENDENT_KEEP")
         direct=evidence.editorial_pair(row,peer)
         if direct.state!="ALTERNATIVE":
-            return None
+            return hold(direct.reason)
         witnesses=set(direct.witnesses)|{k,target}
         sid,rep=_legacy(row)
         spares=[]
         if sid:
             members=legacy_sets.get(sid,())
             if len(members)>MAX_DEPS or any(_id(r) not in by_id for r in members):
-                return None
+                return hold("LEGACY_SET_OUTSIDE_CONFIRMED_GROUP")
             for spare in members:
                 spid=_id(spare)
                 if spid==k or _legacy(spare)[1]!=k:
@@ -341,17 +455,17 @@ def select_editorial(group,rows,evidence,settings,options,legacy_sets,cancel=Non
                 if (not _valid(spare) or spare.decision.override is not None
                         or _base(spare)[1] not in {"CONFIRMED_DUPLICATE","SAME_MOMENT"}
                         or unit_by_id.get(spid)!=unit_by_id.get(k)):
-                    return None
+                    return hold("SPARE_NOT_REPLACEABLE")
                 p=evidence.editorial_pair(spare,peer)
                 if p.state!="ALTERNATIVE":
-                    return None
+                    return hold("SPARE_"+p.reason)
                 witnesses.update(p.witnesses)
                 spares.append(spid)
         fallback=_base(row)[1]=="LESS_REVIEW_BEST_AVAILABLE"
         if fallback and (not sid or rep!=k or not spares):
-            return None
+            return hold("FALLBACK_WITHOUT_CLOSURE")
         if len(witnesses)>MAX_DEPS or not witnesses<=by_id.keys():
-            return None
+            return hold("WITNESS_BOUNDARY")
         return Drop(k,target,tuple(sorted(witnesses)),tuple(sorted(spares)),fallback)
 
     drops=[]
@@ -366,6 +480,7 @@ def select_editorial(group,rows,evidence,settings,options,legacy_sets,cancel=Non
                 if found:
                     break
         if found:
+            evidence.selection_details[k].pop("hold_reason",None)
             drops.append(found)
         else:
             selected.add(k)
@@ -422,6 +537,12 @@ def apply_shoot_selector_v3(records,settings,identity=None,should_cancel=None,tr
     prepared={}
     membership={}
     stats=Counter()
+    stats["timeline_valid"]=len(valid)
+    stats["timeline_excluded"]=len(records)-len(valid)
+    if trace:
+        for row in records:
+            if _id(row) not in valid:
+                membership[_id(row)]={"reason":"TIMELINE_ADMISSION_HOLD"}
     for episode in build_time_episodes(records,options,valid,should_cancel):
         _check(should_cancel)
         eid=_context_id("episode","r3",episode)
@@ -430,8 +551,12 @@ def apply_shoot_selector_v3(records,settings,identity=None,should_cancel=None,tr
             for r in episode:
                 membership[_id(r)]={"episode_id":eid}
         if trace:
+            clocks=[(r.asset.capture_clock or {}).get("seconds") for r in episode]
+            gaps=[b-a for a,b in zip(clocks,clocks[1:]) if a is not None and b is not None]
             trace.emit("EPISODE_SUMMARY",tuple(map(_id,episode)),episode_id=eid,
-                       member_ids=list(map(_id,episode)),size=len(episode),singleton=len(episode)==1)
+                       member_ids=list(map(_id,episode)),size=len(episode),singleton=len(episode)==1,
+                       span_s=clocks[-1]-clocks[0] if clocks[0] is not None and clocks[-1] is not None else None,
+                       max_gap_s=max(gaps,default=0))
         if len(episode)<2:
             stats["singleton_episodes"]+=1
             continue
@@ -440,7 +565,7 @@ def apply_shoot_selector_v3(records,settings,identity=None,should_cancel=None,tr
             from ..workflows.adaptive_prefetch import choose_worker_plan,hardware_budget
             plan=choose_worker_plan(hardware_budget(),450,450)
             if plan.workers>1 and plan.bytes_budget>=plan.reservation_per_item:
-                evidence.background.prepare([r for r in episode if evidence._source(r)],
+                evidence.background.prepare([r for r in episode if evidence._eligible(r)],
                                             plan.workers,should_cancel)
         backgrounds=list(build_background_contexts(episode,evidence,options,should_cancel))
         groups=[]
@@ -465,16 +590,31 @@ def apply_shoot_selector_v3(records,settings,identity=None,should_cancel=None,tr
         for group in groups:
             stats["subject_groups"]+=1
             if len(group.confirmed_ids)<2 or not group.cap_key:
+                if trace:
+                    for k in group.confirmed_ids+group.pending_ids:
+                        membership[k]["reason"]="UNVERIFIED_OR_SINGLE_SUBJECT_GROUP"
                 continue
             plan,units=select_editorial(group,episode,evidence,settings,options,sets,should_cancel)
             if trace:
                 for i,u in enumerate(units):
                     for k in u:
                         membership[k]["content_unit_id"]=f"{group.group_id}-{i}"
+                        membership[k]["reason"]=("PROTECTED_OR_NO_DIRECT_REPLACEMENT" if k in plan.protected
+                            else "LOCAL_SELECTED" if k in plan.survivors else "DIRECT_REPLACEMENT")
+                        membership[k]["selected"]=k in plan.survivors
+                        membership[k].update(evidence.selection_details.get(k,{}))
             if plan.drops:
                 prepared.update(_metadata(group,plan,units,by_id,options,evidence))
                 stats["selected_contexts"]+=1
         stats.update(evidence.stats)
+        stats["pair_attempts"]+=len(evidence.budget.pairs)
+        stats["orb_attempts"]+=len(evidence.budget.orb_pairs)
+        stats["background_contexts"]+=len(backgrounds)
+        stats["feature_rows"]+=len(evidence.background.features)
+        stats["identity_rows"]+=len(evidence.vectors)
+        stats["direct_background_pairs"]+=sum(p.state==SAME for p in evidence.background.pairs.values())
+        stats["observed_roster_pairs"]+=sum(p.state=="COMPLETE_OBSERVED" for p in evidence.rosters.values())
+        stats["verified_roster_pairs"]+=sum(p.state=="COMPLETE_VERIFIED" for p in evidence.rosters.values())
     invalid=set()
     for k,data in prepared.items():
         _check(should_cancel)
@@ -492,9 +632,14 @@ def apply_shoot_selector_v3(records,settings,identity=None,should_cancel=None,tr
         _sync(row)
         if trace:
             proof=(info or {}).get("proof",{})
+            fields=dict(membership.get(_id(row),{}))
+            reason=fields.pop("reason","SINGLETON_OR_NO_AUTHORIZED_DROP")
+            if info:
+                reason=info.get("reason",reason)
+            elif reason=="DIRECT_REPLACEMENT":
+                reason="PUBLISH_SOURCE_HOLD"
             trace.emit("SELECTION_DECISION",(_id(row),),base_action=_base(row)[0],
-                       final_action=disposition(row),**membership.get(_id(row),{}),
-                       reason=(info or {}).get("reason","NO_AUTHORIZED_DROP"),
+                       final_action=disposition(row),**fields,reason=reason,
                        target_id=(info or {}).get("replacement_asset_id"),
                        witness_ids=proof.get("witness_ids",[]),spare_ids=proof.get("spare_ids",[]),
                        status="PUBLISHED" if info else "BASE")

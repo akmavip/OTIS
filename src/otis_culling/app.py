@@ -499,8 +499,12 @@ class AnalysisWorker(QThread):
                             **timing.build_identity(),
                             force_cold=self.force_cold, resume_cached=self.resume_cached,
                             cpu_fallback=self.cpu_fallback, fresh=bool(self.fresh_cache_token),
-                            **({"selector_revision":"R3","performance_auto":bool(self.strategy and self.strategy.auto)}
+                            **({"selector_revision":"R3","performance_auto":bool(self.strategy and self.strategy.auto),
+                                "policy_sha256":__import__("hashlib").sha256(json.dumps(
+                                    self.settings.decision_policy,sort_keys=True,separators=(",",":")).encode()).hexdigest()}
                                if trace is not None else {}))
+                if trace is not None:
+                    trace.resource_sample("START")
                 try:
                     self._run_analysis()
                 except Exception as exc:
@@ -511,6 +515,7 @@ class AnalysisWorker(QThread):
                                 generation=self.run_generation,
                                 success=self._completed_results is not None)
                     if trace is not None:
+                        trace.resource_sample("END")
                         trace.summary()
         except Exception as exc:
             # Preserve the worker's ordinary terminal signal contract even if
@@ -555,6 +560,10 @@ class AnalysisWorker(QThread):
             provider = self.model_health_provider or worker_health_provider
             self.model_health = provider(self.settings, cpu_fallback=self.cpu_fallback,
                                          should_cancel=self.should_cancel)
+            from .diagnostics import timing
+            trace=timing.current_shoot_trace()
+            if trace is not None:
+                trace.model_health(self.model_health)
             failures = blocking_problems(self.model_health)
             if failures:
                 raise RuntimeError("MODEL_HEALTH_BLOCKED:" + json.dumps(failures, ensure_ascii=False))

@@ -134,3 +134,45 @@ def test_bounded_prefetch_decode_and_order_equivalence(tmp_path,monkeypatch):
     assert [disposition(r) for r in serial_rows]==[disposition(r) for r in parallel_rows]
     assert [r.quality_evidence.get("delivery_v9") for r in serial_rows]==[
         r.quality_evidence.get("delivery_v9") for r in parallel_rows]
+    # Exercise the actual scan/score/final-manifest pipeline and a real isolated
+    # SQLite connection. Only native pose measurement is stubbed above.
+    from otis_culling.workflows.stream_analysis import analyze_stream,source_roots
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+    from otis_culling.workflows import adaptive_prefetch
+    from otis_culling.otis_profiles import snapshot_settings
+    from otis_culling.core import CullingSettings
+    folder=tmp_path/"stream-input"
+    folder.mkdir()
+    for i in range(3):
+        Image.fromarray(pixels[:100,:180]).save(folder/f"stream-{i}.jpg")
+    policy=deepcopy(settings3().decision_policy)
+    policy["params"]["duplicate_sensitivity"]=0
+    settings=snapshot_settings(CullingSettings(workflow_version=3),policy)
+    real_ordered=adaptive_prefetch.ordered_prepared
+    monkeypatch.setattr(adaptive_prefetch,"ordered_prepared",
+        lambda assets,eligible,cancel,**kwargs:real_ordered(assets,eligible,cancel,resources=lambda:hw,**kwargs))
+    results=[]
+    for auto in (False,True):
+        store=AnalysisCheckpointStore(tmp_path/f"stream-{auto}.db",folder,None,settings,"fixture")
+        try:
+            published=[]
+            rows=analyze_stream(source_roots(folder,None,"JPG_PLUS_RAW"),settings,
+                checkpoint_store=store,force_cold=True,strategy=RunStrategy(auto),
+                on_photo=lambda record,i,n:published.append(record.asset.asset_id))
+            assert len(rows)==3 and len(set(published))==3
+            assert store.connection.execute("select count(*) from analysis_checkpoints").fetchone()[0]==3
+            def semantic(row):
+                quality=deepcopy(row.quality_evidence)
+                # Elapsed wall time is intentionally different between strategies.
+                # Preserve all membership, counts, decisions, reasons and proof fields.
+                quality.get("delivery_summary_v9",{}).pop("elapsed_ms",None)
+                return (row.asset.asset_id,row.source_fingerprints,row.phash,quality,disposition(row))
+            results.append([semantic(r) for r in rows])
+        finally:
+            store.close()
+    for left,right in zip(*results):
+        if left!=right:
+            fields=[k for k in set(left[3])|set(right[3]) if left[3].get(k)!=right[3].get(k)]
+            assert left==right,("semantic difference",left[0],fields,
+                [(k,left[3].get(k),right[3].get(k)) for k in fields])
+    assert results[0]==results[1]
