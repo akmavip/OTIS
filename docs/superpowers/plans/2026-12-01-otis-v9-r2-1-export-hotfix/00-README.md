@@ -44,9 +44,9 @@
 
 ## G3/G4 — code verification & DEV
 
-**Execution status:** bounded code complete; targeted checks PASS; see PROGRESS for exact receipts and limitations. T27/T28 expansion HOLD; G4 BLOCKED_SOURCE_FREEZE pending D015 authorization. No build yet.
+**Execution status:** bounded code complete; targeted checks PASS; see PROGRESS for exact receipts and limitations. T27/T28 expansion HOLD; G4 BUILD_PASS after owner delegation (source [private-id], see PROGRESS for verified DEV EXE and SHA256). G5 pending owner.
 - [x] G3 report CODE_COMPLETE/PARTIAL/BLOCKED; chỉ các node manifest, D014, receipts exact; không suy diễn hiệu quả thật.
-- [ ] G4: commit exact owned scope khi được phép (D015); clean tracked inputs, build.cmd một lần theo 03; no candidate/models (kể cả link), embedded repo/models, PE/SHA, pinned dependency/model/hash, root/old EXE unchanged. Không build từ dirty source. Push riêng khi owner cho phép; no source freeze workaround.
+- [x] G4: commit exact owned scope khi được phép (D015); clean tracked inputs, build.cmd một lần theo 03; no candidate/models (kể cả link), embedded repo/models, PE/SHA, pinned dependency/model/hash, root/old EXE unchanged. Không build từ dirty source. Push riêng khi owner cho phép; no source freeze workaround.
 ## G5 — owner acceptance
 - [ ] Owner chạy đúng EXE R2.1 fresh -002/1 cùng cấu hình 1/2/1/1 gap30/span180 natural, test mask/COPY, UI accepted. AI đọc exact RUN_COMMITTED/run_id và logs. So H3/V1 vs H5/R2, K4 và 9 cặp, old regression witnesses. Quan sát target K4 1–2 khi đủ chứng cứ; giảm final KEEP nếu an toàn, 25–30% chỉ reference. Quan sát finalize <=259s tham chiếu cùng workload, số source/hash/decode/ORB/SFace và first/mid/last; không cam kết từ fixture.
 ## G6 — delivery
