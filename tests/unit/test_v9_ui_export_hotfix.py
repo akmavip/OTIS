@@ -272,3 +272,72 @@ def test_aggregate_variant_filter_only():
     index.update(changed[0])
     assert index.counts["KEEP"][key] == len(included) - 1
     assert eligible_keep_ids(index, {key}) == expected | {variant_regions[0]}
+
+
+def test_unified_filter_choices_and_mask():
+    """One exact row/key and explicit checkbox assignment; search is presentation-only."""
+    from pathlib import Path
+    from otis_culling.core import PhotoAsset, PhotoDecision
+    from otis_culling.engine import PhotoAnalysis
+    from otis_culling.desktop.review_filters import (
+        ReviewFilterIndex, eligible_keep_ids, filter_search_text, indexed_photo,
+        select_export_records, unified_filter_choices, updated_filter_exclusions,
+    )
+    root = Path("synthetic")
+    policy = factory_snapshot("less_review", policy_version=1)
+
+    def make(key, state=None, issues=(), action="keep", winning="NO_ISSUE"):
+        asset = PhotoAsset(key, root / (key + ".jpg"), root, key + ".jpg")
+        decision = PhotoDecision(key, set(issues), action == "keep")
+        evidence = {"policy_result": {"action": action, "winning": winning, "profile": policy}}
+        if state:
+            evidence["burst_v3"] = {"state": state, "region": "body"}
+        return PhotoAnalysis(asset, decision, quality_evidence=evidence, workflow_version=3)
+
+    rows = [make("variant", "VARIANT"), make("overlap", "REVIEW"),
+            make("blur", issues=("BLUR",), winning="BLUR"), make("plain"),
+            make("rejected", "VARIANT", action="reject", winning="BLUR")]
+    before = deepcopy(rows)
+    index = ReviewFilterIndex()
+    for item in rows:
+        index.update(item)
+    variant = "tag/VARIANT"
+    review = "tag/SIMILAR_REVIEW"
+    options = unified_filter_choices(index, "KEEP")
+    keys = [c.key for c in options]
+    assert len(keys) == len(set(keys))
+    assert "ANY" not in keys and keys.count(variant) == 1
+    by_key = {c.key: c for c in options}
+    assert by_key[variant].count == 2 and by_key[variant].included
+    assert by_key[review].count == 1
+    assert by_key["BLUR"].section == 0
+    assert by_key["why/BLUR"].section == 1
+    assert by_key["tag/BLUR"].section == 2
+    assert by_key["BLUR"].label != by_key["why/BLUR"].label
+    assert [c.key for c in unified_filter_choices(index, "KEEP", query="bien the khac")] == [variant]
+    assert [c.key for c in unified_filter_choices(index, "KEEP", query="BIẾN THỂ KHÁC")] == [variant]
+    assert [c.key for c in unified_filter_choices(index, "KEEP", query="VARIANT")] == [variant]
+    assert filter_search_text("ĐẠT") == "dat"
+    assert not unified_filter_choices(index, "KEEP", query="not a filter")
+    mask = updated_filter_exclusions((), variant, False)
+    assert updated_filter_exclusions(mask, variant, False) == mask
+    assert updated_filter_exclusions(mask, "ANY", False) == mask
+    assert eligible_keep_ids(index, mask) == {"blur", "plain"}
+    assert not next(c for c in unified_filter_choices(index, "KEEP", mask, query="bien the") if c.key == variant).included
+    assert next(c for c in unified_filter_choices(index, "REJECT", mask) if c.key == variant).included
+    assert next(c for c in unified_filter_choices(index, "REJECT", mask) if c.key == variant).count == 1
+    both = updated_filter_exclusions(mask, review, False)
+    assert eligible_keep_ids(index, both) == eligible_keep_ids(index, mask)
+    assert {r.asset.asset_id for r in select_export_records(
+        rows, keep=True, excluded_keys=both, expected_keep_ids={"blur", "plain"})} == {"blur", "plain"}
+    restored = updated_filter_exclusions(both, variant, True)
+    assert eligible_keep_ids(index, restored) == {"variant", "blur", "plain"}
+    assert updated_filter_exclusions(restored, variant, True) == restored
+    assert eligible_keep_ids(index, updated_filter_exclusions(restored, review, True)) == {
+        "variant", "overlap", "blur", "plain"}
+    zero = "tag/MANUAL_KEEP"
+    assert zero not in keys
+    assert next(c for c in unified_filter_choices(index, "KEEP", (zero,)) if c.key == zero).included is False
+    assert next(c for c in unified_filter_choices(index, "KEEP", selected_key=zero) if c.key == zero).count == 0
+    assert "VARIANT" not in indexed_photo(rows[1]).signs
+    assert rows == before

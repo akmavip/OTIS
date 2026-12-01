@@ -4,13 +4,12 @@ from functools import lru_cache
 from pathlib import Path
 import os
 
-from PySide6.QtCore import QByteArray, QDir, QEvent, QModelIndex, QObject, QRect, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPoint, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedLayout, QTreeView,
-    QStyle, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionViewItem, QStylePainter, QStyledItemDelegate,
     QVBoxLayout, QWidget,
 )
 
@@ -413,289 +412,230 @@ def make_sourcebar(window, layout):
         layout.addWidget(controls)
 
 
-_FILTER_SECTION = Qt.ItemDataRole.UserRole + 1
-_FILTER_LABEL = Qt.ItemDataRole.UserRole + 2
-_FILTER_COUNT = Qt.ItemDataRole.UserRole + 3
-_FILTER_INCLUDED = Qt.ItemDataRole.UserRole + 4
-
-
-class TagFilterProxy(QSortFilterProxyModel):
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.selected_key = "ANY"
-        self.excluded_keys = frozenset()
-        self.setSortRole(_FILTER_COUNT)
-        self.setFilterRole(_FILTER_COUNT)
-
-    def select(self, key):
-        if self.selected_key != key:
-            self.selected_key = key
-            self.invalidateFilter()
-
-    def filterAcceptsRow(self, source_row, parent):
-        index = self.sourceModel().index(source_row, 0, parent)
-        count = index.data(_FILTER_COUNT)
-        key = index.data(Qt.ItemDataRole.UserRole)
-        return count is None or count > 0 or key == self.selected_key or key in self.excluded_keys
-
-    def set_exclusions(self, keys):
-        keys = frozenset(keys)
-        if keys != self.excluded_keys:
-            self.excluded_keys = keys
-            self.invalidateFilter()
-
-    def lessThan(self, left, right):
-        def order(index):
-            count = index.data(_FILTER_COUNT)
-            return (index.data(_FILTER_SECTION), count is not None, -(count or 0),
-                    (index.data(_FILTER_LABEL) or "").casefold(), index.data(Qt.ItemDataRole.UserRole) or "")
-        return order(left) < order(right)
-
-
-class TagCheckboxDelegate(QStyledItemDelegate):
-    """Paint a distinct checkbox at the right of the reason/tag popup row."""
-
-    @staticmethod
-    def checkbox_rect(rect):
-        return QRect(rect.right() - 21, rect.center().y() - 8, 17, 17)
-
-    def paint(self, painter, option, index):
-        included = index.data(_FILTER_INCLUDED)
-        if included is None:
-            super().paint(painter, option, index)
-            return
-        text_option = QStyleOptionViewItem(option)
-        text_option.rect = option.rect.adjusted(0, 0, -27, 0)
-        super().paint(painter, text_option, index)
-        checkbox = QStyleOptionButton()
-        checkbox.rect = self.checkbox_rect(option.rect)
-        checkbox.state = QStyle.StateFlag.State_Enabled | (
-            QStyle.StateFlag.State_On if included else QStyle.StateFlag.State_Off)
-        widget = option.widget or self.parent()
-        widget.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, checkbox, painter, widget)
-
-
-class FilterPicker(QComboBox):
-    """Keep the compact menu caption stable while retaining its actual selected key."""
-
-    CAPTION = "Thêm bộ lọc…"
-
-    def paintEvent(self, event):
-        painter = QStylePainter(self)
-        option = QStyleOptionComboBox()
-        self.initStyleOption(option)
-        option.currentText = self.CAPTION
-        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
-        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
-
-
 class GalleryFilterControls(QObject):
-    """Maintain stable section headings and rank choices by the selected category counts."""
+    """A single native checkbox per key; the gallery model owns the mask."""
+
+    HEADINGS = ("Nhóm dấu hiệu", "Lý do chính · mỗi ảnh một lý do",
+                "Dấu hiệu · một ảnh có thể có nhiều")
 
     def __init__(self, window):
-        from .review_filters import HIDDEN_CODES, HIDDEN_GALLERY_SIGNS, LABELS, QUICK_FILTERS, SIGN_ALIASES
         super().__init__(window.detail_filter)
         self.window = window
         self.picker = window.detail_filter
-        self.source_model = QStandardItemModel(self.picker)
-        self.proxy_model = TagFilterProxy(self.picker)
-        self.proxy_model.setSourceModel(self.source_model)
-        self.picker.setModel(self.proxy_model)
-        self.popup_view = self.picker.view()
-        self.popup_view.setItemDelegate(TagCheckboxDelegate(self.popup_view))
-        self.popup_view.setTextElideMode(Qt.TextElideMode.ElideNone)
-        self.popup_view.installEventFilter(self)
-        self.popup_view.viewport().installEventFilter(self)
-        self._items = {}
-        self.labels = dict(window._issue_button_labels)
-        self.buttons = dict(window.issue_buttons)
+        self.any_button = window.issue_buttons["ANY"]
         self.category = None
-        self.chip_categories = {}
-        self.last_counts = {}
-        any_item = QStandardItem("Thêm bộ lọc…")
-        any_item.setData("ANY", Qt.ItemDataRole.UserRole)
-        any_item.setData(0, _FILTER_SECTION)
-        self.source_model.appendRow(any_item)
-        self._items["ANY"] = any_item
-        # Overview chips are broader predicates than tag/CODE in review_filters.
-        # Mirror their EXACT keys in the menu instead of aliasing their export masks.
-        self._add_heading("Lọc nhanh · giống thanh bên ngoài", 1)
-        for key, label in window._issue_button_labels.items():
-            if key != "ANY":
-                self._add_choice(key, label, section=1)
-        for kind, heading, section in (("why", "Lý do chính · mỗi ảnh một lý do", 2),
-                                       ("tag", "Dấu hiệu · một ảnh có thể có nhiều", 3)):
-            self._add_heading(heading, section)
-            for code in sorted(LABELS, key=LABELS.get):
-                if code in SIGN_ALIASES or (kind == "tag" and code in HIDDEN_CODES):
-                    continue
-                if code in HIDDEN_GALLERY_SIGNS and (kind == "tag" or code != "REPRESENTATIVE"):
-                    continue
-                label = "Chọn từ nhóm trùng" if code == "REPRESENTATIVE" else LABELS[code]
-                self._add_choice(f"{kind}/{code}", label, section=section)
-        for category, codes in QUICK_FILTERS.items():
-            for code in codes:
-                key = "tag/" + code
-                chip = action(LABELS[code], lambda checked=False, value=key: window.set_issue_filter(value), role="segment")
-                chip.setCheckable(True)
-                chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-                chip.setProperty("filterKey", key)
-                chip.hide()
-                window.quick_filter_strip.layout().addWidget(chip)
-                window.extra_signs.append(chip)
-                self.buttons[key] = chip
-                self.chip_categories[key] = category
-        self.proxy_model.sort(0)
-        for chip in window.issue_buttons.values():
-            chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            chip.setToolTip("Số ảnh riêng biệt trong mục đang chọn. Một ảnh có thể có nhiều dấu hiệu.")
-        self.checkboxes = {}
-        strip = window.quick_filter_strip.layout()
-        for key, chip in self.buttons.items():
-            if key == "ANY" or self.chip_categories.get(key, "KEEP") != "KEEP":
-                continue
-            check = QCheckBox()
-            check.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            check.setChecked(True)
-            check.setAccessibleName("Xuất ảnh · " + self.labels.get(key, key))
-            check.setToolTip("Bỏ tích để ẩn ảnh Đạt có dấu hiệu này và không COPY ảnh đó.")
-            check.toggled.connect(lambda included, k=key: self._toggle_exclusion(k, included))
-            check.hide()
-            strip.insertWidget(strip.indexOf(chip) + 1, check)
-            self.checkboxes[key] = check
-        self.reset_button = action("Đặt lại", lambda: self._set_exclusions(frozenset()), role="ghost")
-        self.reset_button.setAccessibleName("Đặt lại tag xuất ảnh Đạt")
+        self._rows = {}
+        self._visible_order = None
+        self.popup = QFrame(self.picker, Qt.WindowType.Popup)
+        self.popup.setObjectName("otisFilterPopup")
+        self.popup.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.popup.setStyleSheet("""
+            QFrame#otisFilterPopup { background:#20252d; border:1px solid #343b46; border-radius:6px; }
+            QWidget#otisFilterRows, QScrollArea#otisFilterScroll { background:#20252d; border:0; }
+            QLabel { color:#d6dce5; background:transparent; font:12px 'Segoe UI'; }
+            QLabel[filterHeading="true"] { color:#e8c986; font-weight:600; padding:5px 0; }
+            QLineEdit { background:#14171c; color:#e5e7eb; border:1px solid #505866; border-radius:4px; padding:6px; }
+            QCheckBox { color:#d6dce5; background:transparent; }
+        """)
+        layout = QVBoxLayout(self.popup)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Tìm tên bộ lọc...")
+        self.search.setAccessibleName("Tìm tên bộ lọc")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._render_popup)
+        layout.addWidget(self.search)
+        self.active_label = QLabel()
+        self.active_label.setWordWrap(True)
+        layout.addWidget(self.active_label)
+        scroll = QScrollArea()
+        scroll.setObjectName("otisFilterScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setStyleSheet("background:#20252d;")
+        body = QWidget()
+        body.setObjectName("otisFilterRows")
+        self.rows_body = body
+        self.rows_layout = QVBoxLayout(body)
+        self.rows_layout.setContentsMargins(0, 0, 5, 0)
+        self.rows_layout.setSpacing(4)
+        self.headings = []
+        for heading in self.HEADINGS:
+            label = QLabel(heading, body)
+            label.setProperty("filterHeading", True)
+            label.setWordWrap(True)
+            label.hide()
+            self.headings.append(label)
+        self.empty_label = QLabel("Không có bộ lọc phù hợp.", body)
+        self.empty_label.hide()
+        self.rows_layout.addStretch(1)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        self.escape = QShortcut(QKeySequence("Escape"), self.popup)
+        self.escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.escape.activated.connect(self.popup.hide)
+        self.picker.clicked.connect(self._show_popup)
+        self.reset_button = action("Đặt lại", self._reset, role="ghost")
+        self.reset_button.setAccessibleName("Đặt lại bộ lọc ảnh Đạt")
         self.reset_button.hide()
-        self.reset_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         window.issue_strip.layout().addWidget(self.reset_button)
 
-    def _set_exclusions(self, keys):
+    def _editable(self):
         w = self.window
-        if self.category != "KEEP" or not w.analysis_finished or w._history_loading:
+        return (w.model.active_filter == "KEEP" and w.analysis_finished
+                and not w._history_loading)
+
+    def _show_popup(self):
+        if self.popup.isVisible():
+            self.popup.hide()
+            return
+        if self.window.model.filter_index is None:
+            return
+        self._render_popup()
+        screen = self.picker.screen()
+        area = screen.availableGeometry()
+        width = min(480, max(1, area.width() - 16))
+        height = min(480, max(1, area.height() - 16))
+        self.popup.resize(width, height)
+        origin = self.picker.mapToGlobal(QPoint(0, 0))
+        x = max(area.left(), min(origin.x() + self.picker.width() - width,
+                                 area.right() - width + 1))
+        below = origin.y() + self.picker.height()
+        y = below if below + height <= area.bottom() + 1 else origin.y() - height
+        y = max(area.top(), min(y, area.bottom() - height + 1))
+        self.popup.move(x, y)
+        self.popup.show()
+        self.search.setFocus()
+
+    def _row_for(self, key):
+        if key in self._rows:
+            return self._rows[key]
+        frame, layout = row(spacing=6)
+        frame.setParent(self.rows_body)
+        name = QLabel()
+        name.setTextFormat(Qt.TextFormat.PlainText)
+        name.setWordWrap(True)
+        layout.addWidget(name, 1)
+        count = QLabel()
+        count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(count)
+        view = action("Xem", lambda checked=False, k=key: self._view_key(k), role="segment")
+        view.setCheckable(True)
+        view.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout.addWidget(view)
+        check = QCheckBox()
+        check.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        check.setToolTip("Bỏ tích để ẩn ảnh Đạt thuộc bộ lọc và không COPY ảnh đó.")
+        # clicked is a native user assignment; setChecked during refresh never changes the mask.
+        check.clicked.connect(lambda included, k=key: self._toggle_exclusion(k, included))
+        layout.addWidget(check)
+        self._rows[key] = (frame, name, count, view, check)
+        return self._rows[key]
+
+    def _view_key(self, key):
+        self.window.set_issue_filter(key)
+        self.popup.hide()
+
+    def _render_popup(self, *_):
+        from .review_filters import unified_filter_choices
+        w = self.window
+        index = w.model.filter_index
+        if index is None:
+            return
+        category = w.model.active_filter
+        selected = w.model.issue_filter
+        choices = unified_filter_choices(index, category, w.model.excluded_keep_keys,
+                                         selected, self.search.text())
+        order = tuple((c.section, c.key) for c in choices)
+        if order != self._visible_order:
+            for widget in [*self.headings, self.empty_label, *(r[0] for r in self._rows.values())]:
+                self.rows_layout.removeWidget(widget)
+                widget.hide()
+            last = None
+            for choice in choices:
+                if choice.section != last:
+                    heading = self.headings[choice.section]
+                    self.rows_layout.insertWidget(self.rows_layout.count() - 1, heading)
+                    heading.show()
+                    last = choice.section
+                frame = self._row_for(choice.key)[0]
+                self.rows_layout.insertWidget(self.rows_layout.count() - 1, frame)
+                frame.show()
+            if not choices:
+                self.rows_layout.insertWidget(0, self.empty_label)
+                self.empty_label.show()
+            self._visible_order = order
+        editable = self._editable()
+        for choice in choices:
+            _, name, count, view, check = self._rows[choice.key]
+            name.setText(choice.label)
+            count.setText(str(choice.count))
+            view.setChecked(choice.key == selected)
+            view.setAccessibleName("Xem " + choice.label)
+            check.setAccessibleName("Xuất ảnh · " + choice.label)
+            check.setVisible(category == "KEEP")
+            check.setEnabled(editable)
+            was = check.blockSignals(True)
+            check.setChecked(choice.included)
+            check.blockSignals(was)
+        active = "Mọi ảnh" if selected == "ANY" else selected
+        if selected != "ANY":
+            # Search must not hide the active-view information.
+            for choice in unified_filter_choices(index, category, w.model.excluded_keep_keys, selected):
+                if choice.key == selected:
+                    active = choice.label
+                    break
+        self.active_label.setText("Đang xem: " + active)
+
+    def _reset(self):
+        self.search.clear()
+        self._set_exclusions(frozenset(), reset_view=True)
+
+    def _set_exclusions(self, keys, *, reset_view=False):
+        w = self.window
+        if not self._editable():
             w._refresh_issue_counts()
             return
+        changed = keys != w.model.excluded_keep_keys
         w.model.set_excluded_keep_keys(keys)
+        # A mask action returns to the full eligible set, not a hidden positive view.
+        if (changed or reset_view) and w.model.issue_filter != "ANY":
+            w.set_issue_filter("ANY")
         w._refresh_issue_counts()
         w.otis_actions._refresh_outcomes()
         w.otis_actions._refresh_gates()
 
     def _toggle_exclusion(self, key, included):
-        keys = set(self.window.model.excluded_keep_keys)
-        if included:
-            keys.discard(key)
-        else:
-            keys.add(key)
-        self._set_exclusions(keys)
-
-    def eventFilter(self, watched, event):
-        if self.category == "KEEP":
-            typ = event.type()
-            if watched is self.popup_view.viewport() and typ in (
-                    QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick):
-                if event.button() == Qt.MouseButton.LeftButton:
-                    pos = event.position().toPoint()
-                    index = self.popup_view.indexAt(pos)
-                    included = index.data(_FILTER_INCLUDED)
-                    if included is not None and TagCheckboxDelegate.checkbox_rect(self.popup_view.visualRect(index)).contains(pos):
-                        if typ == QEvent.Type.MouseButtonRelease:
-                            self._toggle_exclusion(index.data(Qt.ItemDataRole.UserRole), not included)
-                        return True
-            if watched is self.popup_view and typ == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space:
-                index = self.popup_view.currentIndex()
-                included = index.data(_FILTER_INCLUDED)
-                if included is not None:
-                    self._toggle_exclusion(index.data(Qt.ItemDataRole.UserRole), not included)
-                    return True
-        return super().eventFilter(watched, event)
-
-    def _add_heading(self, label, section):
-        header = QStandardItem(label)
-        header.setEnabled(False)
-        header.setSelectable(False)
-        header.setData(section, _FILTER_SECTION)
-        self.source_model.appendRow(header)
-
-    def _add_choice(self, key, label, *, section=None):
-        item = QStandardItem(f"{label} · 0")
-        item.setData(key, Qt.ItemDataRole.UserRole)
-        item.setData(section if section is not None else (2 if key.startswith("why/") else 3), _FILTER_SECTION)
-        item.setData(label, _FILTER_LABEL)
-        item.setData(0, _FILTER_COUNT)
-        self._items[key] = item
-        self.labels[key] = label
-        self.source_model.appendRow(item)
-
-    def source_index_for(self, key):
-        item = self._items.get(key)
-        return item.index() if item is not None else QModelIndex()
-
-    def proxy_row_for(self, key):
-        return self.proxy_model.mapFromSource(self.source_index_for(key)).row()
+        from .review_filters import updated_filter_exclusions
+        self._set_exclusions(updated_filter_exclusions(
+            self.window.model.excluded_keep_keys, key, included))
 
     def select_key(self, key):
-        self.proxy_model.select(key)
-        self.picker.setCurrentIndex(max(0, self.proxy_row_for(key)))
-        active = self.labels.get(key, key)
-        tooltip = "Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu."
-        if key != "ANY":
-            tooltip += "\nĐang xem: " + active
-        self.picker.setToolTip(tooltip)
-        self.picker.setAccessibleDescription("Đang xem: " + active)
+        self.any_button.setChecked(key == "ANY")
+        self.reset_button.setEnabled(self._editable() and
+                                     (bool(self.window.model.excluded_keep_keys) or key != "ANY"))
+        self.picker.setToolTip("Tìm bộ lọc, xem ảnh theo dấu hiệu hoặc bỏ tích để loại khỏi COPY.")
+        if self.popup.isVisible():
+            self._render_popup()
 
     def refresh(self, category, index):
-        for key in sorted(index.extra_keys - self._items.keys()):
-            kind, code = key.split("/", 1)
-            label = ("Lý do · " if kind == "why" else "Dấu hiệu · ") + code
-            self._add_choice(key, label)
-        if self.category != category:
-            for key, owner in self.chip_categories.items():
-                self.buttons[key].setVisible(category == owner)
-            self.category = category
-        counts = index.counts[category]
+        from .review_filters import eligible_keep_ids
+        self.category = category
         excluded = self.window.model.excluded_keep_keys
-        # Only the overview label follows the export mask; tag and outcome counts
-        # stay anchored to the original result so excluded tags can be restored.
-        any_count = counts["ANY"]
+        any_count = index.counts[category]["ANY"]
         if category == "KEEP" and excluded:
-            from .review_filters import eligible_keep_ids
             any_count = len(eligible_keep_ids(index, excluded))
-        editable = category == "KEEP" and self.window.analysis_finished and not self.window._history_loading
-        self.proxy_model.set_exclusions(excluded if category == "KEEP" else ())
+        title = f"Mọi ảnh {any_count}"
+        self.any_button.setText(title)
+        self.any_button.setAccessibleName(title)
         self.reset_button.setVisible(category == "KEEP")
-        self.reset_button.setEnabled(editable and bool(excluded))
-        for key, label in self.labels.items():
-            count = any_count if key == "ANY" else counts[key]
-            checkbox_visible = editable and key != "ANY" and (count > 0 or key in excluded)
-            if (item := self._items.get(key)) is not None and key != "ANY":
-                included = key not in excluded if checkbox_visible else None
-                if item.data(_FILTER_INCLUDED) != included:
-                    item.setData(included, _FILTER_INCLUDED)
-                    item.setData("Tích để xuất ảnh · " + ("đang bật" if included else "đang tắt") if included is not None else "", Qt.ItemDataRole.AccessibleDescriptionRole)
-            if (check := self.checkboxes.get(key)) is not None:
-                check.setVisible(checkbox_visible)
-                was = check.blockSignals(True)
-                check.setChecked(key not in excluded)
-                check.blockSignals(was)
-            if self.last_counts.get(key) == count:
-                continue
-            self.last_counts[key] = count
-            if key != "ANY" and (item := self._items.get(key)) is not None:
-                item.setData(count, _FILTER_COUNT)
-                item.setText(f"{label} · {count}")
-            if key in self.buttons:
-                button = self.buttons[key]
-                title = f"{label} {count}"
-                button.setText(title)
-                button.setToolTip(title)
-                button.setAccessibleName(title)
-                button.setMinimumWidth(button.sizeHint().width())
-        # The button is fixed-width; the menu itself has space for full labels and checks.
-        metrics = self.popup_view.fontMetrics()
-        widest = max(metrics.horizontalAdvance(self.source_model.item(row).text())
-                     for row in range(self.source_model.rowCount()))
-        screen = self.picker.screen()
-        available = screen.availableGeometry().width() - 32 if screen else widest + 60
-        self.popup_view.setMinimumWidth(max(self.picker.width(), min(widest + 60, available)))
+        self.reset_button.setEnabled(self._editable() and
+                                     (bool(excluded) or self.window.model.issue_filter != "ANY"))
+        if category == "ALL" or not self.window.model.analyses:
+            self.popup.hide()
+        elif self.popup.isVisible():
+            self._render_popup()
 
 
 def make_toolbar(window, layout):
@@ -720,59 +660,49 @@ def make_toolbar(window, layout):
         window.all_btn.hide()
     else:
         segments(bar, [window.all_btn, window.review_btn, window.rej_btn, window.keep_btn])
-    window._issue_button_labels = {"ANY": "Mọi ảnh", "BLUR": "Mờ / rung", "EYES_CLOSED": "Mắt", "DUPLICATE": "Trùng / cùng khoảnh khắc"}
+    window._issue_button_labels = {"ANY": "Mọi ảnh"} if compact else {
+        "ANY": "Mọi ảnh", "BLUR": "Mờ / rung", "EYES_CLOSED": "Mắt",
+        "DUPLICATE": "Trùng / cùng khoảnh khắc"}
     window.issue_buttons = {
         code: action(label, lambda checked=False, value=code: window.set_issue_filter(value), role="segment")
         for code, label in window._issue_button_labels.items()
     }
     evidence = QHBoxLayout()
     controls.addLayout(evidence)
+    window.extra_signs = []
     if compact:
         window.issue_strip, issue_layout = row("otisSegments", margins=(2, 2, 2, 2))
         evidence.addWidget(window.issue_strip, 1)
-        quick_holder, quick_layout = row(spacing=0)
-        window.quick_filter_strip = segments(quick_layout, window.issue_buttons.values(), spacing=4)
-        quick_layout.addStretch(1)
-        quick_scroll = QScrollArea()
-        quick_scroll.setWidgetResizable(True)
-        quick_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        quick_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        quick_scroll.setStyleSheet("QScrollArea { background:transparent; border:0; }"
-                                   "QScrollBar:horizontal { height:8px; background:#171b21; }"
-                                   "QScrollBar::handle:horizontal { background:#454b55; min-width:24px; border-radius:4px; }"
-                                   "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }")
-        quick_scroll.setWidget(quick_holder)
-        issue_layout.addWidget(quick_scroll, 1)
-    else:
-        window.issue_strip = segments(evidence, window.issue_buttons.values())
-        window.quick_filter_strip = window.issue_strip
-    evidence_label = QLabel("Dấu hiệu")
-    evidence_label.setObjectName("otisMuted")
-    window.quick_filter_strip.layout().insertWidget(0, evidence_label)
-    window.issue_strip.setAccessibleName("Dấu hiệu trong nhóm ảnh đang xem")
-    window.detail_filter = FilterPicker() if compact else QComboBox()
-    window.detail_filter.setAccessibleName("Lọc theo lý do chính hoặc từng dấu hiệu")
-    if compact:
-        window.detail_filter.setFixedWidth(max(152, window.detail_filter.fontMetrics().horizontalAdvance(FilterPicker.CAPTION) + 44))
-    else:
-        window.detail_filter.setMaximumWidth(310)
-    window.detail_filter.setToolTip("Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu.")
-    window.detail_filter.activated.connect(lambda i: window.set_issue_filter(window.detail_filter.itemData(i) or "ANY"))
-    window.extra_signs = []
-    if compact:
+        any_button = window.issue_buttons["ANY"]
+        any_button.setCheckable(True)
+        any_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        issue_layout.addWidget(any_button)
+        issue_layout.addStretch(1)
+        window.detail_filter = action("Thêm bộ lọc…", role="default")
+        window.detail_filter.setFixedWidth(max(152, window.detail_filter.sizeHint().width() + 12))
+        window.detail_filter.setAccessibleName("Thêm bộ lọc")
         window.filter_controls = GalleryFilterControls(window)
-        chip_height = max(chip.sizeHint().height() for chip in window.filter_controls.buttons.values())
-        quick_scroll.setFixedHeight(chip_height + 6 + quick_scroll.horizontalScrollBar().sizeHint().height())
-    window.context_count = QLabel()
-    window.context_count.setObjectName("otisMuted")
-    if compact:
-        # Only the quick chips can scroll/shrink. Reset and picker stay at the right.
-        window.issue_strip.layout().addWidget(window.context_count)
-        window.issue_strip.layout().addWidget(window.detail_filter)
+        window.context_count = QLabel()
+        window.context_count.setObjectName("otisMuted")
+        issue_layout.addWidget(window.context_count)
+        issue_layout.addWidget(window.detail_filter)
     else:
+        # Preserve the legacy workflow's combo and quick chips.
+        window.issue_strip = segments(evidence, window.issue_buttons.values())
+        evidence_label = QLabel("Dấu hiệu")
+        evidence_label.setObjectName("otisMuted")
+        window.issue_strip.layout().insertWidget(0, evidence_label)
+        window.detail_filter = QComboBox()
+        window.detail_filter.setAccessibleName("Lọc theo lý do chính hoặc từng dấu hiệu")
+        window.detail_filter.setMaximumWidth(310)
+        window.detail_filter.setToolTip("Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu.")
+        window.detail_filter.activated.connect(lambda i: window.set_issue_filter(window.detail_filter.itemData(i) or "ANY"))
         window.issue_strip.layout().addWidget(window.detail_filter)
+        window.context_count = QLabel()
+        window.context_count.setObjectName("otisMuted")
         evidence.addWidget(window.context_count)
         evidence.addStretch()
+    window.issue_strip.setAccessibleName("Dấu hiệu trong nhóm ảnh đang xem")
     bar.addStretch()
     window.show_results_toggle = SwitchControl("Hiện kết quả lọc")
     window.show_results_toggle.setToolTip("Chỉ đổi hiển thị, không đổi kết quả phân tích")

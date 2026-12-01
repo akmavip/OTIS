@@ -221,3 +221,67 @@ class ReviewFilterIndex:
         if reason not in LABELS:
             self.extra_keys.add("why/" + reason)
         self.extra_keys.update("tag/" + code for code in signs if code not in LABELS)
+
+
+class UnifiedFilterChoice(NamedTuple):
+    key: str
+    section: int
+    label: str
+    count: int
+    included: bool
+
+
+def filter_search_text(value):
+    """Match Vietnamese names with or without tone marks, including đ."""
+    from unicodedata import normalize, combining
+    return "".join(c for c in normalize("NFD", value.casefold().replace("đ", "d"))
+                   if not combining(c))
+
+
+def unified_filter_choices(index, category, excluded_keys=(), selected_key="ANY", query=""):
+    """One presentation row per exact key; do not alias different predicates."""
+    counts = index.counts[category]
+    excluded = frozenset(excluded_keys) - {"ANY"} if category == "KEEP" else frozenset()
+    names = {
+        "BLUR": (0, "Mờ / rung · nhóm"),
+        "EYES_CLOSED": (0, "Mắt · nhóm"),
+        "DUPLICATE": (0, "Trùng / cùng khoảnh khắc"),
+    }
+    for kind, section in (("why", 1), ("tag", 2)):
+        for code, label in LABELS.items():
+            if code in SIGN_ALIASES or (kind == "tag" and code in HIDDEN_CODES):
+                continue
+            if code in HIDDEN_GALLERY_SIGNS and (kind == "tag" or code != "REPRESENTATIVE"):
+                continue
+            if code == "REPRESENTATIVE":
+                label = "Chọn từ nhóm trùng"
+            names[f"{kind}/{code}"] = (section, label)
+    for key in index.extra_keys | excluded | {selected_key}:
+        if key not in names and "/" in key:
+            kind, code = key.split("/", 1)
+            if kind in {"why", "tag"}:
+                names[key] = (1 if kind == "why" else 2, LABELS.get(code, code))
+    terms = filter_search_text(query).split()
+    choices = []
+    for key, (section, label) in names.items():
+        count = counts[key]
+        if count <= 0 and key != selected_key and key not in excluded:
+            continue
+        # Distinguish exact reasons from similarly named signs and overview groups.
+        if section == 1:
+            label += " · lý do chính"
+        searchable = filter_search_text(f"{label} {key.replace('/', ' ').replace('_', ' ')}")
+        if all(term in searchable for term in terms):
+            choices.append(UnifiedFilterChoice(key, section, label, count, key not in excluded))
+    return tuple(sorted(choices, key=lambda r: (r.section, -r.count, r.label.casefold(), r.key)))
+
+
+def updated_filter_exclusions(excluded_keys, key, included):
+    """An explicit checkbox assignment, not a toggle inferred from stale state."""
+    keys = set(excluded_keys) - {"ANY"}
+    if key != "ANY":
+        if included:
+            keys.discard(key)
+        else:
+            keys.add(key)
+    return frozenset(keys)
