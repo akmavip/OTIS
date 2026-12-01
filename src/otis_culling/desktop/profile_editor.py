@@ -178,7 +178,9 @@ class ProfileController:
         layout.addWidget(self.status)
         self.pending_status = QLabel()
         layout.addWidget(self.pending_status)
-        self.history = button("", self.show_snapshot)
+        # The active/pending labels already show the Gu and mode.
+        self.history = button("Chi tiết", self.show_snapshot)
+        self.history.setAccessibleName("Xem cấu hình của kết quả đang hiện")
         self.archived = None
         self._has_active_policy = False
         self._running_policy = None
@@ -284,17 +286,16 @@ class ProfileController:
         self._running_policy = None
         self._run_pending = False
         if saved:
-            self.history.setText(f"Phiên: {saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
+            detail = f"{saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}"
             if "moment_style" not in saved.get("params", {}):
-                self.history.setText(self.history.text() + " · Chưa lọc theo khoảnh khắc")
+                detail += " · Chưa lọc theo khoảnh khắc"
             template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
                                         variant_policy_version=saved.get("variant_policy_version", 0),
                                         less_review_policy_version=saved.get("less_review_policy_version", 0),
                                         include_delivery="delivery_context_version" in saved)
-            self.history.setToolTip("\n".join(describe_diff(template, saved)) or "Thông số gốc OTIS")
+            self.history.setToolTip(detail + "\n" + ("\n".join(describe_diff(template, saved)) or "Thông số gốc OTIS"))
         else:
-            self.history.setText("Phiên cũ · Chưa lọc theo khoảnh khắc")
-            self.history.setToolTip("")
+            self.history.setToolTip("Phiên cũ · Chưa lọc theo khoảnh khắc")
         self.history.show()
         self.update_status()
 

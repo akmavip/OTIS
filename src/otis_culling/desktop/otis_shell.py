@@ -9,8 +9,8 @@ from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QSt
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QHBoxLayout, QLabel, QLineEdit,
-    QProgressBar, QPushButton, QSizePolicy, QSlider, QStackedLayout, QTreeView,
-    QStyle, QStyleOptionButton, QStyleOptionViewItem, QStyledItemDelegate,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedLayout, QTreeView,
+    QStyle, QStyleOptionButton, QStyleOptionComboBox, QStyleOptionViewItem, QStylePainter, QStyledItemDelegate,
     QVBoxLayout, QWidget,
 )
 
@@ -475,6 +475,20 @@ class TagCheckboxDelegate(QStyledItemDelegate):
         widget.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, checkbox, painter, widget)
 
 
+class FilterPicker(QComboBox):
+    """Keep the compact menu caption stable while retaining its actual selected key."""
+
+    CAPTION = "Thêm bộ lọc…"
+
+    def paintEvent(self, event):
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        option.currentText = self.CAPTION
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+
+
 class GalleryFilterControls(QObject):
     """Maintain stable section headings and rank choices by the selected category counts."""
 
@@ -489,10 +503,11 @@ class GalleryFilterControls(QObject):
         self.picker.setModel(self.proxy_model)
         self.popup_view = self.picker.view()
         self.popup_view.setItemDelegate(TagCheckboxDelegate(self.popup_view))
+        self.popup_view.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.popup_view.installEventFilter(self)
         self.popup_view.viewport().installEventFilter(self)
         self._items = {}
-        self.labels = {}
+        self.labels = dict(window._issue_button_labels)
         self.buttons = dict(window.issue_buttons)
         self.category = None
         self.chip_categories = {}
@@ -502,40 +517,45 @@ class GalleryFilterControls(QObject):
         any_item.setData(0, _FILTER_SECTION)
         self.source_model.appendRow(any_item)
         self._items["ANY"] = any_item
-        for kind, heading in (("why", "Lý do chính · mỗi ảnh một lý do"), ("tag", "Dấu hiệu · một ảnh có thể có nhiều")):
-            header = QStandardItem(heading)
-            header.setEnabled(False)
-            header.setSelectable(False)
-            header.setData(1 if kind == "why" else 2, _FILTER_SECTION)
-            self.source_model.appendRow(header)
+        # Overview chips are broader predicates than tag/CODE in review_filters.
+        # Mirror their EXACT keys in the menu instead of aliasing their export masks.
+        self._add_heading("Lọc nhanh · giống thanh bên ngoài", 1)
+        for key, label in window._issue_button_labels.items():
+            if key != "ANY":
+                self._add_choice(key, label, section=1)
+        for kind, heading, section in (("why", "Lý do chính · mỗi ảnh một lý do", 2),
+                                       ("tag", "Dấu hiệu · một ảnh có thể có nhiều", 3)):
+            self._add_heading(heading, section)
             for code in sorted(LABELS, key=LABELS.get):
                 if code in SIGN_ALIASES or (kind == "tag" and code in HIDDEN_CODES):
                     continue
                 if code in HIDDEN_GALLERY_SIGNS and (kind == "tag" or code != "REPRESENTATIVE"):
                     continue
                 label = "Chọn từ nhóm trùng" if code == "REPRESENTATIVE" else LABELS[code]
-                self._add_choice(f"{kind}/{code}", label)
+                self._add_choice(f"{kind}/{code}", label, section=section)
         for category, codes in QUICK_FILTERS.items():
             for code in codes:
                 key = "tag/" + code
                 chip = action(LABELS[code], lambda checked=False, value=key: window.set_issue_filter(value), role="segment")
                 chip.setCheckable(True)
+                chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
                 chip.setProperty("filterKey", key)
                 chip.hide()
-                window.issue_strip.layout().addWidget(chip)
+                window.quick_filter_strip.layout().addWidget(chip)
                 window.extra_signs.append(chip)
                 self.buttons[key] = chip
                 self.chip_categories[key] = category
         self.proxy_model.sort(0)
-        self.labels.update(window._issue_button_labels)
         for chip in window.issue_buttons.values():
+            chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             chip.setToolTip("Số ảnh riêng biệt trong mục đang chọn. Một ảnh có thể có nhiều dấu hiệu.")
         self.checkboxes = {}
-        strip = window.issue_strip.layout()
+        strip = window.quick_filter_strip.layout()
         for key, chip in self.buttons.items():
             if key == "ANY" or self.chip_categories.get(key, "KEEP") != "KEEP":
                 continue
             check = QCheckBox()
+            check.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             check.setChecked(True)
             check.setAccessibleName("Xuất ảnh · " + self.labels.get(key, key))
             check.setToolTip("Bỏ tích để ẩn ảnh Đạt có dấu hiệu này và không COPY ảnh đó.")
@@ -546,7 +566,8 @@ class GalleryFilterControls(QObject):
         self.reset_button = action("Đặt lại", lambda: self._set_exclusions(frozenset()), role="ghost")
         self.reset_button.setAccessibleName("Đặt lại tag xuất ảnh Đạt")
         self.reset_button.hide()
-        strip.addWidget(self.reset_button)
+        self.reset_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        window.issue_strip.layout().addWidget(self.reset_button)
 
     def _set_exclusions(self, keys):
         w = self.window
@@ -587,10 +608,17 @@ class GalleryFilterControls(QObject):
                     return True
         return super().eventFilter(watched, event)
 
-    def _add_choice(self, key, label):
+    def _add_heading(self, label, section):
+        header = QStandardItem(label)
+        header.setEnabled(False)
+        header.setSelectable(False)
+        header.setData(section, _FILTER_SECTION)
+        self.source_model.appendRow(header)
+
+    def _add_choice(self, key, label, *, section=None):
         item = QStandardItem(f"{label} · 0")
         item.setData(key, Qt.ItemDataRole.UserRole)
-        item.setData(1 if key.startswith("why/") else 2, _FILTER_SECTION)
+        item.setData(section if section is not None else (2 if key.startswith("why/") else 3), _FILTER_SECTION)
         item.setData(label, _FILTER_LABEL)
         item.setData(0, _FILTER_COUNT)
         self._items[key] = item
@@ -607,6 +635,12 @@ class GalleryFilterControls(QObject):
     def select_key(self, key):
         self.proxy_model.select(key)
         self.picker.setCurrentIndex(max(0, self.proxy_row_for(key)))
+        active = self.labels.get(key, key)
+        tooltip = "Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu."
+        if key != "ANY":
+            tooltip += "\nĐang xem: " + active
+        self.picker.setToolTip(tooltip)
+        self.picker.setAccessibleDescription("Đang xem: " + active)
 
     def refresh(self, category, index):
         for key in sorted(index.extra_keys - self._items.keys()):
@@ -651,13 +685,17 @@ class GalleryFilterControls(QObject):
             if key in self.buttons:
                 button = self.buttons[key]
                 title = f"{label} {count}"
-                text = label
-                if key in self.chip_categories:
-                    metrics = button.fontMetrics()
-                    text = metrics.elidedText(label, Qt.TextElideMode.ElideRight, 126 - metrics.horizontalAdvance(f" {count}"))
-                    button.setToolTip(title)
-                button.setText(f"{text} {count}")
+                button.setText(title)
+                button.setToolTip(title)
                 button.setAccessibleName(title)
+                button.setMinimumWidth(button.sizeHint().width())
+        # The button is fixed-width; the menu itself has space for full labels and checks.
+        metrics = self.popup_view.fontMetrics()
+        widest = max(metrics.horizontalAdvance(self.source_model.item(row).text())
+                     for row in range(self.source_model.rowCount()))
+        screen = self.picker.screen()
+        available = screen.availableGeometry().width() - 32 if screen else widest + 60
+        self.popup_view.setMinimumWidth(max(self.picker.width(), min(widest + 60, available)))
 
 
 def make_toolbar(window, layout):
@@ -689,24 +727,52 @@ def make_toolbar(window, layout):
     }
     evidence = QHBoxLayout()
     controls.addLayout(evidence)
-    window.issue_strip = segments(evidence, window.issue_buttons.values())
+    if compact:
+        window.issue_strip, issue_layout = row("otisSegments", margins=(2, 2, 2, 2))
+        evidence.addWidget(window.issue_strip, 1)
+        quick_holder, quick_layout = row(spacing=0)
+        window.quick_filter_strip = segments(quick_layout, window.issue_buttons.values(), spacing=4)
+        quick_layout.addStretch(1)
+        quick_scroll = QScrollArea()
+        quick_scroll.setWidgetResizable(True)
+        quick_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        quick_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        quick_scroll.setStyleSheet("QScrollArea { background:transparent; border:0; }"
+                                   "QScrollBar:horizontal { height:8px; background:#171b21; }"
+                                   "QScrollBar::handle:horizontal { background:#454b55; min-width:24px; border-radius:4px; }"
+                                   "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }")
+        quick_scroll.setWidget(quick_holder)
+        issue_layout.addWidget(quick_scroll, 1)
+    else:
+        window.issue_strip = segments(evidence, window.issue_buttons.values())
+        window.quick_filter_strip = window.issue_strip
     evidence_label = QLabel("Dấu hiệu")
     evidence_label.setObjectName("otisMuted")
-    window.issue_strip.layout().insertWidget(0, evidence_label)
+    window.quick_filter_strip.layout().insertWidget(0, evidence_label)
     window.issue_strip.setAccessibleName("Dấu hiệu trong nhóm ảnh đang xem")
-    window.detail_filter = QComboBox()
+    window.detail_filter = FilterPicker() if compact else QComboBox()
     window.detail_filter.setAccessibleName("Lọc theo lý do chính hoặc từng dấu hiệu")
-    window.detail_filter.setMaximumWidth(310)
+    if compact:
+        window.detail_filter.setFixedWidth(max(152, window.detail_filter.fontMetrics().horizontalAdvance(FilterPicker.CAPTION) + 44))
+    else:
+        window.detail_filter.setMaximumWidth(310)
     window.detail_filter.setToolTip("Mỗi ảnh có một lý do chính. Một ảnh có thể có nhiều dấu hiệu.")
     window.detail_filter.activated.connect(lambda i: window.set_issue_filter(window.detail_filter.itemData(i) or "ANY"))
     window.extra_signs = []
     if compact:
         window.filter_controls = GalleryFilterControls(window)
-    window.issue_strip.layout().addWidget(window.detail_filter)
+        chip_height = max(chip.sizeHint().height() for chip in window.filter_controls.buttons.values())
+        quick_scroll.setFixedHeight(chip_height + 6 + quick_scroll.horizontalScrollBar().sizeHint().height())
     window.context_count = QLabel()
     window.context_count.setObjectName("otisMuted")
-    evidence.addWidget(window.context_count)
-    evidence.addStretch()
+    if compact:
+        # Only the quick chips can scroll/shrink. Reset and picker stay at the right.
+        window.issue_strip.layout().addWidget(window.context_count)
+        window.issue_strip.layout().addWidget(window.detail_filter)
+    else:
+        window.issue_strip.layout().addWidget(window.detail_filter)
+        evidence.addWidget(window.context_count)
+        evidence.addStretch()
     bar.addStretch()
     window.show_results_toggle = SwitchControl("Hiện kết quả lọc")
     window.show_results_toggle.setToolTip("Chỉ đổi hiển thị, không đổi kết quả phân tích")

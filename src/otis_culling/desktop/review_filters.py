@@ -161,6 +161,10 @@ def indexed_photo(record):
     signs = tags(record, reason=reason) - HIDDEN_GALLERY_SIGNS
     keys = {"ANY", "why/" + reason, *(canonical(c) for c in record.decision.issues)}
     keys.update("tag/" + code for code in signs)
+    # The aggregate variant filter also includes scene pairs needing comparison.
+    # Only membership changes: signs are used by the actual photo/card badges.
+    if record.quality_evidence.get("burst_v3", {}).get("state") == "REVIEW":
+        keys.add("tag/VARIANT")
     keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))
     return IndexedPhoto(category, frozenset(keys), frozenset(signs))
 

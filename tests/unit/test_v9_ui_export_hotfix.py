@@ -199,3 +199,76 @@ def test_tag_exclusion_export_exact_ids_and_revalidation():
     with pytest.raises(ValueError):
         select_export_records(changed, keep=True, excluded_keys=keys, expected_keep_ids=ids)
     assert rows == before
+
+
+def test_aggregate_variant_filter_only():
+    """Aggregate gallery/KEEP-export membership without changing displayed signs."""
+    from pathlib import Path
+    from otis_culling.core import PhotoAsset, PhotoDecision, record_outcome
+    from otis_culling.engine import PhotoAnalysis
+    from otis_culling.culling.scenes import relation_label
+    from otis_culling.desktop.review_filters import (
+        HIDDEN_GALLERY_SIGNS, ReviewFilterIndex, eligible_keep_ids, indexed_photo,
+        select_export_records, tags, primary_reason,
+    )
+
+    root = Path("synthetic")
+    policy = factory_snapshot("less_review", policy_version=1)
+
+    def row(key, *, state=None, region=None, action="keep", issues=(), winning="NO_ISSUE"):
+        asset = PhotoAsset(key, root / (key + ".jpg"), root, key + ".jpg")
+        decision = PhotoDecision(key, set(issues), action == "keep", revision=7)
+        evidence = {"policy_result": {"action": action, "winning": winning, "profile": policy}}
+        if state is not None:
+            evidence["burst_v3"] = {"state": state, "region": region}
+        return PhotoAnalysis(asset, decision, quality_evidence=evidence, workflow_version=3)
+
+    variant_regions = ("body", "left_hand", "right_hand", "face", "frame", "other")
+    variants = [row(region, state="VARIANT", region=region) for region in variant_regions]
+    scene_review = row("scene_review", state="REVIEW", region="body", issues=("BLUR",))
+    existing_sign = row("existing_sign", issues=("VARIANT",))
+    plain = row("plain")
+    unrelated = row("unrelated_review", winning="SIMILAR_REVIEW")
+    scene = row("scene", state="SCENE")
+    confirmed = row("confirmed", state="CONFIRMED")
+    rejected = row("rejected", state="REVIEW", action="reject", winning="BLUR")
+    reviewing = row("reviewing", state="REVIEW", action="review", winning="SIMILAR_REVIEW")
+    rows = [*variants, scene_review, existing_sign, plain, unrelated, scene, confirmed, rejected, reviewing]
+    # Relation labels only rely on real display metadata; CONFIRMED without a
+    # representative is an intentionally incomplete negative for membership.
+    before = deepcopy(rows)
+    labels = [relation_label(r) for r in [*variants, scene_review]]
+    assert labels == ["Khác dáng thân", "Khác tay trái", "Khác tay phải",
+                      "Khác nét mặt", "Khác bố cục", "Cùng cảnh · cách chụp khác",
+                      "Cùng cảnh · cần so"]
+    index = ReviewFilterIndex()
+    for r in rows:
+        index.update(r)
+    key = "tag/VARIANT"
+    included = frozenset([*variant_regions, "scene_review", "existing_sign"])
+    expected = frozenset({"plain", "unrelated_review", "scene", "confirmed"})
+    assert index.counts["KEEP"][key] == len(included)
+    assert index.counts["KEEP"]["ANY"] == len(included | expected)
+    assert index.counts["REVIEW"][key] == index.counts["REJECT"][key] == 1
+    assert {a for a, entry in index.photos.items() if entry.category == "KEEP" and key in entry.keys} == included
+    for r in rows:
+        entry = indexed_photo(r)
+        assert entry.signs == tags(r, reason=primary_reason(r)) - HIDDEN_GALLERY_SIGNS
+    assert "VARIANT" not in index.photos["scene_review"].signs
+    assert "SIMILAR_REVIEW" in index.photos["scene_review"].signs
+    assert [relation_label(r) for r in [*variants, scene_review]] == labels
+    assert eligible_keep_ids(index, {key}) == expected
+    assert eligible_keep_ids(index, {key, "BLUR"}) == expected
+    assert eligible_keep_ids(index, set()) == included | expected
+    assert {r.asset.asset_id for r in select_export_records(rows, keep=True, excluded_keys={key},
+                                                            expected_keep_ids=expected)} == expected
+    assert select_export_records(rows, keep=False, excluded_keys={key}) == [rejected]
+    assert rows == before
+    # A changed saved relation must invalidate the frozen COPY scope.
+    changed = deepcopy(rows)
+    changed[0].quality_evidence["burst_v3"]["state"] = "SCENE"
+    with pytest.raises(ValueError):
+        select_export_records(changed, keep=True, excluded_keys={key}, expected_keep_ids=expected)
+    index.update(changed[0])
+    assert index.counts["KEEP"][key] == len(included) - 1
+    assert eligible_keep_ids(index, {key}) == expected | {variant_regions[0]}
