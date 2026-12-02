@@ -171,6 +171,36 @@ def write_json(path, value):
             sleep(0.02)
 
 
+class TelemetryPublisher:
+    """Best-effort monitoring, separate from the worker and catalog transaction.
+
+    Only the offscreen runner owns these report destinations. A locked or
+    unavailable monitoring file must not cancel a live analysis.
+    """
+    def __init__(self, root):
+        self.root = root
+        self.failures = {}
+        self.last_errors = {}
+        self.health = dict(failures=self.failures, last_errors=self.last_errors)
+
+    def publish(self, name, value):
+        try:
+            write_json(self.root / name, value)
+            return True
+        except (OSError, ValueError, TypeError) as exc:
+            # At most three fixed destination names, with bounded diagnostics.
+            self.failures[name] = self.failures.get(name, 0) + 1
+            self.last_errors[name] = f"{type(exc).__name__}:{exc}"[:1024]
+            return False
+
+    def terminal(self, report):
+        # Keep the compatibility report, but do not depend on its sharing lock.
+        # A separate terminal receipt is authoritative when that file is locked.
+        primary = self.publish("report.json", report)
+        final = self.publish("report-final.json", report)
+        return primary or final
+
+
 def read_json(path, max_bytes=1024 * 1024):
     with path.open("rb") as stream:
         data = stream.read(max_bytes + 1)
@@ -232,10 +262,11 @@ def run_scenario(scenario, root, data_dir):
             self.last_heartbeat = 0.0
             self.last_command = -1
             self.closing = False
+            self.telemetry = TelemetryPublisher(root)
             self.report = dict(schema=1, run_id=scenario["run_id"], started_epoch=time(),
                                platform=app.platformName(), data_dir=str(data_dir),
                                model_dir=str(model_directory()), build=timing.build_identity(),
-                               actions=[], analysis=[], state=self.state)
+                               actions=[], analysis=[], state=self.state, telemetry=self.telemetry.health)
             self.poll = QTimer(w)
             self.poll.setInterval(200)
             self.poll.timeout.connect(self.tick)
@@ -247,20 +278,20 @@ def run_scenario(scenario, root, data_dir):
             self.heartbeat(force=True)
             QTimer.singleShot(0, self.tick)
 
-        def heartbeat(self, force=False):
+        def heartbeat(self, force=False, *, publish_report=True):
             now = monotonic()
             if not force and now - self.last_heartbeat < 5:
                 return
             self.last_heartbeat = now
             worker = w._analysis_worker
-            write_json(root / "progress.json", dict(
+            self.telemetry.publish("progress.json", dict(
                 state=self.state, step=self.index, steps=len(self.steps),
                 elapsed_s=round(now-self.started, 3), processed=w.live_analyzed_count,
                 discovered=w._found_count, phase=w.phase_label.text(), status=w.status_label.text(),
                 catalog_run_id=w._active_catalog_run_id,
                 paused=bool(worker and worker.is_paused), error=self.error))
-            if force:
-                write_json(root / "report.json", self.report)
+            if force and publish_report:
+                self.telemetry.publish("report.json", self.report)
 
         def finish(self, state, error=None):
             if self.closing:
@@ -268,11 +299,7 @@ def run_scenario(scenario, root, data_dir):
             self.state, self.error, self.closing = state, error, True
             self.report.update(state=state, error=error, clean_close=False)
             w.close()  # Existing cooperative worker drain and catalog close.
-            try:
-                self.heartbeat(force=True)
-            except (OSError, ValueError) as exc:
-                self.state, self.error = "FAIL", f"REPORT_WRITE_FAILED:{type(exc).__name__}:{exc}"
-                self.report.update(state=self.state, error=self.error)
+            self.heartbeat(force=True)
 
         def finish_close(self):
             if not w._review_history_closed:
@@ -281,12 +308,21 @@ def run_scenario(scenario, root, data_dir):
             self.modal_poll.stop()
             self.report.update(ended_epoch=time(), elapsed_s=round(monotonic()-self.started, 3),
                                clean_close=True)
+            durable = False
             try:
-                self.heartbeat(force=True)
-            except (OSError, ValueError):
-                self.state = "FAIL"
+                self.heartbeat(force=True, publish_report=False)
+                durable = self.telemetry.terminal(self.report)
+                if not durable:
+                    # A committed business run without final evidence is not
+                    # a successful automation verification.
+                    self.state, self.error = "FAIL", "TERMINAL_REPORT_UNAVAILABLE"
+                    self.report.update(state=self.state, error=self.error)
+                    try:
+                        print(self.error, file=sys.stderr, flush=True)
+                    except OSError:
+                        pass
             finally:
-                app.exit(0 if self.state == "PASS" else 1)
+                app.exit(0 if self.state == "PASS" and durable else 1)
 
         def handle_modal(self):
             if not self.busy:

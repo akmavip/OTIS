@@ -1,0 +1,9 @@
+# Single hotfix checkpoint
+G0/G1: PLAN_CONTRACT_ACK=v1.1; D001–D016, explicit scoped D004/D005/D011 exception. Read AGENTS, all engineering-contract files and V11.1 master/checkpoint. Clean v9/update HEAD 2aa5f29, upstream origin/v9/update; build --check PASS; failed run confirmed on correct PC. Owner authorized hotfix + fresh one 576 RAW album. DEV_CANDIDATE, no push/handoff. G2/G3/G4/G5 pending.
+
+
+## G2/G3 verification
+- Actual Win32 CreateFileW reader without FILE_SHARE_DELETE reproduces original atomic replace failure WinError 5; previous JSON remains readable; recovery after CloseHandle succeeds.
+- Scoped TelemetryPublisher: monitoring I/O and serialization failures counted without stopping worker/scenario; existing atomic writer and bounded short retry retained. report-final.json independent terminal receipt; at least one durable terminal report needed for exit0, both unavailable => exit1, app.exit in finally. Existing worker/catalog errors, cancel/timeout, engine, Gu, GPU, cache, and model paths unchanged.
+- Final six focused tests passed on Windows in 0.61s (real progress/report lock, recovery, simulated I/O and both terminal sinks unavailable); AST and git diff --check PASS. ADD-only self-review: I/O/exception, resource cleanup, concurrency, bounded retry, path ownership, validation/serialization, terminal false success and Qt lifecycle applicable; corrected duplicate terminal publication and retained finally exit. Native/model/C/C++ checkers N/A; full Coverity inventory/engine unavailable, no server scan/PASS claim. Architecture remains opt-in desktop adapter.
+- G4/G5 pending: new DEV build with existing pinned DML overlay/shared models, one approved isolated fresh 576 RAW run. Retain failed 105/576 attempt and all previous evidence. Expected QA path build/v11.1-qa/raw576-hotfix; run path build/v11.1-runs/v111-hotfix-fresh-raw576-20261202. No push/handoff.

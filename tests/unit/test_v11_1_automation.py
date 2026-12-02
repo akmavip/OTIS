@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from otis_culling.desktop.offscreen_automation import isolate, prepare_run, validate_scenario
+from otis_culling.desktop import offscreen_automation as automation
+from otis_culling.desktop.offscreen_automation import (
+    TelemetryPublisher, isolate, prepare_run, validate_scenario, write_json,
+)
 
 
 def scenario(*steps, run_id="qa"):
@@ -56,3 +59,83 @@ def test_isolation(monkeypatch, tmp_path):
     assert os.environ["LOCALAPPDATA"] == str(data.parent)
     assert os.environ["QT_QPA_PLATFORM"] == "offscreen"
     assert Path(os.environ["OTIS_CULLING_TIMING_LOG"]).parent == tmp_path
+
+
+
+def test_telemetry_io_failure_is_nonfatal(monkeypatch, tmp_path):
+    original = automation.write_json
+    publisher = TelemetryPublisher(tmp_path)
+    progress = tmp_path / "progress.json"
+    write_json(progress, {"processed": 1})
+
+    def deny_progress(path, value):
+        if path == progress:
+            raise PermissionError("simulated sharing violation")
+        return original(path, value)
+
+    monkeypatch.setattr(automation, "write_json", deny_progress)
+    assert not publisher.publish("progress.json", {"processed": 2})
+    assert automation.read_json(progress) == {"processed": 1}
+    assert publisher.publish("report.json", {"state": "RUNNING"})
+    assert publisher.health["failures"] == {"progress.json": 1}
+    monkeypatch.setattr(automation, "write_json", original)
+    assert publisher.publish("progress.json", {"processed": 3})
+    assert automation.read_json(progress) == {"processed": 3}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows sharing semantics")
+def test_telemetry_windows_lock_and_terminal_receipt(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    close = kernel32.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+
+    publisher = TelemetryPublisher(tmp_path)
+    progress, report = tmp_path / "progress.json", tmp_path / "report.json"
+    write_json(progress, {"processed": 1})
+    write_json(report, {"state": "RUNNING"})
+    handles = []
+    try:
+        for path in (progress, report):
+            # GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, no SHARE_DELETE.
+            handle = create(str(path), 0x80000000, 3, None, 3, 0x80, None)
+            if handle == ctypes.c_void_p(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            handles.append(handle)
+        assert not publisher.publish("progress.json", {"processed": 2})
+        assert automation.read_json(progress) == {"processed": 1}
+        terminal = {"state": "PASS", "clean_close": True,
+                    "telemetry": publisher.health}
+        assert publisher.terminal(terminal)
+        assert automation.read_json(report) == {"state": "RUNNING"}
+        saved = automation.read_json(tmp_path / "report-final.json")
+        assert saved["state"] == "PASS"
+        assert saved["clean_close"] is True
+        assert saved["telemetry"]["failures"] == {
+            "progress.json": 1, "report.json": 1}
+    finally:
+        for handle in handles:
+            close(handle)
+    assert publisher.publish("progress.json", {"processed": 3})
+    assert automation.read_json(progress) == {"processed": 3}
+
+
+def test_terminal_evidence_failure_is_not_success(monkeypatch, tmp_path):
+    publisher = TelemetryPublisher(tmp_path)
+
+    def unavailable(path, value):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(automation, "write_json", unavailable)
+    assert not publisher.terminal({"state": "PASS", "clean_close": True})
+    assert publisher.health["failures"] == {
+        "report.json": 1, "report-final.json": 1}
+    assert not (tmp_path / "report-final.json").exists()
