@@ -23,7 +23,27 @@ def upright_size(width: int, height: int, orientation: int | None) -> tuple[int,
 
 
 def inspect_raw_capture(path: Path, fallback_mtime: float) -> ExifObservation | None:
-    """Header-only compatible reader; unsupported RAW remains weak ordering."""
+    """Header-only RAW reader; preserve trustworthy original clock and geometry."""
+    from .raw_header import read_tiff_raw, raw_geometry
+    try:
+        exif, camera = read_tiff_raw(path)
+        geometry = raw_geometry(exif, camera)
+        for tags in (exif, camera):
+            serial = tags.get(42033)
+            if isinstance(serial, str) and not serial.strip().strip("0"):
+                tags.pop(42033, None)
+            tags.pop(37393, None)
+        from .capture_timeline import capture_clock
+        clock = capture_clock(exif, camera)
+        if clock:
+            utc = clock["kind"] == "UTC"
+            captured = datetime.fromtimestamp(clock["seconds"] if utc else fallback_mtime, timezone.utc)
+            width, height, orientation = geometry or (0, 0, exif.get(274))
+            return ExifObservation(width, height, orientation, captured,
+                                   "EXIF" if utc else "FALLBACK_MTIME", clock)
+    except (OSError, ValueError, TypeError, RuntimeError, OverflowError):
+        pass
+    # Other supported camera formats retain the old reader and safe fallback.
     try:
         with Image.open(path) as image:
             # No full decode and no file writes. Only original capture tags.
@@ -41,7 +61,7 @@ def inspect_raw_capture(path: Path, fallback_mtime: float) -> ExifObservation | 
             utc=clock["kind"]=="UTC"
             captured=datetime.fromtimestamp(clock["seconds"] if utc else fallback_mtime,timezone.utc)
             orientation=exif.get(274)
-            return ExifObservation(image.width,image.height,orientation,captured,
+            return ExifObservation(0,0,orientation,captured,
                                    "EXIF" if utc else "FALLBACK_MTIME",clock)
     except (OSError,ValueError,TypeError,RuntimeError,OverflowError,SyntaxError,Image.DecompressionBombError):
         return None

@@ -99,6 +99,14 @@ def _refresh_source_metadata(asset, fingerprints, frame_size, workflow_version, 
             from .diagnostics import timing
             header=inspect_raw_capture(asset.path,timestamp)
             if header is not None:
+                from .sources.exif import upright_size
+                if header.width > 0 and header.height > 0:
+                    width,height=upright_size(header.width,header.height,header.orientation)
+                    measured=replace(measured,width=width,height=height,source_dimensions_known=True)
+                timing.mark("RAW_METADATA_OK", source_dimensions_known=measured.source_dimensions_known,
+                            source_width=measured.width,source_height=measured.height,
+                            frame_width=frame_size[0],frame_height=frame_size[1],
+                            clock_kind=header.capture_clock.get("kind") if header.capture_clock else None)
                 return replace(measured,captured_at=header.captured_at_utc.timestamp(),
                                timestamp_confidence=header.timestamp_confidence,capture_clock=header.capture_clock)
             timing.mark("RAW_METADATA_BLOCKED",reason="HEADER_CLOCK_UNAVAILABLE")
@@ -208,7 +216,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     family = (asset.path, *asset.companions)
     from .diagnostics import timing
     def measured(stage,fn,*args,**kwargs):
-        if timing.current_shoot_trace() is not None:
+        if timing.current_shoot_trace() is not None or timing.capture_enabled():
             return timing.measure_call(stage,fn,*args,**kwargs)
         return fn(*args,**kwargs)
 
@@ -290,10 +298,19 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 if prepared is not None:
                     timing.mark("R3_PREFETCH_CONSUME", asset_id=asset.asset_id, hit=False,
                                 reason="FAMILY_MISMATCH")
-            if strategy is not None and strategy.auto and (asset.path.suffix.lower() in {".jpg",".jpeg"} or (selector_version==4 and strategy.compatible_media and asset.media_type!="RAW")):
+            if strategy is not None and strategy.auto:
                 from .media.analysis_frame_v3 import FrameLease
-                frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,load_rgb,
-                                         should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media)
+                from .sources.raw_header import raw_dimensions
+                raw_lease=(selector_version==4 and strategy.compatible_media and asset.media_type=="RAW"
+                           and raw_dimensions(asset.path) is not None)
+                raster_lease=(asset.path.suffix.lower() in {".jpg",".jpeg"} or
+                              (selector_version==4 and strategy.compatible_media and asset.media_type!="RAW"))
+                if raw_lease or raster_lease:
+                    from .analysis import load_raw_sensor_rgb
+                    frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,
+                                             load_raw_sensor_rgb if raw_lease else load_rgb,
+                                             should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media,
+                                             raw=raw_lease)
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
                                                     opts.workflow_version,selector_version=selector_version)
             record.phash = compute_phash256(rgb)

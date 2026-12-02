@@ -46,6 +46,7 @@ class PreparedInput:
 class RunStrategy:
     auto: bool = False
     compatible_media: bool = False
+    parallel_analysis: bool = False
 
 
 def hardware_budget():
@@ -88,7 +89,10 @@ def jpeg_dimensions(asset):
 
 def media_dimensions(asset):
     from ..media.analysis_frame_v3 import raster_dimensions
-    return raster_dimensions(asset.path) if asset.media_type!="RAW" else None
+    if asset.media_type=="RAW":
+        from ..sources.raw_header import raw_dimensions
+        return raw_dimensions(asset.path)
+    return raster_dimensions(asset.path)
 
 
 def prepare_input(asset,dimensions,reservation,cancel,*,compatible=False):

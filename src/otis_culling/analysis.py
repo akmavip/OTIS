@@ -159,6 +159,16 @@ def _decode_raw_preview(path: Path) -> Image.Image:
         raise UnsupportedRawPreview(f"RAW_PREVIEW_UNAVAILABLE:{type(exc).__name__}") from exc
 
 
+def load_raw_sensor_rgb(path: Path) -> np.ndarray | None:
+    """Upright sensor RGB using the same flags as legacy detail/hand fallback."""
+    import rawpy
+    with rawpy.imread(str(path)) as raw:
+        if raw.sizes.width * raw.sizes.height > 80_000_000:
+            return None
+        return np.ascontiguousarray(raw.postprocess(use_camera_wb=True,no_auto_bright=True,
+                                                    output_bps=8,output_color=rawpy.ColorSpace.sRGB))
+
+
 def load_rgb(path: Path, max_side: int = 1600) -> np.ndarray:
     """Return EXIF-upright contiguous RGB uint8; never writes source."""
     source = Path(path)

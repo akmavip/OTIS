@@ -108,11 +108,19 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
     from ..otis_profiles import delivery_selector_version
     from .adaptive_prefetch import ordered_prepared
     cold_prep=(strategy is not None and strategy.auto and not resume_cached and not warm_manifest
-               and (force_cold or checkpoint_store is None
+               and (delivery_selector_version(settings.decision_policy)==4 or force_cold or checkpoint_store is None
                     or not getattr(checkpoint_store,"raw_observations_configured",False))
                and delivery_selector_version(settings.decision_policy) in (3,4))
 
-    def score(asset, *, final=False, publish=True, prepared=None):
+    pool=None
+    if (cold_prep and force_cold and strategy.parallel_analysis and
+            delivery_selector_version(settings.decision_policy)==4):
+        from ..models.isolated_face import IsolatedFaceAnalyzer
+        if type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available:
+            from ..performance.analysis_pool import OrderedAnalysisPool
+            pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel)
+
+    def score(asset, *, final=False, publish=True, prepared=None, scored=None):
         prior = records.get(asset.asset_id)
         if (not final and prior is not None and prior.asset.companions == asset.companions
                 and prior.asset.pair_conflict == asset.pair_conflict):
@@ -123,13 +131,25 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
         from ..diagnostics import timing
         fields={"asset_id":asset.asset_id} if timing.current_shoot_trace() is not None else {}
         with timing.scoped_fields(**fields):
-            row = analyze_asset(asset, settings, prior=prior, face_analyzer=face_analyzer,
-                                should_cancel=should_cancel, checkpoint_store=checkpoint_store,
-                                resume_cached=resume_cached, force_cold=force_cold,
-                                raw_reused=raw_reused, publish_raw=final,
-                                on_sample=captured.append if on_sample is not None else None,
-                                active_time=progress_clock.now if progress_clock is not None else None,
-                                **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
+            if scored is not None and prior is None and not final:
+                row=scored.row
+                for event,values in scored.events:
+                    timing.mark(event,**values,worker_pid=scored.worker_pid)
+                timing.mark("V11_WORKER_RESULT",worker_pid=scored.worker_pid,elapsed_ms=scored.elapsed*1000)
+                if on_sample is not None:
+                    from .events import progress_outcome
+                    from time import monotonic
+                    ended=progress_clock.now() if progress_clock is not None else monotonic()
+                    captured.append((asset.asset_id,max(0,ended-scored.elapsed),ended,
+                                     progress_outcome(row),"INFERENCE"))
+            else:
+                row = analyze_asset(asset, settings, prior=prior, face_analyzer=face_analyzer,
+                                    should_cancel=should_cancel, checkpoint_store=checkpoint_store,
+                                    resume_cached=resume_cached, force_cold=force_cold,
+                                    raw_reused=raw_reused, publish_raw=final,
+                                    on_sample=captured.append if on_sample is not None else None,
+                                    active_time=progress_clock.now if progress_clock is not None else None,
+                                    **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
             if should_cancel():
                 raise FingerprintCancelled()
             # The worker already durably wrote the prior row. Compare the complete
@@ -187,7 +207,26 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     on_found(found)
                 if warm_manifest:
                     continue
-                if cold_prep:
+                if pool is not None and not pool.disabled:
+                    batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
+                    flat=[a for _,_,items in batch_assets for a in items if a.asset_id not in records and not a.pair_conflict]
+                    scored_iter=pool.score_batch(flat)
+                    try:
+                        for key,report,items in batch_assets:
+                            for asset in items:
+                                scored=None
+                                if asset.asset_id not in records and not asset.pair_conflict:
+                                    current,scored=next(scored_iter)
+                                    if current is not asset:raise RuntimeError("ANALYSIS_ORDER_MISMATCH")
+                                stable=asset.media_type!="RAW" or roots.mode==SourceMode.RAW_ONLY
+                                score(asset,publish=stable,scored=scored)
+                            primary_ids={a.asset_id for a in report.assets}
+                            for member in by_stem[key]:
+                                if member.media_type=="RAW" and member.asset_id not in primary_ids:
+                                    records.pop(member.asset_id,None)
+                                    samples.pop(member.asset_id,None)
+                    finally:scored_iter.close()
+                elif cold_prep:
                     batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
                     flat=[asset for _,_,items in batch_assets for asset in items]
                     prepared_iter=ordered_prepared(flat,lambda a:a.asset_id not in records
@@ -225,6 +264,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                                 records.pop(member.asset_id, None)
                                 samples.pop(member.asset_id, None)
             else:
+                if pool is not None:
+                    pool.close()
                 by_stem.clear()
                 manifest = to_legacy_assets(value, roots)
                 diagnostics = (*value.diagnostics, *value.pairing.conflicts)
@@ -246,5 +287,6 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
     except FingerprintCancelled:
         return []
     finally:
+        if pool is not None:pool.close()
         events.close()
     return []

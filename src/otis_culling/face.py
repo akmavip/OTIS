@@ -189,10 +189,8 @@ class LocalFaceAnalyzer:
             if self.blinkcnn_path and self.blinkcnn_path.is_file():
                 try:
                     import onnxruntime as ort
-                    self._session = ort.InferenceSession(
-                        str(self.blinkcnn_path),
-                        providers=["CPUExecutionProvider"]
-                    )
+                    from .performance.session_factory import make_session
+                    self._session = make_session(str(self.blinkcnn_path),"blink")
                     self._blink_input_name = self._session.get_inputs()[0].name
                 except Exception as exc:
                     self._blink_failure = f"BLINK_LOAD_FAILED:{type(exc).__name__}"

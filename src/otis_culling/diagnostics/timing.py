@@ -9,6 +9,17 @@ from functools import wraps
 _run_path = ContextVar("otis_timing_path", default=None)
 _shoot_trace = ContextVar("otis_shoot_trace", default=None)
 _fields = ContextVar("otis_timing_fields", default=None)
+_capture = ContextVar("otis_timing_capture", default=None)
+
+@contextmanager
+def capture_events():
+    events=[]
+    token=_capture.set(events)
+    try:yield events
+    finally:_capture.reset(token)
+
+def capture_enabled():
+    return _capture.get() is not None
 
 
 @contextmanager
@@ -53,7 +64,7 @@ def current_log_path():
     return _run_path.get()
 
 def measure_call(stage, fn, *args, **kwargs):
-    if not (_run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")):
+    if not (_run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG") or capture_enabled()):
         return fn(*args, **kwargs)
     start=time.perf_counter()
     try:
@@ -71,6 +82,15 @@ def timed(stage):
 
 
 def mark(event, **values):
+    captured=_capture.get()
+    if captured is not None:
+        if len(captured)<2048 or event=="ASSET_DONE":
+            allowed={"elapsed_ms","provider","origin","status","analysis_pass","hit","attempted","reuse",
+                     "decoded","bytes","source_dimensions_known","source_width","source_height","frame_width",
+                     "frame_height","clock_kind","reason"}
+            captured.append((event,{k:v for k,v in values.items() if k in allowed and
+                                    (v is None or type(v) in (bool,int,float,str))}))
+        return
     path = _run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")
     if not path:
         return

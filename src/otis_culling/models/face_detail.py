@@ -20,17 +20,24 @@ def _source(path, preview):
             # Embedded preview may be too small. Decode the sensor image once.
             image = Image.fromarray(raw.postprocess(use_camera_wb=True, no_auto_bright=True,
                                                     output_bps=8, output_color=rawpy.ColorSpace.sRGB))
-        if abs(image.width / image.height - preview.shape[1] / preview.shape[0]) > .025:
-            return None
-        a = np.asarray(image.convert("L").resize((32, 32)), dtype=float).ravel()
-        b = np.asarray(Image.fromarray(preview).convert("L").resize((32, 32)), dtype=float).ravel()
-        if min(a.std(), b.std()) < 4 or np.corrcoef(a, b)[0, 1] < .94:
-            return None
-        return image
+        return validate_raw_source(image, preview)
     with Image.open(path) as image:
         if image.width * image.height > 80_000_000 or max(image.size) <= max(preview.shape[:2]):
             return None
         return ImageOps.exif_transpose(image).convert("RGB")
+
+
+def validate_raw_source(image, preview):
+    # Same geometry/correlation gate as the original RAW face-detail route.
+    if abs(image.width / image.height - preview.shape[1] / preview.shape[0]) > .025:
+        image.close()
+        return None
+    a = np.asarray(image.convert("L").resize((32, 32)), dtype=float).ravel()
+    b = np.asarray(Image.fromarray(preview).convert("L").resize((32, 32)), dtype=float).ravel()
+    if min(a.std(), b.std()) < 4 or np.corrcoef(a, b)[0, 1] < .94:
+        image.close()
+        return None
+    return image
 
 
 def _global_box(box, crop, size):

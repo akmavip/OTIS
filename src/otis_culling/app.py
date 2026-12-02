@@ -485,8 +485,8 @@ class AnalysisWorker(QThread):
                 self.trace_path = log
             except OSError:
                 pass
-        # V9_AB_HOTFIX: the runtime CullingSettings has no use_gpu field.
-        # Report the explicit fallback and actual provider at inference instead.
+        # V11: performance/auto is a run-scoped strategy, not a saved Gu setting.
+        # Provider selection remains CPU until a model decision-equivalence gate passes.
         try:
             trace = None
             if (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4):
@@ -506,6 +506,18 @@ class AnalysisWorker(QThread):
                 if trace is not None:
                     trace.resource_sample("START")
                 try:
+                    if self.strategy and self.strategy.auto:
+                        try:
+                            from .performance.perf_probe import probe
+                            hardware=probe()
+                            timing.mark("V11_HARDWARE_PROBE",**hardware)
+                            if self.checkpoint_path is not None and not self._cancel_requested():
+                                from .performance.gpu_service import calibrate_once
+                                profile=calibrate_once(hardware,self.checkpoint_path.parent/"perf-profile.json",
+                                                       cancel=self._cancel_requested)
+                                timing.mark("V11_GPU_CALIBRATION",**profile,production_provider="CPUExecutionProvider")
+                        except Exception as exc:
+                            timing.mark("V11_HARDWARE_PROBE_FAILED",reason=type(exc).__name__)
                     self._run_analysis()
                 except Exception as exc:
                     self._completed_results = None
@@ -1661,7 +1673,7 @@ class MainWindow(QMainWindow):
         if (streaming and not (resume_cached or cpu_fallback or retry_current)
                 and (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4)):
             from .workflows.adaptive_prefetch import RunStrategy
-            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4)
+            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4,parallel_analysis=True)
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation
         if streaming:

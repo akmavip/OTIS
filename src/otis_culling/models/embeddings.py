@@ -77,8 +77,8 @@ class EmbeddingAdapter:
                 import onnxruntime as ort
                 options = ort.SessionOptions()
                 options.intra_op_num_threads = 2
-                self.session = ort.InferenceSession(str(self.model_path), options,
-                                                    providers=["CPUExecutionProvider"])
+                from ..performance.session_factory import make_session
+                self.session = make_session(str(self.model_path),self.kind,options)
                 spec, = self.session.get_inputs()
                 if spec.name != "pixel_values" or spec.type != "tensor(float)" or len(spec.shape) != 4:
                     raise ValueError("MODEL_INPUT_SCHEMA")

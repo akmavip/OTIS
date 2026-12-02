@@ -13,6 +13,7 @@ import runpy
 import subprocess
 import sys
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "requirements-windows-build.txt"
@@ -20,6 +21,46 @@ SPEC = ROOT / "OTIS_CULLING.spec"
 MODEL_ROOT = ROOT / "assets" / "models"
 MODEL_HASH = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 EXE_NAME = "OTIS_CULLING.exe"
+DML_WHEEL = ROOT / "build/v11-runtime-wheels/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl"
+DML_WHEEL_SHA = "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614"
+DML_NATIVE = ("DirectML.dll", "onnxruntime.dll", "onnxruntime_pybind11_state.pyd",
+              "onnxruntime_providers_shared.dll")
+
+
+def verify_runtime_backend():
+    import onnxruntime as ort
+    active = os.environ.get("OTIS_V11_DML_BUILD") == "1"
+    providers = ort.get_available_providers()
+    if not active:
+        if "DmlExecutionProvider" in providers or "CUDAExecutionProvider" in providers:
+            raise RuntimeError("Unrequested GPU runtime in CPU candidate")
+        return {"distribution":"onnxruntime", "providers":providers, "native_sha256":{}}
+    overlay=ROOT / "build/v11-dml-runtime"
+    if (metadata.version("onnxruntime-directml") != "1.24.4" or ort.__version__ != "1.24.4"
+        or not Path(ort.__file__).resolve().is_relative_to(overlay.resolve())
+        or not {"CPUExecutionProvider","DmlExecutionProvider"}.issubset(providers)
+        or digest(DML_WHEEL)!=DML_WHEEL_SHA):
+        raise RuntimeError("DirectML overlay identity/version mismatch")
+    native={}
+    with zipfile.ZipFile(DML_WHEEL) as wheel:
+        for name in DML_NATIVE:
+            member="onnxruntime/capi/"+name
+            expected=sha256(wheel.read(member)).hexdigest()
+            if digest(overlay/member)!=expected:
+                raise RuntimeError("DirectML overlay native digest mismatch: "+name)
+            native[name]=expected
+    return {"distribution":"onnxruntime-directml","version":"1.24.4","providers":providers,
+            "wheel_sha256":DML_WHEEL_SHA,"native_sha256":native}
+
+
+def verify_packaged_backend(exe,backend):
+    from PyInstaller.archive.readers import CArchiveReader
+    archive=CArchiveReader(str(exe))
+    for name,expected in backend["native_sha256"].items():
+        matches=[k for k in archive.toc if k.replace("\\","/").rsplit("/",1)[-1].lower()==name.lower()]
+        if len(matches)!=1 or sha256(archive.extract(matches[0])).hexdigest()!=expected:
+            raise RuntimeError("Missing/mixed packaged DirectML native payload: "+name)
+
 MODEL_FILES = (
     "face_landmarker.task", "face_landmarker.task.manifest.json",
     "LICENSE-Apache-2.0.txt", "NOTICE.txt", "PROVENANCE.json",
@@ -204,6 +245,8 @@ def main():
     }
     try:
         pins, assets = verify_build_inputs()
+        backend=verify_runtime_backend()
+        report["runtime_backend"]=backend
         runtime_assets = verify_runtime_assets()
         report["runtime_model_sha256"] = runtime_assets
         report["dependency_versions"] = pins
@@ -217,6 +260,7 @@ def main():
         if git("rev-parse", "HEAD") != revision or tracked_changes():
             raise RuntimeError("Checkout changed during the build")
         native, shared_path = inspect_archive(exe, assets)
+        verify_packaged_backend(exe,backend)
         if verify_runtime_assets() != runtime_assets:
             raise RuntimeError("Shared runtime model files changed during the build")
         report["archive_native_entries"] = native

@@ -82,7 +82,14 @@ class CachedReclassifier:
                     header=reader(record.asset.path,fp["mtime_ns"]/1e9)
                     from .reclassification_evidence import source_matches_saved
                     if header is not None and header.capture_clock and source_matches_saved(record,should_cancel=should_cancel):
-                        record.asset=replace(record.asset,capture_clock=header.capture_clock)
+                        updates={"capture_clock":header.capture_clock}
+                        if record.asset.media_type=="RAW" and header.width>0 and header.height>0:
+                            from ..sources.exif import upright_size
+                            width,height=upright_size(header.width,header.height,header.orientation)
+                            updates.update(width=width,height=height,source_dimensions_known=True,
+                                           captured_at=header.captured_at_utc.timestamp(),
+                                           timestamp_confidence=header.timestamp_confidence)
+                        record.asset=replace(record.asset,**updates)
                         record.quality_evidence["capture_clock_recovered_v9"]=True
                 except (OSError,ValueError,KeyError,SyntaxError):
                     pass

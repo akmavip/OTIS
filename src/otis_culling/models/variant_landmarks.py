@@ -42,9 +42,17 @@ def _source_rgb(record, preview, frame_lease=None):
     from ..analysis import RAW_EXTENSIONS, load_rgb
     path = record.asset.path
     if path.suffix.lower() in RAW_EXTENSIONS:
-        import rawpy
-        with rawpy.imread(str(path)) as raw:
-            full = raw.postprocess(use_camera_wb=True,no_auto_bright=True,output_bps=8,output_color=rawpy.ColorSpace.sRGB)
+        from ..diagnostics.timing import measure_call
+        if frame_lease is not None and getattr(frame_lease,"raw",False):
+            full=frame_lease.get(path)
+            if full is None:
+                raise ValueError("RAW_FULL_SOURCE_UNAVAILABLE")
+        else:
+            def decode():
+                import rawpy
+                with rawpy.imread(str(path)) as raw:
+                    return raw.postprocess(use_camera_wb=True,no_auto_bright=True,output_bps=8,output_color=rawpy.ColorSpace.sRGB)
+            full=measure_call("V11_RAW_SENSOR_DECODE",decode)
     else:
         full = frame_lease.get(path) if frame_lease is not None else None
         if full is None:
@@ -150,7 +158,8 @@ class VariantAnalyzer:
         if min(crop.shape[:2]) < 28:
             return None
         from ..diagnostics.timing import measure_call
-        result = measure_call("HAND_LANDMARKER",self.hand.detect,self.image(crop))
+        hand_image=measure_call("V11_HAND_PREPROCESS",self.image,crop)
+        result = measure_call("HAND_LANDMARKER",self.hand.detect,hand_image)
         candidates = []
         for landmarks in result.hand_landmarks:
             points = _unit_points(landmarks)*(hi-low)+low
@@ -176,8 +185,9 @@ class VariantAnalyzer:
         try:
             h,w = rgb.shape[:2]
             from ..diagnostics.timing import measure_call
-            result = measure_call("POSE_LANDMARKER",self.pose.detect,self.image(rgb))
-            people = [self._person(lm,w,h,record.face_evidence.get('face_observations',[])) for lm in result.pose_landmarks]
+            pose_image=measure_call("V11_POSE_PREPROCESS",self.image,rgb)
+            result = measure_call("POSE_LANDMARKER",self.pose.detect,pose_image)
+            people = measure_call("V11_POSE_POSTPROCESS",lambda:[self._person(lm,w,h,record.face_evidence.get('face_observations',[])) for lm in result.pose_landmarks])
             incomplete = None in people or len(people) >= 12
             people = [p for p in people if p is not None]
             wrists = [xy for p in people for xy in p['wrists'].values()]

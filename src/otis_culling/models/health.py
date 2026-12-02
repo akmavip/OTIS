@@ -66,7 +66,8 @@ def _probe_model(name, path, settings):
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
-        session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        from ..performance.session_factory import make_session
+        session = make_session(str(path),"blink",options)
         spec, = session.get_inputs()
         out = session.run(None, {spec.name: np.zeros((1, 1, 3, 64, 64), np.float32)})
         if np.asarray(out[0]).size != 1 or not np.isfinite(out[0]).all():

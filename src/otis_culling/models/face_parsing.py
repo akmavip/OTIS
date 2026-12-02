@@ -111,7 +111,8 @@ class FaceParser:
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1
             options.inter_op_num_threads = 1
-            self.session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+            from ..performance.session_factory import make_session
+            self.session = make_session(data,"parser",options)
             self.status = "READY"
         except Exception:
             # Optional native runtimes expose provider errors through platform-specific classes.

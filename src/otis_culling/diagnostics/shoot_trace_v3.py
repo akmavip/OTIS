@@ -89,7 +89,9 @@ class RunTraceV3:
                          "SHOOT_SFACE_SOURCE_VERIFY","SHOOT_SFACE_PREVIEW_DECODE","SHOOT_SFACE_FULL_JPEG",
                          "SHOOT_PUBLISH_SOURCE_VERIFY","ASSET_SOURCE_HASH","ASSET_DECODE",
                          "ASSET_THUMBNAIL","ASSET_QUALITY","ASSET_SUBJECT_QUALITY","ASSET_CHECKPOINT_PUT","RAW_OBSERVATION_LOOKUP",
-                         "RAW_OBSERVATION_STORE","ASSET_RAW_STORE","R3_PREFETCH_CONSUME","R3_FULL_DECODE","ASSET_DONE"}:
+                         "RAW_OBSERVATION_STORE","ASSET_RAW_STORE","R3_PREFETCH_CONSUME","R3_FULL_DECODE","ASSET_DONE",
+                         "V11_RAW_SENSOR_DECODE","V11_RAW_FRAME_LEASE","RAW_METADATA_OK",
+                         "V11_POSE_PREPROCESS","V11_POSE_POSTPROCESS","V11_HAND_PREPROCESS"}:
                 self._stage_counts[event]+=1
                 elapsed=values.get("elapsed_ms")
                 if type(elapsed) in (int,float) and isfinite(elapsed):
