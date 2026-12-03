@@ -14,9 +14,6 @@ import time
 from hashlib import sha1
 from pathlib import Path
 from threading import Semaphore
-from io import BytesIO
-
-from PIL import Image
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot, QDir, QSize, QItemSelectionModel, QEventLoop
 from PySide6.QtGui import QPixmap, QImage, QFont, QFontDatabase, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
@@ -32,7 +29,7 @@ from .domain.contracts import SourceRoot, SourceRoots, SourceMode
 from .sources.scanner import SourceScanner, ScanOptions
 from .sources.compat import to_legacy_assets
 from .sources.fingerprints import FingerprintCancelled
-from .analysis import load_rgb, scan_folder, UnsupportedRawPreview
+from .analysis import scan_folder, UnsupportedRawPreview
 from .engine import PhotoAnalysis, analyze_folder
 from .photo_grid import PhotoGrid, PhotoListModel
 from .media.thumbnail_service import ThumbnailService
@@ -193,18 +190,14 @@ class SessionStore:
 def _decode_source_card(asset, service, cancel):
     record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset.asset_id), status="PENDING")
     try:
-        if asset.media_type == "RAW":
-            # RAW is decoded only by the optional legal local decoder.
-            frame = load_rgb(asset.path, max_side=400)
-            image = Image.fromarray(frame, mode="RGB")
-            stream = BytesIO()
-            image.save(stream, format="PNG")
-            record.thumbnail_png = stream.getvalue()
-        else:
-            preview = service.get(asset, size=256, cancel=cancel)
-            if preview.png is None:
-                raise OSError(preview.diagnostic or "THUMBNAIL_UNAVAILABLE")
-            record.thumbnail_png = preview.png
+        size = 400 if asset.media_type == "RAW" else 256
+        preview = service.get(asset, size=size, cancel=cancel)
+        if preview.png is None:
+            diagnostic = preview.diagnostic or "THUMBNAIL_UNAVAILABLE"
+            if diagnostic.startswith("RAW_"):
+                raise UnsupportedRawPreview(diagnostic)
+            raise OSError(diagnostic)
+        record.thumbnail_png = preview.png
     except UnsupportedRawPreview as exc:
         record.status = "UNSUPPORTED"
         record.decision.issues.add("RAW_UNSUPPORTED")
@@ -322,6 +315,7 @@ class HistoryPreviewWorker(QThread):
     """Restore previews only when their complete saved source family still matches."""
     photo = Signal(str, bytes)
     stale = Signal(str)
+    unavailable = Signal(str)
 
     def __init__(self, records: list[PhotoAnalysis], parent=None):
         super().__init__(parent)
@@ -336,34 +330,17 @@ class HistoryPreviewWorker(QThread):
             if self.isInterruptionRequested():
                 return
             try:
-                from .workflows.reclassification_evidence import verified_source_preview
-                def decode(digest):
-                    if record.asset.media_type == "RAW":
-                        frame = load_rgb(record.asset.path, max_side=256)
-                        image = Image.fromarray(frame, "RGB")
-                        stream = BytesIO()
-                        image.save(stream, format="PNG")
-                        return stream.getvalue()
-                    return self.thumbnails.get(
-                        record.asset, size=256, cancel=self,
-                        decoder_version="history-verified-v1:" + digest,
-                    ).png
-
-                fresh, png = verified_source_preview(
-                    record, decode, should_cancel=self.isInterruptionRequested,
-                )
-                if self.isInterruptionRequested():
-                    return
-                if not fresh:
-                    self.stale.emit(record.asset.asset_id)
-                elif png:
-                    self.photo.emit(record.asset.asset_id, png)
+                result = self.thumbnails.get_verified(record, cancel=self)
             except FingerprintCancelled:
                 return
-            except (OSError, ValueError, Image.DecompressionBombError):
-                if self.isInterruptionRequested():
-                    return
+            if self.isInterruptionRequested():
+                return
+            if result.diagnostic == "SOURCE_STALE":
                 self.stale.emit(record.asset.asset_id)
+            elif result.png:
+                self.photo.emit(record.asset.asset_id, result.png)
+            else:
+                self.unavailable.emit(record.asset.asset_id)
 
 
 class SavedEvidenceUnavailable(ValueError):
@@ -1156,7 +1133,7 @@ class MainWindow(QMainWindow):
         self._card_generation = None
         self._analysis_worker: AnalysisWorker | None = None
         self._settings_worker = None
-        self._history_preview_worker: HistoryPreviewWorker | None = None
+        self._history_preview_worker: HistoryPreviewWorker | HistoryThumbnailWorker | None = None
         self._live_preview_worker = None
         self._live_preview_pending = None
         self._live_preview_request = 0
@@ -1169,6 +1146,7 @@ class MainWindow(QMainWindow):
         self._history_demand = ()
         self._history_terminal = set()
         self._history_ready_emitted = False
+        self._history_first_thumbnail = False
         self._history_stale_ids = set()
         self._resume_available = False
         self._transfer_dialog = None
@@ -1463,8 +1441,8 @@ class MainWindow(QMainWindow):
     def _request_source_card(self, asset):
         # Paint supplies current viewport demand. Keep one decode in flight and
         # no backlog: the next repaint chooses from the then-visible cards.
-        if (self._close_pending or self._card_worker is not None
-                or self._card_generation != self._live_generation):
+        if (self._close_pending or self._history_loading or self._history_active
+                or self._card_worker is not None or self._card_generation != self._live_generation):
             return
         worker = SourceCardWorker(asset, self._live_generation, self._preview_worker.thumbnails)
         self._card_worker = worker
@@ -1478,7 +1456,7 @@ class MainWindow(QMainWindow):
         if worker is None or self.sender() is not worker:
             return
         self._card_worker = None
-        if self._close_pending:
+        if self._close_pending or self._history_loading or self._history_active:
             return
         if worker.generation == self._live_generation and worker.record is not None:
             current = self.model.find(worker.asset.asset_id)
@@ -2885,7 +2863,8 @@ class MainWindow(QMainWindow):
         self._discard_analysis_events()
         self.set_show_filter_results(False)
         self.live_lanes.setVisible(False)
-        reset_exclusions = (entry.run_id != self._active_catalog_run_id
+        same_run = entry.run_id == self._active_catalog_run_id
+        reset_exclusions = (not same_run
                             or getattr(saved_settings, "decision_policy", None) != getattr(self.settings, "decision_policy", None)
                             or {r.asset.asset_id: r.decision.revision for r in records}
                             != {r.asset.asset_id: r.decision.revision for r in self.model.analyses})
@@ -2949,7 +2928,8 @@ class MainWindow(QMainWindow):
             return
         self._history_active = True
         self._history_stale_ids.clear()
-        self.model.replace(records, reset_filters=True, reset_exclusions=reset_exclusions)
+        self.model.replace(records, reset_filters=True, reset_exclusions=reset_exclusions,
+                           preserve_variant=same_run)
         if hasattr(self, "profiles"):
             self.profiles.set_active_policy(self.settings)
         self.live_progress.select_lane("ANY")
@@ -2964,16 +2944,21 @@ class MainWindow(QMainWindow):
         self._refresh_counters(summary_note="")
         if self.launch_workflow_version >= 3:
             self._history_ready_emitted = False
+            self._history_first_thumbnail = False
             self._history_terminal.clear()
             self._history_demand = ()
             self.grid.scrollToTop()
             self.grid.set_history_tracking(self._history_generation)
+            # The snapshot is ready to browse. Leave mutation gates in place
+            # until the first viewport is verified and painted.
+            self.grid.set_history_loading(False)
             self.status_label.setText("Đang tải ảnh xem trước...")
             self.otis_actions._refresh_gates()
             return
         self._history_preview_worker = HistoryPreviewWorker(records, self)
         self._history_preview_worker.photo.connect(self._history_photo)
         self._history_preview_worker.stale.connect(self._history_stale)
+        self._history_preview_worker.unavailable.connect(self._history_unavailable)
         self._history_preview_worker.start()
         if self.launch_workflow_version >= 3:
             self.otis_actions._refresh_gates()
@@ -3040,9 +3025,15 @@ class MainWindow(QMainWindow):
         # visible geometry to verify readiness across the whole viewport.
         painted_pixels = dict(painted)
         asset_ids = tuple(painted_pixels)
-        self._history_demand = asset_ids
-        if not self._history_ready_emitted:
-            self._history_demand = self.grid.history_visible_ids()
+        view = self.grid.viewport().rect()
+        self._history_demand = tuple(
+            key for key in dict.fromkeys((*asset_ids, *self._history_demand))
+            if view.intersects(self.grid.visualRect(self.model.visible_index(key)))
+        )
+        worker = self._history_preview_worker
+        if (isinstance(worker, HistoryThumbnailWorker)
+                and worker.generation == generation):
+            worker.retain_visible(self._history_demand)
         missing = [key for key in self._history_demand
                    if key not in self._history_terminal
                    and (row := self.model.find(key)) is not None and not row.thumbnail_png]
@@ -3050,7 +3041,7 @@ class MainWindow(QMainWindow):
             self._start_history_batch(missing)
         elif not self._history_ready_emitted and (asset_ids or self.model.rowCount() == 0):
             if any(key not in painted_pixels or (key not in self._history_terminal and not painted_pixels[key])
-                   for key in self._history_demand):
+                   for key in self.grid.history_visible_ids()):
                 self.grid.viewport().update()
                 return
             self._history_ready_emitted = True
@@ -3070,31 +3061,47 @@ class MainWindow(QMainWindow):
         worker = HistoryThumbnailWorker(self._active_catalog_run_id, self._history_generation,
                                         rows, self)
         self._history_preview_worker = worker
+        worker.resultReady.connect(self._history_thumbnail_ready, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(self._history_batch_finished, Qt.ConnectionType.QueuedConnection)
         worker.start()
+
+    @Slot(str, str, bytes)
+    def _history_thumbnail_ready(self, asset_id, status, png):
+        worker = self.sender()
+        if (self._close_pending or not self._history_active
+                or worker is not self._history_preview_worker or worker.is_cancelled()
+                or worker.generation != self._history_generation
+                or worker.run_id != self._active_catalog_run_id):
+            return
+        if status == "READY":
+            self._history_photo(asset_id, png)
+            if not self._history_first_thumbnail:
+                self._history_first_thumbnail = True
+                from .diagnostics import timing
+
+                timing.mark("HISTORY_FIRST_THUMBNAIL", run_id=worker.run_id)
+        elif status == "STALE":
+            self._history_stale(asset_id)
+        else:
+            self._history_unavailable(asset_id)
 
     @Slot()
     def _history_batch_finished(self):
         worker = self.sender()
         if worker is not self._history_preview_worker:
             return
-        try:
-            if (not self._close_pending and self._history_active
-                    and worker.generation == self._history_generation
-                    and worker.run_id == self._active_catalog_run_id):
-                for key, status, png in worker.results:
-                    if status == "READY":
-                        self._history_photo(key, png)
-                    else:
-                        self._history_terminal.add(key)
-                        if status == "STALE":
-                            self._history_stale(key)
-        finally:
-            self._history_preview_worker = None
-            worker.deleteLater()
-            if not self._close_pending:
-                self.grid.viewport().update()
-                self.otis_actions._refresh_gates()
+        self._history_preview_worker = None
+        worker.deleteLater()
+        if not self._close_pending:
+            self.grid.viewport().update()
+            self.otis_actions._refresh_gates()
+
+    @Slot(str)
+    def _history_unavailable(self, asset_id):
+        if self._close_pending or not self._history_active or self.sender() is not self._history_preview_worker:
+            return
+        self._history_terminal.add(asset_id)
+        self.grid.set_history_preview_status(asset_id, "UNAVAILABLE")
 
     @Slot(str,bytes)
     def _history_photo(self, asset_id: str, png: bytes):
@@ -3108,7 +3115,6 @@ class MainWindow(QMainWindow):
             return
         record.thumbnail_png = png
         self.model.upsert(record, thumbnail_only=True)
-        self.grid.viewport().update()
 
     @Slot(str)
     def _history_stale(self, asset_id: str):
@@ -3130,6 +3136,8 @@ class MainWindow(QMainWindow):
         if "METRICS_CACHE_STALE_REANALYZE" not in record.diagnostics:
             record.diagnostics.append("METRICS_CACHE_STALE_REANALYZE")
         self._history_stale_ids.add(asset_id)
+        self._history_terminal.add(asset_id)
+        self.grid.set_history_preview_status(asset_id, "STALE")
         self.model.upsert(record)
         self._refresh_issue_counts()
         self.otis_actions.mark_stale(record)
@@ -3306,7 +3314,7 @@ class MainWindow(QMainWindow):
             self._refresh_source_preview()
             return
         if updated is not None:
-            self.model.replace(updated, reset_exclusions=True)
+            self.model.replace(updated, reset_exclusions=True, preserve_variant=True)
             if hasattr(self, "profiles") and self._active_catalog_run_id is not None:
                 self.profiles.set_active_policy(draft)
             self._refilter_preserving_selection(selected)

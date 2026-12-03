@@ -57,3 +57,22 @@ def capture_source_fingerprints(
             "sha256": digest.hexdigest(),
         }
     return result
+
+
+def preview_metadata_matches(paths: Iterable[Path], saved: dict[str, dict]) -> bool:
+    """Cheap rejection before hashing; metadata alone never verifies content."""
+    paths = {str(path): Path(path) for path in paths}
+    if not saved or paths.keys() != saved.keys():
+        return False
+    for name, path in paths.items():
+        fingerprint = saved[name]
+        if not isinstance(fingerprint, dict) or not isinstance(fingerprint.get("sha256"), str):
+            return False
+        try:
+            info = _safe_stat(path)
+        except OSError:
+            return False
+        if (info.st_size != fingerprint.get("size_bytes")
+                or info.st_mtime_ns != fingerprint.get("mtime_ns")):
+            return False
+    return True

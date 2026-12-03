@@ -18,7 +18,9 @@ from .desktop.review_order import capture_key, review_order
 from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
-from .desktop.review_filters import matches, gallery_tags, ReviewFilterIndex
+from .desktop.review_filters import (
+    DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, matches, reset_keep_exclusions,
+)
 from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
 from .desktop.issue_presentation import (
@@ -80,7 +82,7 @@ class PhotoListModel(QAbstractListModel):
         self._by_asset_id: dict[str, int] = {}
         self.active_filter = "ALL"
         self.issue_filter = "ANY"
-        self.excluded_keep_keys = frozenset()
+        self.excluded_keep_keys = DEFAULT_KEEP_EXCLUSIONS if strict_categories else frozenset()
         self.context_ids = set()
         self._has_links = False
         self._order_signatures = {}
@@ -131,10 +133,13 @@ class PhotoListModel(QAbstractListModel):
             self.visible.insert(row, index)
             self.endInsertRows()
 
-    def replace(self, records: list[PhotoAnalysis], *, reset_filters=False, reset_exclusions=False):
+    def replace(self, records: list[PhotoAnalysis], *, reset_filters=False, reset_exclusions=False,
+                preserve_variant=False):
         self.beginResetModel()
-        if reset_exclusions or (reset_filters and not records):
-            self.excluded_keep_keys = frozenset()
+        if self.filter_index is not None and (reset_exclusions or (reset_filters and not records)):
+            self.excluded_keep_keys = reset_keep_exclusions(
+                self.excluded_keep_keys, preserve_variant=preserve_variant,
+            )
         if reset_filters:
             self.active_filter = "ALL"
             self.issue_filter = "ANY"
@@ -584,7 +589,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     "UNSUPPORTED": "RAW không hỗ trợ",
                     "UNREADABLE": "Không đọc được",
                 }.get(item.status, "Không có ảnh xem trước")
-                painter.drawText(inner, Qt.AlignmentFlag.AlignCenter, "—" if list_mode else placeholder)
+                history_status = grid.history_preview_status(item.asset.asset_id)
+                if history_status is not None:
+                    placeholder = history_status
+                painter.drawText(inner, Qt.AlignmentFlag.AlignCenter,
+                                 "—" if list_mode and history_status is None else placeholder)
             if grid._history_paint_ids is not None and grid.viewport().rect().intersects(option.rect):
                 grid._history_paint_ids.append((item.asset.asset_id, not image.isNull()))
 
@@ -814,6 +823,7 @@ class PhotoGrid(QListView):
         self.display_mode = "GRID"
         self._history_generation = None
         self._history_paint_ids = None
+        self._history_preview_errors = {}
         self._history_banner = QLabel("Đang mở kết quả đã lưu...", self.viewport())
         self._history_banner.setStyleSheet("background:#222b39;color:white;padding:8px;border-radius:4px")
         self._history_banner.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -862,8 +872,26 @@ class PhotoGrid(QListView):
         self.doubleClicked.connect(self._double_click)
 
     def set_history_tracking(self, generation):
+        if generation is None or generation != self._history_generation:
+            self._history_preview_errors.clear()
         self._history_generation = generation
         self.viewport().update()
+
+    def set_history_preview_status(self, asset_id, status):
+        self._history_preview_errors[asset_id] = status
+        index = self.model().visible_index(asset_id)
+        if index.isValid():
+            self.viewport().update(self.visualRect(index))
+
+    def history_preview_status(self, asset_id):
+        status = self._history_preview_errors.get(asset_id)
+        if status == "STALE":
+            return "Tệp nguồn đã thay đổi"
+        if status == "UNAVAILABLE":
+            return "Không tải được ảnh xem trước"
+        if self._history_generation is not None:
+            return "Đang tải ảnh xem trước…"
+        return None
 
     def set_history_loading(self, loading):
         self.setEnabled(not loading)

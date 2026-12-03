@@ -5,6 +5,16 @@ from typing import NamedTuple
 from ..core import disposition, policy_disposition, record_outcome
 from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 
+DEFAULT_KEEP_EXCLUSIONS = frozenset({"tag/VARIANT"})
+
+
+def reset_keep_exclusions(current, *, preserve_variant=False):
+    """Reset the mask for a new display session or for a changed snapshot."""
+    if preserve_variant:
+        return DEFAULT_KEEP_EXCLUSIONS.intersection(current)
+    return DEFAULT_KEEP_EXCLUSIONS
+
+
 LABELS = {
     **_LABEL,
     "MANUAL_KEEP": "Giữ theo lựa chọn đã lưu", "MANUAL_REJECT": "Bỏ theo lựa chọn đã lưu",

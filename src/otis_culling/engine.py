@@ -19,6 +19,7 @@ from PIL import Image
 from .core import CullingSettings, PhotoAsset, PhotoDecision, keep_quota, update_face_check_issue
 from .sources.fingerprints import capture_source_fingerprints, FingerprintCancelled
 from .sources.exif import upright_size
+from .media.thumbnail_service import ThumbnailService
 from .analysis import RAW_EXTENSIONS, scan_folder, load_rgb, compute_phash256, hamming_distance256, global_sharpness, UnsupportedRawPreview
 
 
@@ -207,6 +208,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         active_time = active_time or monotonic
         started = active_time()
     origin = "UNKNOWN"
+    thumbnails = ThumbnailService() if opts.workflow_version >= 3 else None
     record = PhotoAnalysis(asset=asset, decision=PhotoDecision(asset_id=asset.asset_id))
     # Cached and failed reads have no fresh pixel measurements. Preserve raw ROI evidence on replay.
     rgb = None
@@ -220,9 +222,19 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             return timing.measure_call(stage,fn,*args,**kwargs)
         return fn(*args,**kwargs)
 
+    def save_thumbnail(primary, *, direct=False):
+        if thumbnails is None or (should_cancel is not None and should_cancel()):
+            return
+        try:
+            thumbnails.save_analysis(asset, primary, record.thumbnail_png, direct=direct)
+        except (OSError, ValueError):
+            # Preview cache availability is independent of analysis decisions.
+            pass
+
     try:
         record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel)
         fingerprints = record.source_fingerprints
+        primary = fingerprints[str(asset.path)]
         from_raw = raw_reused is not None and asset.asset_id in raw_reused
         cached = prior
         if cached is not None and from_raw and cached.source_fingerprints != fingerprints:
@@ -249,9 +261,12 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             frame_size = record.quality_evidence["variant_observation"]["size"]
             record.asset = _refresh_source_metadata(asset, fingerprints, frame_size, opts.workflow_version,selector_version=selector_version)
             # Use the cold thumbnail pixel path so later embeddings are comparable.
-            record.thumbnail_png = _make_thumbnail(load_rgb(asset.path))
+            cached_png = thumbnails.get_analysis(asset, primary) if thumbnails is not None else None
+            record.thumbnail_png = cached_png or _make_thumbnail(load_rgb(asset.path))
             if capture_source_fingerprints(family, should_cancel) != fingerprints:
                 raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            if cached_png is None:
+                save_thumbnail(primary)
             _rebuild_raw_classification(record, opts)
             if raw_reused is not None:
                 raw_reused.add(asset.asset_id)
@@ -268,8 +283,18 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             fingerprints = record.source_fingerprints
             record = deepcopy(cached)
             record.source_fingerprints = fingerprints
-            if opts.workflow_version >= 3 and not record.thumbnail_png:
-                record.thumbnail_png = _make_thumbnail(load_rgb(asset.path, max_side=450))
+            if thumbnails is not None and not record.thumbnail_png:
+                record.thumbnail_png = thumbnails.get_analysis(asset, primary, direct=True)
+                if record.thumbnail_png is None:
+                    record.thumbnail_png = _make_thumbnail(load_rgb(asset.path, max_side=450))
+                    # The prior path historically resized directly to 450. Its
+                    # blob must never replace a thumbnail made from the 1600px frame.
+                    try:
+                        unchanged = capture_source_fingerprints((asset.path,), should_cancel)
+                    except OSError:
+                        unchanged = {}
+                    if unchanged.get(str(asset.path)) == primary:
+                        save_thumbnail(primary, direct=True)
             if opts.workflow_version >= 3 and asset.timestamp_confidence != "PROVIDED":
                 asset = replace(asset, captured_at=cached.asset.captured_at,
                                 timestamp_confidence=cached.asset.timestamp_confidence,
@@ -396,6 +421,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel)
                 if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+                save_thumbnail(primary)
             publish_measured = True
     except FingerprintCancelled:
         raise

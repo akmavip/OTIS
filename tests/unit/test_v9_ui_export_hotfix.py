@@ -281,7 +281,7 @@ def test_unified_filter_choices_and_mask():
     from otis_culling.engine import PhotoAnalysis
     from otis_culling.desktop.review_filters import (
         ReviewFilterIndex, eligible_keep_ids, filter_search_text, indexed_photo,
-        select_export_records, unified_filter_choices, updated_filter_exclusions,
+        reset_keep_exclusions, select_export_records, unified_filter_choices, updated_filter_exclusions,
     )
     root = Path("synthetic")
     policy = factory_snapshot("less_review", policy_version=1)
@@ -320,6 +320,8 @@ def test_unified_filter_choices_and_mask():
     assert filter_search_text("ĐẠT") == "dat"
     assert not unified_filter_choices(index, "KEEP", query="not a filter")
     mask = updated_filter_exclusions((), variant, False)
+    assert reset_keep_exclusions(()) == mask
+    assert reset_keep_exclusions(mask, preserve_variant=True) == mask
     assert updated_filter_exclusions(mask, variant, False) == mask
     assert updated_filter_exclusions(mask, "ANY", False) == mask
     assert eligible_keep_ids(index, mask) == {"blur", "plain"}
@@ -331,6 +333,8 @@ def test_unified_filter_choices_and_mask():
     assert {r.asset.asset_id for r in select_export_records(
         rows, keep=True, excluded_keys=both, expected_keep_ids={"blur", "plain"})} == {"blur", "plain"}
     restored = updated_filter_exclusions(both, variant, True)
+    assert reset_keep_exclusions(restored, preserve_variant=True) == frozenset()
+    assert reset_keep_exclusions(restored) == mask
     assert eligible_keep_ids(index, restored) == {"variant", "blur", "plain"}
     assert updated_filter_exclusions(restored, variant, True) == restored
     assert eligible_keep_ids(index, updated_filter_exclusions(restored, review, True)) == {

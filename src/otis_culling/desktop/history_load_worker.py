@@ -1,18 +1,16 @@
-"""Worker-owned read-only history snapshot and bounded viewport preview batches."""
+"""Worker-owned history metadata and viewport thumbnails."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from dataclasses import replace
-from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 
-from PIL import Image
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, Signal
 
-from ..analysis import load_rgb
 from ..media.thumbnail_service import ThumbnailService
 from ..sources.fingerprints import FingerprintCancelled
 from ..storage.session_catalog import SessionCatalog
-from ..workflows.reclassification_evidence import verified_source_preview
+from ..workflows.cancel import CancelToken
 
 
 class HistoryLoadWorker(QThread):
@@ -40,7 +38,9 @@ class HistoryLoadWorker(QThread):
 
 
 class HistoryThumbnailWorker(QThread):
-    MAX_BATCH = 16
+    """Own at most two viewport reads and emit each result independently."""
+    MAX_BATCH = 2
+    resultReady = Signal(str, str, bytes)
 
     def __init__(self, run_id, generation, records, parent=None):
         super().__init__(parent)
@@ -52,34 +52,46 @@ class HistoryThumbnailWorker(QThread):
         self.records = tuple(replace(row, asset=replace(row.asset),
                                      source_fingerprints=deepcopy(row.source_fingerprints))
                              for row in records)
-        self.results = []
+        self._cancelled = CancelToken()
+        self._tokens = {row.asset.asset_id: CancelToken() for row in self.records}
+
+    def retain_visible(self, asset_ids):
+        for key, token in self._tokens.items():
+            if key not in asset_ids:
+                token.cancel()
+
+    def requestInterruption(self):
+        self._cancelled.cancel()
+        self.retain_visible(())
+        super().requestInterruption()
 
     def is_cancelled(self):
-        return self.isInterruptionRequested()
+        return self._cancelled.is_cancelled()
 
     def run(self):
+        if self.is_cancelled() or not self.records:
+            return
         service = ThumbnailService()
-        for row in self.records:
-            if self.is_cancelled():
-                return
-            def decode(digest):
-                if row.asset.media_type == "RAW":
-                    frame = load_rgb(row.asset.path, max_side=256)
-                    stream = BytesIO()
-                    Image.fromarray(frame, "RGB").save(stream, format="PNG")
-                    return stream.getvalue()
-                return service.get(row.asset, size=256,
-                                   decoder_version="history-verified-v1:" + digest, cancel=self).png
-            try:
-                fresh, png = verified_source_preview(row, decode, should_cancel=self.is_cancelled)
-                status = "READY" if fresh and png else "UNAVAILABLE" if fresh else "STALE"
-            except FingerprintCancelled:
-                return
-            except (OSError, ValueError, Image.DecompressionBombError):
-                status, png = "STALE", None
-            except Exception:
-                status, png = "UNAVAILABLE", None
-            if self.is_cancelled():
-                return
-            self.results.append((row.asset.asset_id, status, png if status == "READY" else None))
-        service.cache.clear_memory()
+        with ThreadPoolExecutor(max_workers=len(self.records), thread_name_prefix="history-thumb") as pool:
+            jobs = {
+                pool.submit(service.get_verified, row, cancel=self._tokens[row.asset.asset_id]): row.asset.asset_id
+                for row in self.records
+            }
+            for job in as_completed(jobs):
+                if self.is_cancelled():
+                    return
+                asset_id = jobs[job]
+                if self._tokens[asset_id].is_cancelled():
+                    continue
+                try:
+                    result = job.result()
+                    status = "READY" if result.png else (
+                        "STALE" if result.diagnostic == "SOURCE_STALE" else "UNAVAILABLE"
+                    )
+                    png = result.png or b""
+                except FingerprintCancelled:
+                    continue
+                except Exception:
+                    status, png = "UNAVAILABLE", b""
+                if not self._tokens[asset_id].is_cancelled():
+                    self.resultReady.emit(asset_id, status, png)
