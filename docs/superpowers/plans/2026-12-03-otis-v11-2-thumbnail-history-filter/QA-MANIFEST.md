@@ -10,3 +10,7 @@
 | Run/log thật, theo EXE SHA/source commit, run_id/settings/source manifest, thời điểm metadata, first thumbnail và HISTORY_READY, RAW/JPG, cache hit/miss nếu log có; hiệu năng chỉ kết luận khi đo được | G5 owner | OWNER | EFFECTIVENESS_NOT_TESTED / PERFORMANCE_NOT_TESTED |
 
 Ghi selector, exit, provenance, receipt và timeout vào PROGRESS. Một lệnh pytest non-Qt, test nhập Qt/album/benchmark không thuộc manifest. D014 một witness RED và tối đa hai giả thuyết có lý do khi có lỗi. Khởi chạy build qua supervisor hiện có hoặc deadline tương đương, không chạy GUI và không tạo HANDOFF.
+
+## Ngoại lệ được owner duyệt sau khi gỡ blocker G4
+
+Một lượt chạy offscreen chỉ để phân tích RAW 576 và tạo cache trong AppData riêng. Scenario có bốn bước: chọn factory OTIS Ít duyệt, bật Auto theo cấu hình đã dùng cho bộ này, đặt RAW_ONLY, phân tích fresh và yêu cầu 576 snapshots. Supervisor 7200 s, verify đúng build và RUN_COMMITTED, kiểm snapshot/cache read-only sau đóng sạch. Không test GUI, không benchmark, không chạy lại album theo mặc định. Báo đường dẫn mở GUI dùng hồ sơ đã làm ấm khi có receipt.
