@@ -25,7 +25,6 @@ def main():
     parser.add_argument("--album", type=Path, required=True)
     parser.add_argument("--legacy-catalog", type=Path, required=True)
     parser.add_argument("--raw-fixtures", type=Path, required=True)
-    parser.add_argument("--vision", action="store_true", help="Run the optional, prestarted loopback model last")
     parser.add_argument("--legacy-full-qa", action="store_true",
                         help="Explicit opt-in for historical full suite, real album and GUI QA; owner approval required")
     opts = parser.parse_args()
@@ -72,8 +71,6 @@ def main():
                   "-File", "tools/smoke_windows_package.ps1", "-Exe", candidate/"OTIS_CULLING.exe",
                   "-RawFixtures", raw, "-Output", out/f"exe-{scale}.json", "-Python", py,
                   "-QtScaleFactor", scale], "windows")
-    if opts.vision:
-        stage("local-ai", [py, "tools/verify_v3_vision.py", "--output", out/"vision.json"])
     passed = all(s["state"] == "PASS" for s in receipt["stages"])
     receipt.update(status="PASS" if passed else "CHECK_FAILED", finished=datetime.now(timezone.utc).isoformat())
     save(out/"receipt.json", receipt)

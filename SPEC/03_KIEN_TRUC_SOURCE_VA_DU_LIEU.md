@@ -31,7 +31,7 @@ Hồ sơ kiến trúc cũ (không còn trong repository) từng đề xuất m�
 | Nguồn vật lý | `sources/scanner.py, pairing.py, compat.py, exif.py, fingerprints.py, raw_decoder.py` | Quét chỉ đọc, ghép JPG/RAW/XMP, phát hiện xung đột, attestation bằng SHA-256 |
 | Điều phối scoring | `workflows/stream_analysis.py`, `engine.py:analyze_asset, finalize_groups` | Pipeline streaming, checkpoint, callback snapshot, final manifest |
 | Chất lượng và models | `analysis.py`, `media/quality_metrics.py`, `models/*`, `face.py` | Decode upright RGB, số đo, IPC model, provider/manifest. Chi tiết thuật toán ở tài liệu 04 |
-| Culling và review nâng cao | `culling/groups.py, scenes.py, moments.py, variants.py, decision_policy.py, merge_review.py, vision_review.py` | Nhóm/cảnh/moment, policy, đại diện, nguồn ghép, kết quả AI bổ sung |
+| Culling và review nâng cao | `culling/groups.py, scenes.py, moments.py, variants.py, decision_policy.py, merge_review.py` | Nhóm/cảnh/moment, policy, đại diện, nguồn ghép |
 | Presentation Qt | `photo_grid.py`, `desktop/photo_model.py`, `desktop/*`, `ui.py` | View/model/delegate, selection, detail, filters; chọn nhiều ảnh độc lập với quyết định |
 | Persistence phiên | `storage/session_catalog.py, review_locks.py, workflow_catalog.py, transactions.py`, `desktop/review_controller.py` | Snapshot, ledger, migrations, undo/redo, bảo vệ lựa chọn giữa các lần scan |
 | Cache | `storage/analysis_checkpoints.py`, `media/thumbnail_cache.py`, `culling/moment_cache.py, pixel_identity.py` | Cache có những identity khác nhau; không được gộp thành một cache key chung |
@@ -396,7 +396,9 @@ Models có các override dành cho phát triển và kiểm thử: `OTIS_CULLING
 | vision_review_options | `id INTEGER PK CHECK(id=1); mode TEXT NOT NULL; instructions TEXT NOT NULL` |
 | vision_review_events | `id INTEGER PK; run_id TEXT NOT NULL REFERENCES session_catalog(run_id) ON DELETE CASCADE; scene TEXT NOT NULL; frames TEXT NOT NULL; mode,outcome,model_digest TEXT; context TEXT NOT NULL; reply TEXT NOT NULL` |
 
-Nguồn schema: [session_catalog.py](../src/otis_culling/storage/session_catalog.py), [review_controller.py](../src/otis_culling/desktop/review_controller.py), [review_locks.py](../src/otis_culling/storage/review_locks.py), [otis_actions.py](../src/otis_culling/desktop/otis_actions.py), [otis_profiles.py](../src/otis_culling/otis_profiles.py), [merge_review.py](../src/otis_culling/culling/merge_review.py), [vision_review.py](../src/otis_culling/culling/vision_review.py). Tables học gu được liệt kê ở mục 10.
+Hai bảng vision_review ở trên thuộc phiên bản cũ và có thể còn trong catalog đã tạo trước đây.
+
+Nguồn schema: [session_catalog.py](../src/otis_culling/storage/session_catalog.py), [review_controller.py](../src/otis_culling/desktop/review_controller.py), [review_locks.py](../src/otis_culling/storage/review_locks.py), [otis_actions.py](../src/otis_culling/desktop/otis_actions.py), [otis_profiles.py](../src/otis_culling/otis_profiles.py), [merge_review.py](../src/otis_culling/culling/merge_review.py). Tables học gu được liệt kê ở mục 10.
 
 ### 7.3. Snapshot JSON của một ảnh
 

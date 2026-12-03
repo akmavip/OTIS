@@ -130,7 +130,7 @@ Sourcebar: Quay lại icon, Duyệt thư mục, path input, count định dạng
 | Scene | Ý nghĩa các nhãn…; Nhóm để ghép mặt… |
 | Khi menu được chuẩn bị | Gu của studio… được thêm/hiện cho workflow 3, chỉ bật khi có phiên đã lưu |
 
-Không thêm Vision/Qwen vào menu chỉ vì module tồn tại. Không giữ nguyên “70 action” của hồ sơ cũ rồi cho các action chưa nối chạy placeholder. Căn cứ xác định lệnh là connection trong GalleryActions, add_scene_actions và install_studio_action.
+Không giữ nguyên “70 action” của hồ sơ cũ rồi cho các action chưa nối chạy placeholder. Căn cứ xác định lệnh là connection trong GalleryActions, add_scene_actions và install_studio_action.
 
 **Nguồn/kiểm thử:** [otis_actions.py: GalleryActions](../src/otis_culling/desktop/otis_actions.py), [studio_menu.py](../src/otis_culling/desktop/studio_menu.py), [studio_preferences.py: install_studio_action](../src/otis_culling/desktop/studio_preferences.py), [test_otis_actions.py](../tests/ui/test_otis_actions.py).
 

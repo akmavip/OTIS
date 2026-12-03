@@ -461,87 +461,9 @@ Một ảnh có thể mang nhiều issues và nhiều vùng ở nhiều người
 
 Thứ tự `ISSUE_ORDER` của badge: DUPLICATE,BLUR,BLUR_SUSPECTED_GLOBAL,EYES_CLOSED,HEAD_DOWN_EYE,EYE_UNCERTAIN,TILT_WARNING,DARK_IMAGE,UNREADABLE,RAW_UNSUPPORTED; code chưa có trong tuple đứng sau theo alphabet. SAME_MOMENT có màu riêng nhưng không được chèn vào tuple cũ. `dominant_issue` lấy badge đầu. Positive mặc định xanh#82D2AC. Đây là màu/ưu tiên **issue presentation**, không thay thế priority technical/review/reject/keep, cũng không tự xác định viền chọn/focus/hover. Mã UI và đặc tả UI là chuẩn cho các trạng thái viền khác. [Nguồn: issue_presentation.py](../src/otis_culling/desktop/issue_presentation.py), [detail_overlay.py](../src/otis_culling/desktop/detail_overlay.py).
 
-## 11. Qwen3-VL qua Ollama cục bộ
+## 11. Trợ lý so ảnh đã gỡ
 
-**Trạng thái tích hợp native hiện tại:** mục này đặc tả module và hợp đồng AI đã có trong source. `VisionDialog`, `open_vision_review` và `start_auto_review_if_enabled` nằm trong `desktop/vision_review.py`; app, shell và menu công khai của snapshot hiện tại không gọi entry này. Vì vậy module hiện chưa được nối vào luồng native công khai. **Repository và bản phát hành không kèm Ollama runtime và trọng số Qwen** (khoảng 5,4 GB) vì giao diện không dùng tới; phân tích culling chính chạy đầy đủ mà không cần chúng. Muốn phát triển tiếp phần này, cài Ollama riêng trên máy và nạp đúng model trong bảng 11.1, rồi mới nối entry vào menu. Bản dựng tương đương bản hiện tại phải giữ đúng trạng thái tích hợp này. Các mode ASSISTED/AUTO và hành vi commit bên dưới là khả năng của module nếu được gọi, không phải cam kết một nút Qwen đang có trên màn chính. [Nguồn: desktop/vision_review.py](../src/otis_culling/desktop/vision_review.py), [studio_menu.py](../src/otis_culling/desktop/studio_menu.py), [đặc tả sản phẩm](01_SAN_PHAM_VA_CHUC_NANG.md).
-
-### 11.1 Tài sản chính xác và phạm vi của kiểm pin
-
-Model name gọi API cố định **qwen3-vl:4b**, endpoint numeric loopback **127.0.0.1:11434**, không dùng cloud API. Bản archive là GGUF Q4_K_M, renderer/parser qwen3-vl-thinking, family qwen3vl4.0B, requires0.30.0. Metadata ghi Ollama0.40.17. Model/projector layer có from `dhiltgen/qwen3-vl:4b-thinking-q4_K_M-llamacpp`. Đây là bản thinking với adapter prompt riêng, không thay tùy ý bằng một tag cùng tên.
-
-| Tệp/layer | Byte | SHA-256 |
-|---|---:|---|
-| Ollama executable | 41.807.240 | 929941de0cd0ef8fb95f9f2c7fe8f9645897942a6492539915a5383066b47207 |
-| GGUF language model | 2.497.281.600 | 02fb4392a076adea79559e7a0eb119859bf618f49cb20c966a5a068843273249 |
-| Vision projector | 839.325.984 | ee8b93fa272aaa217f8552e59da89730c9a50ec5146357e2ee8fce36e55a7671 |
-| Model config | 199 | 4f11d2c2ba1604df8fdc6a04f5fc2d0ac8329a71e4a8de1782f71f244eac03d9 |
-| Params | 42 | f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2 |
-| License text Apache2.0 | 11.355 | 7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2 |
-| Manifest registry.ollama.ai | 1.229 | 3d2de5a0d520046a30a4f4c2f5c9bfee8100e7efd0d5530607e3cdd25d72bfe1 |
-| Manifest-v2 ollama.com | 1.065 | a1b29c246319cdcb1f3842f36d29f198f737c0cf516ba1bcba34b1b974e87980 |
-
-Metadata model và projector ghi general.license=apache-2.0; license layer bắt đầu Apache License Version 2.0. Đây là provenance đi cùng asset; không gán license này cho các asset tham chiếu khác. Projector metadata ghi architecture clip, qwen3vl_merger, image_size768, patch16, mean/std mỗi kênh 0,5, spatial_merge2, output projection2560. **Đây là projector Qwen**, khác CLIP512 của culling. Adapter OTIS chỉ gửi JPEG cho Ollama; preprocessing tensor bên trong, dynamic tiling và visual token do Ollama/runner xử lý, không phải một bước np.resize768 do OTIS thực hiện.
-
-Runtime `ready()` GET /api/tags timeout 3s, tìm đúng name và digest; POST /api/show timeout 8s; từ chối remote_model,remote_host hoặc thiếu capability vision. Không pull model, không follow redirect/proxy, không gửi ảnh khi chưa ready. **Runtime không so digest với hash cố định trong bảng này**; lấy digest model hiện cài để ghi log. Muốn dựng lại đúng byte cần kiểm manifest bên ngoài trước chạy; một tag đã thay model vẫn có thể vượt ready nếu là local vision.
-
-### 11.2 Gói ảnh và context được gửi
-
-Mỗi lượt 2–4 asset_id khác nhau cùng scene, status OK. Packet gồm scene_id, confirmed_set, instructions tối đa 1200ký tự, frames, images metadata. Mỗi frame có intent, manual_keep,revision,machine_rank,machine_keep,protected,issues,local_state/reason, facts face và region boxes/pixels/adequate/crop. Person id dùng scene_person_id HIGH, nếu chưa chắc dùng asset_id/face_id hoặc asset_id/body-i. Không tái dùng người số 1 của detector làm danh tính toàn cảnh.
-
-confirmed_set=True chỉ khi tất cả relation state CONFIRMED, cùng set_id không rỗng, không merge_protected,≤1 manual keep và còn ít nhất một ảnh không manual reject. MOMENT không đủ điều kiện này. Region map gồm toàn khung, face, left/right_eye,nose,mouth,body,left/right_hand có box hợp lệ. Chọn tối đa 2 crop mỗi ảnh (3 nếu requested), ưu tiên crop được yêu cầu, region đang có khác biệt, tay/mắt; tránh hai crop giống loại mà bỏ loại khác của cùng người khi có. Mỗi nguồn phải có SHA và được xác thực trước đọc; size/mtime sau đọc phải khớp.
-
-Adequate cần cạnh ngắn region≥12px với mắt,≥32px với vùng khác. JPEG quality 82: ảnh toàn tối đa 960, crop 320; request thêm thì 1600/640. Sau đó `comparison_sheets` gộp 2 frame mỗi bảng: mỗi cột 640, ảnh toàn cao370, thêm 224 nếu có crop (không crop thêm 26), crop cao170. Nhãn F1,F1.1… cùng sheet_tiles giữ mapping ID. Lời bình code nêu cách này hạn chế minimum1024visual tokens mỗi input của Qwen; đó là lý do thiết kế được ghi, không phải benchmark mới.
-
-### 11.3 Prompt và hợp đồng JSON
-
-Prompt hệ thống nghiệp vụ thực tế là chuỗi tiếng Việt sau trong source; phải giữ điều kiện chỉ collapse confirmed_set, không viết lại thành “hãy chọn ảnh đẹp nhất”:
-
-> Bạn hỗ trợ nhiếp ảnh gia chọn ảnh giao khách. Đối chiếu ảnh toàn và crop theo đúng thứ tự images.  
-> Áp dụng thể loại và chỉ dẫn studio. So cử chỉ, mắt, nét mặt, hướng nhìn, che khuất và người nền.  
-> Chỉ mô tả chi tiết nhìn thấy trong evidence. Tách riêng suy đoán vào intent_hypothesis. Mỗi evidence ghi frame, person, region, observation. Dùng nguyên mã từ context, giá trị null cho person của frame.  
-> Thiếu ảnh hoặc crop thì action=review và nêu needs_crop. Hai ảnh bù lỗi mặt có thể đề xuất merge_sources.  
-> Quan sát chi tiết và vị trí chủ thể trước khi quyết định. Cùng cảnh có thể có nhiều biến thể.  
-> Chỉ đề xuất action=collapse cho bộ đã được OTIS đối chiếu độc lập (confirmed_set=true), interchangeable=true. Nếu cùng cảnh nhưng khác biệt nhìn thấy đáng giữ, interchangeable=false và action=keep_variants. Nếu có cặp cho mặt thật sự, action=merge. Khi chưa chắc, action=review.  
-> Tôn trọng lựa chọn khóa. Trả đúng một JSON.  
-> Mỗi ảnh đúng một lần trong frames. Mỗi ảnh chỉ cần một observation ngắn (tối đa 12 từ). Nếu đủ ảnh, needs_crop và merge_sources là []. intent_hypothesis ngắn hoặc rỗng. Không diễn giải dài.
-
-Bổ sung: “Ảnh gửi dạng bảng. Đọc nhãn F từ sheet_tiles để đối chiếu.” Serialize packet JSON ensure_ascii=False, thay dấu<,> và tiền tố[img- bằng escape Unicode để studio text không chèn delimiter; nối marker[img-0]… cho mỗi sheet. Prompt bao `<|im_start|>user`, `<|im_end|>`, và assistant prefix `<think>\n\n</think>\n\n` để thinking model bắt đầu câu trả lời có cấu trúc.
-
-POST /api/generate timeout 300s, body model, stream=False, raw=True, format=schema(packet), keep_alive=2m; options temperature0,seed7,num_predict768,num_ctx4096. Response body tối đa 1MiB, HTTP phải 200, JSON object; done=True, done_reason không length, response là JSON string. Tham số temp1/top_k20/top_p0,95 trong blob model không thay các options mà OTIS gửi; các option không override vẫn thuộc runtime.
-
-| Field reply | Hợp đồng |
-|---|---|
-| scene_id | Đúng scene đang xét |
-| frames | Đúng toàn bộ frame_ids theo đúng thứ tự |
-| same_scene / interchangeable | bool hoặc null |
-| action | keep_variants, collapse, review, merge |
-| evidence | Mỗi item đúng frame/person/region/observation; person=null chỉ khi region mapping cho phép |
-| needs_crop | Các tham chiếu vùng đúng mã |
-| merge_sources | base/donor/person, base≠donor; cùng person phải có face ở cả hai |
-| intent_hypothesis | Suy đoán được tách riêng, chuỗi |
-
-Generation schema additionalProperties=False và bắt mọi field; evidence max 4,needs_crop/merge_sources max 3, text max 100. oneOf theo action loại collapse nếu packet chưa confirmed; loại merge nếu không có cùng person/face ở ≥2 frame. Non-review buộc same_scene=True, evidence≥1; collapse buộc interchangeable=True, keep_variants/merge False; chỉ merge có merge_sources không rỗng.
-
-Validator độc lập kiểm đúng tập key, frame/scene/order, types, region/person nằm trong context; chấp nhận list≤36, observation dài 1–500, intent≤1200 (rộng hơn grammar sinh). Action mâu thuẫn semantics tạo VisionConflict với reply để giữ mô tả hợp lệ cho người duyệt. **Không có trường confidence numeric** hoặc threshold xác suất Qwen; không được gắn “95% chắc” cho output này. [Nguồn: vision_review.PROMPT/schema/context_for/comparison_sheets/LocalOllama/validate_reply](../src/otis_culling/culling/vision_review.py).
-
-### 11.4 Gợi ý và quyền tác động thực sự
-
-Mặc định options=(ASSISTED,""). AUTO chỉ nâng outcome khi mọi ảnh đều được dẫn evidence, mọi vùng dẫn adequate và đã có crop (trừ frame), không needs_crop, không xung đột manual:
-
-* collapse: mọi cặp compare_variants=CONFIRMED, cùng set_id, không merge_protected → outcome CONFIRMED.
-* keep_variants: mọi cặp VARIANT, cùng scene, không issue BLUR/EYES_CLOSED/UNREADABLE → VARIANT.
-* merge: mọi base/donor/person đúng assignments của merge_plan_v3 đã có → PROTECTED.
-* Các trường hợp còn lại → REVIEW.
-
-Manual conflict: collapse khi>1keep hoặc all reject; keep_variants/merge nếu có một reject. ASSISTED không tự nâng outcome. `commit_reply` **chỉ có nhánh đổi quyết định cho VARIANT + AUTO**: record OK, không override, auto_keep đang False, cùng scene, không set_id, không hard issue; lưu vision_keep_v3(event, prior=False), auto_keep=True,revision+1. Vẫn phải tính disposition qua policy, không được suy rằng gán auto_keep đã chắc thay mọi action của profile. CONFIRMED/PROTECTED/REVIEW chỉ lưu event; Qwen không tự xếp lại đại diện, không chọn ảnh đẹp thay ranker, không ghép pixel cuối.
-
-Event lưu mode/outcome/model_digest/context/reply và snapshot revisions. `log_result` kiểm revision trong catalog trong transaction; đổi lựa chọn khi AI đang chạy → từ chối commit. Undo kiểm đúng frame set và revision, xóa event, trả prior auto_keep nếu chưa thành set/protected, tăng revision. Hàng đợi lấy một measured partner cho mỗi ambiguous frame, khử cặp trùng. [Nguồn: adjudicate/commit_reply/undo_reply/conflict_pairs](../src/otis_culling/culling/vision_review.py), [test_v3_vision_review.py](../tests/integration/test_v3_vision_review.py).
-
-### 11.5 CPU/GPU và runtime thiếu
-
-Cấu hình Ollama đã dùng khi thử nghiệm module (không kèm trong repository): OLLAMA_HOST=127.0.0.1:11434, OLLAMA_NO_CLOUD=1; mặc định ép CPU bằng OLLAMA_VULKAN=false, GGML_VK_VISIBLE_DEVICES=−1, CUDA_VISIBLE_DEVICES=−1, chỉ bỏ ép CPU khi đã kiểm GPU; OLLAMA_MAX_LOADED_MODELS=1, OLLAMA_NUM_PARALLEL=1, OLLAMA_KEEP_ALIVE=1m, OLLAMA_CONTEXT_LENGTH=4096; lệnh infer tự đặt keep_alive=2m. Nếu máy chủ đã trả /api/version thì không khởi động lại và không sửa cấu hình của máy chủ đang chạy.
-
-Các ONNX adapter face Blink/DINO/CLIP/Selfie hardcode CPU; Face/Pose/Hand Tasks không cấu hình GPU delegate. Domain use_gpu và worker_count không có consumer thay provider trong mã đã kiểm. Không quảng cáo hai field này tăng tốc GPU của culling. Có DLL CUDA/Vulkan trong Ollama distribution không chứng minh GPU đã chạy được. Thử nghiệm trước đây ghi nhận lỗi Vulkan “device lost” trên card Quadro ở image encoder, và CPU Linux trả được structured output trên ảnh kỹ thuật; đó không phải chứng cứ đạt chất lượng ảnh khách hay hiệu năng trên Windows.
+Luồng lọc OTIS sử dụng các model đo ảnh được mô tả ở trên. Các kết quả thử nghiệm cũ nằm trong hồ sơ nghiên cứu V12.
 
 ## 12. Tái phân loại, lỗi và kiểm chứng khi dựng lại
 
@@ -570,7 +492,6 @@ Học gu cũ không được xếp hạng tự động bằng cách giả địn
 | Embedding | MODEL_PROFILE_MISMATCH, MODEL_PCA_HASH_MISMATCH, MODEL_PCA_INVALID, MODEL_EMBEDDING_FAILED:<type>, EMBEDDING_IMAGE_UNAVAILABLE | Không vector; verifier False; diagnostic lưu trong record |
 | Pixel/nguồn | SOURCE_CHANGED_DURING_ANALYSIS, FULL_SOURCE_ORIENTATION_UNCERTAIN, RAW_DECODER_NOT_INSTALLED, RAW_PREVIEW_UNAVAILABLE:<type>, IMAGE_READ_FAILED:<type> | Không suy quyết định từ pixel khác nguồn; trạng thái lỗi/abstention tùy tầng |
 | Cache | METRICS_CACHE_STALE_REANALYZE, source_requires_reanalysis | Gỡ bằng chứng cũ, technical; cần phân tích lại |
-| Qwen | Model thiếu/sai local vision; HTTP≠200; >1MiB; JSON sai; length; VisionConflict; revision khác | Không tự áp lựa chọn; giữ ca để duyệt, event mô tả chỉ khi hợp lệ |
 
 Face inference chạy child multiprocessing spawn riêng, nhận metadata qua pipe và RGB qua shared memory. Input giới hạn 64MiB, uint8HxWx3 nonempty. Startup timeout 30s, inference15s, poll0,05s có cancel. Close cooperatively join2s; nếu còn sống terminate1s rồi kill1s. Shared memory luôn close/unlink. Đây là thiết kế để native crash/hang không giết Qt, không phải chạy nhiều face-model theo mỗi ảnh. [Nguồn: isolated_face.py](../src/otis_culling/models/isolated_face.py), [test_isolated_face_worker.py](../tests/integration/test_isolated_face_worker.py), [test_cooperative_model_shutdown.py](../tests/integration/test_cooperative_model_shutdown.py).
 
@@ -588,7 +509,6 @@ Các ca dưới là yêu cầu regression rút trực tiếp từ implementation
 | Portrait bản hiện tại | Cười rõ thắng nền nét; mắt/ánh sáng/biên phá hòa; unknown person/che/override/first vô hiệu ưu tiên sai | [portrait cases](../tests/integration/test_editorial_moments033.py) |
 | Đại diện | Hai keep cũ trong clean set vẫn một giao; đổi đại diện/Undo đồng bộ peers và counters | [kiểm thử review evidence](../tests/ui/test_review_evidence_rc2.py), [representative UI](../tests/ui/test_v3_representative.py) |
 | Reclass | Ngưỡng đổi từ raw metrics, manual không mất, source/model đổi không reuse | [raw metric reclassification](../tests/integration/test_raw_metric_reclassification.py), [reclassification evidence](../tests/integration/test_reclassification_evidence.py) |
-| Qwen | Không gửi pixel khi model remote/missing; giữ khóa; structured validation; AUTO chỉ local corroboration; Undo/reopen | [vision review](../tests/integration/test_v3_vision_review.py) |
 
 ### 12.4 Các điểm chưa được chứng minh
 

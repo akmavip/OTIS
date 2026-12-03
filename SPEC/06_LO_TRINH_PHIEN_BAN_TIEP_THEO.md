@@ -25,7 +25,7 @@
 - **Deliverable đối ngoại duy nhất là bộ cài OTIS_CULLING_Setup.exe** (self-contained/offline installer ưu tiên). Người dùng double click một EXE để cài ứng dụng, các binary PySide6/native/runtime và model cần cho tất cả tính năng công khai được cài vào đúng vị trí trên máy.
 - Sau khi cài, Windows có shortcut/Uninstall và ứng dụng OTIS_CULLING; người dùng không chạy CMD và không đặt environment variables. Không phụ thuộc tên máy, user profile, ký tự ổ đĩa hay thư mục nguồn khi build. (Bản phát hành đầu tiên đã bỏ mọi đường dẫn tuyệt đối: model được tìm trong thư mục `models` cạnh EXE.)
 - **Một EXE installer không đồng nghĩa ứng dụng chỉ có đúng một file sau cài.** Installer được phép giải nén các ONNX/task/manifest/runtime vào install directory hoặc ProgramData theo version; tất cả phải được kiểm integrity, digest, license và dependency consistency trước khi sử dụng. Dữ liệu phiên và cache ở LOCALAPPDATA, không dưới Program Files hoặc thư mục ảnh khách.
-- EXE phải đóng gói đủ asset cho chức năng PUBLIC đã bật; chức năng Qwen/vision chưa nối native hiện tại phải giữ disabled hoặc có cơ chế opt-in rõ ràng và tài nguyên/giấy phép hợp lệ. Không tải bí mật về từ Internet; chọn offline full installer trước, external download chỉ sau quyết định sản phẩm riêng.
+- EXE phải đóng gói đủ tài nguyên đã xác minh cho các chức năng đang bật. Tải riêng model cần quyết định sản phẩm và kiểm tra giấy phép.
 - Tạo manifest release: version, Git SHA, build toolchain, file SHA-256, model SHA-256, dependency/VC runtime checks, provenance/licenses; kiểm chữ ký Authenticode nếu có chứng thư. Không quảng cáo đã ký nếu chưa ký.
 - Phải test fresh-install và offline on clean Windows 10/11 x64, đường dẫn Unicode, user không có admin nếu installer cho phép, card GPU tương thích và CPU-only fallback; uninstall/repair giữ hoặc xóa cache theo lựa chọn rõ ràng.
 - Mã nguồn và bộ SPEC được lưu riêng dạng **source archive versioned** phục vụ bàn giao/bảo trì, kèm Git history/commit log, SHA manifest, test evidence và tài liệu build. **Không nhúng source, Git, test, secrets, QA datasets hoặc model không có quyền phân phối vào installer khách hàng.**
@@ -72,6 +72,6 @@
 
 ## 7. Quyền phân phối model và thực thi trên thiết bị đích
 
-- Đưa BlinkCNN/DINO/CLIP/YuNet/PCA/Pose/Hand/Qwen vào bộ cài phải đảm bảo dùng được.
+- Đưa BlinkCNN/DINO/CLIP/YuNet/PCA/Pose/Hand vào bộ cài phải đảm bảo dùng được.
 - GPU ONNX Runtime provider chỉ chọn khi cài đủ DLL/driver và xác minh inference; CPU và GPU phải có kết quả policy tương đương trong tolerance. Lỗi VRAM => fallback có báo lý do, không tự tiếp tục với fake evidence.
 - Thiết lập mặc định offline/private, không telemetry ảnh, không gửi ảnh/metadata lên cloud ngoài đồng ý rõ ràng của người dùng.

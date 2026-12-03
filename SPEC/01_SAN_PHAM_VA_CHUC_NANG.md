@@ -36,11 +36,11 @@ Không tự đổi đích hoặc ghi đè khi trùng tên. Việc một dataclas
 
 ### 2.3 Không đồng nhất “có module” với “người dùng mở được”
 
-Mã `desktop/vision_review.py` có VisionDialog và hàm mở kiểm tra ảnh. Trong luồng native hiện tại đã đối chiếu, app, shell và menu không gọi `open_vision_review`; menu scene công khai nối tới bảng ý nghĩa nhãn và ghép mặt. Vì vậy không đưa Qwen/Vision thành một nút hoặc khả năng mặc định đã có trên màn chính. Năng lực model, model tùy chọn và code nghiên cứu được phân loại trong tài liệu 04.
+Menu cảnh mở bảng ý nghĩa nhãn và công cụ ghép mặt.
 
 Không tuyên bố mọi camera RAW, mọi model provider, mọi tiêu chí chất lượng hoặc mọi action trong registry lịch sử đều đã được xác nhận. Bản hiện tại có nhiều lớp tiến hóa; “có tên trong registry”, “có handler”, “có kiểm thử” và “đã chạy đạt trên đúng EXE” là bốn mức bằng chứng riêng.
 
-**Nguồn:** [studio_menu.py: add_scene_actions](../src/otis_culling/desktop/studio_menu.py), [otis_actions.py: GalleryActions.__init__](../src/otis_culling/desktop/otis_actions.py), [vision_review.py](../src/otis_culling/desktop/vision_review.py).
+**Nguồn:** [studio_menu.py: add_scene_actions](../src/otis_culling/desktop/studio_menu.py), [otis_actions.py: GalleryActions.__init__](../src/otis_culling/desktop/otis_actions.py).
 
 ## 3. Các khái niệm người dùng và trạng thái bắt buộc
 
@@ -281,7 +281,6 @@ Trước khi có bộ đặc tả này, dự án từng có hồ sơ thiết k�
 | COPY/MOVE bấm được trong HTML là đã triển khai | HTML chỉ mô phỏng, không thay tệp; native có gate riêng |
 | Màu lỗi quyết định mọi viền card | Badge/ROI có thứ tự màu; viền ngoài theo quyết định/chọn/focus |
 | API/Album/Calendar hiện trên Settings nên hoạt động | Native vô hiệu hóa các phần chưa tích hợp |
-| Module Vision/Qwen đồng nghĩa có entry chính | Chưa nối entry công khai trong menu bản hiện tại đã đối chiếu |
 
 ## 16. Kịch bản nghiệm thu cho AI tiếp quản
 
