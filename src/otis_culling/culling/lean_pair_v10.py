@@ -8,6 +8,8 @@ import numpy as np
 from ..models.lean_subject_v10 import observed_view,compare_observed
 from ..models.shoot_subject_v3 import SubjectProof
 from ..models.face_identity import valid_box
+from ..otis_profiles import raw_quality_revision_enabled
+from ..sources.capture_timeline import clock_for
 from ..workflows.reclassification_evidence import source_matches_saved
 from ..diagnostics import timing
 from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread
@@ -16,6 +18,7 @@ from .shoot_selector_v2 import _base
 from .scenes import has_deliverable_source
 from .variants import family_digest,_vector_distance
 from .lean_retrieval_v10 import canonical,check
+from .table_toast import looks_like_table_toast
 
 
 def valid_source(row):
@@ -26,6 +29,27 @@ def valid_source(row):
 def _positive(agreement):
     return (agreement is not None and agreement["median"]>=.85 and agreement["p12"]>=.65
             and agreement["color"]<=24 and not agreement["unexplained"])
+
+
+def near_capture(a, b):
+    first, second = clock_for(a.asset), clock_for(b.asset)
+    return (first is not None and second is not None and first[0] == second[0]
+            and abs(first[1] - second[1]) <= 20)
+
+
+def _table_surface_agrees(src, dst, transform):
+    """Check texture and arrangement on the same visible lower-center surface."""
+    h, w = src.mask.shape
+    region = np.zeros((h, w), dtype=bool)
+    region[int(.50*h):int(.89*h), int(.16*w):int(.84*w)] = True
+    warped = cv2.warpAffine((dst.mask > 0).astype(np.float32), transform, (w, h)) >= 1.-1e-6
+    support = region & (src.mask > 0) & warped
+    if support.sum() < .45 * region.sum():
+        return False
+    aligned = cv2.warpAffine(dst.preview, transform, (w, h))
+    agreement = _dense_agreement(src.preview, aligned, support)
+    return (_positive(agreement) and agreement["median"] >= .94
+            and agreement["p12"] >= .82 and agreement["color"] <= 15)
 
 
 def _dense_agreement(a,b,support):
@@ -56,7 +80,7 @@ def _dense_agreement(a,b,support):
 
 
 @timing.timed("SHOOT_BACKGROUND_ORB")
-def direct_geometry(first,second,cancel=None):
+def direct_geometry(first,second,cancel=None,*,nearby_people=False):
     """Ratio-filtered affine on the cached masked ORB features; same R3 bounds."""
     ids=(first.asset_id,second.asset_id)
     m={}
@@ -71,7 +95,7 @@ def direct_geometry(first,second,cancel=None):
             if hit.trainIdx not in best or hit.distance<best[hit.trainIdx].distance:best[hit.trainIdx]=hit
         matches=list(best.values())
         m["matches"]=len(matches)
-        if len(matches)<60:return unknown("FEATURE_SUPPORT")
+        if len(matches)<(24 if nearby_people else 60):return unknown("FEATURE_SUPPORT")
         pa=np.float32([first.keypoints[x.queryIdx].pt for x in matches])
         pb=np.float32([second.keypoints[x.trainIdx].pt for x in matches])
         matrix,inliers=cv2.estimateAffinePartial2D(pa,pb,method=cv2.RANSAC,ransacReprojThreshold=3.)
@@ -79,7 +103,9 @@ def direct_geometry(first,second,cancel=None):
         good=inliers.ravel().astype(bool);count=int(good.sum())
         scale=hypot(*matrix[:,0]);angle=degrees(atan2(matrix[1,0],matrix[0,0]))
         m.update(inliers=count,ratio=count/len(matches),scale=scale,angle=angle)
-        if count<60 or m["ratio"]<.35 or not .4<=scale<=2.5 or abs(angle)>30:
+        near_support = (nearby_people and 24 <= count < 60 and m["ratio"] >= .70
+                        and .80 <= scale <= 1.25 and abs(angle) <= 6)
+        if (not near_support and count<60) or m["ratio"]<.35 or not .4<=scale<=2.5 or abs(angle)>30:
             return unknown("TRANSFORM_SUPPORT")
         delta=pa[good]@matrix[:,:2].T+matrix[:,2]-pb[good]
         rms=float(np.sqrt(np.mean(np.sum(delta**2,axis=1))))
@@ -108,11 +134,14 @@ def direct_geometry(first,second,cancel=None):
         if any(v["agreement"] is not None and not _positive(v["agreement"]) for v in metrics):
             return unknown("BACKGROUND_CONFLICT_OR_WEAK")
         both=all(_positive(v["agreement"]) for v in metrics)
+        if near_support and (not both or rms>2 or any(v["overlap"]<.50 for v in metrics)):
+            return unknown("NEARBY_GROUP_SUPPORT_WEAK")
         recovered=(count>=120 and m["ratio"]>=.40 and all(
             _positive(v["agreement"]) or (v["agreement"] is None and _positive(v["dense_agreement"]))
             for v in metrics))
         if not both and not recovered:return unknown("BACKGROUND_AGREEMENT_UNKNOWN")
-        return BackgroundProof(SAME,"DIRECT_MASKED_GEOMETRY","V10_MASKED" if both else "V10_DENSE_RECOVERY",
+        route = "V11_3_NEARBY" if near_support else "V10_MASKED" if both else "V10_DENSE_RECOVERY"
+        return BackgroundProof(SAME,"DIRECT_MASKED_GEOMETRY",route,
                                m,tuple(tuple(float(x) for x in row) for row in matrix),ids)
     except (cv2.error,ValueError,TypeError,OverflowError,ZeroDivisionError):
         return unknown("GEOMETRY_UNAVAILABLE")
@@ -185,7 +214,10 @@ class LeanPairEvidence:
         else:
             self.attempts+=1
             first,second=(self.feature(self.rows[k]) for k in key)
-            p=direct_geometry(first,second,self.cancel) if first is not None and second is not None else BackgroundProof(reason="BACKGROUND_FEATURES_MISSING",witness_ids=key)
+            nearby_people = (raw_quality_revision_enabled(self.settings)
+                             and self.settings.decision_policy.get("raw_quality_version") == 2
+                             and 0 < a.face_count == b.face_count and near_capture(a,b))
+            p=direct_geometry(first,second,self.cancel,nearby_people=nearby_people) if first is not None and second is not None else BackgroundProof(reason="BACKGROUND_FEATURES_MISSING",witness_ids=key)
             if p.state==SAME and not all(self.source(r) for r in (a,b)):
                 p=BackgroundProof(reason="SOURCE_UNVERIFIED",witness_ids=key)
         self.geometry[key]=p
@@ -259,6 +291,13 @@ class LeanPairEvidence:
         mat=np.asarray(bg.transform,dtype=np.float64)
         if key!=canonical(*key):mat=cv2.invertAffineTransform(mat)
         inv=cv2.invertAffineTransform(mat)
+        new_raw = (raw_quality_revision_enabled(self.settings)
+                   and self.settings.decision_policy.get("raw_quality_version") == 2)
+        if new_raw and max(a.face_count,b.face_count) >= 8:
+            toast_a, toast_b = looks_like_table_toast(a), looks_like_table_toast(b)
+            if (toast_a or toast_b) and not (toast_a and toast_b and near_capture(a,b)
+                    and _table_surface_agrees(src,dst,inv) and _table_surface_agrees(dst,src,mat)):
+                return result("TABLE_SURFACE_UNVERIFIED")
         h,w=src.preview.shape[:2]
         support=cv2.warpAffine(np.ones(dst.mask.shape,np.uint8),inv,(w,h),flags=cv2.INTER_NEAREST)>0
         # Remove only reprojection-sized outer slivers, not whole textured tiles.
@@ -318,5 +357,8 @@ class LeanPairEvidence:
                          for j in ("11","12","13","14","15","16","23","24")]
                 if any(v is None or v>.65 for v in changes):
                     return result("POSSIBLE_RITUAL_ACTION","PROTECTED_DISTINCT")
+        focus = [_focus(a,va), _focus(b,vb)]
+        if bg.route == "V11_3_NEARBY" and not 0 < focus[0] < focus[1]:
+            return result("REPLACEMENT_QUALITY_HOLD")
         return result("DIRECT_EDITORIAL_ALTERNATIVE","ALTERNATIVE","V10_OBSERVED",
-                      {"crop":float(lost.mean()),"focus":[_focus(a,va),_focus(b,vb)]})
+                      {"crop":float(lost.mean()),"focus":focus})

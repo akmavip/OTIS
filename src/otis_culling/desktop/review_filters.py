@@ -34,6 +34,7 @@ LABELS = {
 }
 MEANINGS = {
     **ISSUE_MEANINGS,
+    "TABLE_TOAST_UNCERTAIN": "Ảnh mời bàn được giữ, nhưng chưa xác minh được đôi chính hoặc chất lượng vùng mặt.",
     "COMPACT_SHOOT": "Đã giữ ảnh thay thế trong cùng lượt chụp được xác minh.",
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
@@ -54,14 +55,14 @@ MEANINGS = {
 }
 DISPLAY_GROUPS = {
     "Lỗi": ("EYES_CLOSED", "BLUR", "DARK_IMAGE", "DUPLICATE", "SUSPECT_REJECT", "TURNED_AWAY", "UNREADABLE", "RAW_UNSUPPORTED"),
-    "Cảnh báo": ("SIMILAR_REVIEW", "SUSPECT_REVIEW", "POSSIBLE_OUTSIDER", "FACE_REGION_UNCERTAIN",
+    "Cảnh báo": ("TABLE_TOAST_UNCERTAIN", "SIMILAR_REVIEW", "SUSPECT_REVIEW", "POSSIBLE_OUTSIDER", "FACE_REGION_UNCERTAIN",
                  "HEAD_DOWN_EYE", "AWAY_FROM_CAMERA", "SUSPECT_OUTSIDE_QUOTA", "FACE_CHECK_UNAVAILABLE", "PAIR_CONFLICT"),
     "Quan hệ nhóm": ("REPRESENTATIVE", "VARIANT", "COORDINATED_POSE", "MERGE_SOURCE", "POSED_CLOSED_EYES"),
     "Lựa chọn của bạn": ("MANUAL_KEEP", "MANUAL_REJECT"),
 }
 POSITIVE = {"REPRESENTATIVE", "MERGE_PROTECTED", "VARIANT", "COORDINATED_POSE", "OPEN_EYES",
             "NO_ISSUE", "NO_CONFIRMED_DEFECT", "MANUAL_KEEP", "KEPT", "SHARP_SUBJECT",
-            "LESS_REVIEW_BEST_AVAILABLE"}
+            "LESS_REVIEW_BEST_AVAILABLE", "TABLE_TOAST_KEEP"}
 HIDDEN_CODES = frozenset({"NO_ISSUE", "NO_CONFIRMED_DEFECT", "SHARP_SUBJECT", "OPEN_EYES", "KEPT",
                           "REJECTED", "UNDECIDED", "FACE_NOT_VISIBLE", "EYE_UNCERTAIN", "TILT_WARNING"})
 SIGN_ALIASES = {"SHOOT_CONTEXT_REDUNDANT":"COMPACT_SHOOT", "SMALL_POSE_VARIANT":"COMPACT_SHOOT", "CONTEXT_CAP":"COMPACT_SHOOT", "DELIVERY_BUDGET":"COMPACT_SHOOT",
@@ -117,6 +118,12 @@ def tags(record, *, reason=None):
             codes.add("OPEN_EYES")
     if record.quality_evidence.get("merge_protected"):
         codes.add("MERGE_SOURCE")
+    if "table_toast" in record.quality_evidence and record_outcome(record) is True:
+        from ..culling.table_toast import TABLE_TOAST_UNCERTAIN, enabled_for_profile, toast_lead_state
+
+        profile = record.quality_evidence.get("policy_result", {}).get("profile", {})
+        if enabled_for_profile(profile) and toast_lead_state(record.quality_evidence) == "uncertain":
+            codes.add(TABLE_TOAST_UNCERTAIN)
     return {canonical(c) for c in codes} - HIDDEN_CODES
 
 

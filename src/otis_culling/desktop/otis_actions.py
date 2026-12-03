@@ -227,6 +227,11 @@ class GalleryActions(QObject):
             widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             card.addWidget(widget)
         side.addWidget(self.history_card)
+        self.table_toast = None
+        if window.launch_workflow_version >= 3:
+            from .table_toast_dialog import TableToastController
+
+            self.table_toast = TableToastController(window, side)
         self.thumb_key = None
         self.counts = (0, 0)
         self.review_count = 0
@@ -360,6 +365,8 @@ class GalleryActions(QObject):
         w.transfer_button.setEnabled(idle and count > 0 and not stale and self._has_saved_run())
         w.recovery_button.setEnabled(idle)
         self.history_card.setEnabled(not w._other_history_workers() if w.launch_workflow_version >= 3 else idle)
+        if self.table_toast is not None:
+            self.table_toast.refresh(idle)
 
     def prepare_menu(self):
         self.refresh()

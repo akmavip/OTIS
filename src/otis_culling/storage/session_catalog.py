@@ -401,12 +401,16 @@ class SessionCatalog:
         manual_asset_ids: set[str] | None = None,
         persist_analysis: bool = False,
         persist_retouch: bool = False,
+        persist_table_toast: bool = False,
     ) -> int:
         """Persist a batch of decisions and opt in to updating validated analysis."""
         if manual_review and persist_analysis:
             raise ValueError("MANUAL_REVIEW_CANNOT_UPDATE_ANALYSIS")
         if not records:
             return 0
+        if persist_table_toast and (expected_revisions is None or manual_review or persist_analysis
+                                    or persist_retouch or self._entry(run_id).source_mode != "RAW_ONLY"):
+            raise ValueError("TABLE_TOAST_INVALID_UPDATE")
         db = self.connection
         kept_delta = 0
         rejected_delta = 0
@@ -465,6 +469,18 @@ class SessionCatalog:
                             quality[key] = record.quality_evidence[key]
                         else:
                             quality.pop(key, None)
+                if persist_table_toast:
+                    from ..culling.table_toast import TABLE_TOAST, enabled_for_profile, table_toast_marker, toast_lead_state
+
+                    quality = obj.get("quality_evidence", {})
+                    profile = quality.get("policy_result", {}).get("profile", {})
+                    if TABLE_TOAST in quality or not enabled_for_profile(profile):
+                        raise ValueError("TABLE_TOAST_ALREADY_CONFIRMED_OR_UNSUPPORTED")
+                    if record.decision.revision != before_info["revision"] + 1:
+                        raise ValueError("TABLE_TOAST_INVALID_UPDATE")
+                    marker = record.quality_evidence.get(TABLE_TOAST, {})
+                    quality[TABLE_TOAST] = table_toast_marker(toast_lead_state(record.quality_evidence),
+                                                              reject_clear_defect=marker.get("reject_clear_defect", False))
                 if persist_retouch:
                     # Only these plan fields can change as a consequence of a manual
                     # reject or its undo. Keep the saved source measurements intact.

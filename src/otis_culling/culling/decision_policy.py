@@ -202,6 +202,11 @@ def evaluate(record, settings):
     missing = _image_rules(record, settings, params) if record.status == "OK" else set()
     from ..core import _REVIEW_WARNINGS
     triggered = record.decision.issues.intersection(_REVIEW_WARNINGS) | missing
+    from ..media.motion_blur import has_severe_raw_motion
+    if has_severe_raw_motion(record, settings):
+        # Keep observations separate from the legacy issue set. The outcome
+        # and gallery reason read the same versioned policy result.
+        triggered.add("MOTION_BLUR")
     if modern and policy["mode"] == "cautious" and evidence_unknown(record, settings):
         triggered.add("EVIDENCE_UNKNOWN")
     model_failed = modern and quality.get("raw_evidence_v5", {}).get("state") == "FAILED"

@@ -98,6 +98,26 @@ def delivery_enabled(settings):
     return bool(getattr(settings, "workflow_version", 2) == 3 and options and options["enabled"])
 
 
+def _raw_quality_scope(settings):
+    profile = settings.decision_policy or {}
+    return (settings.workflow_version == 3 and settings.source_mode == "RAW_ONLY"
+            and profile.get("id") == FACTORY and profile.get("mode") == "less_review"
+            and delivery_selector_version(profile) == 4)
+
+
+def enable_raw_quality_revision(settings):
+    """Freeze the quality revision only at the new-analysis entry point."""
+    if not _raw_quality_scope(settings):
+        return settings
+    return replace(settings, decision_policy=dict(settings.decision_policy, raw_quality_version=2))
+
+
+def raw_quality_revision_enabled(settings):
+    return (_raw_quality_scope(settings)
+            and type(settings.decision_policy.get("raw_quality_version")) is int
+            and settings.decision_policy["raw_quality_version"] in (1, 2))
+
+
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,
                      less_review_policy_version=None, v9_recipe_version=0, compact_shoot_cap=2,
                      include_delivery=True):

@@ -1608,6 +1608,10 @@ class MainWindow(QMainWindow):
                 if fresh_token:
                     run_settings = replace(run_settings,learn_preferences=False,studio_pitch_deg=None)
                 run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
+                if not resume_cached:
+                    from .otis_profiles import enable_raw_quality_revision
+
+                    run_settings = enable_raw_quality_revision(run_settings)
             self.settings = run_settings
             self.profiles.set_running_policy(run_settings)
             self.model.replace([], reset_filters=True)
@@ -3523,7 +3527,7 @@ class MainWindow(QMainWindow):
     def _active_workers(self, *, include_source_card=False) -> list[QThread]:
         workers = [worker for worker in (self._preview_worker, self._analysis_worker, self._settings_worker,
                                          self._live_preview_worker)
-                   if worker is not None and worker.isRunning()]
+                   if worker is not None and (worker.isRunning() or getattr(worker, "awaiting_result", False))]
         if include_source_card and self._card_worker is not None and self._card_worker.isRunning():
             workers.append(self._card_worker)
         transfer = getattr(self._transfer_dialog, "copy_worker", None)

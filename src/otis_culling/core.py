@@ -257,6 +257,11 @@ def policy_disposition(status, decision, quality):
                 and _v10_delivery_profile(profile) and valid_delivery_proof_v4(decision.asset_id,delivery,reason)
                 and delivery.get("suspended") is False):
             return "reject","SHOOT_CONTEXT_REDUNDANT"
+        if "table_toast" in quality and not _clean_spare(decision, quality):
+            from .culling.table_toast import enabled_for_profile, table_toast_disposition
+
+            if enabled_for_profile(profile):
+                return table_toast_disposition(action, reason, decision, quality)
         return action,reason
     if profile.get("delivery_selector_version") == 3:
         if (action == "keep" and decision.override is None and not quality.get("merge_protected")

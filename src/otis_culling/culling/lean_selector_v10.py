@@ -7,9 +7,9 @@ from time import perf_counter
 
 from ..core import disposition
 from ..diagnostics import timing
-from ..otis_profiles import shoot_options
+from ..otis_profiles import raw_quality_revision_enabled, shoot_options
 from .lean_retrieval_v10 import retrieve, eligible, check
-from .lean_pair_v10 import LeanPairEvidence, valid_source
+from .lean_pair_v10 import LeanPairEvidence, near_capture, valid_source
 from .shoot_selector_v2 import _base, _legacy, MAX_DEPS, REASON
 from .shoot_selector_v3 import rank_editorial
 from .variants import family_digest
@@ -48,6 +48,64 @@ def independent(row):
     action,reason=_base(row)
     return (valid_source(row) and action=="keep" and reason!="LESS_REVIEW_BEST_AVAILABLE"
             and not row.quality_evidence.get("burst_v3",{}).get("representative_fallback"))
+
+
+def _portrait_replacements(retrieval, by_id, evidence, should_cancel):
+    """Fill protected-base slots with local, complete single-person candidates."""
+    admitted = set(retrieval.deep_pairs)
+    vacant = sum(
+        not independent(by_id[a]) or not independent(by_id[b])
+        for a, b in admitted
+    )
+    extras = set()
+    if not vacant:
+        return extras
+    for pair in retrieval.pairs:
+        check(should_cancel)
+        if pair in admitted or pair not in retrieval.local_pairs:
+            continue
+        rows = tuple(by_id[key] for key in pair)
+        if any(row.face_count != 1 or not independent(row) for row in rows):
+            continue
+        views = (evidence.subject_view(row) for row in rows)
+        if all(view.complete and not view.static and len(view.intended_ids) == 1 for view in views):
+            extras.add(pair)
+            if len(extras) == vacant:
+                break
+    return extras
+
+
+def _improves_focus(measurements):
+    focus = measurements.get("focus", ())
+    return (isinstance(focus, (tuple, list)) and len(focus) == 2
+            and all(type(value) in (int, float) and isfinite(value) for value in focus)
+            and 0 < focus[0] < focus[1])
+
+
+def _prioritize_nearby_groups(retrieval, by_id, evidence, should_cancel):
+    """Trade a bounded set of distant slots for local cross-group candidates."""
+    deep = set(retrieval.deep_pairs)
+    displaced = [pair for pair in reversed(retrieval.deep_pairs) if pair not in retrieval.local_pairs
+                 or any(not independent(by_id[key]) for key in pair)]
+    added = set()
+    for pair in retrieval.pairs:
+        check(should_cancel)
+        if not displaced or len(added) == 64:
+            break
+        if pair in deep or pair not in retrieval.local_pairs:
+            continue
+        a, b = (by_id[key] for key in pair)
+        if (not 0 < a.face_count == b.face_count or not near_capture(a,b)
+                or not independent(a) or not independent(b)):
+            continue
+        left, right = _legacy(a)[0], _legacy(b)[0]
+        if left and left == right:
+            continue
+        if all(evidence.subject_view(r).complete for r in (a,b)):
+            deep.remove(displaced.pop(0))
+            deep.add(pair)
+            added.add(pair)
+    return deep, added
 
 
 def _cap(row,evidence,options):
@@ -120,18 +178,26 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
         sid,_=_legacy(row)
         if sid:sets[sid].append(row)
     deep=set(retrieval.deep_pairs)
+    priority = set()
+    if raw_quality_revision_enabled(settings):
+        if settings.decision_policy.get("raw_quality_version") == 2:
+            deep, priority = _prioritize_nearby_groups(retrieval, by_id, evidence, should_cancel)
+        else:
+            priority = _portrait_replacements(retrieval, by_id, evidence, should_cancel)
     # Positive directional edges only. No component/transitive substitution.
     incoming=defaultdict(set)
     neighbors=defaultdict(set)
     stats=Counter()
     for a,b in retrieval.pairs:
         check(should_cancel)
-        source=("LOCAL_GLOBAL" if (a,b) in retrieval.local_pairs and (a,b) in retrieval.global_pairs
-                else "LOCAL" if (a,b) in retrieval.local_pairs else "GLOBAL")
+        pair = (a, b)
+        source=("LOCAL_GLOBAL" if pair in retrieval.local_pairs and pair in retrieval.global_pairs
+                else "LOCAL" if pair in retrieval.local_pairs else "GLOBAL")
+        admitted = pair in deep or pair in priority
         if trace:
-            trace.emit("V10_RETRIEVAL",(a,b),source=source,state="QUEUED" if (a,b) in deep else "HOLD",
-                       reason="CANDIDATE" if (a,b) in deep else "ORB_BUDGET")
-        if (a,b) not in deep:
+            trace.emit("V10_RETRIEVAL",pair,source=source,state="QUEUED" if admitted else "HOLD",
+                       reason="CANDIDATE" if admitted else "ORB_BUDGET")
+        if not admitted:
             stats["BUDGET_HOLD"]+=1
             continue
         if not independent(by_id[a]) or not independent(by_id[b]):
@@ -141,6 +207,9 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
             proof=evidence.editorial_pair(by_id[x],by_id[y])
             stats[proof.reason]+=1
             if proof.state=="ALTERNATIVE":
+                if pair in priority and not _improves_focus(proof.measurements):
+                    stats["REPLACEMENT_QUALITY_HOLD"] += 1
+                    continue
                 # Spend the same bounded budget on direct legacy dependencies
                 # immediately after a positive candidate, before later ORB pairs.
                 # No extra refill and no transitive witness substitution.

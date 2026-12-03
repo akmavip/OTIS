@@ -9,10 +9,11 @@ from ..core import disposition, needs_review, policy_disposition, record_outcome
 
 
 ISSUE_ORDER=(
-    "DUPLICATE","BLUR","BLUR_SUSPECTED_GLOBAL","EYES_CLOSED","HEAD_DOWN_EYE","EYE_UNCERTAIN",
+    "TABLE_TOAST_UNCERTAIN", "TABLE_TOAST_KEEP", "TABLE_TOAST_LEAD_DEFECT", "DUPLICATE","BLUR","BLUR_SUSPECTED_GLOBAL","EYES_CLOSED","HEAD_DOWN_EYE","EYE_UNCERTAIN",
     "TILT_WARNING","DARK_IMAGE","UNREADABLE","RAW_UNSUPPORTED"
 )
 _COLOR={
+    "TABLE_TOAST_UNCERTAIN": "#D99758",
     "SAME_MOMENT":"#D7BA70",
     "DUPLICATE":"#F2C94C",
     "BLUR":"#F28A4B",
@@ -30,6 +31,9 @@ _COLOR={
     "TURNED_AWAY":"#D99758",
 }
 _LABEL={
+    "TABLE_TOAST_KEEP": "Giữ ảnh mời bàn",
+    "TABLE_TOAST_UNCERTAIN": "Đôi chính chưa chắc · ảnh mời bàn",
+    "TABLE_TOAST_LEAD_DEFECT": "Đôi chính có lỗi rõ · ảnh mời bàn",
     "LESS_REVIEW_BEST_AVAILABLE": "Máy chọn ảnh tốt nhất hiện có; ảnh vẫn có cảnh báo",
     "SAME_MOMENT":"Trùng",
     "DUPLICATE":"Trùng",

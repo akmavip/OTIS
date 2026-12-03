@@ -214,6 +214,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     rgb = None
     observation_key = None
     publish_measured = False
+    canonical_thumbnail_verified = False
     frame_lease = None
     family = (asset.path, *asset.companions)
     from .diagnostics import timing
@@ -265,6 +266,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             record.thumbnail_png = cached_png or _make_thumbnail(load_rgb(asset.path))
             if capture_source_fingerprints(family, should_cancel) != fingerprints:
                 raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            canonical_thumbnail_verified = True
             if cached_png is None:
                 save_thumbnail(primary)
             _rebuild_raw_classification(record, opts)
@@ -421,6 +423,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel)
                 if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+                canonical_thumbnail_verified = True
                 save_thumbnail(primary)
             publish_measured = True
     except FingerprintCancelled:
@@ -454,6 +457,30 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
         from .media.subject_quality import measure_subject_quality
         record.quality_evidence["raw_evidence_v5"] = validate_observation(record)
         measured("ASSET_SUBJECT_QUALITY",measure_subject_quality,record,rgb if record.status == "OK" else None)
+    if canonical_thumbnail_verified:
+        from .media.motion_blur import confirm_severe_raw_motion, measure_severe_raw_motion, severe_raw_motion_scope
+        if severe_raw_motion_scope(record, opts):
+            q = record.quality_evidence
+            evidence = measured("ASSET_SEVERE_RAW_MOTION", measure_severe_raw_motion,
+                                record.thumbnail_png, q.get("global_blur", {}), q.get("motion_blur", {}))
+            if evidence is not None and opts.decision_policy.get("raw_quality_version") == 2:
+                # Only the borderline candidates need source pixels on a warm replay.
+                from .workflows.reclassification_evidence import source_matches_saved
+
+                source_rgb = rgb
+                if source_rgb is None:
+                    try:
+                        source_rgb = measured("ASSET_MOTION_SOURCE_PREVIEW", load_rgb, asset.path)
+                    except (OSError, ValueError, UnsupportedRawPreview):
+                        pass
+                    if not source_matches_saved(record, should_cancel=should_cancel):
+                        q["source_requires_reanalysis"] = True
+                        publish_measured = False
+                        source_rgb = None
+                evidence = (measured("ASSET_SEVERE_MOTION_CONFIRM", confirm_severe_raw_motion,
+                                     source_rgb, evidence["angle"]) if source_rgb is not None else None)
+            if evidence is not None:
+                q["severe_raw_motion"] = evidence
     if opts.workflow_version == 3 and opts.decision_policy:
         from .culling.decision_policy import evaluate
         evaluate(record, opts)
