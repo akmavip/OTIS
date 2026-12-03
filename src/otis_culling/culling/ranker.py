@@ -41,7 +41,58 @@ def rank_signals(rec, faces):
                 glare=round(rec.quality_evidence.get("glare_fraction", 0), 3))
 
 
-def rank_group(members, settings, *, editorial=False, preferences=None):
+def _blink_scores(face):
+    scores = face.get("left_blink_score"), face.get("right_blink_score")
+    if all(isinstance(value, (int, float)) and isfinite(value) for value in scores):
+        return scores
+    return None
+
+
+def _opens_in_same_pose(current, alternative):
+    if (current.get("scene_person_id") is None
+            or current["scene_person_id"] != alternative.get("scene_person_id")
+            or current.get("match_confidence") != "HIGH"
+            or alternative.get("match_confidence") != "HIGH"
+            or current.get("eye_status") not in {"UNKNOWN", "CLOSED"}
+            or alternative.get("eye_status") != "OPEN"):
+        return False
+    for face in (current, alternative):
+        visibility = face.get("visibility") or {}
+        if (face.get("posed_closed") or face.get("head_direction") == "DOWN"
+                or face.get("eye_gaze") == "DOWN"
+                or any(visibility.get(eye) != "CLEAR" for eye in ("left_eye", "right_eye"))):
+            return False
+    for axis in ("pitch", "yaw"):
+        values = current.get(axis), alternative.get(axis)
+        if not all(isinstance(value, (int, float)) and isfinite(value) for value in values):
+            return False
+        if abs(values[0] - values[1]) > 12:
+            return False
+    before, after = _blink_scores(current), _blink_scores(alternative)
+    return (before is not None and after is not None and min(before) > 0 > max(after)
+            and sum(before) - sum(after) >= 4)  # Two points on the mean of both eyes.
+
+
+def _prefers_open_eyes(current_faces, alternatives):
+    if not current_faces or len(current_faces) != len(alternatives):
+        return False
+    for face in (*current_faces, *alternatives):
+        width = face.get("face_width_px")
+        if not _valid(width) or width < 40 or not _valid(face.get("normalized_face_blur")):
+            return False
+    for face in alternatives:
+        scores = _blink_scores(face)
+        visibility = face.get("visibility") or {}
+        if (scores is None or max(scores) >= 0 or face.get("posed_closed")
+                or face.get("eye_status") not in {"OPEN", "UNKNOWN"}
+                or visibility.get("mouth") != "CLEAR"
+                or not any(visibility.get(eye) == "CLEAR" for eye in ("left_eye", "right_eye"))):
+            return False
+    return any(_opens_in_same_pose(current, alternative)
+               for current in current_faces for alternative in alternatives)
+
+
+def rank_group(members, settings, *, editorial=False, preferences=None, prefer_open_eyes=False):
     from ..models.face_observations import measured_eye_status
 
     from .portrait_rank import bilateral_blink_vote, group_pose_score, row_pose_penalties
@@ -52,6 +103,7 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
     visibility = {}
     signals = {}
     person_sets = {}
+    blink_faces = {}
     already_rejected = {r.asset.asset_id for r in members
                         if not r.decision.auto_keep and "GROUP_WAS_KEPT" not in r.decision.reason_codes}
     from ..otis_profiles import policy_schema
@@ -65,6 +117,8 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
             if principal is not None:
                 faces = [f for f in faces if f.get("face_id") in principal]
             key = rec.asset.asset_id
+            if prefer_open_eyes and principal and not motion and len(faces) == len(principal):
+                blink_faces[key] = faces
             if not motion:
                 portrait_penalties[key] = portrait_penalties.get(key, 0) + sum(
                     bilateral_blink_vote(f, settings) for f in faces)
@@ -121,8 +175,21 @@ def rank_group(members, settings, *, editorial=False, preferences=None):
                                    -x.sharpness, -frame_scores.get(x.asset_id, 0), x.asset_id))
     if not candidates:
         return ()
+    blink_swap = False
+    if prefer_open_eyes and len(candidates) == 2:
+        current, alternative = candidates
+        blink_swap = (
+            len(blink_faces) == 2 and not already_rejected
+            and current.metric == alternative.metric == "FACE"
+            and alternative.closed == 0
+            and alternative.sharpness >= .85 * current.sharpness
+            and not any(signal(alternative)[name] for name in ("blurred", "edge"))
+            and _prefers_open_eyes(blink_faces[current.asset_id], blink_faces[alternative.asset_id])
+        )
+        if blink_swap:
+            candidates.reverse()
     first = candidates[0]
-    return tuple(replace(x, close_alternative=(x.asset_id != first.asset_id and
+    return tuple(replace(x, close_alternative=(not blink_swap and x.asset_id != first.asset_id and
                          (x.asset_id in already_rejected) == (first.asset_id in already_rejected) and
                          x.metric == first.metric and x.closed == first.closed and
                          pose_scores.get(x.asset_id, 0) == pose_scores.get(first.asset_id, 0) and

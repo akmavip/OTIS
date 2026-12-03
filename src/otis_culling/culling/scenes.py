@@ -136,6 +136,21 @@ def clean_portrait_preferences(members, settings):
     return portrait_preferences(members)
 
 
+def _prefer_open_eyes(members, settings):
+    from ..otis_profiles import FACTORY, less_review_v7
+
+    policy = settings.decision_policy or {}
+    if (len(members) != 2 or settings.workflow_version != 3 or not settings.eye_sensitivity
+            or policy.get("id") != FACTORY or not less_review_v7(policy)
+            or policy.get("params", {}).get("representative", "quality") != "quality"):
+        return False
+    return all(r.decision.override is None and has_deliverable_source(r)
+               and not r.quality_evidence.get("merge_protected")
+               and r.quality_evidence[KEY].get("representative_eligible") is True
+               and not {"EYES_CLOSED", "DARK_IMAGE", "TILT_WARNING"} & r.decision.issues
+               for r in members)
+
+
 def resolve_set(records):
     """Choose a representative from a confirmed set with current manual locks."""
     from .burst import EDITORIAL_BASES
@@ -433,7 +448,8 @@ def refresh_scene_variants(records, settings, *, should_cancel=None, compact=Tru
                 r.quality_evidence[KEY]['representative_eligible'] = policy['action'] == 'keep'
         variant_id = _id('V', ids)
         ranked = rank_group(members, settings, editorial=mixed_moment,
-                            preferences=clean_portrait_preferences(members, settings))
+                            preferences=clean_portrait_preferences(members, settings),
+                            prefer_open_eyes=mixed_moment and _prefer_open_eyes(members, settings))
         order = [row.asset_id for row in ranked]
         order.extend(sorted(set(ids)-set(order)))
         if (settings.decision_policy or {}).get("params", {}).get("representative") == "first":
