@@ -6,9 +6,10 @@ Owner decisions PD-01..PD-09: APPROVED (auto-approval for this feature, owner me
 ## Gates
 
 - G0 Preflight: DONE — AGENTS.md + contract 00/04/06/07 read; live Git verified (branch v9/update, HEAD 6ea72e8, status clean); source paths for the impact map read live (core.policy_disposition, groups.apply_groups, decision_policy.evaluate tail, table_toast, face_identity.IdentityRun, reclassify).
-- G1 Impact + calibration: PENDING (calibration script on run [private-id] payloads).
-- G2 Implementation: PENDING.
-- G3 Lean verification: PENDING.
+- G1 Impact + calibration: DONE 2026-12-06 — detector calibrated on run `[private-id]` payloads (576 photos). Findings: standing groups separate cleanly (face-width ratio 1.15-1.31, center-y spread <= 0.15); banquet tables show ratio >= 1.39 and center-y spread >= 0.24. `table_toast._lined_up` is NOT a valid table exclusion (far-side table guests form a row: sample_224/sample_225/sample_226 are lined). Final constants (PD-02 amended): >= 6 faces, ratio >= 1.35, center-y spread >= 0.20, center-x spread >= 0.40. Detector passes 28/576; 21 low-ratio group photos excluded.
+  - Clustering calibration (PD-03 amended): a plain 120 s run merges the whole banquet segment into one 25-photo cluster, so runs are recursively split at the largest internal gap while size > 6 or span > 180 s. Clusters of 1-2 photos are rescue-eligible on the same all-rejected + rescuable-only condition (a lone rejected table photo is a lost table). On the old run this yields rescues for sample_227 (EYES_CLOSED), sample_228 (BLUR), sample_229 (BLUR) and leaves covered clusters untouched. Known limitation: time-only clustering can under-rescue when distinct tables interleave inside one time run; identity bridging (PD-04) merges but does not split in v1.
+- G2 Implementation: DONE 2026-12-06 — new `culling/table_coverage.py`; `core.policy_disposition` wrapper over `_policy_disposition_base`; one hook at the end of `DuplicateService.apply_groups` (v3, non-provisional). decision_policy.py untouched.
+- G3 Lean verification: DONE 2026-12-06 — py_compile exit 0 on all 3 changed source files; `git diff --check` exit 0; pytest `tests/test_table_coverage_logic.py` + `tests/test_core.py`: 16 passed (after one test-data fix: capture_clock requires seconds > 0, test helper now offsets to epoch-like values; no production code change was needed).
 - G4 DEV build: PENDING.
 - G5 Owner acceptance + fresh-run effectiveness: PENDING.
 - G6 Delivery: local commits only; no push; no handoff.
@@ -16,3 +17,5 @@ Owner decisions PD-01..PD-09: APPROVED (auto-approval for this feature, owner me
 ## Receipts
 
 - 2026-12-06 23:36 +07 — plan created at docs/superpowers/plans/2026-12-06-otis-v11-5-table-coverage-rescue/ (00-README, 01-SOURCE-IMPACT-MAP, QA-MANIFEST, PROGRESS).
+- 2026-12-06 — G1 calibration scripts run against sessions-v3.db run [private-id] (read-only); detector/cluster constants fixed as above.
+- 2026-12-06 — G3: py_compile 3/3 exit 0; git diff --check exit 0 (core.py +34 lines wrapper, groups.py +3 lines hook, no unrelated churn); pytest 16 passed in 0.56 s (portable Python 3.12.10 + .venv-build site-packages).
