@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..engine import PhotoAnalysis
 from ..ui import read_bounded_preview
 from ..media.face_evidence import FaceRegion, project_roi
+from ..media.full_preview import FullPreviewWorker, needs_full_frame, true_zoom_percent
 from ..media.thumbnail_service import ThumbnailService
 from ..sources.fingerprints import FingerprintCancelled
 from ..workflows.reclassification_evidence import verified_source_preview
@@ -43,12 +44,13 @@ class _VerifiedDetailWorker(QThread):
 
     def run(self):
         def decode(digest):
-            if self.record.asset.media_type != "RAW":
-                result = ThumbnailService().get(
-                    self.record.asset, size=1600, decoder_version="verified-detail-v1:" + digest, cancel=self,
-                )
-                if result.png:
-                    return result.png
+            # V11.4: RAW uses the same verified 1600px service path as JPG;
+            # the analysis thumbnail is only a fallback on decode failure.
+            result = ThumbnailService().get(
+                self.record.asset, size=1600, decoder_version="verified-detail-v1:" + digest, cancel=self,
+            )
+            if result.png:
+                return result.png
             self.used_thumbnail_fallback = True
             return self.record.thumbnail_png or None
 
@@ -169,6 +171,12 @@ class PhotoDetailDialog(DetailOverlay):
         self._enable_prefetch = bool(enable_prefetch)
         self._prefetch_worker: _PrefetchWorker | None = None
         self._prefetch_attempted_generation = None
+        self._full_worker: FullPreviewWorker | None = None
+        self._full_asset_id = None
+        self._rendered_main_w = 0
+        self._zoom_settle = QTimer(self)
+        self._zoom_settle.setSingleShot(True)
+        self._zoom_settle.timeout.connect(self._start_full_frame)
         self._evidence_frame = QImage()
         self._evidence_regions: list[tuple[str, tuple[float, float, float, float]]] = []
         self._evidence_asset_id: str | None = None
@@ -209,6 +217,8 @@ class PhotoDetailDialog(DetailOverlay):
             button.setAccessibleName(button.text())
             toolbar.addWidget(button)
         toolbar.addWidget(self.zoom_label)
+        self.full_status_label = QLabel("")
+        toolbar.addWidget(self.full_status_label)
         toolbar.addStretch()
         from .photo_actions import close_photo
         self.title_close = close_photo(self.reject)
@@ -468,8 +478,8 @@ class PhotoDetailDialog(DetailOverlay):
             self._show_decoded_frame(record, self._raw_frame, reuse_pixels=True)
 
     def _load_upright(self, rec: PhotoAnalysis) -> QImage:
-        if rec.asset.media_type == "RAW":
-            return read_bounded_preview(rec.thumbnail_png)
+        # V11.4: RAW and JPG share the 1600px service path; the analysis
+        # thumbnail is only a fallback when service decoding fails.
         result = self.thumbnails.get(rec.asset, 1600)
         if result.png:
             return read_bounded_preview(result.png)
@@ -583,6 +593,7 @@ class PhotoDetailDialog(DetailOverlay):
         if self._close_pending:
             return
         self._cancel_prefetch()
+        self._cancel_full_frame()
         self._frame_generation += 1
         self._pending_verified = None
         if self._verified_worker is not None and not self._verified_worker.peer:
@@ -591,6 +602,8 @@ class PhotoDetailDialog(DetailOverlay):
         self._source_key = deepcopy(self._source_identity(rec))
         self._source_thumbnail = rec.thumbnail_png
         self._source_stale = False
+        self._full_asset_id = None
+        self._set_full_status("")
         self._update_labels(rec)
         if rec.source_fingerprints or self._require_source_verification:
             self._clear_frame("Đang xác minh tệp nguồn…")
@@ -601,6 +614,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._schedule_prefetch()
 
     def _clear_frame(self, message: str):
+        self._full_asset_id = None
         self._raw_frame = QImage()
         self._drawn_evidence = None
         self._preview_pixmap = QPixmap()
@@ -729,7 +743,8 @@ class PhotoDetailDialog(DetailOverlay):
 
     def has_pending_workers(self):
         # Also covers finished-but-not-yet-delivered queued signals.
-        return self._verified_worker is not None or self._prefetch_worker is not None
+        return (self._verified_worker is not None or self._prefetch_worker is not None
+                or self._full_worker is not None)
 
     def set_show_results(self, shown):
         self._show_results = bool(shown)
@@ -794,10 +809,82 @@ class PhotoDetailDialog(DetailOverlay):
         self._preview_pixmap = QPixmap.fromImage(frame)
         self.preview_size_button.setEnabled(True)
         self._render_preview()
+        self._schedule_full_frame()
 
     def _render_preview(self):
         self._scale_pane(self._preview_pixmap, self.scroll, self.image_label)
         self._scale_pane(self._peer_pixmap, self.peer_scroll, self.peer_image)
+        self._schedule_full_frame()
+
+    # ---- V11.4 tier T2: full-res frame on real zoom ----
+
+    def _set_full_status(self, text):
+        if hasattr(self, "full_status_label"):
+            self.full_status_label.setText(text)
+
+    def _cancel_full_frame(self):
+        if hasattr(self, "_zoom_settle"):
+            self._zoom_settle.stop()
+        if getattr(self, "_full_worker", None) is not None:
+            self._full_worker.requestInterruption()
+
+    def _schedule_full_frame(self):
+        if self._close_pending or not hasattr(self, "_zoom_settle"):
+            return
+        if self._raw_frame.isNull() or self._full_worker is not None:
+            return
+        rec = self.records[self.index]
+        if self._full_asset_id == rec.asset.asset_id:
+            return
+        original = (rec.asset.width or 0, rec.asset.height or 0)
+        frame_long = max(self._raw_frame.width(), self._raw_frame.height())
+        if needs_full_frame(frame_long, original, self._rendered_main_w):
+            self._zoom_settle.start(250)
+
+    def _start_full_frame(self):
+        if (self._close_pending or self._full_worker is not None
+                or self._verified_worker is not None or self._raw_frame.isNull()):
+            return
+        rec = self.records[self.index]
+        if self._full_asset_id == rec.asset.asset_id:
+            return
+        original = (rec.asset.width or 0, rec.asset.height or 0)
+        frame_long = max(self._raw_frame.width(), self._raw_frame.height())
+        if not needs_full_frame(frame_long, original, self._rendered_main_w):
+            return
+        self._set_full_status("Đang tải ảnh gốc…")
+        worker = FullPreviewWorker(rec, self._frame_generation, self)
+        self._full_worker = worker
+        worker.finished.connect(self._full_frame_ready, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    @Slot()
+    def _full_frame_ready(self):
+        worker = self._full_worker
+        if worker is None or self.sender() is not worker:
+            return
+        self._full_worker = None
+        worker.deleteLater()
+        if self._close_pending:
+            self._maybe_finish_close()
+            return
+        rec = self.records[self.index]
+        if (worker.generation != self._frame_generation or worker.isInterruptionRequested()
+                or worker.record.asset.asset_id != rec.asset.asset_id):
+            return
+        if worker.frame.isNull():
+            if worker.diagnostic not in (None, "CANCELLED"):
+                self._set_full_status("Không tải được ảnh gốc — đang hiện bản xem trước")
+            return
+        self._full_asset_id = rec.asset.asset_id
+        self._set_full_status(f"Ảnh gốc {worker.frame.width()} × {worker.frame.height()}")
+        hbar, vbar = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
+        old_w, old_h = self._preview_pixmap.width(), self._preview_pixmap.height()
+        old_x, old_y = hbar.value(), vbar.value()
+        self._show_decoded_frame(rec, worker.frame)
+        if old_w and old_h and not self._preview_pixmap.isNull():
+            hbar.setValue(round(old_x * self._preview_pixmap.width() / old_w))
+            vbar.setValue(round(old_y * self._preview_pixmap.height() / old_h))
 
     def _scale_pane(self, preview, scroll, image):
         if preview.isNull():
@@ -819,7 +906,13 @@ class PhotoDetailDialog(DetailOverlay):
         image.setPixmap(rendered)
         image.resize(rendered.size())
         if image is self.image_label:
-            self.zoom_label.setText(f"{round(100 * rendered.width() / preview.width())}%")
+            self._rendered_main_w = rendered.width()
+            rec = self.records[self.index]
+            percent = (true_zoom_percent(rendered.width(), rec.asset.width)
+                       if rec.asset.source_dimensions_known else None)
+            if percent is None:
+                percent = round(100 * rendered.width() / preview.width())
+            self.zoom_label.setText(f"{percent}%")
 
     def eventFilter(self, watched, event):
         if getattr(self, "_close_pending", False):
@@ -964,6 +1057,7 @@ class PhotoDetailDialog(DetailOverlay):
         if self._verified_worker is not None:
             self._verified_worker.requestInterruption()
         self._cancel_prefetch()
+        self._cancel_full_frame()
         # Remove the local filters while the native widgets are alive.
         from shiboken6 import isValid
         watched = [*self._blank, *self._preview_viewports, self.image_label, self.peer_image]
