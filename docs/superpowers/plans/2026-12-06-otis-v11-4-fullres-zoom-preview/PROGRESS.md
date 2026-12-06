@@ -20,7 +20,7 @@ Superpowers: writing-plans để lập plan; thực thi sau này bằng executin
 - G1 Impact: DONE (01-SOURCE-IMPACT-MAP.md, QA-MANIFEST.md)
 - G2 Implementation: DONE — Task 1 `e4ad07f`, Task 2 `61af563`, Task 3 `49fcd8c` (commit cục bộ trên v9/update, không push — D015)
 - G3 Lean verification: DONE — py_compile 5 file exit 0; `git diff --check` exit 0; `pytest tests/test_full_preview_logic.py` 10 passed (môi trường dưới đây). Không chạy Qt test/full suite theo D011.
-- G4 Build DEV_CANDIDATE: BUILD_BLOCKED — `build.cmd --check` PASS (candidate dự kiến dist\dev-candidate-47981286f061-*); build thật dừng ở packager: "Commit tracked build inputs before producing an addressed candidate" vì working tree còn thay đổi tracked chưa commit của owner ở plan v11.3 PROGRESS (ngoài phạm vi plan này; không tự commit/stash thay owner — D001/D015). Chờ owner xử lý file đó hoặc ủy quyền commit riêng file đó, rồi chạy lại G4.
+- G4 Build DEV_CANDIDATE: DONE — candidate `dist/dev-candidate-de0b59d4f470-13936-10843` (build source commit de0b59d4f470), EXE 170,298,428 bytes, SHA256 [private-digest] (khớp build-report), report status PACKAGE_CONTENTS_VERIFIED, runtime_model_layout=SHARED_CHECKOUT (../../models), không có models/ cạnh EXE, native_gui_smoke=NOT_RUN (việc của owner — D004). Owner đã ủy quyền commit file PROGRESS v11.3 (commit de0b59d) để cây tracked sạch trước build.
 - G5 Owner acceptance/log diagnosis: GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED
 - G6 Handoff: NOT_APPLICABLE (owner chưa yêu cầu — D008)
 
@@ -30,4 +30,5 @@ Superpowers: writing-plans để lập plan; thực thi sau này bằng executin
 - Ghi chú line-ending: source repo dùng CRLF; `git diff --check` chỉ đạt khi các dòng MỚI thêm dùng LF (đã áp dụng riêng cho dòng thêm ở 3 file desktop; dòng cũ giữ CRLF, diff tối thiểu).
 
 ## Blockers
-- G4 BUILD_BLOCKED như trên (đã xảy ra đúng như dự báo). Mọi gate khác không bị ảnh hưởng. Sau khi cây tracked sạch, chạy lại: build.cmd → kiểm layout candidate (không models/ cạnh EXE, resolver repo/models, SHA256 EXE) → cập nhật receipt tại đây, không cần sửa code.
+- Không còn blocker. G5 chờ owner chạy candidate và nghiệm thu GUI theo QA-MANIFEST; AI đọc timing log (FULL_PREVIEW_DECODE) khi owner gửi/chỉ định.
+- Ghi chú môi trường build: hai lần chạy build.cmd qua phiên Desktop Commander thường bị chết giữa chừng (tiến trình bị dọn cùng phiên, log dừng ở hook QtGui); lần chạy detached (breakaway khỏi phiên) hoàn tất bình thường. Lần build sau nên chạy detached hoặc owner tự chạy build.cmd.
