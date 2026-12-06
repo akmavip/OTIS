@@ -20,7 +20,7 @@ Superpowers: writing-plans để lập plan; thực thi sau này bằng executin
 - G1 Impact: DONE (01-SOURCE-IMPACT-MAP.md, QA-MANIFEST.md)
 - G2 Implementation: DONE — Task 1 `e4ad07f`, Task 2 `61af563`, Task 3 `49fcd8c` (commit cục bộ trên v9/update, không push — D015)
 - G3 Lean verification: DONE — py_compile 5 file exit 0; `git diff --check` exit 0; `pytest tests/test_full_preview_logic.py` 10 passed (môi trường dưới đây). Không chạy Qt test/full suite theo D011.
-- G4 Build DEV_CANDIDATE: IN_PROGRESS
+- G4 Build DEV_CANDIDATE: BUILD_BLOCKED — `build.cmd --check` PASS (candidate dự kiến dist\dev-candidate-47981286f061-*); build thật dừng ở packager: "Commit tracked build inputs before producing an addressed candidate" vì working tree còn thay đổi tracked chưa commit của owner ở plan v11.3 PROGRESS (ngoài phạm vi plan này; không tự commit/stash thay owner — D001/D015). Chờ owner xử lý file đó hoặc ủy quyền commit riêng file đó, rồi chạy lại G4.
 - G5 Owner acceptance/log diagnosis: GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED
 - G6 Handoff: NOT_APPLICABLE (owner chưa yêu cầu — D008)
 
@@ -30,4 +30,4 @@ Superpowers: writing-plans để lập plan; thực thi sau này bằng executin
 - Ghi chú line-ending: source repo dùng CRLF; `git diff --check` chỉ đạt khi các dòng MỚI thêm dùng LF (đã áp dụng riêng cho dòng thêm ở 3 file desktop; dòng cũ giữ CRLF, diff tối thiểu).
 
 ## Blockers
-- Không có blocker cho G2/G3. G4 phụ thuộc working tree: còn thay đổi chưa commit của owner ở plan v11.3 PROGRESS (không thuộc plan này, không được stage/commit thay owner — D015); nếu packager yêu cầu cây sạch tuyệt đối thì ghi BUILD_BLOCKED kèm lý do tại đây.
+- G4 BUILD_BLOCKED như trên (đã xảy ra đúng như dự báo). Mọi gate khác không bị ảnh hưởng. Sau khi cây tracked sạch, chạy lại: build.cmd → kiểm layout candidate (không models/ cạnh EXE, resolver repo/models, SHA256 EXE) → cập nhật receipt tại đây, không cần sửa code.
