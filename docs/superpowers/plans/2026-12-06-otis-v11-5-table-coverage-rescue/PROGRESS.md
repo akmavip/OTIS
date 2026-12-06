@@ -10,8 +10,8 @@ Owner decisions PD-01..PD-09: APPROVED (auto-approval for this feature, owner me
   - Clustering calibration (PD-03 amended): a plain 120 s run merges the whole banquet segment into one 25-photo cluster, so runs are recursively split at the largest internal gap while size > 6 or span > 180 s. Clusters of 1-2 photos are rescue-eligible on the same all-rejected + rescuable-only condition (a lone rejected table photo is a lost table). On the old run this yields rescues for sample_227 (EYES_CLOSED), sample_228 (BLUR), sample_229 (BLUR) and leaves covered clusters untouched. Known limitation: time-only clustering can under-rescue when distinct tables interleave inside one time run; identity bridging (PD-04) merges but does not split in v1.
 - G2 Implementation: DONE 2026-12-06 — new `culling/table_coverage.py`; `core.policy_disposition` wrapper over `_policy_disposition_base`; one hook at the end of `DuplicateService.apply_groups` (v3, non-provisional). decision_policy.py untouched.
 - G3 Lean verification: DONE 2026-12-06 — py_compile exit 0 on all 3 changed source files; `git diff --check` exit 0; pytest `tests/test_table_coverage_logic.py` + `tests/test_core.py`: 16 passed (after one test-data fix: capture_clock requires seconds > 0, test helper now offsets to epoch-like values; no production code change was needed).
-- G4 DEV build: PENDING.
-- G5 Owner acceptance + fresh-run effectiveness: PENDING.
+- G4 DEV build: DONE 2026-12-06 — candidate `dist/dev-candidate-52ee6880bebb-13152-27943`, build-report PACKAGE_CONTENTS_VERIFIED, SHARED_CHECKOUT, source commit 52ee6880bebb, EXE 170,310,318 bytes sha256 [private-digest], no models beside EXE, native_gui_smoke NOT_RUN (owner GUI).
+- G5 Owner acceptance + fresh-run effectiveness: IN PROGRESS — fresh 576 run per EX-01/EX-02 (backup at mcp-workspace/backup-20261206-v115, DBs reset, real MainWindow path); owner GUI acceptance still pending after the run.
 - G6 Delivery: local commits only; no push; no handoff.
 
 ## Receipts
@@ -19,3 +19,5 @@ Owner decisions PD-01..PD-09: APPROVED (auto-approval for this feature, owner me
 - 2026-12-06 23:36 +07 — plan created at docs/superpowers/plans/2026-12-06-otis-v11-5-table-coverage-rescue/ (00-README, 01-SOURCE-IMPACT-MAP, QA-MANIFEST, PROGRESS).
 - 2026-12-06 — G1 calibration scripts run against sessions-v3.db run [private-id] (read-only); detector/cluster constants fixed as above.
 - 2026-12-06 — G3: py_compile 3/3 exit 0; git diff --check exit 0 (core.py +34 lines wrapper, groups.py +3 lines hook, no unrelated churn); pytest 16 passed in 0.56 s (portable Python 3.12.10 + .venv-build site-packages).
+
+- 2026-12-06 23:53 +07 — G4 DEV build verified (see gate line); build launched detached after two earlier v11.4-style session-teardown lessons, completed normally.
