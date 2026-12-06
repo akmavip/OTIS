@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePol
 from ..core import needs_review
 from ..ui import original_removed_image, read_bounded_preview
 from .detail_decision import bind_review_shortcuts
+from .live_photo_preview import LivePhotoPreviewWorker
 from .issue_presentation import decision_label, displayed_outcome, issue_badges
 from .photo_actions import close_photo, style_decision
 from .otis_shell import action
@@ -86,6 +87,11 @@ class LargeReview(QWidget):
         self._previous_mode = "GRID"
         self._active = False
         self._choice_busy = False
+        self._large_worker = None
+        self._retiring_workers = set()
+        self._large_asset_id = None
+        self._large_png = None
+        self._large_dim = False
         self.setObjectName("otisLargeReview")
         self.setAccessibleName("Xem lớn")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -217,6 +223,7 @@ class LargeReview(QWidget):
                 self.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             self.hide()
+            self._cancel_large_worker()
             self.preview.set_preview(None, False, "", "")
             if grid.currentIndex().isValid():
                 grid.scrollTo(grid.currentIndex())
@@ -317,8 +324,60 @@ class LargeReview(QWidget):
         else:
             placeholder = {"PENDING": "Chưa có ảnh xem trước", "UNREADABLE": "Không đọc được ảnh",
                            "UNSUPPORTED": "RAW không hỗ trợ"}.get(record.status, "Không có ảnh xem trước")
-        self.preview.set_preview(None if stale else record.thumbnail_png, results and outcome is False,
+        dim = results and outcome is False
+        png = record.thumbnail_png
+        if self._large_asset_id == asset.asset_id and self._large_png:
+            png = self._large_png
+        self.preview.set_preview(None if stale else png, dim,
                                  asset.path.name, placeholder)
+        if not stale:
+            self._request_large_preview(record, dim)
+
+    def _request_large_preview(self, record, dim):
+        # V11.4: the large view upgrades its own preview to the 1600px
+        # tier in the background; the grid thumbnail stays untouched.
+        if self._large_asset_id == record.asset.asset_id and (
+                self._large_png or self._large_worker is not None):
+            return
+        self._cancel_large_worker()
+        self._large_asset_id = record.asset.asset_id
+        self._large_png = None
+        self._large_dim = dim
+        if not record.source_fingerprints:
+            return
+        worker = LivePhotoPreviewWorker(
+            record, request_id=0, scope=("large", record.asset.asset_id),
+            parent=self, size=1600)
+        self._large_worker = worker
+        worker.finished.connect(self._large_preview_ready, Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    def _cancel_large_worker(self):
+        worker = self._large_worker
+        if worker is not None:
+            self._large_worker = None
+            worker.cancel()
+            self._retiring_workers.add(worker)
+            worker.finished.connect(lambda w=worker: self._retired_large_worker(w))
+
+    def _retired_large_worker(self, worker):
+        self._retiring_workers.discard(worker)
+        worker.deleteLater()
+
+    def _large_preview_ready(self):
+        worker = self._large_worker
+        if worker is None or self.sender() is not worker:
+            return
+        self._large_worker = None
+        worker.deleteLater()
+        if not self._active or worker.record.asset.asset_id != self.active_asset_id:
+            return
+        if worker.fresh and worker.png:
+            self._large_png = worker.png
+            record = self.review.model.find(self.active_asset_id)
+            if record is not None:
+                self.preview.set_preview(worker.png, self._large_dim,
+                                         record.asset.path.name, "")
 
     def navigate(self, delta):
         model = self.review.model

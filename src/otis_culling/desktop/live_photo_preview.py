@@ -15,8 +15,9 @@ from ..sources.fingerprints import FingerprintCancelled
 class LivePhotoPreviewWorker(QThread):
     """Publish immutable result fields only after the native thread has exited."""
 
-    def __init__(self, record: PhotoAnalysis, request_id: int, scope: tuple, parent=None):
+    def __init__(self, record: PhotoAnalysis, request_id: int, scope: tuple, parent=None, *, size: int = 512):
         super().__init__(parent)
+        self.size = size if size in (256, 400, 512, 1600) else 512
         self.record = replace(
             record, asset=replace(record.asset),
             source_fingerprints=deepcopy(record.source_fingerprints),
@@ -39,7 +40,7 @@ class LivePhotoPreviewWorker(QThread):
         if self.is_cancelled():
             return
         try:
-            result = ThumbnailService().get_verified(self.record, size=512, cancel=self)
+            result = ThumbnailService().get_verified(self.record, size=self.size, cancel=self)
             if not self.is_cancelled():
                 self.fresh = result.diagnostic != "SOURCE_STALE"
                 self.png = result.png
