@@ -168,6 +168,9 @@ class DuplicateService:
                         # V9_PHASE2: retain Phase 1 selector only for old/OFF snapshots.
                         from .compact_shoot import apply_compact_shoots
                         apply_compact_shoots(records,settings,self.should_cancel)
+            if not provisional:
+                from .table_coverage import apply_table_coverage
+                apply_table_coverage(records, settings, self.identity_run)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

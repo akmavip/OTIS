@@ -249,6 +249,40 @@ def valid_delivery_proof_v4(asset_id,delivery,base_reason):
 
 
 def policy_disposition(status, decision, quality):
+    action, reason = _policy_disposition_base(status, decision, quality)
+    return _table_coverage_disposition(action, reason, decision, quality)
+
+
+def _table_coverage_disposition(action, reason, decision, quality):
+    """Apply a recorded v11.5 table-coverage marker (rescue-only).
+
+    The marker is written by culling.table_coverage.apply_table_coverage;
+    identity evidence behind it was verified there. Without a marker this
+    returns the base disposition unchanged. Manual overrides always win.
+    """
+    if action != "reject" or decision.override is not None:
+        return action, reason
+    marker = quality.get("table_coverage")
+    if not isinstance(marker, dict) or marker.get("version") != 1:
+        return action, reason
+    profile = quality.get("policy_result", {}).get("profile", {})
+    from .culling.table_toast import enabled_for_profile
+
+    if not enabled_for_profile(profile):
+        return action, reason
+    role = marker.get("role")
+    if role == "rescued" and reason in {"EYES_CLOSED", "BLUR", "EDGE_INTRUDER"}:
+        return "review", "TABLE_COVERAGE_REVIEW"
+    if role == "guest_edge" and reason == "EDGE_INTRUDER":
+        others = [rule for rule in quality.get("policy_result", {}).get("rules", ())
+                  if rule.get("applies") and rule.get("sufficient") and rule.get("enabled")
+                  and rule.get("action") == "reject" and rule.get("code") != "EDGE_INTRUDER"]
+        if not others:
+            return "keep", "TABLE_COVERAGE_GUEST_EDGE"
+    return action, reason
+
+
+def _policy_disposition_base(status, decision, quality):
     action, reason = _policy_disposition_without_delivery(status, decision, quality)
     delivery = quality.get("delivery_v9", {})
     profile = quality.get("policy_result", {}).get("profile", {})
