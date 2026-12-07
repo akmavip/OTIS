@@ -2,13 +2,17 @@
 
 Plan: docs/superpowers/plans/2026-12-06-otis-v11-5-table-coverage-rescue/
 
-Rescue-only feature. A photo is first identified as a banquet table photo
+Rescue-only feature (v11.6). A photo is first identified as a banquet table photo
 from face geometry (many faces, strong near/far size ratio, faces spread
 over depth layers); only then are time clusters computed over table
-photos. If every photo of a cluster would be rejected, the least
-defective one is raised to review so no table loses all coverage. A
-frame-edge person who is confirmed by face-vector match to be a guest of
-the same table cluster no longer causes an EDGE_INTRUDER reject.
+photos. Every table photo rejected only for a rescuable defect
+(EYES_CLOSED, BLUR or EDGE_INTRUDER, no MOTION_BLUR) is raised to review:
+v11.6 calibration proved no available signal (face-layout geometry,
+SFace vectors, interleaving photos) can verify that a sibling keep covers
+the same table, so a sibling keep no longer blocks rescue. A frame-edge
+person confirmed to be a guest of the same table cluster — by face-vector
+match, or by holding the same corner across >= 2 sibling photos — no
+longer causes an EDGE_INTRUDER reject.
 
 This module never rejects anything and never touches measurements: it
 records a marker in quality_evidence and core.policy_disposition applies
@@ -37,6 +41,13 @@ BRIDGE_MIN_SHARED_PERSONS = 2
 MAX_CLUSTER_PHOTOS = 6
 MAX_CLUSTER_SPAN_SECONDS = 180
 _RESCUABLE = {"EYES_CLOSED", "BLUR", "EDGE_INTRUDER"}
+GROUP_EDGE = "group_edge_review"
+GROUP_EDGE_REVIEW = "GROUP_EDGE_REVIEW"
+MIN_GROUP_FACES = 3
+STABILITY_MIN_SIBLINGS = 2
+STABILITY_MAX_DCX = 0.12
+STABILITY_MAX_DCY = 0.15
+STABILITY_MAX_DW = 0.03
 
 
 def _number(value):
@@ -89,25 +100,6 @@ def _rescuable_candidate(record, base_reason):
         return False
     rules = _sufficient_reject_rules(record)
     return bool(rules) and all(rule.get("code") in _RESCUABLE for rule in rules)
-
-
-def _defect_counts(record, settings):
-    from ..analysis import blur_threshold
-
-    quality = record.quality_evidence
-    context = quality.get("subject_context", {})
-    ids = set(context.get("face_ids", ()))
-    faces = [f for f in record.face_evidence.get("face_observations", ())
-             if not ids or f.get("face_id") in ids]
-    closed = sum(1 for f in faces
-                 if f.get("eye_status") == "CLOSED" and not f.get("posed_closed"))
-    threshold = blur_threshold(settings.blur_sensitivity)
-    blurry = 0
-    if threshold is not None:
-        blurry = sum(1 for f in faces
-                     if _number(f.get("normalized_face_blur"))
-                     and f["normalized_face_blur"] < threshold)
-    return closed, blurry
 
 
 def _vectors(identity_run, record, cache, face_ids=None):
@@ -205,7 +197,47 @@ def _edge_face_ids(record):
     return [i for i in ids if isinstance(i, str) and i]
 
 
+def _edge_face_box(record):
+    """(cx, cy, w) of the first CONFIRMED edge face, else None."""
+    ids = _edge_face_ids(record)
+    if not ids:
+        return None
+    by_id = {fid: (cx, cy, w) for fid, cx, cy, w, _, _ in face_geometry(record)}
+    for fid in ids:
+        if fid in by_id:
+            return by_id[fid]
+    return None
+
+
+def _edge_stable(record, siblings):
+    """True when the edge face sits at the same corner in >= 2 siblings.
+
+    Box-geometry guest evidence (v11.6 CAL-4). No SFace vectors needed:
+    a passerby does not hold the same corner, size and height across
+    several photos of one table visit.
+    """
+    box = _edge_face_box(record)
+    if box is None:
+        return False
+    cx, cy, w = box
+    confirmed = 0
+    for sibling in siblings:
+        if sibling is record:
+            continue
+        for _, sx, sy, sw, _, _ in face_geometry(sibling):
+            if (abs(sx - cx) <= STABILITY_MAX_DCX
+                    and abs(sy - cy) <= STABILITY_MAX_DCY
+                    and abs(sw - w) <= STABILITY_MAX_DW):
+                confirmed += 1
+                break
+        if confirmed >= STABILITY_MIN_SIBLINGS:
+            return True
+    return False
+
+
 def _guest_confirmed(record, siblings, identity_run, cache):
+    if _edge_stable(record, siblings):
+        return True
     edge_ids = _edge_face_ids(record)
     if not edge_ids or identity_run is None:
         return False
@@ -223,29 +255,6 @@ def _guest_confirmed(record, siblings, identity_run, cache):
     return False
 
 
-def _compensated(record, siblings, identity_run, cache):
-    """True when every closed-eye face of record is seen open-eyed in a sibling."""
-    if identity_run is None:
-        return False
-    closed = [f["face_id"] for f in record.face_evidence.get("face_observations", ())
-              if f.get("eye_status") == "CLOSED" and not f.get("posed_closed")
-              and isinstance(f.get("face_id"), str)]
-    if not closed:
-        return True
-    open_ids = set()
-    for sibling in siblings:
-        if sibling is record:
-            continue
-        matches = _matches(identity_run, record, sibling, cache,
-                           left_ids=frozenset(closed))
-        for face_id, other_id in matches.items():
-            other = next((f for f in sibling.face_evidence.get("face_observations", ())
-                          if f.get("face_id") == other_id), None)
-            if other is not None and other.get("eye_status") in ("OPEN", "SQUINT_SMILE"):
-                open_ids.add(face_id)
-    return all(face_id in open_ids for face_id in closed)
-
-
 def _mark(record, cluster_id, role):
     record.quality_evidence[TABLE_COVERAGE] = {
         "version": 1, "cluster": cluster_id, "role": role}
@@ -257,11 +266,15 @@ def apply_table_coverage(records, settings, identity_run=None):
     Runs at the end of DuplicateService.apply_groups so fresh analysis
     and reclassification share one behaviour. Stale markers are stripped
     first, so the pass is idempotent and base dispositions are computed
-    with markers absent.
+    with markers absent. Since v11.6 the rescue is per-photo: every table
+    photo rejected only for a rescuable defect is raised to review, and
+    group photos (non-table, >= 3 faces) rejected only for EDGE_INTRUDER
+    are raised to review as well.
     """
-    summary = {"clusters": 0, "rescued": [], "guest_edge": []}
+    summary = {"clusters": 0, "rescued": [], "guest_edge": [], "group_edge": []}
     for record in records:
         record.quality_evidence.pop(TABLE_COVERAGE, None)
+        record.quality_evidence.pop(GROUP_EDGE, None)
     if getattr(settings, "workflow_version", 2) != 3:
         return summary
     from .table_toast import enabled_for_profile
@@ -298,29 +311,38 @@ def apply_table_coverage(records, settings, identity_run=None):
                 _mark(record, cluster_id, "guest_edge")
                 actions[record.asset.asset_id] = ("keep", TABLE_COVERAGE_GUEST_EDGE)
                 summary["guest_edge"].append(record.asset.asset_id)
-        if any(action in ("keep", "review") for action, _ in actions.values()):
+        for record in members:
+            action, reason = actions[record.asset.asset_id]
+            if action == "reject" and _rescuable_candidate(record, reason):
+                _mark(record, cluster_id, "rescued")
+                actions[record.asset.asset_id] = ("review", TABLE_COVERAGE_REVIEW)
+                summary["rescued"].append(record.asset.asset_id)
+    for record in records:
+        if TABLE_COVERAGE in record.quality_evidence:
             continue
-        candidates = [(seconds, record) for seconds, record in cluster
-                      if record.asset.asset_id in actions
-                      and _rescuable_candidate(record, actions[record.asset.asset_id][1])]
-        if not candidates:
+        asset_id = record.asset.asset_id
+        if asset_id not in base:
             continue
-
-        def rank(item):
-            seconds, record = item
-            closed, blurry = _defect_counts(record, settings)
-            compensated = _compensated(record, members, identity_run, cache)
-            return (0 if compensated else 1,
-                    len(_sufficient_reject_rules(record)), closed + blurry, seconds)
-
-        _, best = min(candidates, key=rank)
-        _mark(best, cluster_id, "rescued")
-        summary["rescued"].append(best.asset.asset_id)
+        action, reason = base[asset_id]
+        if action != "reject" or reason != "EDGE_INTRUDER":
+            continue
+        if len(_sufficient_reject_rules(record)) != 1:
+            continue
+        if len(face_geometry(record)) < MIN_GROUP_FACES:
+            continue
+        record.quality_evidence[GROUP_EDGE] = {"version": 1, "role": "review"}
+        summary["group_edge"].append(asset_id)
     for record in records:
         marker = record.quality_evidence.get(TABLE_COVERAGE)
+        group = record.quality_evidence.get(GROUP_EDGE)
         result = record.quality_evidence.get("policy_result")
-        if isinstance(marker, dict) and marker.get("role") in ("rescued", "guest_edge") \
-                and isinstance(result, dict):
+        if not isinstance(result, dict):
+            continue
+        if isinstance(marker, dict) and marker.get("role") in ("rescued", "guest_edge"):
+            action, reason = policy_disposition(
+                record.status, record.decision, record.quality_evidence)
+            result.update(final_action=action, final_reason=reason)
+        elif isinstance(group, dict) and group.get("role") == "review":
             action, reason = policy_disposition(
                 record.status, record.decision, record.quality_evidence)
             result.update(final_action=action, final_reason=reason)
@@ -328,7 +350,8 @@ def apply_table_coverage(records, settings, identity_run=None):
         from ..diagnostics import timing
 
         timing.mark("TABLE_COVERAGE", clusters=summary["clusters"],
-                    rescued=len(summary["rescued"]), guest_edge=len(summary["guest_edge"]))
+                    rescued=len(summary["rescued"]), guest_edge=len(summary["guest_edge"]),
+                    group_edge=len(summary["group_edge"]))
     except Exception:
         pass
     return summary
