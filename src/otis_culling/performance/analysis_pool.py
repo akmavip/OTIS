@@ -274,8 +274,13 @@ class OrderedAnalysisPool:
         taken from the reorder buffer strictly in discovery order, so the
         coordinator contract (ORDER_MISMATCH on any deviation) is unchanged.
         """
-        assets=list(assets)
+        gen=self._score_batch(list(assets))
+        next(gen)   # v11.10 PD-06: feed lanes now, not at the caller's first next()
+        return gen
+
+    def _score_batch(self,assets):
         if self.disabled or not assets:
+            yield None
             for asset in assets:yield asset,None
             return
         self._ensure_dispatcher()
@@ -285,6 +290,7 @@ class OrderedAnalysisPool:
             self._feed.put((base+offset,asset))
         yielded=0
         try:
+            yield None   # primed; closing here abandons every fed seq below
             while yielded<len(assets):
                 if self.cancel():raise FingerprintCancelled()
                 seq=base+yielded

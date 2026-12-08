@@ -17,6 +17,42 @@ from ..sources.scanner import ScanOptions, SourceScanner, pair_physical
 from .events import RunPhase
 
 
+# v11.10 PD-09: False restores the pre-v11.10 ordinary path (serial/prefetch/cache).
+ORDINARY_POOL_ENABLED = True
+
+
+def pool_mode(cold_prep, force_cold, resume_cached, parallel, selector, analyzer_ok):
+    """v11.10 PD-01: FRESH keeps the pre-v11.10 gate; ORDINARY is the plain Analyze button."""
+    if not (cold_prep and parallel and selector == 4 and analyzer_ok):
+        return None
+    if force_cold:
+        return "FRESH"
+    if not resume_cached and ORDINARY_POOL_ENABLED:
+        return "ORDINARY"
+    return None
+
+
+def _to_pool(asset, records, misses):
+    return (asset.asset_id not in records and not asset.pair_conflict
+            and (misses is None or asset.asset_id in misses))
+
+
+def pool_candidates(items, records, misses):
+    """v11.10 PD-02: assets the lanes score; cache hits (absent from misses) stay serial."""
+    return [asset for asset in items if _to_pool(asset, records, misses)]
+
+
+def route_scored(items, records, misses, scored_iter):
+    """Pair each asset with its lane result (None: score serially), strictly in order."""
+    for asset in items:
+        scored = None
+        if _to_pool(asset, records, misses):
+            current, scored = next(scored_iter)
+            if current is not asset:
+                raise RuntimeError("ANALYSIS_ORDER_MISMATCH")
+        yield asset, scored
+
+
 def source_roots(jpg_folder, raw_folder, mode):
     def root(folder, kind):
         if folder is None:
@@ -113,14 +149,27 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                and delivery_selector_version(settings.decision_policy) in (3,4))
 
     pool=None
-    if (cold_prep and force_cold and strategy.parallel_analysis and
-            delivery_selector_version(settings.decision_policy)==4):
+    probe=None
+    selector=delivery_selector_version(settings.decision_policy)
+    parallel=bool(cold_prep and strategy.parallel_analysis)
+    analyzer_ok=False
+    if parallel and selector==4:
         from ..models.isolated_face import IsolatedFaceAnalyzer
-        if type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available:
-            from ..performance.analysis_pool import OrderedAnalysisPool
-            store_path=getattr(checkpoint_store,"path",None)
-            pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
-                                     profile_path=(store_path.parent/"lane-profile.json") if store_path else None)
+        analyzer_ok=type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available
+    mode=pool_mode(cold_prep,force_cold,resume_cached,parallel,selector,analyzer_ok)
+    if mode is not None:
+        from ..performance.analysis_pool import OrderedAnalysisPool
+        store_path=getattr(checkpoint_store,"path",None)
+        pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
+                                 profile_path=(store_path.parent/"lane-profile.json") if store_path else None)
+        # v11.10 PD-02/PD-03: ordinary runs keep cache hits on the serial reuse path.
+        if mode=="ORDINARY" and getattr(checkpoint_store,"raw_observations_configured",False):
+            from ..performance.cache_probe import CacheProbe
+            probe=CacheProbe(checkpoint_store,settings,should_cancel)
+    from ..diagnostics import timing as _timing
+    _timing.mark("V11_ANALYSIS_MODE",mode=f"{mode}_POOL" if mode else "SERIAL",cold_prep=bool(cold_prep),
+                 force_cold=bool(force_cold),resume_cached=bool(resume_cached),parallel=parallel,
+                 selector=selector,analyzer_ok=bool(analyzer_ok),cache_probe=probe is not None)
 
     # v11.7 PD-05: stream scene finalization while lanes are scoring. Only
     # in the pool path; the serial path is untouched.
@@ -235,15 +284,14 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                     continue
                 if pool is not None and not pool.disabled:
                     batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
-                    flat=[a for _,_,items in batch_assets for a in items if a.asset_id not in records and not a.pair_conflict]
+                    batch_items=[a for _,_,items in batch_assets for a in items]
+                    misses=(probe.misses(pool_candidates(batch_items,records,None))
+                            if probe is not None else None)
+                    flat=pool_candidates(batch_items,records,misses)
                     scored_iter=pool.score_batch(flat)
                     try:
                         for key,report,items in batch_assets:
-                            for asset in items:
-                                scored=None
-                                if asset.asset_id not in records and not asset.pair_conflict:
-                                    current,scored=next(scored_iter)
-                                    if current is not asset:raise RuntimeError("ANALYSIS_ORDER_MISMATCH")
+                            for asset,scored in route_scored(items,records,misses,scored_iter):
                                 stable=asset.media_type!="RAW" or roots.mode==SourceMode.RAW_ONLY
                                 score(asset,publish=stable,scored=scored)
                             primary_ids={a.asset_id for a in report.assets}

@@ -167,6 +167,17 @@ class AnalysisCheckpointStore:
 
         return restore_raw_observation(self._get_observation_payload(key), asset, fingerprints)
 
+    def has_observation(self, key):
+        """v11.10 PD-04: read-only presence check; no decode, no LRU touch."""
+        if not isinstance(key, str) or not _OBSERVATION_KEY.fullmatch(key):
+            return False
+        row = self.connection.execute(
+            "SELECT 1 FROM raw_observations_v1 "
+            "WHERE observation_key=? AND payload_bytes<=? AND payload_bytes=length(payload)",
+            (key, _OBSERVATION_MAX_BYTES),
+        ).fetchone()
+        return row is not None
+
     def observation_key_for(self, asset, fingerprints, settings):
         if not self.raw_observations_configured or settings.workflow_version != 3 or asset.pair_conflict:
             return None
