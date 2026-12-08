@@ -181,7 +181,7 @@ class DuplicateService:
                 apply_table_coverage(records, settings, self.identity_run)
                 # v11.8 PD-01: keep budget runs last, on final dispositions.
                 from .keep_budget import apply_keep_budget
-                apply_keep_budget(records, settings, self.should_cancel)
+                apply_keep_budget(records, settings, self.should_cancel, identity=self.identity_run)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

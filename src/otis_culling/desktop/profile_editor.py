@@ -19,7 +19,7 @@ from ..otis_profiles import (
     factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
-from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, SHOOT_DEFAULTS,
+from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3, SHOOT_DEFAULTS,
                                validate_decision_policy)
 
 DELIVERY_FIELDS = {
@@ -552,7 +552,7 @@ class ProfileEditor(QDialog):
             self.delivery_form.setRowVisible(spin,v2)
         self.delivery_form.setRowVisible(self.shoot_reference,v2)
         budget_scope = "keep_budget" in self.original
-        budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V2)
+        budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
         self.keep_budget_enabled.setChecked(budget["enabled"])
         self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
         for key, spin in self.keep_budget_inputs.items():
@@ -612,7 +612,7 @@ class ProfileEditor(QDialog):
         if "keep_budget" in snapshot:
             old_budget = snapshot["keep_budget"]
             snapshot["keep_budget"] = dict(
-                {"version": 2} if old_budget.get("version") == 2 else {},
+                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3) else {},
                 enabled=self.keep_budget_enabled.isChecked(),
                 **{k: w.value() for k, w in self.keep_budget_inputs.items() if k in old_budget})
         if self.v9_compact.isEnabled():
@@ -715,8 +715,8 @@ class ProfileEditor(QDialog):
                             delivery_options=deepcopy(self.original["delivery_options"]))
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         if "keep_budget" in self.original:
-            snapshot["keep_budget"] = dict(KEEP_BUDGET_DEFAULTS_V2 if self.original["keep_budget"].get("version") == 2
-                                           else KEEP_BUDGET_DEFAULTS)
+            snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3}.get(
+                self.original["keep_budget"].get("version"), KEEP_BUDGET_DEFAULTS))
         self.fill(snapshot)
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):

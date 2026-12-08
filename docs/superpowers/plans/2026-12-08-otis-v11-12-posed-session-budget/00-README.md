@@ -31,7 +31,7 @@ Không có đồ thị người toàn album, không đặt tên người, không
 
 ## Trạng thái
 
-**PENDING OWNER APPROVAL** cho PD-01..PD-12 và EX-01/EX-02. Chưa có code.
+**APPROVED 2026-12-08** — chủ: "Duyệt, triển khai". Áp dụng PD-01..PD-12, EX-01, EX-02.
 
 ## Owner scope (chủ nói trong phiên 2026-12-08)
 

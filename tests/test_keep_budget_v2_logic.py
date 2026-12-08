@@ -237,7 +237,7 @@ def test_validate_keep_budget_v1_and_v2_shapes():
                                        "target_min_percent": 25}
     validate_keep_budget_options(KEEP_BUDGET_DEFAULTS)
     validate_keep_budget_options(KEEP_BUDGET_DEFAULTS_V2)
-    for bad in ({"target_min_percent": 40}, {"target_max_percent": 4}, {"version": 3},
+    for bad in ({"target_min_percent": 40}, {"target_max_percent": 4}, {"version": 4},  # v11.12: 3 is valid now
                 {"enabled": 1}, {"per_series_cap": 2}):
         with pytest.raises(SettingsValidationError):
             validate_keep_budget_options(dict(KEEP_BUDGET_DEFAULTS_V2, **bad))
@@ -261,7 +261,7 @@ def test_factory_v2_migrates_targets_from_v1():
     db.execute("CREATE TABLE factory_keep_budget_v1 (slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
     db.execute("INSERT INTO factory_keep_budget_v1 VALUES(1,?)", (json.dumps(old),))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 2, "enabled": True, "target_max_percent": 35,
+    assert snap["keep_budget"] == {"version": 3, "enabled": True, "target_max_percent": 35,
                                    "target_min_percent": 20}
     validate_decision_policy(snap)
     stored = db.execute("SELECT payload FROM factory_keep_budget_v1").fetchone()[0]

@@ -253,7 +253,8 @@ def policy_disposition(status, decision, quality):
     action, reason = _table_coverage_disposition(action, reason, decision, quality)
     # v11.8 keep budget: a recorded surplus keep becomes "Dự phòng". Manual and
     # merge protection win inside is_reserve; snapshots without a marker are unchanged.
-    if (action == "keep" and ("keep_budget_v1" in quality or "keep_budget_v2" in quality)
+    if (action == "keep" and ("keep_budget_v1" in quality or "keep_budget_v2" in quality
+                              or "keep_budget_v3" in quality)
             and quality.get("policy_result", {}).get("profile", {}).get("delivery_selector_version") == 4):
         from .culling.keep_budget import REASON, is_reserve
         if is_reserve(decision, quality):

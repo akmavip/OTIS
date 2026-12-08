@@ -37,7 +37,7 @@ MEANINGS = {
     **ISSUE_MEANINGS,
     "TABLE_TOAST_UNCERTAIN": "Ảnh mời bàn được giữ, nhưng chưa xác minh được đôi chính hoặc chất lượng vùng mặt.",
     "COMPACT_SHOOT": "Đã giữ ảnh thay thế trong cùng lượt chụp được xác minh.",
-    "KEEP_BUDGET_RESERVE": "Ảnh đạt nhưng trùng với một ảnh đã giữ, hoặc bị cắt theo trần đầu ra. Bấm Giữ để đưa về Đạt.",
+    "KEEP_BUDGET_RESERVE": "Ảnh đạt nhưng trùng với một ảnh đã giữ, hoặc đã đủ ảnh cho phiên chụp, hoặc bị cắt theo trần đầu ra. Bấm Giữ để đưa về Đạt.",
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
     "MANUAL_KEEP": "Có lựa chọn Giữ đã lưu cho tấm này.",

@@ -6,6 +6,9 @@ v2 (v11.11, plan 2026-12-08-otis-v11-11-keep-budget-similarity, PD-01..PD-09):
 no series; a keep is reserved only when it duplicates an already kept photo
 (pHash, or face layout inside one duplicate group), then a hard output ceiling
 trims the densest stretches first.
+v3 (v11.12, plan 2026-12-08-otis-v11-12-posed-session-budget, PD-01..PD-12): the v2
+duplicate pass, then long posed sessions keep a few photos per scene (keep_session.py,
+SFace through the caller's IdentityRun, prefiltered runs only), then the v2 ceiling.
 
 Runs last in DuplicateService.apply_groups, after V10 and table coverage, on
 stored evidence only (no decode, no model). It never touches review/reject
@@ -23,6 +26,8 @@ KEY = "keep_budget_v1"
 SUMMARY_KEY = "keep_budget_summary_v1"
 KEY2 = "keep_budget_v2"
 SUMMARY_KEY2 = "keep_budget_summary_v2"
+KEY3 = "keep_budget_v3"
+SUMMARY_KEY3 = "keep_budget_summary_v3"
 REASON = "KEEP_BUDGET_RESERVE"
 BACKGROUND_BREAK = 80.0      # mean-RGB distance; p95 of consecutive frames on the 576 calibration set
 SUBJECT_PERSIST = 2          # frames a new subject count must hold before it starts a series
@@ -48,16 +53,15 @@ def budget_options(policy):
 
 
 def clear_keep_budget(record):
-    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2):
+    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2, KEY3, SUMMARY_KEY3):
         record.quality_evidence.pop(key, None)
 
 
 def is_reserve(decision, quality):
     if decision.override is not None or quality.get("merge_protected"):
         return False
-    old, new = quality.get(KEY), quality.get(KEY2)
-    return ((isinstance(old, dict) and old.get("version") == 1 and old.get("role") == "reserve")
-            or (isinstance(new, dict) and new.get("version") == 2 and new.get("role") == "reserve"))
+    return any(isinstance(m, dict) and m.get("version") == v and m.get("role") == "reserve"
+               for m, v in ((quality.get(KEY), 1), (quality.get(KEY2), 2), (quality.get(KEY3), 3)))
 
 
 def _id(row):
@@ -154,19 +158,23 @@ def _sync_final(rows):
             result.update(final_action=action, final_reason=reason)
 
 
-def apply_keep_budget(records, settings, should_cancel=None, *, rank=None):
-    """Mark surplus keeps as reserve. Returns the summary, or None when disabled."""
+def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, identity=None):
+    """Mark surplus keeps as reserve. Returns the summary, or None when disabled.
+
+    ``identity`` is the finalization IdentityRun (cache-only on refilter); only v3 uses it.
+    """
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
-    touched = {id(row) for row in records if KEY in row.quality_evidence or KEY2 in row.quality_evidence}
+    touched = {id(row) for row in records if any(k in row.quality_evidence for k in (KEY, KEY2, KEY3))}
     for row in records:
         clear_keep_budget(row)
     options = budget_options(getattr(settings, "decision_policy", None))
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
-    if options.get("version") == 2:
-        return _apply_v2(records, settings, options, touched, should_cancel, rank or _default_rank)
+    if options.get("version") in (2, 3):
+        return _apply_v2(records, settings, options, touched, should_cancel, rank or _default_rank,
+                         identity=identity)
     start = perf_counter()
     rank = rank or _default_rank
     cap = options["per_series_cap"]
@@ -347,8 +355,8 @@ def _ranked(rows, settings, rank):
     return [by_id[k] for k in dict.fromkeys(order)]
 
 
-def _marker2(role, cause=None, signal=None, anchor=None):
-    return dict(version=2, role=role, cause=cause, signal=signal,
+def _marker2(role, cause=None, signal=None, anchor=None, version=2):
+    return dict(version=version, role=role, cause=cause, signal=signal,
                 anchor_id=_id(anchor) if anchor is not None else None,
                 anchor_name=anchor.asset.path.name if anchor is not None else None)
 
@@ -365,9 +373,100 @@ def _greedy(ranked, kept, link):
     return out
 
 
-def _apply_v2(records, settings, options, touched, should_cancel, rank):
+def _collect_vectors(rows, identity, should_cancel):
+    """PD-12: SFace vectors for the roster faces of prefiltered frames, through IdentityRun only.
+
+    Returns ({asset_id: {face_id: vector}}, Counter). A frame counts only when every roster
+    face has a vector; incomplete frames are counted as missing and left out (abstain).
+    Cache hits/new are vector counts, from the identity cache row count before and after.
+    """
+    from .keep_session import roster
+    from .lean_retrieval_v10 import check
+    vectors, stats = {}, Counter()
+    cache_db = getattr(getattr(identity, "cache", None), "db", None)
+
+    def stored():
+        try:
+            return cache_db.execute("SELECT count(*) FROM face_identity_v9_v1").fetchone()[0]
+        except Exception:
+            return None
+    before = stored() if cache_db is not None else None
+    returned = 0
+    for row in rows:
+        check(should_cancel)
+        faces = list(roster(row).get("faces") or {})
+        if not faces:
+            continue
+        stats["identity_frames"] += 1
+        got = identity.collect(row, requested_face_ids=faces) or {}
+        own = {fid: got.get(fid) for fid in faces}
+        returned += sum(v is not None for v in own.values())
+        if all(v is not None for v in own.values()):
+            vectors[row.asset.asset_id] = own
+        else:
+            stats["identity_missing"] += 1
+    after = stored() if before is not None else None
+    if before is not None and after is not None:
+        new = max(after - before, 0)
+    else:
+        new = 0 if getattr(identity, "cached_only", False) else returned
+    stats["identity_new"] = min(new, returned)
+    stats["identity_cache_hits"] = returned - stats["identity_new"]
+    return vectors, stats
+
+
+def _session_caps(settings):
+    """PD-06: the snapshot's own solo_cap/duo_cap (the V10 shoot options), else the defaults."""
+    from ..domain.settings import SHOOT_DEFAULTS, validate_shoot_options
+    shoot = (getattr(settings, "decision_policy", None) or {}).get("shoot_options")
+    try:
+        validate_shoot_options(shoot)
+    except Exception:
+        shoot = SHOOT_DEFAULTS
+    return {"SOLO": shoot["solo_cap"], "DUO": shoot["duo_cap"]}
+
+
+def _session_pass(records, settings, rank, identity, should_cancel, key):
+    """PD-02..PD-08: trim long posed sessions; only rows still marked ``keep`` are reserved."""
+    from . import keep_session as ks
+    from .lean_retrieval_v10 import check
+    start = perf_counter()
+    stats = Counter()
+    runs = ks.candidate_runs(records)
+    if runs and identity is None:
+        stats["session_abstain"] = len(runs)
+    elif runs:
+        vectors, counts = _collect_vectors([r for run in runs for r in run], identity, should_cancel)
+        stats.update(counts)
+        caps = _session_caps(settings)
+        for run in runs:
+            check(should_cancel)
+            sessions = ks.build_sessions(run, vectors)
+            posed = [s for s in sessions if len(s) >= ks.MIN_POSED]
+            stats["sessions"] += len(sessions)
+            if not posed:
+                stats["session_abstain"] += 1
+            for session in posed:
+                stats["posed_sessions"] += 1
+                stats["scenes"] += len(ks.split_scenes(session))
+                for row, anchor in ks.select_session(session, settings, rank, caps):
+                    marker = row.quality_evidence.get(key)
+                    if isinstance(marker, dict) and marker.get("role") == "keep":
+                        row.quality_evidence[key] = _marker2("reserve", "SESSION", None, anchor, 3)
+                        stats["reserved_session"] += 1
+    stats["session_ms"] = round((perf_counter() - start) * 1000, 2)
+    return stats
+
+
+def _apply_v2(records, settings, options, touched, should_cancel, rank, identity=None):
+    """v2 and v3 share the duplicate pass and the ceiling; v3 adds the session pass between them."""
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
+    version = options.get("version", 2)
+    key = KEY3 if version == 3 else KEY2
+
+    def mark(*args):
+        return _marker2(*args, version=version)
     start = perf_counter()
     total = len(records)
     cache = {"hash": {}, "layout": {}}
@@ -381,7 +480,7 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank):
     table_ids = {id(r) for r in table}
     free = [r for r in candidates if id(r) not in hard_ids and id(r) not in table_ids]
     for row in hard:
-        row.quality_evidence[KEY2] = _marker2("protected")
+        row.quality_evidence[key] = mark("protected")
     # Banquet tables: keep one photo per table moment (owner decision "Cho phép, giữ 1").
     table_kept = []
     for members in _components(table, TABLE_WINDOW_S, lambda a, b: _table_link(a, b, cache), should_cancel):
@@ -389,10 +488,10 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank):
         kept = []
         for row, anchor, _ in _greedy(_ranked(members, settings, rank), kept,
                                       lambda k, r: "TABLE" if _table_link(k, r, cache) else None):
-            row.quality_evidence[KEY2] = _marker2("reserve", "SIMILAR", "TABLE", anchor)
+            row.quality_evidence[key] = mark("reserve", "SIMILAR", "TABLE", anchor)
             stats["reserved_table"] += 1
         for row in kept:
-            row.quality_evidence[KEY2] = _marker2("table")
+            row.quality_evidence[key] = mark("table")
         table_kept += kept
     # Everything else: reserve only true duplicates of a kept photo.
     fixed = hard + table_kept
@@ -408,19 +507,21 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank):
         position.update((id(r), i) for i, r in enumerate(ranked, 1))
         kept = [r for r in members if id(r) in fixed_ids]
         for row, anchor, signal in _greedy(ranked, kept, link):
-            row.quality_evidence[KEY2] = _marker2("reserve", "SIMILAR", signal, anchor)
+            row.quality_evidence[key] = mark("reserve", "SIMILAR", signal, anchor)
             stats["reserved_" + signal.lower()] += 1
         for row in kept:
             if id(row) not in fixed_ids:
-                row.quality_evidence[KEY2] = _marker2("keep")
-    keep_rows = [r for r in candidates if r.quality_evidence[KEY2]["role"] != "reserve"]
+                row.quality_evidence[key] = mark("keep")
+    session = (_session_pass(records, settings, rank, identity, should_cancel, key)
+               if version == 3 else None)
+    keep_rows = [r for r in candidates if r.quality_evidence[key]["role"] != "reserve"]
     keep_after = len(keep_rows)
     limit = floor(total * options["target_max_percent"] / 100)
     # PD-03 hard ceiling: trim the densest stretch first; never protected, table, untimed or lone photos.
     if keep_after > limit:
         from bisect import bisect_left, bisect_right
         times = sorted(_seconds(r) for r in keep_rows if _seconds(r) is not None)
-        trimmable = [r for r in keep_rows if r.quality_evidence[KEY2]["role"] == "keep" and _seconds(r) is not None]
+        trimmable = [r for r in keep_rows if r.quality_evidence[key]["role"] == "keep" and _seconds(r) is not None]
         live = [r for r in keep_rows if _seconds(r) is not None]
 
         def density(row):
@@ -441,14 +542,14 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank):
                 break
             row = max((r for d, r in scored if d == top),
                       key=lambda r: (-nearest(r), position.get(id(r), 0), -(r.sharpness or 0), _id(r)))
-            row.quality_evidence[KEY2] = _marker2("reserve", "CEILING")
+            row.quality_evidence[key] = mark("reserve", "CEILING")
             trimmable.remove(row)
             live.remove(row)
             times.pop(bisect_left(times, _seconds(row)))
             stats["reserved_ceiling"] += 1
             keep_after -= 1
     reserved_similar = stats["reserved_phash"] + stats["reserved_layout"] + stats["reserved_table"]
-    summary = dict(version=2, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+    summary = dict(version=version, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
                    reserved_similar=reserved_similar, reserved_phash=stats["reserved_phash"],
                    reserved_layout=stats["reserved_layout"], reserved_table=stats["reserved_table"],
                    reserved_ceiling=stats["reserved_ceiling"], keep_before=len(candidates),
@@ -457,16 +558,21 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank):
                    over_ceiling=keep_after > limit,
                    below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
                    elapsed_ms=round((perf_counter() - start) * 1000, 2))
-    _sync_final([row for row in records if id(row) in touched or KEY2 in row.quality_evidence])
+    if session is not None:
+        summary.update({k: session[k] for k in (
+            "sessions", "posed_sessions", "scenes", "reserved_session", "identity_frames",
+            "identity_cache_hits", "identity_new", "identity_missing", "session_abstain", "session_ms")})
+    _sync_final([row for row in records if id(row) in touched or key in row.quality_evidence])
     if records:
-        records[0].quality_evidence[SUMMARY_KEY2] = summary
+        records[0].quality_evidence[SUMMARY_KEY3 if version == 3 else SUMMARY_KEY2] = summary
     from ..diagnostics import timing
     timing.mark("KEEP_BUDGET_SUMMARY", **summary)
     return summary
 
 
 def budget_status(records):
-    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY2, SUMMARY_KEY) for r in records
+    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY3, SUMMARY_KEY2, SUMMARY_KEY)
+                    for r in records
                     if r.quality_evidence.get(key)), None)
     if not summary or not summary.get("denominator"):
         return ""
@@ -478,7 +584,7 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += " · vượt trần (còn ảnh không thể cắt)" if summary.get("version") == 2 else " · vượt trần do phủ loạt"
+        text += " · vượt trần (còn ảnh không thể cắt)" if summary.get("version") in (2, 3) else " · vượt trần do phủ loạt"
     if summary.get("below_min"):
         text += " · dưới mốc"
     return text
