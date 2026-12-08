@@ -5,11 +5,11 @@ Per `docs/engineering-contract/02-LEAN-QA-LOGS.md` and `04-PLAN-TEMPLATE.md`. Ta
 | Selector / evidence | Trigger | Budget | Status | Why |
 | --- | --- | --- | --- | --- |
 | G1 evidence: trace `v9-[private-id].jsonl` + code reads (analysis_pool, perf_planner, stream_analysis, scenes, groups, lean_selector_v10, review_quota) | Before design | one-off | DONE 2026-12-07 | PD-01/02/05 phai theo nguyen nhan that (wave barrier + batch 8 + first-lanes-first; tail tach duoc); ramp-up va delivery da duoc bac bo/bien gioi |
-| `py_compile` on changed Python files | Each implementation batch | bounded | NOT_RUN | Syntax only |
-| `git diff --check` | Each implementation batch | bounded | NOT_RUN | Whitespace/CRLF discipline (new lines LF) |
-| `pytest tests/test_analysis_pool_logic.py` (new, non-Qt) | After implementation | <= 120 s | NOT_RUN | In-order yield voi fake lane lech thu tu; lane ranh keo viec ngay (het wave barrier); hysteresis khong pop khi dip 1 lan; witness-first; lane loi -> yield None; buffer co gioi han |
-| `pytest tests/test_scene_streaming_logic.py` (new, non-Qt) | After implementation | <= 120 s | NOT_RUN | Dieu kien dong scene; anh khong timestamp bi giu; scene id/membership giong het whole-run `apply_scenes` (ke ca fixture lech thu tu / khong timestamp) |
-| Existing tests touching `analysis_pool` / `stream_analysis` / `scenes`, IF present | After implementation | <= 180 s | NOT_RUN | Regression fence cho duong da sua; chi chay neu ton tai - kiem tra o G3, khong mo rong suite |
+| `py_compile` on changed Python files | Each implementation batch | bounded | DONE 2026-12-08 (exit 0, 7 files) | Syntax only |
+| `git diff --check` | Each implementation batch | bounded | DONE 2026-12-08 (exit 0) | Whitespace/CRLF discipline (new lines LF) |
+| `pytest tests/test_analysis_pool_logic.py` (new, non-Qt) | After implementation | <= 120 s | DONE 2026-12-08 (exit 0, 7 passed; 12 passed in 3.37s together with scene tests) | In-order yield voi fake lane lech thu tu; lane ranh keo viec ngay (het wave barrier); hysteresis khong pop khi dip 1 lan; witness-first; lane loi -> yield None; buffer co gioi han |
+| `pytest tests/test_scene_streaming_logic.py` (new, non-Qt) | After implementation | <= 120 s | DONE 2026-12-08 (exit 0, 5 passed; 12 passed in 3.37s together with pool tests) | Dieu kien dong scene; anh khong timestamp bi giu; scene id/membership giong het whole-run `apply_scenes` (ke ca fixture lech thu tu / khong timestamp) |
+| Existing tests touching `analysis_pool` / `stream_analysis` / `scenes`, IF present | After implementation | <= 180 s | DONE 2026-12-08 (exit 0, 95 passed in 8.84s; 7 files, no Qt imports) | Regression fence cho duong da sua; chi chay neu ton tai - kiem tra o G3, khong mo rong suite |
 | DEV build (`build.cmd`, detached) + build-report readback | After G3 PASS | bounded | NOT_RUN | D002/D003: shared models, new candidate folder, hashes |
 | Fresh 576 run via real MainWindow path (EX-01/EX-02) + before/after diff vs backup of run `[private-id]` | After G4 | owner-ordered run | NOT_RUN | Effectiveness + performance evidence: 0 flips (418/146/12), thoi gian do that, coordinator stall (PD-09 mark) |
 | Owner GUI checklist | After candidate + fresh run | OWNER | UI_PENDING_OWNER | See below |
