@@ -298,6 +298,7 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
                  eligible_count=retrieval.eligible_count,dino_count=retrieval.dino_count,
                  stats=dict(stats),elapsed_ms=round((perf_counter()-start)*1000,2))
     if records:records[0].quality_evidence["delivery_summary_v9"]=summary
+    timing.mark("V10_PREVIEW_STORE",**evidence.flush_previews())
     timing.mark("DELIVERY_SELECTION_SUMMARY",**summary)
 
 

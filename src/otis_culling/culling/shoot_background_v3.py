@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from math import atan2, ceil, degrees, hypot
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -69,13 +70,16 @@ class EpisodeBudget:
 
 
 @timing.timed("R3_BACKGROUND_FEATURES")
-def extract_background(row):
-    """One immutable feature set per source family and R3 episode."""
+def extract_background(row, png=None):
+    """One immutable feature set per source family and R3 episode.
+
+    v11.13: `png` replaces `row.thumbnail_png` (a preview the fresh run measured), decoded
+    the same way; without it behaviour is unchanged."""
     digest = family_digest(row)
     if digest is None:
         return None
     try:
-        rgb = _thumbnail(row)
+        rgb = _thumbnail(row if png is None else SimpleNamespace(thumbnail_png=png))
         if rgb is None:
             return None
         mask = _background_mask(row, rgb)

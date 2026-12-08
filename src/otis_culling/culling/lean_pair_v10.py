@@ -1,6 +1,7 @@
 """V10 direct, directional evidence. Unknown is not equivalent or different."""
 from collections import OrderedDict
 from math import atan2,degrees,hypot,isfinite
+import sqlite3
 from time import perf_counter
 import cv2
 import numpy as np
@@ -12,6 +13,7 @@ from ..otis_profiles import raw_quality_revision_enabled
 from ..sources.capture_timeline import clock_for
 from ..workflows.reclassification_evidence import source_matches_saved
 from ..diagnostics import timing
+from ..storage.v10_preview_store import V10PreviewStore,preview_key
 from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread
 from .shoot_selector_v3 import EditorialProof,_focus
 from .shoot_selector_v2 import _base
@@ -186,26 +188,66 @@ class LeanPairEvidence:
         self.cancel=should_cancel;self.trace=trace
         self.features=OrderedDict();self.geometry={};self.rosters={};self.views={}
         self.vectors={};self.sources={};self.editorial={};self.attempts=0
+        # v11.13: a cache-only refilter replays the previews the fresh run measured (PD-01..PD-05).
+        self.cached=identity is not None and bool(getattr(identity,"cached_only",False))
+        self.validated=frozenset(getattr(identity,"validated_ids",()) or ()) if self.cached else frozenset()
+        self.connection=getattr(identity,"connection",None) if identity is not None else None
+        self.previews=V10PreviewStore(self.connection,create=False) if self.cached and self.connection is not None else None
+        self.stored={};self.pending={};self.preview_stats=dict(hits=0,misses=0)
 
     def source(self,row,*,refresh=False):
         k=row.asset.asset_id
+        if self.cached:
+            # Refilter trusts the sources it hashed itself this run; it never re-reads them.
+            return bool(valid_source(row) and k in self.validated)
         if refresh or k not in self.sources:
             self.sources[k]=valid_source(row) and source_matches_saved(row,should_cancel=self.cancel)
         return self.sources[k]
 
+    def stored_preview(self,row):
+        k=row.asset.asset_id
+        if k not in self.stored:
+            data=self.previews.get(preview_key(row)) if self.previews is not None else None
+            self.preview_stats["hits" if data is not None else "misses"]+=1
+            self.stored[k]=data
+        return self.stored[k]
+
+    def replayable(self,row):
+        return self.source(row) and self.stored_preview(row) is not None
+
     def feature(self,row):
         k=row.asset.asset_id
         if k not in self.features:
-            self.features[k]=extract_background(row)
+            if self.cached:
+                png=self.stored_preview(row)
+                self.features[k]=extract_background(row,png=png) if png is not None else None
+            else:
+                self.features[k]=extract_background(row)
+                key=preview_key(row) if self.connection is not None and row.thumbnail_png else None
+                if key:self.pending[key]=row.thumbnail_png
             if len(self.features)>64:self.features.popitem(last=False)
         self.features.move_to_end(k)
         return self.features[k]
+
+    def flush_previews(self):
+        """Persist the previews this fresh run measured. A failure never fails selection."""
+        start=perf_counter()
+        stats=dict(mode="replay" if self.cached else "write" if self.connection is not None else "off",
+                   stored=0,bytes=0,evicted=0,errors=0,**self.preview_stats)
+        if stats["mode"]=="write" and self.pending:
+            try:
+                stats.update(V10PreviewStore(self.connection,create=True).put_many(self.pending))
+            except sqlite3.Error:
+                stats["errors"]=1
+        self.pending={}
+        stats["elapsed_ms"]=round((perf_counter()-start)*1000,2)
+        return stats
 
     def background_pair(self,a,b):
         key=canonical(a.asset.asset_id,b.asset.asset_id)
         if key in self.geometry:return self.geometry[key]
         check(self.cancel)
-        if self.identity is None or getattr(self.identity,"cached_only",False):
+        if self.identity is None or (self.cached and not all(self.replayable(r) for r in (a,b))):
             p=BackgroundProof(reason="FRESH_REQUIRED",witness_ids=key)
         elif not all(valid_source(r) for r in (a,b)):
             p=BackgroundProof(reason="SOURCE_UNVERIFIED",witness_ids=key)

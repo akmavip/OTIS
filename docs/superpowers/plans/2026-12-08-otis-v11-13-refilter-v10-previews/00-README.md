@@ -29,7 +29,7 @@
 
 ## Trạng thái
 
-**DRAFT — chờ chủ duyệt** PD-01..PD-08, EX-01, EX-02.
+**APPROVED 2026-12-08** — chủ: "Duyệt v11.13, thực thi đi". Áp dụng PD-01..PD-08, EX-01, EX-02.
 
 ## Owner scope (chủ nói trong phiên 2026-12-08)
 

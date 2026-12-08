@@ -7,15 +7,28 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D004, D007, D009–D016 (+ D005/D006 chỉ theo
   - Git `v9/update` @ `7a17be2`, trùng `origin/v9/update` (chủ đã push), untracked `1` (không đụng).
   - Tooling build không đổi kể từ `bd43134`; BUILD_PASS gần nhất ở `2a2859a`.
 - [x] G1 Impact: DONE 2026-12-08. `01-SOURCE-IMPACT-MAP.md` + G1 findings và mô phỏng trong 00-README.
-- [ ] Owner approval (PD-01..PD-08, EX-01, EX-02)
-- [ ] G2 Implement (Task 1–2)
-- [ ] G3 Lean verify
+- [x] Owner approval: APPROVED 2026-12-08, chủ: "Duyệt v11.13, thực thi đi" (PD-01..PD-08, EX-01, EX-02).
+  - Ruling: PROGRESS.md là ledger duy nhất, không tạo `.superpowers/sdd` hay worktree (D001/D013) — nếu sai: chỉ mất khả năng resume bằng script của skill.
+  - Ruling: review cuối là self-review của agent chính (D011) — yếu hơn reviewer độc lập; chủ quyết có cần review thêm.
+  - Ghi chú: 2026-12-08 chủ cho dọn mcp-workspace; G1 scratchpad vẫn còn, `run1689-v1112` chỉ còn script + báo cáo (mẫu cho EX-01), `backup1112_tmp.py` giữ làm mẫu EX-02.
+- [x] G2 Implement (Task 1–2): DONE 2026-12-08.
+  - Task 1: `storage/v10_preview_store.py` + `tests/test_v10_preview_store.py` (RED → 5 passed).
+  - Task 2: `extract_background(row, png=None)`, `LeanPairEvidence` (cached/validated/previews/pending, `flush_previews`), mốc `V10_PREVIEW_STORE` trước `DELIVERY_SELECTION_SUMMARY`; `tests/unit/test_v10_refilter_previews.py` (RED 7 fail → 8 passed).
+  - Ruling: giải mã PNG đã lưu bằng chính `_thumbnail` qua `SimpleNamespace(thumbnail_png=png)` thay vì sửa `shoot_evidence_v2` — giữ file đó ngoài phạm vi; nếu sai: chỉ là vỏ bọc, không đổi cách giải mã.
+  - Ruling: lượt mới lưu thumbnail của mọi ảnh V10 đã gọi `feature()` khi có thumbnail, kể cả khi đặc trưng ra `None` — để lý do phát lại giống lượt mới (`BACKGROUND_FEATURES_MISSING` thay vì `FRESH_REQUIRED`); nếu sai: tốn thêm vài KB/ảnh.
+  - Ruling: test Task 2 dùng fixture có nội dung nguồn riêng cho từng ảnh (fixture chung `rows4` cho 3 ảnh cùng SHA → cùng khóa). Ngoài đời ảnh trùng byte cho thumbnail trùng nên khóa theo nội dung vẫn đúng; nếu sai: không ảnh hưởng code.
+  - Ruling: `flush_previews` chỉ bắt `sqlite3.Error` (đúng plan); lỗi khác là bug và để nổ. Lời gọi đặt sau publish nên không làm hỏng thứ tự chọn; nếu sai: một lỗi lạ không phải SQLite sẽ dừng bước chọn sau khi đã publish.
+- [x] G3 Lean verify: DONE 2026-12-08.
+  - py_compile 4 file OK; `git diff --check` sạch; CR=0 cả 6 file.
+  - Test đích + fence: 76 passed, 4 subtests (store, refilter previews, v10 lean, v11.3 quality, v9 phase2, keep session, shoot r2/r21/r3, cached reclassification, review-only cached, snapshot persistence).
+  - Pre-existing, ngoài phạm vi: `tests/test_v9_ab_patch.py::test_worker_entry_without_gpu_setting` fail (kiểm `app.py::AnalysisWorker.run`, file không đổi). `test_reclassification_evidence.py` dùng Qt → không chạy (NOT_RUN).
+  - Self-review: kết nối checkpoint mở autocommit (`isolation_level=None`), cùng kết nối `IdentityRun` đã ghi vector trong cùng luồng → ghi bảng mới commit bình thường; DB Lọc lại `mode=ro` chỉ đọc.
 - [ ] G4 Build DEV
 - [ ] G5 Run + owner
 - [ ] G6 Local commit
 
 Statuses:
-- CODE_NOT_STARTED · TARGETED_LOGIC NOT_TESTED · BUILD NOT_RUN.
+- CODE_DONE · TARGETED_LOGIC PASS (76) · BUILD NOT_RUN.
 - GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
 ## Receipts
