@@ -45,7 +45,7 @@ def media_class(assets):
 
 def _load(path):
     try:
-        obj = json.loads(Path(path).read_text(encoding="utf-8"))
+        obj = json.loads(Path(path).read_text(encoding="utf-8-sig"))  # tolerate a BOM from editors
         if isinstance(obj, dict) and obj.get("version") == VERSION and isinstance(obj.get("entries"), dict):
             return obj
     except (OSError, ValueError, TypeError, AttributeError):

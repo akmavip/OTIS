@@ -103,8 +103,10 @@ class _Lane:
         self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy),
                                  name="OTIS analysis lane",daemon=True)
         self.peak=0
-        # v11.9 PD-01: per-asset peak (reset at dispatch) and current RSS.
+        # v11.9 PD-01: per-asset peak and time-average (reset at dispatch), current RSS.
         self.asset_peak=0
+        self.asset_sum=0
+        self.asset_n=0
         self.rss_now=0
         self.pending=None
         self.deadline=None
@@ -118,6 +120,8 @@ class _Lane:
             self.rss_now=rss
             self.peak=max(self.peak,rss)
             self.asset_peak=max(self.asset_peak,rss)
+            self.asset_sum+=rss
+            self.asset_n+=1
         except Exception:pass
 
     def receive(self,cancel,deadline):
@@ -160,7 +164,7 @@ class OrderedAnalysisPool:
 
     def __init__(self,face_analyzer,settings,strategy,cancel,profile_path=None):
         self.ctx=mp.get_context("spawn")
-        self.samples=deque(maxlen=self.STAT_SAMPLES)   # (asset_peak_bytes, pixels)
+        self.samples=deque(maxlen=self.STAT_SAMPLES)   # (asset_peak, asset_mean, pixels)
         self.profile_path=profile_path
         self._seed=None
         self._seed_checked=False
@@ -207,19 +211,29 @@ class OrderedAnalysisPool:
             raise RuntimeError("ANALYSIS_POOL_CLOSED")
         return lane
 
+    @staticmethod
+    def _p90(values):
+        values=sorted(values)
+        return values[max(0,-(-9*len(values)//10)-1)]
+
     def _stats(self):
-        """(typical, spike, measured_pixels, samples) from per-asset peaks, seeded if needed."""
-        values=sorted(v for v,_ in self.samples)
-        pixels=max((p for _,p in self.samples),default=0)
+        """(typical, spike, measured_pixels, samples), seeded if needed.
+
+        typical = p90 of per-asset time-average RSS; spike = largest per-asset peak.
+        Probe B1 (attempt 1): every 36 MP RAW peaked ~1 GiB briefly while a lane
+        averaged ~0.6 GiB, so per-asset peaks overstated concurrent use.
+        """
+        peaks=[p for p,_,_ in self.samples]
+        pixels=max((x for _,_,x in self.samples),default=0)
         seed=self._seed or {}
-        spike=max(values[-1] if values else 0,seed.get("spike",0))
-        if len(values)>=self.MIN_SAMPLES:
-            typical=values[max(0,-(-9*len(values)//10)-1)]   # p90
+        spike=max(max(peaks,default=0),seed.get("spike",0))
+        if len(peaks)>=self.MIN_SAMPLES:
+            typical=self._p90([m for _,m,_ in self.samples])
         elif seed:
             typical=seed["typical"]
         else:
             typical=spike   # too few measurements: every lane may peak
-        return typical,spike,max(pixels,seed.get("max_pixels",0)),len(values)
+        return typical,spike,max(pixels,seed.get("max_pixels",0)),len(peaks)
 
     def _target(self,assets):
         from .perf_planner import GIB,plan_lanes
@@ -343,13 +357,13 @@ class OrderedAnalysisPool:
         from ..diagnostics import timing
         try:
             from .lane_profile import machine_key,write_lane_profile
-            values=sorted(v for v,_ in self.samples)
-            typical=values[max(0,-(-9*len(values)//10)-1)]
+            typical=self._p90([m for _,m,_ in self.samples])
+            spike=max(p for p,_,_ in self.samples)
             machine=machine_key()
-            write_lane_profile(self.profile_path,machine,self._media,typical=typical,spike=values[-1],
-                               samples=len(values),max_pixels=max(p for _,p in self.samples))
+            write_lane_profile(self.profile_path,machine,self._media,typical=typical,spike=spike,
+                               samples=len(self.samples),max_pixels=max(x for _,_,x in self.samples))
             timing.mark("V11_LANE_PROFILE",action="write",machine=machine[:12],media_class=self._media,
-                        typical_bytes=typical,spike_bytes=values[-1],samples=len(values))
+                        typical_bytes=typical,spike_bytes=spike,samples=len(self.samples))
         except Exception as exc:
             timing.mark("V11_LANE_PROFILE",action="write_error",reason=type(exc).__name__)
 
@@ -438,6 +452,8 @@ class OrderedAnalysisPool:
 
     def _dispatch_to_lane(self,lane,seq,asset):
         lane.asset_peak=0
+        lane.asset_sum=0
+        lane.asset_n=0
         lane.pending=seq
         lane.deadline=monotonic()+self.LANE_TIMEOUT_S
         lane.conn.send((seq,asset))
@@ -531,13 +547,15 @@ class OrderedAnalysisPool:
         peak=getattr(lane,"asset_peak",0) or 0
         if peak<=0:
             return
+        n=getattr(lane,"asset_n",0) or 0
+        mean=(lane.asset_sum//n) if n else peak
         try:
             from ..workflows.adaptive_prefetch import media_dimensions
             size=media_dimensions(asset)
             pixels=size[0]*size[1] if size else 0
         except Exception:
             pixels=0
-        self.samples.append((peak,pixels))
+        self.samples.append((peak,mean,pixels))
 
     def _update_lanes(self,target,reason):
         with self._lanes_lock:

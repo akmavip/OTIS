@@ -53,6 +53,11 @@ MP36 = (7168, 5120)
 MP24 = (6000, 4000)
 
 
+def _s(peak_gib, mean_gib, dims):
+    """One per-asset sample: (peak_bytes, mean_bytes, pixels)."""
+    return (int(peak_gib * GIB), int(mean_gib * GIB), dims[0] * dims[1])
+
+
 def _pool(tmp_path=None):
     face = SimpleNamespace(landmarker_path="face.task", blinkcnn_path=None)
     kw = {} if tmp_path is None else {"profile_path": tmp_path / "lane-profile.json"}
@@ -82,7 +87,7 @@ def _plan_marks(state):
 
 def test_target_uses_typical_not_peak(machine):
     pool = _pool()
-    pool.samples = deque([(int(0.6 * GIB), MP36[0] * MP36[1])] * 10 + [(int(1.2 * GIB), MP36[0] * MP36[1])], maxlen=128)
+    pool.samples = deque([_s(0.6, 0.6, MP36)] * 10 + [_s(1.2, 1.2, MP36)], maxlen=128)
     pool.peak = int(1.2 * GIB)
     workers, reason = pool._target([_raw(1)])
     assert (workers, reason) == (8, "ADAPTIVE")   # old cost max(1.25*peak, peak+12*px) admitted 4
@@ -91,10 +96,29 @@ def test_target_uses_typical_not_peak(machine):
     assert mark["typical_bytes"] == int(0.6 * GIB)
 
 
+def test_typical_is_time_average_not_asset_peak(machine):
+    # Probe B1 (v11.9 attempt 1): every 36 MP RAW peaks ~1 GiB briefly while decoding, but
+    # a lane averages ~0.6 GiB over an asset. Admission must use the average, spike as margin.
+    pool = _pool()
+    pool.samples = deque([_s(1.0, 0.6, MP36)] * 20, maxlen=128)
+    pool.peak = int(1.0 * GIB)
+    workers, _ = pool._target([_raw(1)])
+    assert workers == 9                            # 9*0.6 + 2*0.4 <= 9 - 2.5 GiB
+    mark = _plan_marks(machine)[-1]
+    assert (mark["typical_bytes"], mark["spike_bytes"]) == (int(0.6 * GIB), int(1.0 * GIB))
+
+
+def test_profile_tolerates_utf8_bom(tmp_path):
+    path = tmp_path / "lane-profile.json"
+    lp.write_lane_profile(path, "m1", "RAW-36", typical=600, spike=1200, samples=20, max_pixels=99)
+    path.write_bytes(bytes([0xEF, 0xBB, 0xBF]) + path.read_bytes())
+    assert lp.read_lane_profile(path, "m1", "RAW-36")["typical"] == 600
+
+
 def test_unseen_larger_media_raises_spike(machine):
     pool = _pool()
     px24 = MP24[0] * MP24[1]
-    pool.samples = deque([(int(0.6 * GIB), px24)] * 10, maxlen=128)
+    pool.samples = deque([_s(0.6, 0.6, MP24)] * 10, maxlen=128)
     pool.peak = int(0.6 * GIB)
     pool._target([_raw(1)])                        # pending photo is 36.7 MP, never measured
     mark = _plan_marks(machine)[-1]
@@ -103,7 +127,7 @@ def test_unseen_larger_media_raises_spike(machine):
 
 def test_memory_pressure_pops_idle_now(machine, monkeypatch):
     pool = _pool()
-    pool.samples = deque([(int(0.6 * GIB), MP36[0] * MP36[1])] * 10, maxlen=128)
+    pool.samples = deque([_s(0.6, 0.6, MP36)] * 10, maxlen=128)
     pool.peak = int(0.6 * GIB)
     monkeypatch.setattr(ap.OrderedAnalysisPool, "_start", lambda self: self.lanes.append(
         SimpleNamespace(pending=None, peak=0, rss_now=0, close=lambda: None)))
@@ -155,12 +179,12 @@ def test_close_writes_only_with_enough_samples(tmp_path, machine):
     assets = [_raw(1)]
     pool = _pool(tmp_path)
     pool._media = lp.media_class(assets)
-    pool.samples = deque([(int(0.6 * GIB), MP36[0] * MP36[1])] * 7, maxlen=128)
+    pool.samples = deque([_s(0.6, 0.6, MP36)] * 7, maxlen=128)
     pool.close()
     assert not (tmp_path / "lane-profile.json").exists()
     pool = _pool(tmp_path)
     pool._media = lp.media_class(assets)
-    pool.samples = deque([(int(0.6 * GIB), MP36[0] * MP36[1])] * 8, maxlen=128)
+    pool.samples = deque([_s(0.6, 0.6, MP36)] * 8, maxlen=128)
     pool.close()
     got = lp.read_lane_profile(tmp_path / "lane-profile.json", lp.machine_key(), lp.media_class(assets))
     assert got["samples"] == 8 and got["typical"] == int(0.6 * GIB)
