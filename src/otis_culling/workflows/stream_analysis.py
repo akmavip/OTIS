@@ -120,6 +120,19 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
             from ..performance.analysis_pool import OrderedAnalysisPool
             pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel)
 
+    # v11.7 PD-05: stream scene finalization while lanes are scoring. Only
+    # in the pool path; the serial path is untouched.
+    scene_stream=None
+    if pool is not None:
+        from ..culling.groups import DuplicateService
+        from ..models.embeddings import CandidateVerifier
+        verifier=(CandidateVerifier.configured(store=checkpoint_store,should_cancel=should_cancel,
+                                               read_vectors=not force_cold)
+                  if settings.duplicate_sensitivity>0 else None)
+        scene_service=DuplicateService(verifier,should_cancel=should_cancel,on_progress=None)
+        from ..culling.scenes import SceneStream
+        scene_stream=SceneStream(settings,scene_service)
+
     def score(asset, *, final=False, publish=True, prepared=None, scored=None):
         prior = records.get(asset.asset_id)
         if (not final and prior is not None and prior.asset.companions == asset.companions
@@ -154,6 +167,11 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 raise FingerprintCancelled()
             # The worker already durably wrote the prior row. Compare the complete
             # verified result so metadata, evidence and error changes still persist.
+            # v11.7 PD-09: coordinator cost per asset (checkpoint put + publish).
+            coord_start=None
+            if pool is not None:
+                from time import perf_counter
+                coord_start=perf_counter()
             if checkpoint_store is not None and row != prior:
                 if fields:
                     timing.measure_call("ASSET_CHECKPOINT_PUT",checkpoint_store.put,row)
@@ -168,6 +186,9 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
             if sample_changed:
                 samples[asset.asset_id] = sample
         if not publish:
+            if coord_start is not None:
+                timing.mark("V11_COORDINATOR_ASSET", asset_id=asset.asset_id,
+                            elapsed_ms=round((perf_counter() - coord_start) * 1000, 3))
             return
         first = asset.asset_id not in published
         published.add(asset.asset_id)
@@ -179,6 +200,9 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
             prior.source_fingerprints, prior.status, prior.asset)
         if changed and on_photo:
             on_photo(deepcopy(row), len(published), 0)
+        if coord_start is not None:
+            timing.mark("V11_COORDINATOR_ASSET", asset_id=asset.asset_id,
+                        elapsed_ms=round((perf_counter() - coord_start) * 1000, 3))
         if first:
             recent.append(asset.asset_id)
             n = len(published)
@@ -225,6 +249,14 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                                 if member.media_type=="RAW" and member.asset_id not in primary_ids:
                                     records.pop(member.asset_id,None)
                                     samples.pop(member.asset_id,None)
+                                    if scene_stream is not None:
+                                        scene_stream.discard(member.asset_id)
+                            if scene_stream is not None:
+                                for asset in report.assets:
+                                    if asset.asset_id in records:
+                                        scene_stream.add(records[asset.asset_id])
+                        if scene_stream is not None:
+                            scene_stream.finalize_ready(records)
                     finally:scored_iter.close()
                 elif cold_prep:
                     batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
@@ -281,7 +313,8 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 if on_phase is not None:
                     on_phase(RunPhase.GROUPING)
                 finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
-                                force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}))
+                                force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
+                                streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
                 timing.mark("FINALIZE_END")
                 return ordered
     except FingerprintCancelled:

@@ -500,7 +500,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
 
 
 def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None,
-                    *, force_cold=False, strategy=None):
+                    *, force_cold=False, strategy=None, streamed_scenes=None):
     from .culling.groups import DuplicateService
     from .models.embeddings import CandidateVerifier
     verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel,
@@ -512,7 +512,7 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
         from .models.face_identity import IdentityRun
         identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
     DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
-                     identity_run=identity, **({"strategy":strategy} if strategy is not None else {})).apply_groups(results, opts)
+                     identity_run=identity, **({"strategy":strategy} if strategy is not None else {})).apply_groups(results, opts, streamed_scenes=streamed_scenes)
 
 
 def analyze_folder(

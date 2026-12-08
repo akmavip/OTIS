@@ -143,14 +143,20 @@ class DuplicateService:
         return tuple(sorted(groups,key=lambda g:g.member_ids))
 
     def apply_groups(self, records: list[PhotoAnalysis],
-                     settings: CullingSettings, *, provisional=False) -> tuple[DuplicateGroup,...]:
+                     settings: CullingSettings, *, provisional=False, streamed_scenes=None) -> tuple[DuplicateGroup,...]:
         if getattr(settings, "workflow_version", 2) >= 3:
             from .scenes import apply_scenes
             from .delivery_context import clear_delivery
             for record in records:
                 clear_delivery(record)
                 record.quality_evidence.pop("delivery_summary_v9", None)
-            groups = apply_scenes(records, settings, self, provisional=provisional, compact=False)
+            groups = apply_scenes(records, settings, self, provisional=provisional, compact=False,
+                                  streamed_scenes=streamed_scenes)
+            if streamed_scenes is not None and not provisional:
+                # Streamed phase 2 used provisional display names (only the
+                # records seen so far); fix them from the full record set.
+                from .scenes import refresh_display_names
+                refresh_display_names(records)
             if settings.decision_policy:
                 from .decision_policy import evaluate
                 for record in records:

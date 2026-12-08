@@ -94,7 +94,6 @@ def refresh_display_names(records):
         rel = r.quality_evidence.get(KEY)
         if rel:
             rel['display_name'] = names[r.asset.asset_id]
-            rel['peer_name'] = names.get(rel.get('peer_id'), '')
             rel['representative_name'] = names.get(rel.get('representative_id'), '')
             if rel.get('replacement_asset_id'):
                 rel['replacement_name'] = names.get(rel['replacement_asset_id'], '')
@@ -495,14 +494,42 @@ def refresh_scene_variants(records, settings, *, should_cancel=None, compact=Tru
     return tuple(confirmed)
 
 
-def apply_scenes(records, settings, service, *, provisional=False, compact=True):
+def finalize_scene_members(members, settings, service, *, labels, compact=True, provisional=False):
+    """Per-scene tail of apply_scenes, shared with SceneStream (v11.7).
+
+    Writes the scene evidence for `members` and runs the per-scene phase 2.
+    Membership must already be final: results are a pure function of
+    (members, settings, service). Callers restore members first when needed.
+    """
+    # Give singletons an identity for subject/intent and AI review as well.
+    scene_id = _id('S', (r.asset.asset_id for r in members))
+    for r in members:
+        r.decision.group_id = scene_id if len(members) > 1 else None
+        r.quality_evidence[KEY] = dict(scene_id=scene_id, display_name=labels[r.asset.asset_id],
+            state='PROVISIONAL' if provisional else 'SCENE', original_auto_keep=r.decision.auto_keep,
+            variant_id=None, set_id=None, representative_id=None, reason='')
+    if provisional:
+        for r in members:
+            if r.quality_evidence.get('merge_protected'):
+                r.decision.auto_keep = True
+        return ()
+    from ..models.scene_subjects import analyze_scene_subjects
+    from .merge_review import protect_complementary_sources
+    analyze_scene_subjects(members, settings)
+    if len(members) > 1:
+        protect_complementary_sources(members)
+    return tuple(refresh_scene_variants(members, settings, should_cancel=service.should_cancel, compact=compact))
+
+
+def apply_scenes(records, settings, service, *, provisional=False, compact=True, streamed_scenes=None):
     from .groups import _CandidateIndex, _evidence
     from .similarity import scene_candidate
     from .v9_source import enabled, zoom_scene
     zoom_enabled = enabled(settings) and not provisional and service.verify_ambiguous is not None
     zoom_seen = set()
-    for r in records:
-        _restore(r)
+    # v11.7 G2-1: _restore runs after the phase-1 partition (below), so members
+    # of already-streamed scenes keep their results. Phase-1 inputs (phash,
+    # color, timestamps, source fingerprints) are untouched by _restore.
     photos = sorted((r for r in records if r.status == 'OK' and r.phash is not None and r.color_signature),
                     key=lambda r:r.asset.asset_id)
     labels = _labels(records)
@@ -570,26 +597,246 @@ def apply_scenes(records, settings, service, *, provisional=False, compact=True)
     for r in records:
         if r.asset.asset_id not in by_id and r.status == 'OK' and r.quality_evidence.get('merge_protected'):
             scenes[r.asset.asset_id].append(r)
+    streamed = streamed_scenes if streamed_scenes is not None and not provisional else None
+    streamed_ids = set().union(*(set(ids) for ids in streamed)) if streamed else set()
+    for r in records:
+        if r.asset.asset_id not in streamed_ids:
+            _restore(r)
     confirmed = []
     for done, members in enumerate(scenes.values(), 1):
-        # Give singletons an identity for subject/intent and AI review as well.
-        scene_id = _id('S', (r.asset.asset_id for r in members))
-        for r in members:
-            r.decision.group_id = scene_id if len(members)>1 else None
-            r.quality_evidence[KEY] = dict(scene_id=scene_id, display_name=labels[r.asset.asset_id],
-                state='PROVISIONAL' if provisional else 'SCENE', original_auto_keep=r.decision.auto_keep,
-                variant_id=None, set_id=None, representative_id=None, reason='')
-        if provisional:
-            for r in members:
-                if r.quality_evidence.get('merge_protected'):
-                    r.decision.auto_keep = True
+        member_ids = frozenset(r.asset.asset_id for r in members)
+        if streamed is not None and member_ids in streamed:
+            # Membership matches a scene finalized during streaming; keep it
+            # (including its confirmed groups, so the return matches whole-run).
+            confirmed.extend(streamed[member_ids])
+            if service.on_progress:
+                service.on_progress(done, len(scenes))
             continue
-        from ..models.scene_subjects import analyze_scene_subjects
-        from .merge_review import protect_complementary_sources
-        analyze_scene_subjects(members, settings)
-        if len(members) > 1:
-            protect_complementary_sources(members)
-        confirmed.extend(refresh_scene_variants(members,settings,should_cancel=service.should_cancel,compact=compact))
-        if service.on_progress:
+        confirmed.extend(finalize_scene_members(members, settings, service, labels=labels,
+                                                compact=compact, provisional=provisional))
+        if not provisional and service.on_progress:
             service.on_progress(done, len(scenes))
     return tuple(confirmed)
+
+
+class SceneStream:
+    """Incremental phase-1 union-find + per-scene phase-2 during scoring (v11.7 PD-05).
+
+    Mirrors the phase-1 edge rules of apply_scenes over photos seen so far.
+    A component closes once the discovery watermark passes its newest
+    timestamp by 10s and no held undated photo can still join it. Closed
+    scenes are finalized immediately; the final whole-run apply_scenes
+    re-derives membership and re-runs any scene whose membership differs,
+    so streaming can only save work, never change an outcome.
+    """
+
+    def __init__(self, settings, service):
+        from .groups import _CandidateIndex
+        self.settings = settings
+        self.service = service
+        self._index_cls = _CandidateIndex
+        self.evidence = {}
+        # The index shares this dict: _insert_index/_remove_from_index
+        # maintain it, so for_asset() always sees records already inserted.
+        self.index = _CandidateIndex(self.evidence)
+        self.parents = {}
+        self.members = {}
+        self.by_id = {}
+        self.by_digest = {}
+        self.closed = {}
+        self._finalized = {}
+        self.dirty_roots = set()
+        self.discarded = set()
+        self.undated_bands = set()
+        self.undated_digests = set()
+        self.watermark = None
+
+    def _find(self, key):
+        parents = self.parents
+        while key != parents[key]:
+            parents[key] = parents[parents[key]]
+            key = parents[key]
+        return key
+
+    def _join(self, a, b):
+        left, right = self._find(a), self._find(b)
+        if left == right:
+            return left
+        dirty = (left in self._finalized or right in self._finalized
+                 or left in self.dirty_roots or right in self.dirty_roots)
+        for root in (left, right):
+            member_ids = self._finalized.pop(root, None)
+            if member_ids is not None:
+                self.closed.pop(member_ids, None)
+        root, other = (left, right) if left < right else (right, left)
+        self.parents[other] = root
+        self.members[root] |= self.members.pop(other)
+        if dirty:
+            self.dirty_roots.add(root)
+        return root
+
+    def _insert_index(self, asset_id, ev):
+        self.evidence[asset_id] = ev
+        item = (ev.timestamp_seconds, asset_id)
+        pos = bisect_left(self.index.timed, item)
+        self.index.timed.insert(pos, item)
+        self.index.timestamps.insert(pos, ev.timestamp_seconds)
+        for band in self._index_cls.bands(ev.phash):
+            items = self.index.all_bands[band]
+            items.insert(bisect_left(items, asset_id), asset_id)
+
+    def _remove_from_index(self, asset_id):
+        ev = self.evidence.pop(asset_id, None)
+        if ev is None:
+            return
+        if ev.timestamp_seconds is not None:
+            item = (ev.timestamp_seconds, asset_id)
+            pos = bisect_left(self.index.timed, item)
+            if pos < len(self.index.timed) and self.index.timed[pos] == item:
+                del self.index.timed[pos]
+                del self.index.timestamps[pos]
+        for band in self._index_cls.bands(ev.phash):
+            for buckets in (self.index.all_bands, self.index.undated_bands):
+                items = buckets.get(band)
+                if items is None:
+                    continue
+                pos = bisect_left(items, asset_id)
+                if pos < len(items) and items[pos] == asset_id:
+                    del items[pos]
+
+    def add(self, record):
+        from .groups import _evidence
+        from .variants import family_digest
+        asset_id = record.asset.asset_id
+        if asset_id in self.by_id or asset_id in self.discarded:
+            return
+        if record.status != 'OK' or record.phash is None or not record.color_signature:
+            return
+        ev = _evidence(record)
+        if ev.timestamp_seconds is None:
+            # Held to the final pass: an undated photo can join any scene
+            # via a phash band at any time, so it only ever blocks closure.
+            for band in self._index_cls.bands(ev.phash):
+                self.undated_bands.add(band)
+            digest = family_digest(record)
+            if digest is not None:
+                self.undated_digests.add(digest)
+            return
+        self.by_id[asset_id] = record
+        self._insert_index(asset_id, ev)
+        self.parents[asset_id] = asset_id
+        self.members[asset_id] = {asset_id}
+        if self.watermark is None or ev.timestamp_seconds > self.watermark:
+            self.watermark = ev.timestamp_seconds
+        digest = family_digest(record)
+        if digest:
+            other = self.by_digest.get(digest)
+            if other is not None:
+                self._join(asset_id, other)
+            else:
+                self.by_digest[digest] = asset_id
+        self._link_neighbors(asset_id, ev)
+
+    def discard(self, asset_id):
+        self.discarded.add(asset_id)
+        if asset_id in self.by_id:
+            # A provisional RAW candidate that left the manifest. Its joins
+            # may have merged components; those stay dirty rather than split.
+            self._remove_from_index(asset_id)
+            del self.by_id[asset_id]
+            if asset_id in self.parents:
+                self.dirty_roots.add(self._find(asset_id))
+
+    def _link_neighbors(self, key, ev):
+        from .similarity import scene_candidate
+        from .v9_source import enabled, zoom_scene
+        settings = self.settings
+        if settings.duplicate_sensitivity <= 0:
+            return
+        service = self.service
+        zoom_enabled = enabled(settings) and service.verify_ambiguous is not None
+        neighbors = set(self.index.for_asset(key))
+        for band in self._index_cls.bands(ev.phash):
+            bucket = self.index.all_bands[band]
+            mid = bisect_left(bucket, key)
+            neighbors.update(bucket[max(0, mid - 8):mid + 9])
+        zoom_neighbors = set()
+        if zoom_enabled and ev.timestamp_seconds is not None:
+            from .similarity import classify_pair, PairDecision
+            possible = [other for other in neighbors if other != key and self._find(key) != self._find(other)
+                        and self.evidence[other].timestamp_seconds is not None
+                        and abs(ev.timestamp_seconds - self.evidence[other].timestamp_seconds) <= 5.
+                        and classify_pair(ev, self.evidence[other], sensitivity=settings.duplicate_sensitivity)
+                        is PairDecision.AMBIGUOUS]
+            zoom_neighbors = set(sorted(possible, key=lambda other: (
+                abs(ev.timestamp_seconds - self.evidence[other].timestamp_seconds), other))[:6])
+        def verify(other):
+            if service.verify_ambiguous and service.verify_ambiguous(self.by_id[key], self.by_id[other]):
+                return True
+            if other not in zoom_neighbors:
+                return False
+            pair = tuple(sorted((key, other)))
+            if pair in self._zoom_seen:
+                return False
+            self._zoom_seen.add(pair)
+            return zoom_scene(self.by_id[key], self.by_id[other], service.should_cancel)
+        for other in sorted(neighbors):
+            if other == key or other not in self.parents or self._find(key) == self._find(other):
+                continue
+            if service.should_cancel and service.should_cancel():
+                from ..sources.fingerprints import FingerprintCancelled
+                raise FingerprintCancelled()
+            if scene_candidate(ev, self.evidence[other], settings.duplicate_sensitivity,
+                               verify=lambda: verify(other)):
+                self._join(key, other)
+
+    def _blocked_by_undated(self, ids):
+        from .variants import family_digest
+        member_bands = set()
+        member_digests = set()
+        for aid in ids:
+            member_bands.update(self._index_cls.bands(self.evidence[aid].phash))
+            digest = family_digest(self.by_id[aid])
+            if digest is not None:
+                member_digests.add(digest)
+        return bool(member_bands & self.undated_bands) or bool(member_digests & self.undated_digests)
+
+    def finalize_ready(self, all_records):
+        """Finalize newly closed scenes; returns [(scene_id, member_ids)]."""
+        if self.watermark is None:
+            return []
+        labels = _labels(list(all_records.values()))
+        closed_now = []
+        for root in list(self.members):
+            if root in self.dirty_roots or root in self._finalized:
+                continue
+            ids = self.members[root]
+            if self.discarded & ids:
+                self.dirty_roots.add(root)
+                continue
+            max_time = max(self.evidence[aid].timestamp_seconds for aid in ids)
+            if self.watermark <= max_time + 10.0:
+                continue
+            if self._blocked_by_undated(ids):
+                continue
+            members = [self.by_id[aid] for aid in sorted(ids)]
+            for record in members:
+                _restore(record)
+            confirmed = finalize_scene_members(members, self.settings, self.service,
+                                   labels=labels, compact=False, provisional=False)
+            member_ids = frozenset(ids)
+            scene_id = _id('S', ids)
+            # Keep the confirmed groups so the final pass returns the same
+            # groups tuple as a whole-run apply_scenes would.
+            self.closed[member_ids] = tuple(confirmed)
+            self._finalized[root] = member_ids
+            closed_now.append((scene_id, tuple(sorted(ids))))
+        return closed_now
+
+    def closed_snapshot(self):
+        """Streamed scenes: {frozenset(member_ids): tuple of DuplicateGroup}."""
+        return dict(self.closed)
+
+    def pending_count(self):
+        return sum(len(self.members[root]) for root in self.members
+                   if root not in self._finalized and root not in self.dirty_roots)

@@ -7,8 +7,11 @@ resources, worker failure or memory pressure drain/fallback to the serial path.
 from __future__ import annotations
 
 import multiprocessing as mp
+from collections import deque
 from pathlib import Path
-from time import monotonic
+from queue import Empty, Queue
+from threading import Condition, Event, Lock, Thread, current_thread
+from time import monotonic, sleep
 import os
 from dataclasses import dataclass
 
@@ -101,6 +104,7 @@ class _Lane:
                                  name="OTIS analysis lane",daemon=True)
         self.peak=0
         self.pending=None
+        self.deadline=None
         try:self.process.start()
         finally:other.close()
 
@@ -135,6 +139,13 @@ class _Lane:
 
 
 class OrderedAnalysisPool:
+    # v11.7 PD-09: cap on dispatched-but-not-yielded results (backpressure).
+    REORDER_CAP=24
+    # v11.7 PD-03: consecutive low-target evaluations before shrinking lanes.
+    SHRINK_STREAK_K=3
+    # Per-lane result deadline, same 120s the wave loop used.
+    LANE_TIMEOUT_S=120
+
     def __init__(self,face_analyzer,settings,strategy,cancel):
         self.ctx=mp.get_context("spawn")
         self.face=str(face_analyzer.landmarker_path)
@@ -145,12 +156,37 @@ class OrderedAnalysisPool:
         self.lanes=[]
         self.peak=0
         self.disabled=False
+        # Async dispatch state (v11.7 PD-01/PD-02): one dispatcher thread owns
+        # lane I/O; score_batch generators only take results in seq order.
+        self._feed=Queue()
+        self._results={}
+        self._sent={}
+        self._cond=Condition()
+        self._lanes_lock=Lock()
+        self._dispatch_lock=Lock()
+        self._dispatcher=None
+        self._dispatch_stop=Event()
+        self._dispatch_error=None
+        self._abandoned=set()
+        self._seq=0
+        self._sent_total=0
+        self._yielded_total=0
+        self._abandoned_total=0
+        self._shrink_streak=0
+        self._last_target_eval=0
+        self._in_backpressure=False
 
     def _start(self):
         lane=_Lane(self.ctx,self.face,self.blink,self.settings,self.strategy)
-        self.lanes.append(lane)
+        with self._lanes_lock:
+            self.lanes.append(lane)
         if lane.receive(self.cancel,monotonic()+45)[0]!="ready":
             raise RuntimeError("ANALYSIS_LANE_START_FAILED")
+        if self._dispatch_stop.is_set():
+            # Pool closed while this lane was starting; do not leak it.
+            try:lane.close()
+            except Exception:pass
+            raise RuntimeError("ANALYSIS_POOL_CLOSED")
         return lane
 
     def _target(self,assets):
@@ -163,65 +199,282 @@ class OrderedAnalysisPool:
         # Reuse idle lanes across discovery batches; never expand merely for a short tail.
         largest=max((w*h for a in assets if (size:=media_dimensions(a)) for w,h in (size,)),default=0)
         # Unknown source dimensions do not grant a parallel admission.
-        if not self.peak or not largest:return 1
+        if not self.peak or not largest:return 1,"UNCALIBRATED"
         cost=max(int(self.peak*1.25),self.peak+12*largest)
         cores=psutil.cpu_count(logical=False) or 1
         plan=plan_analysis(m.total,min(m.total,m.available+owned),cores,cost)
         from ..diagnostics import timing
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
                     peak_worker_bytes=self.peak,reservation_per_worker=cost,reason=plan.reason)
-        return plan.workers
+        return plan.workers,plan.reason
 
     def score_batch(self,assets):
-        """Yield (asset, result or None) in input order, at most one result per lane."""
+        """Yield (asset, result or None) in input order; lanes pull from a shared queue.
+
+        Async dispatch (v11.7 PD-01/PD-02): assets are fed to one dispatcher
+        thread that keeps lanes busy across batch boundaries. Results are
+        taken from the reorder buffer strictly in discovery order, so the
+        coordinator contract (ORDER_MISMATCH on any deviation) is unchanged.
+        """
         assets=list(assets)
         if self.disabled or not assets:
             for asset in assets:yield asset,None
             return
-        pos=0
+        self._ensure_dispatcher()
+        base=self._seq
+        self._seq+=len(assets)
+        for offset,asset in enumerate(assets):
+            self._feed.put((base+offset,asset))
+        yielded=0
         try:
-            if not self.lanes:self._start()
-            while pos<len(assets):
+            while yielded<len(assets):
                 if self.cancel():raise FingerprintCancelled()
-                if self.peak:
-                    target=self._target(assets[pos:])
-                    while len(self.lanes)>target:self.lanes.pop().close()
-                    while len(self.lanes)<min(target,len(assets)-pos):self._start()
-                lanes=self.lanes[:min(len(self.lanes),len(assets)-pos)]
-                # Recheck available bytes immediately before each wave, no unbounded queue.
-                for j,lane in enumerate(lanes):
-                    if self.cancel():raise FingerprintCancelled()
-                    seq=pos+j;lane.pending=seq
-                    lane.conn.send((seq,assets[seq]))
-                from ..diagnostics import timing
-                timing.mark("V11_ANALYSIS_WAVE",workers=len(lanes),queue_depth=len(lanes))
-                deadline=monotonic()+120
-                for lane in lanes:
-                    message=lane.receive(self.cancel,deadline)
-                    self.peak=max(self.peak,lane.peak)
-                    if message[0]!="ok" or message[1]!=lane.pending:
-                        raise RuntimeError("ANALYSIS_LANE_RESULT_FAILED")
+                seq=base+yielded
+                with self._cond:
+                    while seq not in self._results and self._dispatch_error is None and not self.disabled:
+                        self._cond.wait(timeout=0.05)
+                    if self._dispatch_error is not None or self.disabled:
+                        break
+                    result=self._results.pop(seq)
+                self._sent.pop(seq,None)
+                self._yielded_total+=1
+                yield assets[yielded],result
+                yielded+=1
+        finally:
+            # Abandon seqs this batch never yielded so the dispatcher drops
+            # their late results instead of buffering them forever.
+            remaining=[base+i for i in range(yielded,len(assets))]
+            if remaining:
+                with self._cond:
+                    self._abandoned.update(remaining)
+                    self._abandoned_total+=len(remaining)
+                    for seq in remaining:
+                        self._results.pop(seq,None)
+                        self._sent.pop(seq,None)
+                    self._cond.notify_all()
+        # Lane failure: every asset not yielded comes back as None so the
+        # serial path scores it and no photo is lost.
+        for asset in assets[yielded:]:
+            yield asset,None
+
+    def close(self):
+        self._dispatch_stop.set()
+        dispatcher=self._dispatcher
+        if dispatcher is not None and dispatcher is not current_thread():
+            dispatcher.join(timeout=5)
+        self._close_lanes()
+        with self._cond:
+            self._cond.notify_all()
+
+    def _close_lanes(self):
+        with self._lanes_lock:
+            lanes,self.lanes=self.lanes,[]
+        for lane in lanes:
+            try:lane.close()
+            except Exception:pass
+
+    def _ensure_dispatcher(self):
+        with self._dispatch_lock:
+            if self._dispatcher is not None and self._dispatcher.is_alive():
+                return
+            self._dispatch_stop.clear()
+            self._dispatcher=Thread(target=self._dispatch_loop,name="OTIS analysis dispatcher",daemon=True)
+            self._dispatcher.start()
+
+    def _fail(self,exc):
+        first=False
+        with self._cond:
+            if self._dispatch_error is None:
+                self._dispatch_error=exc
+                first=True
+            self.disabled=True
+            self._cond.notify_all()
+        if first:
+            from ..diagnostics import timing
+            timing.mark("V11_ANALYSIS_FALLBACK",reason=type(exc).__name__)
+        self._close_lanes()
+
+    def _dispatch_loop(self):
+        pending=deque()
+        try:
+            while not self._dispatch_stop.is_set():
+                if self.cancel():
+                    break
+                while True:
+                    try:pending.append(self._feed.get_nowait())
+                    except Empty:break
+                if self._dispatch_error is not None:
+                    return
+                collected=self._collect()
+                if self._dispatch_error is not None:
+                    return
+                sent=0
+                if not self.peak:
+                    # Calibration witness (PD-04): the first asset goes out
+                    # alone on one lane; no admission before its peak exists.
+                    if not self.lanes:
+                        try:self._start()
+                        except Exception as exc:self._fail(exc);return
+                    if pending and self._sent_total==0:
+                        sent=self._send_one(pending)
+                else:
+                    if pending:
+                        now=monotonic()
+                        if collected or now-self._last_target_eval>=5:
+                            self._last_target_eval=now
+                            try:target,reason=self._target([asset for _,asset in pending])
+                            except Exception:target,reason=len(self.lanes),"TARGET_UNAVAILABLE"
+                            try:self._update_lanes(target,reason)
+                            except Exception as exc:self._fail(exc);return
+                    sent=self._send_ready(pending)
+                if not pending and not sent and not collected:
+                    try:pending.append(self._feed.get(timeout=0.02))
+                    except Empty:pass
+                elif not sent and not collected:
+                    sleep(0.005)
+        except FingerprintCancelled:
+            pass
+        except Exception as exc:
+            self._fail(exc)
+        finally:
+            self._close_lanes()
+
+    def _idle_lane(self):
+        with self._lanes_lock:
+            lanes=list(self.lanes)
+        for lane in lanes:
+            if lane.pending is None:
+                return lane
+        return None
+
+    def _dispatch_to_lane(self,lane,seq,asset):
+        lane.pending=seq
+        lane.deadline=monotonic()+self.LANE_TIMEOUT_S
+        lane.conn.send((seq,asset))
+        self._sent[seq]=asset
+        self._sent_total+=1
+
+    def _send_one(self,pending):
+        # Caller guarantees this is the calibration witness.
+        lane=self._idle_lane()
+        if lane is None or not pending:
+            return 0
+        seq,asset=pending[0]
+        if seq in self._abandoned:
+            pending.popleft()
+            return 0
+        pending.popleft()
+        self._dispatch_to_lane(lane,seq,asset)
+        return 1
+
+    def _outstanding(self):
+        return self._sent_total-self._yielded_total-self._abandoned_total
+
+    def _send_ready(self,pending):
+        sent=0
+        while pending:
+            if self._outstanding()>=self.REORDER_CAP:
+                if not self._in_backpressure:
+                    self._in_backpressure=True
+                    from ..diagnostics import timing
+                    timing.mark("V11_REORDER_BACKPRESSURE",outstanding=self._outstanding(),lanes=len(self.lanes))
+                return sent
+            self._in_backpressure=False
+            seq,asset=pending[0]
+            if seq in self._abandoned:
+                pending.popleft()
+                continue
+            lane=self._idle_lane()
+            if lane is None:
+                return sent
+            pending.popleft()
+            self._dispatch_to_lane(lane,seq,asset)
+            sent+=1
+        return sent
+
+    def _collect(self):
+        """Poll busy lanes once; store completed results in the reorder buffer."""
+        handled=False
+        with self._lanes_lock:
+            lanes=list(self.lanes)
+        for lane in lanes:
+            if lane.pending is None:
+                continue
+            lane.sample()
+            try:
+                if lane.conn.poll(0):
+                    message=lane.conn.recv()
+                    handled=True
+                    seq=lane.pending
                     lane.pending=None
-                    _,seq,row,events,elapsed=message
-                    if seq!=pos or row.asset.asset_id!=assets[pos].asset_id:
-                        raise RuntimeError("ANALYSIS_ORDER_MISMATCH")
+                    if seq in self._abandoned:
+                        continue
+                    if message[0]!="ok" or message[1]!=seq:
+                        self._fail(RuntimeError("ANALYSIS_LANE_RESULT_FAILED"))
+                        return handled
+                    _,_,row,events,elapsed=message
+                    asset=self._sent.get(seq)
+                    if asset is None or row.asset.asset_id!=asset.asset_id:
+                        self._fail(RuntimeError("ANALYSIS_ORDER_MISMATCH"))
+                        return handled
+                    self.peak=max(self.peak,lane.peak)
                     result=Result(row,events,elapsed,lane.process.pid)
-                    pos+=1
                     # Let the serial reference path handle source/native failures.
                     if row.status!="OK" or any(x.startswith(("FACE_MODEL_ERROR","VARIANT_EVIDENCE_FAILED","MODEL_WORKER_")) for x in row.diagnostics):
                         result=None
-                    yield assets[seq],result
-        except FingerprintCancelled:
-            raise
-        except Exception as exc:
-            from ..diagnostics import timing
-            timing.mark("V11_ANALYSIS_FALLBACK",reason=type(exc).__name__)
-            self.disabled=True
-            self.close()
-            for asset in assets[pos:]:yield asset,None
+                    with self._cond:
+                        self._results[seq]=result
+                        self._cond.notify_all()
+                elif not lane.process.is_alive():
+                    self._fail(RuntimeError("ANALYSIS_LANE_EXITED"))
+                    return handled
+                elif lane.deadline is not None and monotonic()>lane.deadline:
+                    self._fail(RuntimeError("ANALYSIS_LANE_TIMEOUT"))
+                    return handled
+            except (OSError,EOFError):
+                self._fail(RuntimeError("ANALYSIS_LANE_EXITED"))
+                return handled
+        return handled
 
-    def close(self):
-        for lane in self.lanes:
+    def _update_lanes(self,target,reason):
+        with self._lanes_lock:
+            count=len(self.lanes)
+        if target>count:
+            self._shrink_streak=0
+            self._spawn_many(target-count)
+        elif target<count:
+            if reason=="SERIAL_MEMORY":
+                # Real memory pressure: release lanes at once (PD-03).
+                self._shrink_streak=0
+                self._pop_lanes(count-target)
+            else:
+                self._shrink_streak+=1
+                if self._shrink_streak>=self.SHRINK_STREAK_K:
+                    self._shrink_streak=0
+                    self._pop_lanes(count-target)
+        else:
+            self._shrink_streak=0
+
+    def _spawn_many(self,count):
+        if count<=0:
+            return
+        errors=[]
+        def run():
+            try:self._start()
+            except Exception as exc:errors.append(exc)
+        threads=[Thread(target=run,name="OTIS lane spawn",daemon=True) for _ in range(count)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        if errors:
+            raise errors[0]
+
+    def _pop_lanes(self,count):
+        # Only idle lanes may be released: popping a busy lane would lose
+        # its in-flight asset. Busy lanes are retried on a later evaluation.
+        with self._lanes_lock:
+            idle=[lane for lane in reversed(self.lanes) if lane.pending is None][:count]
+            for lane in idle:
+                self.lanes.remove(lane)
+        for lane in idle:
             try:lane.close()
             except Exception:pass
-        self.lanes.clear()
