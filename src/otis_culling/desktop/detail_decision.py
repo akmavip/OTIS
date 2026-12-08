@@ -164,6 +164,10 @@ def detail_summary(record, peer):
                         "Bạn có muốn giữ khoảnh khắc này?")
         return "Cần duyệt · " + question
     if action == "reject":
+        if reason == "KEEP_BUDGET_RESERVE":
+            marker = quality.get("keep_budget_v1", {})
+            kept = marker.get("anchor_name")
+            return "Dự phòng · Dư so với ngân sách giữ ảnh." + (f" Đã giữ {kept}." if kept else "") + " Bấm Giữ để đưa về Đạt."
         if reason in {"SMALL_POSE_VARIANT","CONTEXT_CAP","DELIVERY_BUDGET","SHOOT_CONTEXT_REDUNDANT"}:
             from .issue_presentation import DELIVERY_LABELS
             return "Bỏ · " + DELIVERY_LABELS[reason] + ". Đã giữ " + quality.get("delivery_v9",{}).get("replacement_name","")

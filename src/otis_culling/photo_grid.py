@@ -267,7 +267,13 @@ class PhotoListModel(QAbstractListModel):
             return self.filter_index.photos[item.asset.asset_id].category == self.active_filter
         if self.active_filter == "REVIEW":
             return needs_review(item)
-        return record_outcome(item) is (self.active_filter == "KEEP")
+        from .culling.keep_budget import REASON
+        from .core import policy_disposition
+        reserve = bool(item.quality_evidence.get("policy_result")) and policy_disposition(
+            item.status, item.decision, item.quality_evidence) == ("reject", REASON)
+        if self.active_filter == "RESERVE":
+            return reserve
+        return not reserve and record_outcome(item) is (self.active_filter == "KEEP")
 
     def _keep_excluded(self, item):
         if not self.excluded_keep_keys or self.filter_index is None:
@@ -291,7 +297,7 @@ class PhotoListModel(QAbstractListModel):
         return self.matches_outcome(item) and matches(item, self.issue_filter)
 
     def set_filter(self, name: str):
-        assert name in ("ALL", "KEEP", "REJECT", "REVIEW")
+        assert name in ("ALL", "KEEP", "REJECT", "REVIEW", "RESERVE")
         if self.filter_index is None or "/" not in self.issue_filter:
             self.issue_filter = "ANY"
         self.active_filter = name

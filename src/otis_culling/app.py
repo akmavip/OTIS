@@ -2156,12 +2156,16 @@ class MainWindow(QMainWindow):
         total = len(self.model.analyses)
         if self.model.filter_index is not None:
             counts = self.model.filter_index.counts
-            kept, review, rejected = (counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT"))
+            kept, review, rejected, reserve = (counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT", "RESERVE"))
             has_moments = bool(counts["ALL"]["SAME_MOMENT"])
         else:
+            from .culling.keep_budget import REASON as _reserve_reason
+            from .core import policy_disposition as _disposition
             outcomes = [record_outcome(record) for record in self.model.analyses]
             review = sum(needs_review(record) for record in self.model.analyses)
-            rejected, kept = outcomes.count(False), outcomes.count(True)
+            reserve = sum(bool(r.quality_evidence.get("policy_result")) and _disposition(
+                r.status, r.decision, r.quality_evidence) == ("reject", _reserve_reason) for r in self.model.analyses)
+            rejected, kept = outcomes.count(False) - reserve, outcomes.count(True)
             has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
         self.all_btn.setText(f"Tất cả {total}")
         compact = self.launch_workflow_version >= 3
@@ -2171,9 +2175,11 @@ class MainWindow(QMainWindow):
         self.rej_btn.setText(f"{rejected_title} {rejected}")
         self.keep_btn.setText(f"Đạt {kept}")
         self.review_btn.setText(f"Duyệt {review}" if compact else f"Cần duyệt {review}")
+        self.reserve_btn.setText(f"Dự phòng {reserve}")
+        self.reserve_btn.setVisible(compact and bool(reserve or self.model.active_filter == "RESERVE"))
         # QAccessible reads explicit accessibleName, not updated QPushButton.text
         # when _button() assigned an initial static name at construction.
-        for control in (self.all_btn, self.rej_btn, self.keep_btn, self.review_btn):
+        for control in (self.all_btn, self.rej_btn, self.keep_btn, self.review_btn, self.reserve_btn):
             control.setAccessibleName(control.text())
         self._refresh_issue_counts()
         # Only a completed review summary follows decision changes. Keep
@@ -2183,7 +2189,9 @@ class MainWindow(QMainWindow):
         ):
             title = "Đã mở lại" if self._history_active else "Đã lọc"
             summary = f"{title} {total} ảnh · {rejected_title} {rejected} · Đạt {kept} · Cần duyệt {review}"
-            unclassified = total - rejected - kept - review
+            if reserve:
+                summary += f" · Dự phòng {reserve}"
+            unclassified = total - rejected - kept - review - reserve
             if unclassified:
                 summary += f" · Chưa phân loại {unclassified}"
             if self._scan_diagnostics:
@@ -2194,6 +2202,10 @@ class MainWindow(QMainWindow):
             delivery_note = delivery_status(self.model.analyses)
             if delivery_note:
                 summary += " · " + delivery_note
+            from .culling.keep_budget import budget_status
+            budget_note = budget_status(self.model.analyses)
+            if budget_note:
+                summary += " · " + budget_note
             self.status_label.setText(summary)
         run_id = self._active_catalog_run_id or ""
         asset_ids = self._legacy_review_asset_ids()

@@ -214,6 +214,7 @@ DELIVERY_LABELS = {
     "SMALL_POSE_VARIANT": "Biến thể nhỏ cùng dáng chụp",
     "CONTEXT_CAP": "Thu gọn theo hạn mức cụm chụp",
     "DELIVERY_BUDGET": "Thu gọn ảnh bổ sung theo mục tiêu giao ảnh",
+    "KEEP_BUDGET_RESERVE": "Dư so với ngân sách giữ ảnh",
 }
 
 
@@ -312,6 +313,8 @@ def record_explanation_parts(record, lookup=None):
     verdict = {"keep": "Đạt", "review": "Duyệt", "reject": "Lỗi", "technical": "Chưa đo được",
                "source": "Vấn đề nguồn"}.get(disposition(record), "")
     reason = canonical(primary_reason(record))
+    if reason == "KEEP_BUDGET_RESERVE":
+        verdict = "Dự phòng"
     title = manual_choice_text(record) if reason in {"MANUAL_KEEP", "MANUAL_REJECT"} else LABELS.get(reason, reason)
     plain = [f"{verdict}: {title}"]
     if note := record.quality_evidence.get("turned_away_note"):

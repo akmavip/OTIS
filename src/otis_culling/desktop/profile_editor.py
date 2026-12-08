@@ -19,7 +19,7 @@ from ..otis_profiles import (
     factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
-from ..domain.settings import DELIVERY_DEFAULTS, SHOOT_DEFAULTS, validate_decision_policy
+from ..domain.settings import DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, SHOOT_DEFAULTS, validate_decision_policy
 
 DELIVERY_FIELDS = {
     "solo_cap": ("Tối đa ảnh đơn / cụm", 2, 10, " ảnh"),
@@ -33,13 +33,30 @@ DELIVERY_FIELDS = {
 
 
 SHOOT_FIELDS = {
-    "solo_cap": ("Tối đa ảnh đơn / cụm", 1, 10, " ảnh"),
-    "duo_cap": ("Tối đa ảnh đôi / cụm", 1, 10, " ảnh"),
-    "group_cap": ("Tối đa ảnh nhóm / cụm", 1, 10, " ảnh"),
-    "static_cap": ("Tối đa ảnh tĩnh / cụm", 1, 10, " ảnh"),
+    "solo_cap": ("Tối đa ảnh đơn / cụm (V10)", 1, 10, " ảnh"),
+    "duo_cap": ("Tối đa ảnh đôi / cụm (V10)", 1, 10, " ảnh"),
+    "group_cap": ("Tối đa ảnh nhóm / cụm (V10)", 1, 10, " ảnh"),
+    "static_cap": ("Tối đa ảnh tĩnh / cụm (V10)", 1, 10, " ảnh"),
     "context_gap_s": ("Khoảng gián đoạn cụm", 5, 90, " giây"),
     "context_max_span_s": ("Thời lượng tối đa cụm", 30, 600, " giây"),
 }
+
+
+# v11.8 keep budget (plan 2026-12-08-otis-v11-8-keep-budget, PD-09).
+KEEP_BUDGET_FIELDS = {
+    "per_series_cap": ("Số ảnh giữ mỗi loạt", 1, 10, " ảnh"),
+    "target_max_percent": ("Trần đầu ra", 5, 100, "%"),
+    "target_min_percent": ("Mốc dưới (chỉ báo)", 1, 100, "%"),
+    "series_gap_s": ("Ngắt loạt khi cách", 10, 180, " giây"),
+    "series_max_span_s": ("Loạt dài tối đa", 30, 900, " giây"),
+}
+
+
+def keep_budget_lines(options):
+    if not options:
+        return []
+    return ["Ngân sách giữ ảnh: " + ("Bật" if options["enabled"] else "Tắt")] + [
+        f"{label}: {options[key]}{unit}" for key, (label, _, __, unit) in KEEP_BUDGET_FIELDS.items()]
 
 
 def delivery_lines(options, shoot=None):
@@ -115,6 +132,8 @@ def describe_diff(old, new):
             or old.get("shoot_options") != new.get("shoot_options")):
         lines.extend(delivery_lines(new.get("delivery_options"),new.get("shoot_options"))
                      or ["Không dùng thu gọn theo cụm nội dung."])
+    if old.get("keep_budget") != new.get("keep_budget"):
+        lines.extend(keep_budget_lines(new.get("keep_budget")))
     if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
         lines.append("Thu gọn cùng lượt chụp: " +
                      ("Bật" if new.get("v9_recipe_version") else "Tắt"))
@@ -412,6 +431,16 @@ class ProfileEditor(QDialog):
                 form.addRow(label, spin)
         self.shoot_reference = QLabel("25–30% · chỉ tham khảo, không ép tỷ lệ")
         form.addRow("Mục tiêu đầu ra",self.shoot_reference)
+        self.keep_budget_enabled = QCheckBox("Bật")
+        self.keep_budget_enabled.setToolTip("v11.8: giữ tối đa N ảnh mỗi loạt, cắt theo trần đầu ra; ảnh dư vào Dự phòng. Mỗi loạt luôn còn ít nhất 1 ảnh; ảnh đi bàn và ảnh giữ tay được bảo vệ.")
+        form.addRow("Ngân sách giữ ảnh", self.keep_budget_enabled)
+        self.keep_budget_inputs = {}
+        for key, (label, lo, hi, unit) in KEEP_BUDGET_FIELDS.items():
+            spin = QSpinBox()
+            spin.setRange(lo, hi)
+            spin.setSuffix(unit)
+            self.keep_budget_inputs[key] = spin
+            form.addRow(label, spin)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -460,8 +489,9 @@ class ProfileEditor(QDialog):
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
         self.delivery_enabled.toggled.connect(self.update_diff)
-        for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values()):
+        for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values(),*self.keep_budget_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
+        self.keep_budget_enabled.toggled.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
                       w.toggled if isinstance(w,QCheckBox) else w.valueChanged)
@@ -518,6 +548,15 @@ class ProfileEditor(QDialog):
             spin.setValue(shoot[key])
             self.delivery_form.setRowVisible(spin,v2)
         self.delivery_form.setRowVisible(self.shoot_reference,v2)
+        budget_scope = "keep_budget" in self.original
+        budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS)
+        self.keep_budget_enabled.setChecked(budget["enabled"])
+        self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
+        for key, spin in self.keep_budget_inputs.items():
+            spin.setValue(budget[key])
+            self.delivery_form.setRowVisible(spin, budget_scope)
+        if budget_scope:
+            self.shoot_reference.setText("Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -567,6 +606,9 @@ class ProfileEditor(QDialog):
             else:
                 snapshot["delivery_options"] = dict(enabled=self.delivery_enabled.isChecked(),
                                                      **{k:w.value() for k,w in self.delivery_inputs.items()})
+        if "keep_budget" in snapshot:
+            snapshot["keep_budget"] = dict(enabled=self.keep_budget_enabled.isChecked(),
+                                           **{k: w.value() for k, w in self.keep_budget_inputs.items()})
         if self.v9_compact.isEnabled():
             if self.v9_compact.isChecked():
                 snapshot["v9_recipe_version"] = 1
@@ -666,6 +708,8 @@ class ProfileEditor(QDialog):
             snapshot.update(delivery_selector_version=self.original["delivery_selector_version"],shoot_options=dict(SHOOT_DEFAULTS,duo_cap=1) if self.original["delivery_selector_version"]==4 else dict(SHOOT_DEFAULTS),
                             delivery_options=deepcopy(self.original["delivery_options"]))
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
+        if "keep_budget" in self.original:
+            snapshot["keep_budget"] = dict(KEEP_BUDGET_DEFAULTS)
         self.fill(snapshot)
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
@@ -677,7 +721,8 @@ class ProfileEditor(QDialog):
             return
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
         if custom_factory and (snapshot.get("delivery_options") != self.original.get("delivery_options")
-                               or snapshot.get("shoot_options") != self.original.get("shoot_options")):
+                               or snapshot.get("shoot_options") != self.original.get("shoot_options")
+                               or snapshot.get("keep_budget") != self.original.get("keep_budget")):
             QMessageBox.warning(self, "Không thể lưu gu", "Hãy lưu riêng cấu hình cụm nội dung trên OTIS mặc định – Ít duyệt trước khi thay đổi các quy tắc khác.")
             return
         needs_name = new or custom_factory or title == "Đổi tên"

@@ -653,9 +653,12 @@ def make_toolbar(window, layout):
     window.keep_btn = action("Đạt 0", lambda: window.set_filter("KEEP"), role="segment")
     window.review_btn = action("Cần duyệt 0", lambda: window.set_filter("REVIEW"), role="segment")
     window.review_btn.setObjectName("otisNeedsReview")
+    window.reserve_btn = action("Dự phòng 0", lambda: window.set_filter("RESERVE"), role="segment")
+    window.reserve_btn.setToolTip("Ảnh đạt nhưng dư so với ngân sách giữ ảnh (v11.8). Không được chuyển cùng ảnh Đạt.")
     compact = window.launch_workflow_version >= 3
     if compact:
-        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn], spacing=8)
+        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn], spacing=8)
+        window.reserve_btn.hide()
         window.all_btn.setParent(frame)
         window.all_btn.hide()
     else:
@@ -863,7 +866,8 @@ class ShellState(QObject):
         if self._closed:
             return
         w = self.window
-        for key, control in (("ALL", w.all_btn), ("REVIEW", w.review_btn), ("REJECT", w.rej_btn), ("KEEP", w.keep_btn)):
+        for key, control in (("ALL", w.all_btn), ("REVIEW", w.review_btn), ("REJECT", w.rej_btn), ("KEEP", w.keep_btn),
+                             ("RESERVE", w.reserve_btn)):
             control.setChecked(w.model.active_filter == key)
         for key, control in w.issue_buttons.items():
             control.setChecked(w.model.issue_filter == key)

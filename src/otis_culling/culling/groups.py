@@ -147,8 +147,10 @@ class DuplicateService:
         if getattr(settings, "workflow_version", 2) >= 3:
             from .scenes import apply_scenes
             from .delivery_context import clear_delivery
+            from .keep_budget import clear_keep_budget
             for record in records:
                 clear_delivery(record)
+                clear_keep_budget(record)
                 record.quality_evidence.pop("delivery_summary_v9", None)
             groups = apply_scenes(records, settings, self, provisional=provisional, compact=False,
                                   streamed_scenes=streamed_scenes)
@@ -177,6 +179,9 @@ class DuplicateService:
             if not provisional:
                 from .table_coverage import apply_table_coverage
                 apply_table_coverage(records, settings, self.identity_run)
+                # v11.8 PD-01: keep budget runs last, on final dispositions.
+                from .keep_budget import apply_keep_budget
+                apply_keep_budget(records, settings, self.should_cancel)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

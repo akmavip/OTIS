@@ -172,6 +172,28 @@ def validate_shoot_options(options: Mapping[str, Any]) -> None:
         raise SettingsValidationError("INVALID_SETTING:shoot_order")
 
 
+# v11.8 keep budget (plan 2026-12-08-otis-v11-8-keep-budget, PD-09). Separate namespace;
+# SHOOT_DEFAULTS / DELIVERY_DEFAULTS above stay frozen.
+KEEP_BUDGET_DEFAULTS = {
+    "enabled": True, "per_series_cap": 2, "target_min_percent": 25, "target_max_percent": 30,
+    "series_gap_s": 45, "series_max_span_s": 180,
+}
+
+
+def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
+    if not isinstance(options, Mapping) or set(options) != set(KEEP_BUDGET_DEFAULTS):
+        raise SettingsValidationError("INVALID_SETTING:keep_budget")
+    _require_bool("keep_budget.enabled", options["enabled"])
+    _require_integer("keep_budget.per_series_cap", options["per_series_cap"], 1, 10)
+    _require_integer("keep_budget.target_max_percent", options["target_max_percent"], 5, 100)
+    _require_integer("keep_budget.target_min_percent", options["target_min_percent"], 1, 100)
+    _require_integer("keep_budget.series_gap_s", options["series_gap_s"], 10, 180)
+    _require_integer("keep_budget.series_max_span_s", options["series_max_span_s"], 30, 900)
+    if (options["target_min_percent"] > options["target_max_percent"]
+            or options["series_max_span_s"] < options["series_gap_s"]):
+        raise SettingsValidationError("INVALID_SETTING:keep_budget_order")
+
+
 def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     from ..otis_profiles import ALL_MODES, RULES, rule_actions
 
@@ -213,6 +235,10 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
             raise SettingsValidationError("INVALID_SETTING:shoot_enabled_mirror")
     elif "shoot_options" in policy:
         raise SettingsValidationError("INVALID_SETTING:delivery_selector_version")
+    if "keep_budget" in policy:
+        if policy.get("delivery_selector_version") != 4:
+            raise SettingsValidationError("INVALID_SETTING:keep_budget_scope")
+        validate_keep_budget_options(policy["keep_budget"])
     cap = policy.get("compact_shoot_cap", 2)
     if type(cap) is not int or cap not in (1, 2):
         raise SettingsValidationError("INVALID_SETTING:compact_shoot_cap")

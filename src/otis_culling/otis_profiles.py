@@ -181,8 +181,9 @@ def factory_delivery_only(old, new):
     if delivery_selector_version(old) in (2, 3, 4) or delivery_selector_version(new) in (2, 3, 4):
         if delivery_selector_version(old) != delivery_selector_version(new):
             return False
-        unchanged = {k: v for k, v in old.items() if k not in {"delivery_options", "shoot_options"}} == {
-            k: v for k, v in new.items() if k not in {"delivery_options", "shoot_options"}}
+        editable = {"delivery_options", "shoot_options", "keep_budget"}
+        unchanged = {k: v for k, v in old.items() if k not in editable} == {
+            k: v for k, v in new.items() if k not in editable}
         return unchanged and {
             k: v for k, v in old["delivery_options"].items() if k != "enabled"
         } == {k: v for k, v in new["delivery_options"].items() if k != "enabled"}
@@ -349,6 +350,7 @@ class ProfileStore:
                             options=json.loads(row[0]);validate_shoot_options(options)
                     snapshot.update(delivery_selector_version=4,shoot_options=options)
                     snapshot["delivery_options"]["enabled"]=options["enabled"]
+                    snapshot["keep_budget"]=self._factory_keep_budget()
             return snapshot
         row = self.db.execute("SELECT name,version,payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()
         if row is None:
@@ -365,6 +367,22 @@ class ProfileStore:
             if rule in snapshot["rules"]:
                 snapshot["rules"][rule].update(values)
         return snapshot
+
+    def _factory_keep_budget(self):
+        """v11.8 PD-09: factory keep budget options in their own versioned table."""
+        from .domain.settings import KEEP_BUDGET_DEFAULTS, validate_keep_budget_options
+        with atomic_write(self.db):
+            self.db.execute("CREATE TABLE IF NOT EXISTS factory_keep_budget_v1 "
+                            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
+            row = self.db.execute("SELECT payload FROM factory_keep_budget_v1 WHERE slot=1").fetchone()
+            if row is None:
+                options = dict(KEEP_BUDGET_DEFAULTS)
+                self.db.execute("INSERT INTO factory_keep_budget_v1 VALUES(1,?)",
+                                (json.dumps(options, sort_keys=True),))
+            else:
+                options = json.loads(row[0])
+        validate_keep_budget_options(options)
+        return options
 
     def save_factory_delivery(self, draft, *, expected=None):
         """The only editable fields on the protected factory Less Review profile."""
@@ -387,6 +405,12 @@ class ProfileStore:
             elif version == 4:
                 self.db.execute("INSERT OR REPLACE INTO factory_shoot_options_v4 VALUES(1,?)",
                                 (json.dumps(shoot_options(draft), sort_keys=True),))
+                if "keep_budget" in draft:
+                    from .domain.settings import validate_keep_budget_options
+                    validate_keep_budget_options(draft["keep_budget"])
+                    self._factory_keep_budget()
+                    self.db.execute("INSERT OR REPLACE INTO factory_keep_budget_v1 VALUES(1,?)",
+                                    (json.dumps(draft["keep_budget"], sort_keys=True),))
             else:
                 self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",
                                 (json.dumps(options, sort_keys=True),))

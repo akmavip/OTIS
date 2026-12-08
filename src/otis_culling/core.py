@@ -250,7 +250,15 @@ def valid_delivery_proof_v4(asset_id,delivery,base_reason):
 
 def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_base(status, decision, quality)
-    return _table_coverage_disposition(action, reason, decision, quality)
+    action, reason = _table_coverage_disposition(action, reason, decision, quality)
+    # v11.8 keep budget: a recorded surplus keep becomes "Dự phòng". Manual and
+    # merge protection win inside is_reserve; snapshots without a marker are unchanged.
+    if (action == "keep" and "keep_budget_v1" in quality
+            and quality.get("policy_result", {}).get("profile", {}).get("delivery_selector_version") == 4):
+        from .culling.keep_budget import REASON, is_reserve
+        if is_reserve(decision, quality):
+            return "reject", REASON
+    return action, reason
 
 
 def _table_coverage_disposition(action, reason, decision, quality):

@@ -22,6 +22,7 @@ LABELS = {
     "MERGE_PROTECTED": "Nguồn ghép", "MERGE_SOURCE": "Nguồn ghép",
     "VARIANT": "Biến thể khác", "COORDINATED_POSE": "Động tác đồng loạt",
     "NO_ISSUE": "Ảnh đơn đạt", "NO_CONFIRMED_DEFECT": "Ảnh đơn đạt",
+    "KEEP_BUDGET_RESERVE": "Dự phòng · vượt ngân sách giữ ảnh",
     "SHARP_SUBJECT": "Mặt chủ thể đủ nét", "OPEN_EYES": "Chủ thể mở mắt",
     "REVIEW_PAIR": "Cần chọn 1 trong nhóm", "SIMILAR_REVIEW": "Cần chọn 1 trong nhóm",
     "CONFIRMED_DUPLICATE": "Trùng",
@@ -36,6 +37,7 @@ MEANINGS = {
     **ISSUE_MEANINGS,
     "TABLE_TOAST_UNCERTAIN": "Ảnh mời bàn được giữ, nhưng chưa xác minh được đôi chính hoặc chất lượng vùng mặt.",
     "COMPACT_SHOOT": "Đã giữ ảnh thay thế trong cùng lượt chụp được xác minh.",
+    "KEEP_BUDGET_RESERVE": "Ảnh đạt nhưng dư so với số ảnh giữ mỗi loạt hoặc trần đầu ra. Bấm Giữ để đưa về Đạt.",
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
     "MANUAL_KEEP": "Có lựa chọn Giữ đã lưu cho tấm này.",
@@ -161,6 +163,7 @@ QUICK_FILTERS = {
     "KEEP": ("VARIANT", "MANUAL_KEEP"),
     "REVIEW": ("SUSPECT_REVIEW", "SIMILAR_REVIEW"),
     "REJECT": ("DUPLICATE", "COMPACT_SHOOT", "MANUAL_REJECT"),
+    "RESERVE": (),          # v11.8 keep budget "Dự phòng"
 }
 OVERVIEW_FILTERS = ("BLUR", "EYES_CLOSED", "DUPLICATE")
 
@@ -175,6 +178,8 @@ def indexed_photo(record):
     """Shared membership for gallery counts, exclusion and COPY selection."""
     category = {"keep": "KEEP", "review": "REVIEW", "reject": "REJECT"}.get(disposition(record), "")
     reason = canonical(primary_reason(record))
+    if category == "REJECT" and reason == "KEEP_BUDGET_RESERVE":
+        category = "RESERVE"
     signs = tags(record, reason=reason) - HIDDEN_GALLERY_SIGNS
     keys = {"ANY", "why/" + reason, *(canonical(c) for c in record.decision.issues)}
     keys.update("tag/" + code for code in signs)
