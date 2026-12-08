@@ -165,6 +165,11 @@ def detail_summary(record, peer):
         return "Cần duyệt · " + question
     if action == "reject":
         if reason == "KEEP_BUDGET_RESERVE":
+            new = quality.get("keep_budget_v2") or {}
+            if new.get("cause") == "SIMILAR" and new.get("anchor_name"):
+                return f"Dự phòng · Trùng với {new['anchor_name']}. Bấm Giữ để đưa về Đạt."
+            if new.get("cause") == "CEILING":
+                return "Dự phòng · Cắt theo trần đầu ra (đoạn nhiều ảnh Đạt). Bấm Giữ để đưa về Đạt."
             marker = quality.get("keep_budget_v1", {})
             kept = marker.get("anchor_name")
             return "Dự phòng · Dư so với ngân sách giữ ảnh." + (f" Đã giữ {kept}." if kept else "") + " Bấm Giữ để đưa về Đạt."

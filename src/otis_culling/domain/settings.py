@@ -180,7 +180,21 @@ KEEP_BUDGET_DEFAULTS = {
 }
 
 
+# v11.11 keep budget v2 (plan 2026-12-08-otis-v11-11-keep-budget-similarity, PD-05): no series
+# options; reserves are decided by similarity. v1 snapshots keep the shape above.
+KEEP_BUDGET_DEFAULTS_V2 = {"version": 2, "enabled": True, "target_max_percent": 30, "target_min_percent": 25}
+
+
 def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
+    if isinstance(options, Mapping) and "version" in options:
+        if set(options) != set(KEEP_BUDGET_DEFAULTS_V2) or type(options["version"]) is not int or options["version"] != 2:
+            raise SettingsValidationError("INVALID_SETTING:keep_budget")
+        _require_bool("keep_budget.enabled", options["enabled"])
+        _require_integer("keep_budget.target_max_percent", options["target_max_percent"], 5, 100)
+        _require_integer("keep_budget.target_min_percent", options["target_min_percent"], 1, 100)
+        if options["target_min_percent"] > options["target_max_percent"]:
+            raise SettingsValidationError("INVALID_SETTING:keep_budget_order")
+        return
     if not isinstance(options, Mapping) or set(options) != set(KEEP_BUDGET_DEFAULTS):
         raise SettingsValidationError("INVALID_SETTING:keep_budget")
     _require_bool("keep_budget.enabled", options["enabled"])

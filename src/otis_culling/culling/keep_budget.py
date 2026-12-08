@@ -1,6 +1,11 @@
-"""v11.8 keep budget: at most N photos per shooting series, then an output ceiling.
+"""Keep budget: surplus keeps go to "Dự phòng".
 
-Plan: docs/superpowers/plans/2026-12-08-otis-v11-8-keep-budget/ (PD-01..PD-10).
+v1 (v11.8, plan 2026-12-08-otis-v11-8-keep-budget): at most N photos per shooting
+series, then an output ceiling. Still used for snapshots that carry v1 options.
+v2 (v11.11, plan 2026-12-08-otis-v11-11-keep-budget-similarity, PD-01..PD-09):
+no series; a keep is reserved only when it duplicates an already kept photo
+(pHash, or face layout inside one duplicate group), then a hard output ceiling
+trims the densest stretches first.
 
 Runs last in DuplicateService.apply_groups, after V10 and table coverage, on
 stored evidence only (no decode, no model). It never touches review/reject
@@ -11,15 +16,25 @@ receive a ``reserve`` marker; core.policy_disposition turns those into
 from __future__ import annotations
 
 from collections import Counter
-from math import floor, isfinite, sqrt
+from math import dist, floor, isfinite, sqrt
 from time import perf_counter
 
 KEY = "keep_budget_v1"
 SUMMARY_KEY = "keep_budget_summary_v1"
+KEY2 = "keep_budget_v2"
+SUMMARY_KEY2 = "keep_budget_summary_v2"
 REASON = "KEEP_BUDGET_RESERVE"
 BACKGROUND_BREAK = 80.0      # mean-RGB distance; p95 of consecutive frames on the 576 calibration set
 SUBJECT_PERSIST = 2          # frames a new subject count must hold before it starts a series
 PROTECTED_KEYS = ("table_coverage", "table_toast")
+# v2 constants (PD-07, calibrated on the private calibration set 1689 set; not exposed in the UI).
+PHASH_MAX = 48               # Hamming distance on the 256-bit pHash, as in similarity.py
+PHASH_WINDOW_S = 120.0
+LAYOUT_MAX = 0.20            # mean face-centre distance, in mean face widths
+LAYOUT_WINDOW_S = 30.0
+TABLE_WINDOW_S = 30.0
+TABLE_GROUP_PHASH_MAX = 64
+DENSITY_WINDOW_S = 60.0
 
 
 def budget_options(policy):
@@ -33,14 +48,16 @@ def budget_options(policy):
 
 
 def clear_keep_budget(record):
-    record.quality_evidence.pop(KEY, None)
-    record.quality_evidence.pop(SUMMARY_KEY, None)
+    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2):
+        record.quality_evidence.pop(key, None)
 
 
 def is_reserve(decision, quality):
-    marker = quality.get(KEY)
-    return (isinstance(marker, dict) and marker.get("version") == 1 and marker.get("role") == "reserve"
-            and decision.override is None and not quality.get("merge_protected"))
+    if decision.override is not None or quality.get("merge_protected"):
+        return False
+    old, new = quality.get(KEY), quality.get(KEY2)
+    return ((isinstance(old, dict) and old.get("version") == 1 and old.get("role") == "reserve")
+            or (isinstance(new, dict) and new.get("version") == 2 and new.get("role") == "reserve"))
 
 
 def _id(row):
@@ -141,13 +158,15 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None):
     """Mark surplus keeps as reserve. Returns the summary, or None when disabled."""
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
-    touched = {id(row) for row in records if KEY in row.quality_evidence}
+    touched = {id(row) for row in records if KEY in row.quality_evidence or KEY2 in row.quality_evidence}
     for row in records:
         clear_keep_budget(row)
     options = budget_options(getattr(settings, "decision_policy", None))
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
+    if options.get("version") == 2:
+        return _apply_v2(records, settings, options, touched, should_cancel, rank or _default_rank)
     start = perf_counter()
     rank = rank or _default_rank
     cap = options["per_series_cap"]
@@ -221,9 +240,234 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None):
     return summary
 
 
+def _hash_distance(a, b, cache):
+    key = (id(a), id(b)) if id(a) < id(b) else (id(b), id(a))
+    if key not in cache:
+        x, y = getattr(a, "phash", None), getattr(b, "phash", None)
+        if not x or not y or len(x) != 32 or len(y) != 32:
+            cache[key] = None
+        else:
+            from ..analysis import hamming_distance256
+            cache[key] = hamming_distance256(x, y)
+    return cache[key]
+
+
+def _layout(row):
+    """Face centres around their centroid, in mean face widths; None below two usable faces."""
+    faces = (row.quality_evidence.get("delivery_roster_v9") or {}).get("faces")
+    width, height = getattr(row.asset, "width", None), getattr(row.asset, "height", None)
+    if not isinstance(faces, dict) or len(faces) < 2 or not width or not height:
+        return None
+    points = []
+    for box in faces.values():
+        if not (isinstance(box, (list, tuple)) and len(box) == 4
+                and all(type(v) in (int, float) and isfinite(v) for v in box)):
+            return None
+        x, y, w, h = box
+        points.append(((x + w / 2) * width, (y + h / 2) * height, w * width))
+    scale = sum(p[2] for p in points) / len(points)
+    if scale <= 0:
+        return None
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points)
+    return sorted(((p[0] - cx) / scale, (p[1] - cy) / scale) for p in points)
+
+
+def _layout_distance(a, b, layouts):
+    for row in (a, b):
+        if id(row) not in layouts:
+            layouts[id(row)] = _layout(row)
+    la, lb = layouts[id(a)], layouts[id(b)]
+    if la is None or lb is None or len(la) != len(lb):
+        return None
+    return sum(dist(p, q) for p, q in zip(la, lb)) / len(la)
+
+
+def _same_group(a, b):
+    group = a.decision.group_id
+    return group is not None and group == b.decision.group_id
+
+
+def _duplicate_signal(a, b, cache):
+    """PD-01: "PHASH"/"LAYOUT" when b duplicates a, else None. Untimed photos never match."""
+    ta, tb = _seconds(a), _seconds(b)
+    if ta is None or tb is None:
+        return None
+    gap = abs(ta - tb)
+    distance = _hash_distance(a, b, cache["hash"])
+    if gap <= PHASH_WINDOW_S and distance is not None and distance <= PHASH_MAX:
+        return "PHASH"
+    if gap <= LAYOUT_WINDOW_S and _same_group(a, b):
+        layout = _layout_distance(a, b, cache["layout"])
+        if layout is not None and layout <= LAYOUT_MAX:
+            return "LAYOUT"
+    return None
+
+
+def _table_link(a, b, cache):
+    """PD-02: two banquet-table photos of the same moment."""
+    ta, tb = _seconds(a), _seconds(b)
+    if ta is None or tb is None or abs(ta - tb) > TABLE_WINDOW_S:
+        return False
+    distance = _hash_distance(a, b, cache["hash"])
+    return distance is not None and (distance <= PHASH_MAX
+                                     or (_same_group(a, b) and distance <= TABLE_GROUP_PHASH_MAX))
+
+
+def _components(rows, window, linked, should_cancel):
+    """Connected components of ``linked``, scanning only pairs inside the time window."""
+    from .lean_retrieval_v10 import check
+    parent = {id(r): id(r) for r in rows}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    timed = sorted((r for r in rows if _seconds(r) is not None), key=lambda r: (_seconds(r), _id(r)))
+    for i, a in enumerate(timed):
+        check(should_cancel)
+        for b in timed[i + 1:]:
+            if _seconds(b) - _seconds(a) > window:
+                break
+            if find(id(a)) != find(id(b)) and linked(a, b):
+                parent[find(id(a))] = find(id(b))
+    groups = {}
+    for row in sorted(rows, key=lambda r: (_seconds(r) is None, _seconds(r) or 0.0, _id(r))):
+        groups.setdefault(find(id(row)), []).append(row)
+    return list(groups.values())
+
+
+def _ranked(rows, settings, rank):
+    by_id = {_id(r): r for r in rows}
+    order = [k for k in rank(rows, settings) if k in by_id]
+    order += [_id(r) for r in sorted((r for r in rows if _id(r) not in order),
+                                     key=lambda r: (-(r.sharpness or 0), _id(r)))]
+    return [by_id[k] for k in dict.fromkeys(order)]
+
+
+def _marker2(role, cause=None, signal=None, anchor=None):
+    return dict(version=2, role=role, cause=cause, signal=signal,
+                anchor_id=_id(anchor) if anchor is not None else None,
+                anchor_name=anchor.asset.path.name if anchor is not None else None)
+
+
+def _greedy(ranked, kept, link):
+    """Walk in rank order; reserve a photo that matches an already kept one (no transitivity)."""
+    out = []
+    for row in ranked:
+        hit = next(((k, s) for k in kept for s in (link(k, row),) if s), None)
+        if hit:
+            out.append((row, hit[0], hit[1]))
+        else:
+            kept.append(row)
+    return out
+
+
+def _apply_v2(records, settings, options, touched, should_cancel, rank):
+    from ..core import policy_disposition
+    from .lean_retrieval_v10 import check
+    start = perf_counter()
+    total = len(records)
+    cache = {"hash": {}, "layout": {}}
+    stats = Counter()
+    candidates = [r for r in records if r.quality_evidence.get("policy_result")
+                  and policy_disposition(r.status, r.decision, r.quality_evidence)[0] == "keep"]
+    hard = [r for r in candidates if r.decision.override is True or r.quality_evidence.get("merge_protected")]
+    hard_ids = {id(r) for r in hard}
+    table = [r for r in candidates if id(r) not in hard_ids
+             and any(k in r.quality_evidence for k in PROTECTED_KEYS)]
+    table_ids = {id(r) for r in table}
+    free = [r for r in candidates if id(r) not in hard_ids and id(r) not in table_ids]
+    for row in hard:
+        row.quality_evidence[KEY2] = _marker2("protected")
+    # Banquet tables: keep one photo per table moment (owner decision "Cho phép, giữ 1").
+    table_kept = []
+    for members in _components(table, TABLE_WINDOW_S, lambda a, b: _table_link(a, b, cache), should_cancel):
+        check(should_cancel)
+        kept = []
+        for row, anchor, _ in _greedy(_ranked(members, settings, rank), kept,
+                                      lambda k, r: "TABLE" if _table_link(k, r, cache) else None):
+            row.quality_evidence[KEY2] = _marker2("reserve", "SIMILAR", "TABLE", anchor)
+            stats["reserved_table"] += 1
+        for row in kept:
+            row.quality_evidence[KEY2] = _marker2("table")
+        table_kept += kept
+    # Everything else: reserve only true duplicates of a kept photo.
+    fixed = hard + table_kept
+    fixed_ids = {id(r) for r in fixed}
+    position = {}
+    link = lambda a, b: _duplicate_signal(a, b, cache)
+    for members in _components(free + fixed, PHASH_WINDOW_S, link, should_cancel):
+        check(should_cancel)
+        own = [r for r in members if id(r) not in fixed_ids]
+        if not own:
+            continue
+        ranked = _ranked(own, settings, rank)
+        position.update((id(r), i) for i, r in enumerate(ranked, 1))
+        kept = [r for r in members if id(r) in fixed_ids]
+        for row, anchor, signal in _greedy(ranked, kept, link):
+            row.quality_evidence[KEY2] = _marker2("reserve", "SIMILAR", signal, anchor)
+            stats["reserved_" + signal.lower()] += 1
+        for row in kept:
+            if id(row) not in fixed_ids:
+                row.quality_evidence[KEY2] = _marker2("keep")
+    keep_rows = [r for r in candidates if r.quality_evidence[KEY2]["role"] != "reserve"]
+    keep_after = len(keep_rows)
+    limit = floor(total * options["target_max_percent"] / 100)
+    # PD-03 hard ceiling: trim the densest stretch first; never protected, table, untimed or lone photos.
+    if keep_after > limit:
+        from bisect import bisect_left, bisect_right
+        times = sorted(_seconds(r) for r in keep_rows if _seconds(r) is not None)
+        trimmable = [r for r in keep_rows if r.quality_evidence[KEY2]["role"] == "keep" and _seconds(r) is not None]
+        live = [r for r in keep_rows if _seconds(r) is not None]
+
+        def density(row):
+            t = _seconds(row)
+            return bisect_right(times, t + DENSITY_WINDOW_S) - bisect_left(times, t - DENSITY_WINDOW_S) - 1
+
+        def nearest(row):
+            t = _seconds(row)
+            values = [_hash_distance(row, k, cache["hash"]) for k in live
+                      if k is not row and abs(_seconds(k) - t) <= DENSITY_WINDOW_S]
+            return min((v for v in values if v is not None), default=257)
+
+        while keep_after > limit and trimmable:
+            check(should_cancel)
+            scored = [(density(r), r) for r in trimmable]
+            top = max(d for d, _ in scored)
+            if top <= 0:
+                break
+            row = max((r for d, r in scored if d == top),
+                      key=lambda r: (-nearest(r), position.get(id(r), 0), -(r.sharpness or 0), _id(r)))
+            row.quality_evidence[KEY2] = _marker2("reserve", "CEILING")
+            trimmable.remove(row)
+            live.remove(row)
+            times.pop(bisect_left(times, _seconds(row)))
+            stats["reserved_ceiling"] += 1
+            keep_after -= 1
+    reserved_similar = stats["reserved_phash"] + stats["reserved_layout"] + stats["reserved_table"]
+    summary = dict(version=2, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+                   reserved_similar=reserved_similar, reserved_phash=stats["reserved_phash"],
+                   reserved_layout=stats["reserved_layout"], reserved_table=stats["reserved_table"],
+                   reserved_ceiling=stats["reserved_ceiling"], keep_before=len(candidates),
+                   keep_after=keep_after, denominator=total, limit=limit,
+                   target_min=options["target_min_percent"], target_max=options["target_max_percent"],
+                   over_ceiling=keep_after > limit,
+                   below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
+                   elapsed_ms=round((perf_counter() - start) * 1000, 2))
+    _sync_final([row for row in records if id(row) in touched or KEY2 in row.quality_evidence])
+    if records:
+        records[0].quality_evidence[SUMMARY_KEY2] = summary
+    from ..diagnostics import timing
+    timing.mark("KEEP_BUDGET_SUMMARY", **summary)
+    return summary
+
+
 def budget_status(records):
-    summary = next((r.quality_evidence.get(SUMMARY_KEY) for r in records
-                    if r.quality_evidence.get(SUMMARY_KEY)), None)
+    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY2, SUMMARY_KEY) for r in records
+                    if r.quality_evidence.get(key)), None)
     if not summary or not summary.get("denominator"):
         return ""
     from ..core import policy_disposition
@@ -234,7 +478,7 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += " · vượt trần do phủ loạt"
+        text += " · vượt trần (còn ảnh không thể cắt)" if summary.get("version") == 2 else " · vượt trần do phủ loạt"
     if summary.get("below_min"):
         text += " · dưới mốc"
     return text
