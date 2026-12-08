@@ -19,7 +19,8 @@ from ..otis_profiles import (
     factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
-from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3, SHOOT_DEFAULTS,
+from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
+                               KEEP_BUDGET_DEFAULTS_V4, SHOOT_DEFAULTS,
                                validate_decision_policy)
 
 DELIVERY_FIELDS = {
@@ -51,7 +52,35 @@ KEEP_BUDGET_FIELDS = {
     "target_min_percent": ("Mốc dưới (cảnh báo)", 1, 100, "%"),
     "series_gap_s": ("Ngắt loạt khi cách", 10, 180, " giây"),
     "series_max_span_s": ("Loạt dài tối đa", 30, 900, " giây"),
+    # v11.14 PD-01: posed-session cap (budget v4 only).
+    "session_cap": ("Tối đa Đạt mỗi phiên tạo dáng", 1, 20, " ảnh"),
 }
+BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4}
+# v11.14 PD-05: V10 has no hard time boundary; these legacy rows stay in the snapshot, hidden.
+V10_HIDDEN_SHOOT = frozenset({"context_gap_s", "context_max_span_s"})
+
+
+def _focus_wheel(cls):
+    """v11.14 PD-04: the wheel changes a value only after the control was clicked; otherwise the
+    event goes to the parent and the page scrolls."""
+    class Guarded(cls):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+        def wheelEvent(self, event):
+            if self.hasFocus():
+                super().wheelEvent(event)
+            else:
+                event.ignore()
+    Guarded.__name__ = Guarded.__qualname__ = "Guarded" + cls.__name__
+    return Guarded
+
+
+GuardedSpinBox = _focus_wheel(QSpinBox)
+GuardedDoubleSpinBox = _focus_wheel(QDoubleSpinBox)
+GuardedComboBox = _focus_wheel(QComboBox)
+GuardedSlider = _focus_wheel(QSlider)
 
 
 def keep_budget_lines(options):
@@ -62,11 +91,13 @@ def keep_budget_lines(options):
         if key in options]
 
 
-def delivery_lines(options, shoot=None):
+def delivery_lines(options, shoot=None, *, budget=None, v10=False):
     if shoot is not None:
-        return ["R2 · Thu gọn theo cụm chụp: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
-            f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()] + [
-            "Mục tiêu tham khảo 25–30% (không ép bỏ hoặc bù ảnh)."]
+        # v11.14 PD-06: same name as the editor row; the keep budget lines carry the real target.
+        return ["Thu gọn theo cụm nội dung: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
+            f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()
+            if not (v10 and key in V10_HIDDEN_SHOOT)] + (
+            [] if budget else ["Mục tiêu tham khảo 25–30% (không ép bỏ hoặc bù ảnh)."])
     if options is None:
         return []
     return ["Thu gọn theo cụm nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
@@ -111,8 +142,8 @@ CONDITIONS = {
 LABELS = {"keep":"Đạt", "review":"Cần duyệt", "reject":"Bỏ", "technical":"Chưa đo được", "source":"Vấn đề nguồn"}
 
 
-def combo(choices):
-    widget = QComboBox()
+def combo(choices, cls=QComboBox):
+    widget = cls()
     for value, label in choices.items():
         widget.addItem(label, value)
     return widget
@@ -133,7 +164,8 @@ def describe_diff(old, new):
     lines = []
     if (old.get("delivery_options") != new.get("delivery_options")
             or old.get("shoot_options") != new.get("shoot_options")):
-        lines.extend(delivery_lines(new.get("delivery_options"),new.get("shoot_options"))
+        lines.extend(delivery_lines(new.get("delivery_options"),new.get("shoot_options"),
+                                    budget=new.get("keep_budget"),v10=new.get("delivery_selector_version")==4)
                      or ["Không dùng thu gọn theo cụm nội dung."])
     if old.get("keep_budget") != new.get("keep_budget"):
         lines.extend(keep_budget_lines(new.get("keep_budget")))
@@ -326,10 +358,12 @@ class ProfileController:
             QMessageBox.information(self.window, "Cấu hình của phiên", "Phiên này được tạo trước khi OTIS lưu gu có tên.")
             return
         saved = self.archived
-        lines = ["Thu gọn cùng lượt chụp: " +
-                 ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
-                 f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
-        lines.extend(delivery_lines(saved.get("delivery_options"),saved.get("shoot_options")))
+        lines = [] if saved.get("delivery_selector_version") in (2, 3, 4) else [
+            "Thu gọn cùng lượt chụp: " + ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
+            f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
+        lines.extend(delivery_lines(saved.get("delivery_options"),saved.get("shoot_options"),
+                                    budget=saved.get("keep_budget"),v10=saved.get("delivery_selector_version")==4))
+        lines.extend(keep_budget_lines(saved.get("keep_budget")))
         for key, value in saved["params"].items():
             if key in NUMERIC:
                 label, _, _, _, unit, _ = NUMERIC[key]
@@ -385,7 +419,7 @@ class ProfileEditor(QDialog):
         self.input_notes = {}
         self.input_help = {}
         for key, (label, low, high, step, unit, tip) in NUMERIC.items():
-            w = QDoubleSpinBox() if isinstance(low, float) else QSpinBox()
+            w = GuardedDoubleSpinBox() if isinstance(low, float) else GuardedSpinBox()
             w.setRange(low, high)
             w.setSingleStep(step)
             w.setSuffix(unit)
@@ -394,7 +428,7 @@ class ProfileEditor(QDialog):
             row = QHBoxLayout()
             row.addWidget(w)
             if key == "minimum_eye_openness":
-                slider = QSlider(Qt.Orientation.Horizontal)
+                slider = GuardedSlider(Qt.Orientation.Horizontal)
                 slider.setRange(4, 35)
                 slider.valueChanged.connect(lambda n, w=w: w.setValue(n / 100))
                 w.valueChanged.connect(lambda n, s=slider: s.setValue(round(100*n)))
@@ -410,12 +444,12 @@ class ProfileEditor(QDialog):
             self.inputs[key] = QCheckBox("Bật (gốc: " + ("bật" if PARAMS[key] else "tắt") + ")")
             form.addRow(label, self.inputs[key])
         for key, (label, choices) in CHOICES.items():
-            self.inputs[key] = combo(choices)
+            self.inputs[key] = combo(choices, GuardedComboBox)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
         self.v9_compact = QCheckBox("Bật")
         self.v9_compact.setToolTip("V9: chỉ thu gọn lượt chụp đã xác minh. Không đổi lựa chọn tay.")
         form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
-        self.v9_cap = combo({1: "1 ảnh", 2: "2 ảnh"})
+        self.v9_cap = combo({1: "1 ảnh", 2: "2 ảnh"}, GuardedComboBox)
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
         self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
@@ -427,7 +461,7 @@ class ProfileEditor(QDialog):
         self.shoot_inputs = {}
         for fields, controls in ((DELIVERY_FIELDS,self.delivery_inputs),(SHOOT_FIELDS,self.shoot_inputs)):
             for key, (label, lo, hi, unit) in fields.items():
-                spin = QSpinBox()
+                spin = GuardedSpinBox()
                 spin.setRange(lo, hi)
                 spin.setSuffix(unit)
                 controls[key] = spin
@@ -435,11 +469,11 @@ class ProfileEditor(QDialog):
         self.shoot_reference = QLabel("25–30% · chỉ tham khảo, không ép tỷ lệ")
         form.addRow("Mục tiêu đầu ra",self.shoot_reference)
         self.keep_budget_enabled = QCheckBox("Bật")
-        self.keep_budget_enabled.setToolTip("v11.11: ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
+        self.keep_budget_enabled.setToolTip("Ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; phiên tạo dáng dài (từ 20 ảnh cùng người) giữ tối đa số ảnh đã đặt; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
         form.addRow("Ngân sách giữ ảnh", self.keep_budget_enabled)
         self.keep_budget_inputs = {}
         for key, (label, lo, hi, unit) in KEEP_BUDGET_FIELDS.items():
-            spin = QSpinBox()
+            spin = GuardedSpinBox()
             spin.setRange(lo, hi)
             spin.setSuffix(unit)
             self.keep_budget_inputs[key] = spin
@@ -459,8 +493,8 @@ class ProfileEditor(QDialog):
         self.rule_conditions = {}
         for i, (key, label) in enumerate([(k, v) for k, v in RULES.items() if k not in EDITOR_HIDDEN_RULES], 1):
             enabled = QCheckBox()
-            action = QComboBox()
-            fallback = combo({a:ACTIONS[a] for a in ("keep", "review")})
+            action = GuardedComboBox()
+            fallback = combo({a:ACTIONS[a] for a in ("keep", "review")}, GuardedComboBox)
             self.rule_inputs[key] = (enabled, action, fallback)
             condition = QLabel(CONDITIONS.get(key, "Dấu hiệu đo được"))
             condition.setWordWrap(True)
@@ -540,6 +574,10 @@ class ProfileEditor(QDialog):
         choose(self.v9_cap, compact_cap(snapshot))
         options = snapshot.get("delivery_options", DELIVERY_DEFAULTS)
         v2 = self.original.get("delivery_selector_version") in (2,3,4)
+        v10 = self.original.get("delivery_selector_version") == 4
+        # v11.14 PD-05: the per-shot compaction rows never apply once a shoot selector is active.
+        self.delivery_form.setRowVisible(self.v9_compact, not v2)
+        self.delivery_form.setRowVisible(self.v9_cap, not v2)
         shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
         allowed = delivery_options(self.original) is not None
         self.delivery_enabled.setEnabled(allowed)
@@ -549,14 +587,14 @@ class ProfileEditor(QDialog):
             self.delivery_form.setRowVisible(spin,not v2)
         for key, spin in self.shoot_inputs.items():
             spin.setValue(shoot[key])
-            self.delivery_form.setRowVisible(spin,v2)
+            self.delivery_form.setRowVisible(spin,v2 and not (v10 and key in V10_HIDDEN_SHOOT))
         self.delivery_form.setRowVisible(self.shoot_reference,v2)
         budget_scope = "keep_budget" in self.original
         budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
         self.keep_budget_enabled.setChecked(budget["enabled"])
         self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
         for key, spin in self.keep_budget_inputs.items():
-            spin.setValue(budget.get(key, KEEP_BUDGET_DEFAULTS[key]))
+            spin.setValue(budget.get(key, BUDGET_FIELD_DEFAULTS[key]))
             self.delivery_form.setRowVisible(spin, budget_scope and key in budget)
         if budget_scope:
             self.shoot_reference.setText("Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
@@ -612,7 +650,7 @@ class ProfileEditor(QDialog):
         if "keep_budget" in snapshot:
             old_budget = snapshot["keep_budget"]
             snapshot["keep_budget"] = dict(
-                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3) else {},
+                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4) else {},
                 enabled=self.keep_budget_enabled.isChecked(),
                 **{k: w.value() for k, w in self.keep_budget_inputs.items() if k in old_budget})
         if self.v9_compact.isEnabled():
@@ -693,7 +731,6 @@ class ProfileEditor(QDialog):
         for key,spin in self.shoot_inputs.items():
             legacy_time=v10 and key in {"context_gap_s","context_max_span_s"}
             spin.setEnabled(phase2 and v2 and not legacy_time)
-            spin.setToolTip("Legacy value retained; V10 has no hard Episode boundary." if legacy_time else "")
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
@@ -715,7 +752,8 @@ class ProfileEditor(QDialog):
                             delivery_options=deepcopy(self.original["delivery_options"]))
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         if "keep_budget" in self.original:
-            snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3}.get(
+            snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3,
+                                            4: KEEP_BUDGET_DEFAULTS_V4}.get(
                 self.original["keep_budget"].get("version"), KEEP_BUDGET_DEFAULTS))
         self.fill(snapshot)
 

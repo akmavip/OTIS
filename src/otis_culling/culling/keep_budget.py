@@ -172,7 +172,7 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
-    if options.get("version") in (2, 3):
+    if options.get("version") in (2, 3, 4):
         return _apply_v2(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
     start = perf_counter()
@@ -426,7 +426,12 @@ def _session_caps(settings):
     return {"SOLO": shoot["solo_cap"], "DUO": shoot["duo_cap"]}
 
 
-def _session_pass(records, settings, rank, identity, should_cancel, key):
+def _session_cap_default():
+    from .keep_session import SESSION_CAP
+    return SESSION_CAP
+
+
+def _session_pass(records, settings, rank, identity, should_cancel, key, cap=None):
     """PD-02..PD-08: trim long posed sessions; only rows still marked ``keep`` are reserved."""
     from . import keep_session as ks
     from .lean_retrieval_v10 import check
@@ -449,7 +454,8 @@ def _session_pass(records, settings, rank, identity, should_cancel, key):
             for session in posed:
                 stats["posed_sessions"] += 1
                 stats["scenes"] += len(ks.split_scenes(session))
-                for row, anchor in ks.select_session(session, settings, rank, caps):
+                for row, anchor in ks.select_session(session, settings, rank, caps,
+                                                     ks.SESSION_CAP if cap is None else cap):
                     marker = row.quality_evidence.get(key)
                     if isinstance(marker, dict) and marker.get("role") == "keep":
                         row.quality_evidence[key] = _marker2("reserve", "SESSION", None, anchor, 3)
@@ -462,7 +468,8 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank, identity
     """v2 and v3 share the duplicate pass and the ceiling; v3 adds the session pass between them."""
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
-    version = options.get("version", 2)
+    # v11.14 PD-03: settings v4 = the v3 algorithm, markers and summary, with the cap as a setting.
+    version = 3 if options.get("version") in (3, 4) else 2
     key = KEY3 if version == 3 else KEY2
 
     def mark(*args):
@@ -512,7 +519,8 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank, identity
         for row in kept:
             if id(row) not in fixed_ids:
                 row.quality_evidence[key] = mark("keep")
-    session = (_session_pass(records, settings, rank, identity, should_cancel, key)
+    session_cap = options.get("session_cap", _session_cap_default())
+    session = (_session_pass(records, settings, rank, identity, should_cancel, key, session_cap)
                if version == 3 else None)
     keep_rows = [r for r in candidates if r.quality_evidence[key]["role"] != "reserve"]
     keep_after = len(keep_rows)
@@ -561,7 +569,8 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank, identity
     if session is not None:
         summary.update({k: session[k] for k in (
             "sessions", "posed_sessions", "scenes", "reserved_session", "identity_frames",
-            "identity_cache_hits", "identity_new", "identity_missing", "session_abstain", "session_ms")})
+            "identity_cache_hits", "identity_new", "identity_missing", "session_abstain", "session_ms")},
+                       session_cap=session_cap)
     _sync_final([row for row in records if id(row) in touched or key in row.quality_evidence])
     if records:
         records[0].quality_evidence[SUMMARY_KEY3 if version == 3 else SUMMARY_KEY2] = summary

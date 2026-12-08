@@ -186,13 +186,19 @@ KEEP_BUDGET_DEFAULTS_V2 = {"version": 2, "enabled": True, "target_max_percent": 
 # v11.12 keep budget v3 (plan 2026-12-08-otis-v11-12-posed-session-budget, PD-09): same shape as v2;
 # the posed-session constants are internal (PD-05), not settings.
 KEEP_BUDGET_DEFAULTS_V3 = {"version": 3, "enabled": True, "target_max_percent": 30, "target_min_percent": 25}
+# v11.14 keep budget v4 (plan 2026-12-09-otis-v11-14-session-cap-setting, PD-01): v3 plus the
+# posed-session cap as a setting (1-20, default 6 = the v11.12 constant). Algorithm stays v3.
+KEEP_BUDGET_DEFAULTS_V4 = dict(KEEP_BUDGET_DEFAULTS_V3, version=4, session_cap=6)
 
 
 def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
     if isinstance(options, Mapping) and "version" in options:
-        if (set(options) != set(KEEP_BUDGET_DEFAULTS_V2) or type(options["version"]) is not int
-                or options["version"] not in (2, 3)):
+        version = options["version"]
+        shape = KEEP_BUDGET_DEFAULTS_V4 if version == 4 else KEEP_BUDGET_DEFAULTS_V2
+        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4)):
             raise SettingsValidationError("INVALID_SETTING:keep_budget")
+        if version == 4:
+            _require_integer("keep_budget.session_cap", options["session_cap"], 1, 20)
         _require_bool("keep_budget.enabled", options["enabled"])
         _require_integer("keep_budget.target_max_percent", options["target_max_percent"], 5, 100)
         _require_integer("keep_budget.target_min_percent", options["target_min_percent"], 1, 100)

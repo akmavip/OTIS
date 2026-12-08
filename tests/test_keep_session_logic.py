@@ -317,7 +317,7 @@ def _table(db, name, payload):
     db.execute(f"INSERT INTO {name} VALUES(1,?)", (json.dumps(payload),))
 
 
-def test_factory_v3_seeds_from_v2_then_v1():
+def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 since v11.14
     import json
     from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS, validate_decision_policy
     from otis_culling.otis_profiles import FACTORY
@@ -326,16 +326,17 @@ def test_factory_v3_seeds_from_v2_then_v1():
     _table(db, "factory_keep_budget_v2", v2)
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v2, version=3)
+    assert snap["keep_budget"] == dict(v2, version=4, session_cap=6)
     validate_decision_policy(snap)
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v2").fetchone()[0]) == v2
     db, store = _store()
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35, target_min_percent=20))
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 3, "enabled": True, "target_max_percent": 35, "target_min_percent": 20}
+        "version": 4, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "session_cap": 6}
     _, store = _store()
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 3, "enabled": True, "target_max_percent": 30, "target_min_percent": 25}
+    assert snap["keep_budget"] == {"version": 4, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
+                                   "session_cap": 6}
     draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=40))
     store.save_factory_delivery(draft, expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["target_max_percent"] == 40
@@ -381,3 +382,87 @@ def test_budget_status_v3():
     run3(rows, FakeIdentity(vecs(rows)), target_max_percent=5, target_min_percent=5)
     assert kb.budget_status(rows) == (
         "Ngân sách: Đạt 3/30 (10.0%) · Dự phòng 24 · vượt trần (còn ảnh không thể cắt)")
+
+
+# --- v11.14: posed-session cap setting (plan 2026-12-09-otis-v11-14-session-cap-setting) -------
+V4 = dict(V3, version=4, session_cap=6)
+
+
+def eight_scene_session():
+    rows = []
+    for k in range(8):                                        # 8 scenes, sizes 10,9,...,3
+        rows += series(f"s{k}_", 10 - k, start=k * 30, d=k)
+    return rows
+
+
+def test_select_session_cap_parameter():
+    rows = eight_scene_session()
+    for cap in (6, 3, 1):
+        reserved = {r.asset.asset_id for r, _ in ks.select_session(rows, settings(), by_sharpness, CAPS, cap=cap)}
+        kept = [r for r in rows if r.asset.asset_id not in reserved]
+        assert len(kept) == cap
+        assert {r.asset.asset_id.split("_")[0] for r in kept} == {f"s{k}" for k in range(cap)}
+
+
+def test_session_cap_from_settings():
+    def kept_with(options):
+        rows = eight_scene_session()
+        summary = run3(rows, FakeIdentity(vecs(rows)), options)
+        return {r.asset.asset_id for r in rows if final(r)[0] == "keep"}, summary, rows
+    v3, s3, _ = kept_with(V3)
+    v4, s4, rows4 = kept_with(V4)
+    assert v4 == v3 and len(v3) == 6                                   # B1: default 6 == v3 result
+    assert s3["session_cap"] == 6 and s4["session_cap"] == 6 and s4["version"] == 3
+    assert all(kb.KEY3 in r.quality_evidence and kb.KEY2 not in r.quality_evidence for r in rows4)
+    one, s1, rows1 = kept_with(dict(V4, session_cap=1))
+    assert len(one) == 1 and one < v3 and s1["session_cap"] == 1
+    assert all(mark3(r)["cause"] in ("SESSION", "SIMILAR") for r in rows1 if final(r)[0] != "keep")
+
+
+def test_validate_keep_budget_v4_shape():
+    from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V4, SettingsValidationError,
+                                              validate_keep_budget_options)
+    assert KEEP_BUDGET_DEFAULTS_V4 == {"version": 4, "enabled": True, "target_max_percent": 30,
+                                       "target_min_percent": 25, "session_cap": 6}
+    for ok in (6, 1, 20):
+        validate_keep_budget_options(dict(KEEP_BUDGET_DEFAULTS_V4, session_cap=ok))
+    for bad in ({"session_cap": 0}, {"session_cap": 21}, {"session_cap": True}, {"session_cap": 2.0},
+                {"version": 5}, {"target_min_percent": 40}):
+        with pytest.raises(SettingsValidationError):
+            validate_keep_budget_options(dict(KEEP_BUDGET_DEFAULTS_V4, **bad))
+    with pytest.raises(SettingsValidationError):                       # N3: v3 never carries the cap
+        validate_keep_budget_options(dict(V3, session_cap=6))
+    with pytest.raises(SettingsValidationError):
+        validate_keep_budget_options({k: v for k, v in KEEP_BUDGET_DEFAULTS_V4.items() if k != "session_cap"})
+
+
+def test_factory_v4_seeds_from_v3_once():
+    import json
+    from otis_culling.domain.settings import validate_decision_policy
+    from otis_culling.otis_profiles import FACTORY
+    db, store = _store()
+    v3 = {"version": 3, "enabled": False, "target_max_percent": 40, "target_min_percent": 20}
+    _table(db, "factory_keep_budget_v3", v3)
+    snap = store.snapshot(FACTORY, "less_review")
+    assert snap["keep_budget"] == dict(v3, version=4, session_cap=6)
+    validate_decision_policy(snap)
+    store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], session_cap=1)), expected=snap)
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"]["session_cap"] == 1
+    assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v3").fetchone()[0]) == v3   # N2
+    snap = store.snapshot(FACTORY, "less_review")
+    with pytest.raises(ValueError):
+        store.save_factory_delivery(dict(snap, keep_budget=dict(v3, version=3)), expected=snap)
+    _, store = _store()
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
+        "version": 4, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "session_cap": 6}
+
+
+def test_editor_text_matches_budget():
+    from otis_culling.desktop.profile_editor import delivery_lines, keep_budget_lines
+    lines = delivery_lines({}, dict(SHOOT), budget=V4, v10=True)
+    assert lines[0] == "Thu gọn theo cụm nội dung: Bật"
+    assert "Tối đa ảnh đơn / cụm (V10): 1 ảnh" in lines
+    assert not any("tham khảo" in x or "không ép" in x for x in lines)
+    assert not any("gián đoạn" in x or "Thời lượng" in x for x in lines)        # V10 has no time boundary
+    assert "Tối đa Đạt mỗi phiên tạo dáng: 6 ảnh" in keep_budget_lines(V4)
+    assert not any("phiên tạo dáng" in x for x in keep_budget_lines(V3))

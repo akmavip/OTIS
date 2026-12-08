@@ -163,12 +163,13 @@ def _distinct(row, kept):
     return bool(cosines) and all(c is not None and c < EXTRA_DINO_MAX for c in cosines)
 
 
-def select_session(session, settings, rank, caps):
+def select_session(session, settings, rank, caps, cap=SESSION_CAP):
     """PD-06/07: return [(reserved_row, anchor_row)] for one session; [] for short sessions.
 
     Per scene: protected keeps (manual, merge, table) are kept and count toward the scene;
     free keeps fill up to the cap for the session kind, plus at most one distinct extra.
-    Per session: at most SESSION_CAP keeps; firsts of the largest scenes win, then extras.
+    Per session: at most ``cap`` keeps (v11.14 setting, default SESSION_CAP); firsts of the largest
+    scenes win, then extras.
     """
     if len(session) < MIN_POSED:
         return []
@@ -195,7 +196,7 @@ def select_session(session, settings, rank, caps):
         if extra is not None:
             picks.append(extra)
         plans.append((len(scene), _seconds(scene[0]), protected, picks, [r for r in free if r not in picks]))
-    budget = SESSION_CAP - sum(len(p[2]) for p in plans)
+    budget = cap - sum(len(p[2]) for p in plans)
     order = sorted(plans, key=lambda p: (-p[0], p[1]))
     chosen = set()
     for depth in range(max((len(p[3]) for p in plans), default=0)):
