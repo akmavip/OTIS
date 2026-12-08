@@ -77,6 +77,7 @@ class AnalysisCheckpointStore:
         self._measurement_signature = measurement_signature
         self._observation_writer = _PENDING_OBSERVATIONS if defer_observations else _OBSERVATIONS
         path = Path(path).resolve()
+        self.path = path  # v11.9: lets the analysis pool locate lane-profile.json beside it
         roots = [Path(root).resolve() if root is not None else None
                  for root in (source_root, raw_root)]
         if any(root is not None and path.is_relative_to(root) for root in roots):

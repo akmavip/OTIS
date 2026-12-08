@@ -103,6 +103,9 @@ class _Lane:
         self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy),
                                  name="OTIS analysis lane",daemon=True)
         self.peak=0
+        # v11.9 PD-01: per-asset peak (reset at dispatch) and current RSS.
+        self.asset_peak=0
+        self.rss_now=0
         self.pending=None
         self.deadline=None
         try:self.process.start()
@@ -111,7 +114,10 @@ class _Lane:
     def sample(self):
         try:
             import psutil
-            self.peak=max(self.peak,psutil.Process(self.process.pid).memory_info().rss)
+            rss=psutil.Process(self.process.pid).memory_info().rss
+            self.rss_now=rss
+            self.peak=max(self.peak,rss)
+            self.asset_peak=max(self.asset_peak,rss)
         except Exception:pass
 
     def receive(self,cancel,deadline):
@@ -146,8 +152,20 @@ class OrderedAnalysisPool:
     # Per-lane result deadline, same 120s the wave loop used.
     LANE_TIMEOUT_S=120
 
-    def __init__(self,face_analyzer,settings,strategy,cancel):
+    # v11.9 PD-01/PD-05/PD-06.
+    STAT_SAMPLES=128
+    MIN_SAMPLES=8
+    SPIKES_CONCURRENT=2
+    PIXEL_BYTES=12   # unmeasured larger media, same factor as the pre-v11.9 reservation
+
+    def __init__(self,face_analyzer,settings,strategy,cancel,profile_path=None):
         self.ctx=mp.get_context("spawn")
+        self.samples=deque(maxlen=self.STAT_SAMPLES)   # (asset_peak_bytes, pixels)
+        self.profile_path=profile_path
+        self._seed=None
+        self._seed_checked=False
+        self._media=None
+        self._profile_done=False
         self.face=str(face_analyzer.landmarker_path)
         self.blink=str(face_analyzer.blinkcnn_path) if face_analyzer.blinkcnn_path else None
         self.settings=settings
@@ -189,23 +207,49 @@ class OrderedAnalysisPool:
             raise RuntimeError("ANALYSIS_POOL_CLOSED")
         return lane
 
+    def _stats(self):
+        """(typical, spike, measured_pixels, samples) from per-asset peaks, seeded if needed."""
+        values=sorted(v for v,_ in self.samples)
+        pixels=max((p for _,p in self.samples),default=0)
+        seed=self._seed or {}
+        spike=max(values[-1] if values else 0,seed.get("spike",0))
+        if len(values)>=self.MIN_SAMPLES:
+            typical=values[max(0,-(-9*len(values)//10)-1)]   # p90
+        elif seed:
+            typical=seed["typical"]
+        else:
+            typical=spike   # too few measurements: every lane may peak
+        return typical,spike,max(pixels,seed.get("max_pixels",0)),len(values)
+
     def _target(self,assets):
-        from .perf_planner import plan_analysis
+        from .perf_planner import GIB,plan_lanes
         from ..workflows.adaptive_prefetch import media_dimensions
+        from ..diagnostics import timing
         import psutil
         m=psutil.virtual_memory()
-        # Include already owned RSS so repeated planning doesn't double count.
-        owned=sum(l.peak for l in self.lanes)
+        with self._lanes_lock:
+            lanes=list(self.lanes)
         # Reuse idle lanes across discovery batches; never expand merely for a short tail.
         largest=max((w*h for a in assets if (size:=media_dimensions(a)) for w,h in (size,)),default=0)
         # Unknown source dimensions do not grant a parallel admission.
         if not self.peak or not largest:return 1,"UNCALIBRATED"
-        cost=max(int(self.peak*1.25),self.peak+12*largest)
+        typical,spike,measured_px,count=self._stats()
+        if largest>measured_px:
+            spike+=self.PIXEL_BYTES*(largest-measured_px)
         cores=psutil.cpu_count(logical=False) or 1
-        plan=plan_analysis(m.total,min(m.total,m.available+owned),cores,cost)
-        from ..diagnostics import timing
+        fields=dict(peak_worker_bytes=self.peak,typical_bytes=typical,spike_bytes=spike,
+                    samples=count,seeded=self._seed is not None)
+        # PD-05: real memory pressure releases a lane at once, whatever the plan says.
+        if m.available<max(GIB,int(.05*m.total)):
+            workers=max(1,len(lanes)-1)
+            timing.mark("V11_ANALYSIS_PLAN",workers=workers,budget_bytes=0,limit="RAM",
+                        reason="MEMORY_PRESSURE",**fields)
+            return workers,"MEMORY_PRESSURE"
+        # Include RSS the lanes hold now so repeated planning doesn't double count.
+        owned=sum(getattr(l,"rss_now",0) or 0 for l in lanes)
+        plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,self.SPIKES_CONCURRENT)
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
-                    peak_worker_bytes=self.peak,reservation_per_worker=cost,reason=plan.reason)
+                    limit=plan.limit,reason=plan.reason,**fields)
         return plan.workers,plan.reason
 
     def score_batch(self,assets):
@@ -265,6 +309,49 @@ class OrderedAnalysisPool:
         self._close_lanes()
         with self._cond:
             self._cond.notify_all()
+        self._write_profile()
+
+    def _seed_from_profile(self,assets):
+        """PD-06: one lookup per pool; a hit skips the single-lane witness phase."""
+        self._seed_checked=True
+        if self.profile_path is None:
+            return
+        from ..diagnostics import timing
+        try:
+            from .lane_profile import machine_key,media_class,read_lane_profile
+            import psutil
+            self._media=media_class(assets)
+            if self._media is None:
+                return
+            machine=machine_key()
+            entry=read_lane_profile(self.profile_path,machine,self._media)
+            timing.mark("V11_LANE_PROFILE",action="seed_hit" if entry else "seed_miss",machine=machine[:12],
+                        cores=psutil.cpu_count(logical=False),ram_total=psutil.virtual_memory().total,
+                        media_class=self._media)
+            if entry:
+                self._seed=entry
+                self.peak=max(self.peak,entry["spike"])
+        except Exception as exc:
+            timing.mark("V11_LANE_PROFILE",action="seed_error",reason=type(exc).__name__)
+
+    def _write_profile(self):
+        if self._profile_done or self.profile_path is None or self._media is None:
+            return
+        self._profile_done=True
+        if len(self.samples)<self.MIN_SAMPLES:
+            return
+        from ..diagnostics import timing
+        try:
+            from .lane_profile import machine_key,write_lane_profile
+            values=sorted(v for v,_ in self.samples)
+            typical=values[max(0,-(-9*len(values)//10)-1)]
+            machine=machine_key()
+            write_lane_profile(self.profile_path,machine,self._media,typical=typical,spike=values[-1],
+                               samples=len(values),max_pixels=max(p for _,p in self.samples))
+            timing.mark("V11_LANE_PROFILE",action="write",machine=machine[:12],media_class=self._media,
+                        typical_bytes=typical,spike_bytes=values[-1],samples=len(values))
+        except Exception as exc:
+            timing.mark("V11_LANE_PROFILE",action="write_error",reason=type(exc).__name__)
 
     def _close_lanes(self):
         with self._lanes_lock:
@@ -309,6 +396,8 @@ class OrderedAnalysisPool:
                 if self._dispatch_error is not None:
                     return
                 sent=0
+                if not self.peak and not self._seed_checked and pending:
+                    self._seed_from_profile([asset for _,asset in pending])
                 if not self.peak:
                     # Calibration witness (PD-04): the first asset goes out
                     # alone on one lane; no admission before its peak exists.
@@ -348,6 +437,7 @@ class OrderedAnalysisPool:
         return None
 
     def _dispatch_to_lane(self,lane,seq,asset):
+        lane.asset_peak=0
         lane.pending=seq
         lane.deadline=monotonic()+self.LANE_TIMEOUT_S
         lane.conn.send((seq,asset))
@@ -418,6 +508,7 @@ class OrderedAnalysisPool:
                         self._fail(RuntimeError("ANALYSIS_ORDER_MISMATCH"))
                         return handled
                     self.peak=max(self.peak,lane.peak)
+                    self._record_sample(lane,asset)
                     result=Result(row,events,elapsed,lane.process.pid)
                     # Let the serial reference path handle source/native failures.
                     if row.status!="OK" or any(x.startswith(("FACE_MODEL_ERROR","VARIANT_EVIDENCE_FAILED","MODEL_WORKER_")) for x in row.diagnostics):
@@ -436,6 +527,18 @@ class OrderedAnalysisPool:
                 return handled
         return handled
 
+    def _record_sample(self,lane,asset):
+        peak=getattr(lane,"asset_peak",0) or 0
+        if peak<=0:
+            return
+        try:
+            from ..workflows.adaptive_prefetch import media_dimensions
+            size=media_dimensions(asset)
+            pixels=size[0]*size[1] if size else 0
+        except Exception:
+            pixels=0
+        self.samples.append((peak,pixels))
+
     def _update_lanes(self,target,reason):
         with self._lanes_lock:
             count=len(self.lanes)
@@ -443,7 +546,7 @@ class OrderedAnalysisPool:
             self._shrink_streak=0
             self._spawn_many(target-count)
         elif target<count:
-            if reason=="SERIAL_MEMORY":
+            if reason in ("SERIAL_MEMORY","MEMORY_PRESSURE"):
                 # Real memory pressure: release lanes at once (PD-03).
                 self._shrink_streak=0
                 self._pop_lanes(count-target)

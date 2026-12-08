@@ -118,7 +118,9 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
         from ..models.isolated_face import IsolatedFaceAnalyzer
         if type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available:
             from ..performance.analysis_pool import OrderedAnalysisPool
-            pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel)
+            store_path=getattr(checkpoint_store,"path",None)
+            pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
+                                     profile_path=(store_path.parent/"lane-profile.json") if store_path else None)
 
     # v11.7 PD-05: stream scene finalization while lanes are scoring. Only
     # in the pool path; the serial path is untouched.
