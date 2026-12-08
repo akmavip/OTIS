@@ -28,6 +28,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D004, D007, D009–D016 (+ D005/D006 chỉ theo
   - B1 33 Đạt (81 trước), B2 6/5/2, B3 0 SESSION, B4 như v11.11, B5 13/216, B6 SESSION 69 = 69 trùng từng ảnh (Lọc lại qua `refilter_saved_run`, `session_ms` 376), B7 5 Đạt. N1–N3, N5 ✅; N4 chỉ test.
   - G5: Ruling: B2 chấm theo thành viên phiên (6 Đạt), không theo khoảng số ảnh (8 Đạt, thêm 2 ảnh UNKNOWN sample_158/sample_161) — PD-02/N1 cấm cắt ảnh UNKNOWN — nếu sai: phải nới luật UNKNOWN, mâu thuẫn yêu cầu của chủ.
   - Finding (ngoài phạm vi, V10 READ_ONLY): Lọc lại cache-only V10 xét 0 cụm (lượt mới 17) → Đạt 414 → 413, 22 ảnh đổi; A4 thành sample_242 + sample_273 (sample_263 vào Dự phòng), A2 sample_261 thành cùng khoảnh khắc. Tập SESSION không đổi. Chưa kiểm có từ v11.11 không.
+    - Điều tra (chủ yêu cầu): V10 cố ý trả `FRESH_REQUIRED` khi identity `cached_only` (`lean_pair_v10.background_pair`, có từ `7daf35a` 2026-12-02, luật v9-r3 "Lọc lại không decode/không dùng bằng chứng cũ") → mọi Lọc lại trên run V10 mất 19 ảnh V10 thả (log: deep_attempts 0, FRESH_REQUIRED 2538). sample_261: lượt mới dùng `streamed_scenes` (v11.7 `faecd2c`), Lọc lại dựng cảnh một lần → so với ảnh khác (VARIANT với sample_274 → MOMENT với sample_241/sample_260), khả năng cao, chưa chứng minh bằng chạy thử. Không do v11.12. Hướng sửa cần plan mới + chủ duyệt.
 - [x] G6: `g1_vectors.json` đã xóa; commit docs local; không push, không handoff.
 
 Statuses:
