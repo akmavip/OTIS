@@ -127,14 +127,26 @@ def _relative_quality(anchor, row):
     return 1.0
 
 
+def _sync_final(rows):
+    """Keep stored policy_result.final_action/final_reason equal to the live disposition."""
+    from ..core import policy_disposition
+    for row in rows:
+        result = row.quality_evidence.get("policy_result")
+        if isinstance(result, dict):
+            action, reason = policy_disposition(row.status, row.decision, row.quality_evidence)
+            result.update(final_action=action, final_reason=reason)
+
+
 def apply_keep_budget(records, settings, should_cancel=None, *, rank=None):
     """Mark surplus keeps as reserve. Returns the summary, or None when disabled."""
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
+    touched = {id(row) for row in records if KEY in row.quality_evidence}
     for row in records:
         clear_keep_budget(row)
     options = budget_options(getattr(settings, "decision_policy", None))
     if options is None or getattr(settings, "workflow_version", 2) != 3:
+        _sync_final([row for row in records if id(row) in touched])
         return None
     start = perf_counter()
     rank = rank or _default_rank
@@ -201,6 +213,7 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None):
                    over_ceiling=keep_after > limit,
                    below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
                    per_series_cap=cap, elapsed_ms=round((perf_counter() - start) * 1000, 2))
+    _sync_final([row for row in records if id(row) in touched or KEY in row.quality_evidence])
     if records:
         records[0].quality_evidence[SUMMARY_KEY] = summary
     from ..diagnostics import timing

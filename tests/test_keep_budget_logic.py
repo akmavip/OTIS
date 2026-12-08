@@ -196,3 +196,17 @@ def test_budget_status_text():
     run(rows, per_series_cap=1)
     assert kb.budget_status(rows) == "Ngân sách: Đạt 1/2 (50.0%) · Dự phòng 1"
     assert kb.budget_status([rec("z", 0)]) == ""
+
+
+def test_stored_final_action_synced():
+    # Final review finding: policy_result.final_action/final_reason must follow the budget,
+    # like table_coverage does, so diagnostics and dialogs reading the stored field agree.
+    rows = [rec("a", 0), rec("b", 5, sharp=1)]
+    for r in rows:
+        r.quality_evidence["policy_result"].update(final_action="keep", final_reason="NO_ISSUE")
+    run(rows, per_series_cap=1)
+    assert rows[1].quality_evidence["policy_result"]["final_action"] == "reject"
+    assert rows[1].quality_evidence["policy_result"]["final_reason"] == kb.REASON
+    assert rows[0].quality_evidence["policy_result"]["final_action"] == "keep"
+    run(rows, enabled=False)
+    assert rows[1].quality_evidence["policy_result"]["final_action"] == "keep"
