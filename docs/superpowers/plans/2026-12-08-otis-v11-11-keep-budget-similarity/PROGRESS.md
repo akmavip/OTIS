@@ -16,7 +16,7 @@ PLAN_CONTRACT_ACK=v1.1 · Build mode DEV_CANDIDATE · Nhánh `v9/update` · Base
 - [x] G4 Build DEV: BUILD_PASS `dist\dev-candidate-153eb99919ae-24915-9365` từ `153eb99`, sha256 [private-id]…be89 khớp report.
 - [x] G5a EX-02 + EX-01 + AI đọc log: DONE 2026-12-08. Run `[private-id]` PASS 1689/1689. Báo cáo: `mcp-workspace/run1689-v1111/REPORT-1689-V1111.md`.
   - A1, A2, A3, A4, A6, A7, N1, N2 PASS. A5 còn 2 Đạt (giới hạn đã biết, đúng như mô phỏng).
-  - Điểm mới cần chủ quyết: bản ngang + bản dọc của cùng khoảnh khắc (vd sample_268/sample_269) bị coi là trùng, chỉ giữ 1.
+  - Bản ngang + bản dọc của cùng khoảnh khắc (vd sample_268/sample_269) bị coi là trùng, chỉ giữ 1. **Chủ quyết 2026-12-08: "Giữ 1 như hiện tại"** — không thêm luật theo hướng khung.
 - [ ] G5b Owner GUI acceptance — GUI_PENDING_OWNER
 - [ ] G6 Local commit
 
