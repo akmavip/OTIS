@@ -12,10 +12,10 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D004, D007, D009–D016 · Build mode DEV_CANDI
   - Ruling: tóm tắt ngân sách ghi `session_cap` cả với snapshot v3 (= 6) để log luôn có số này; nếu sai: thêm một trường log.
   - Chặn lăn chuột và ẩn ô không có test tự động (không chạy Qt automation) → GUI_OWNER.
 - [x] G3 Lean verify: DONE 2026-12-09. py_compile 5 file OK; `git diff --check` sạch; CR=0. Test + fence: 112 passed, 4 subtests (keep session/budget v1–v3, V10 lean, phase2 contracts, preview store, refilter previews, cached reclassification, review-only cached, snapshot persistence, editorial disposition).
-- [ ] G4 Build DEV
+- [x] G4 Build DEV: BUILD_PASS 2026-12-09 — `dist/dev-candidate-c16e33191638-24320-27280`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`.
 - [ ] G5 Owner GUI
 
-Statuses: CODE_DONE · TARGETED_LOGIC PASS (112) · BUILD NOT_RUN · GUI_PENDING_OWNER.
+Statuses: CODE_DONE · TARGETED_LOGIC PASS (112) · BUILD_PASS · GUI_PENDING_OWNER.
 
 ## Receipts
 
