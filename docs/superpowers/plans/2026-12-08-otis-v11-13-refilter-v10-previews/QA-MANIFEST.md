@@ -2,17 +2,17 @@
 
 | Selector / evidence | Trigger | Time budget | Status | Why |
 |---|---|---|---|---|
-| `py_compile` các file Python đã đổi | Mỗi batch | ≤ 60 s | NOT_RUN | Cú pháp |
-| `git diff --check` (+ kiểm không đổi line ending) | Mỗi batch | ≤ 30 s | NOT_RUN | Whitespace/CRLF |
-| `pytest tests/test_v10_preview_store.py -q` | Sau Task 1 | ≤ 60 s | NOT_RUN | Kho thumbnail, SHA, giới hạn, chỉ đọc |
-| `pytest tests/unit/test_v10_refilter_previews.py -q` | Sau Task 2 | ≤ 120 s | NOT_RUN | Ghi/phát lại, N1–N4, lỗi ghi |
-| Fence `pytest tests/unit/test_v10_lean_culling.py tests/unit/test_v11_3_quality.py -q` | Sau Task 2 | ≤ 180 s | NOT_RUN | V10 lượt mới không đổi |
-| Fence `pytest tests/test_v9_phase2_contracts.py tests/test_keep_session_logic.py -q` | Sau Task 2 | ≤ 120 s | NOT_RUN | Lọc lại cache-only, SESSION |
-| DEV build `build.cmd` (nền) + đọc build-report | Sau G3 + commit | ≤ 15 phút | NOT_RUN | D002/D003 |
-| EX-02 move dữ liệu → `backup-20261208-v1113` | Trước EX-01, nếu duyệt | one-off | NOT_APPROVED | Chạy sạch |
-| EX-01 fresh 1689 qua MainWindow + Lọc lại (`refilter_saved_run`) | Sau G4, nếu duyệt | ≤ 3 giờ (nền) | NOT_APPROVED | B1–B5, N1–N6 |
+| `py_compile` các file Python đã đổi | Mỗi batch | ≤ 60 s | PASS (4 file) | Cú pháp |
+| `git diff --check` (+ kiểm không đổi line ending) | Mỗi batch | ≤ 30 s | PASS (CR=0) | Whitespace/CRLF |
+| `pytest tests/test_v10_preview_store.py -q` | Sau Task 1 | ≤ 60 s | PASS (5) | Kho thumbnail, SHA, giới hạn, chỉ đọc |
+| `pytest tests/unit/test_v10_refilter_previews.py -q` | Sau Task 2 | ≤ 120 s | PASS (8) | Ghi/phát lại, N1–N4, lỗi ghi |
+| Fence `pytest tests/unit/test_v10_lean_culling.py tests/unit/test_v11_3_quality.py -q` | Sau Task 2 | ≤ 180 s | PASS | V10 lượt mới không đổi |
+| Fence `pytest tests/test_v9_phase2_contracts.py tests/test_keep_session_logic.py -q` | Sau Task 2 | ≤ 120 s | PASS | Lọc lại cache-only, SESSION |
+| DEV build `build.cmd` (nền) + đọc build-report | Sau G3 + commit | ≤ 15 phút | PASS (`580df54`) | D002/D003 |
+| EX-02 move dữ liệu → `backup-20261208-v1113` | Trước EX-01, nếu duyệt | one-off | PASS (BACKUP_MOVE_OK) | Chạy sạch |
+| EX-01 fresh 1689 qua MainWindow + Lọc lại (`refilter_saved_run`) | Sau G4, nếu duyệt | ≤ 3 giờ (nền) | PASS (B1–B5; N1 thật, N6 NOT_RUN) | B1–B5, N1–N6 |
 | Owner GUI checklist (bên dưới) | Sau build | OWNER | GUI_PENDING_OWNER | UI/UX |
-| Owner performance (`V10_PREVIEW_STORE`, `DELIVERY_SELECTION_SUMMARY.elapsed_ms`, thời gian Lọc lại) | Lượt chạy thật | OWNER/AI đọc log | PERFORMANCE_NOT_TESTED | B4/B5 |
+| Owner performance (`V10_PREVIEW_STORE`, `DELIVERY_SELECTION_SUMMARY.elapsed_ms`, thời gian Lọc lại) | Lượt chạy thật | OWNER/AI đọc log | PERFORMANCE_NOT_TESTED (đọc log: write 2,5 s; Lọc lại 344,5 s) | B4/B5 |
 
 Không full suite, không Qt/GUI automation, không benchmark. Ngoại lệ duy nhất là EX-01, nếu chủ duyệt.
 

@@ -23,13 +23,19 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D004, D007, D009–D016 (+ D005/D006 chỉ theo
   - Test đích + fence: 76 passed, 4 subtests (store, refilter previews, v10 lean, v11.3 quality, v9 phase2, keep session, shoot r2/r21/r3, cached reclassification, review-only cached, snapshot persistence).
   - Pre-existing, ngoài phạm vi: `tests/test_v9_ab_patch.py::test_worker_entry_without_gpu_setting` fail (kiểm `app.py::AnalysisWorker.run`, file không đổi). `test_reclassification_evidence.py` dùng Qt → không chạy (NOT_RUN).
   - Self-review: kết nối checkpoint mở autocommit (`isolation_level=None`), cùng kết nối `IdentityRun` đã ghi vector trong cùng luồng → ghi bảng mới commit bình thường; DB Lọc lại `mode=ro` chỉ đọc.
-- [ ] G4 Build DEV
-- [ ] G5 Run + owner
-- [ ] G6 Local commit
+- [x] G4 Build DEV: BUILD_PASS 2026-12-08 — `dist/dev-candidate-580df54dfa30-12182-19646`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`.
+- [x] G5 Run (AI phần EX): DONE 2026-12-08. Báo cáo `mcp-workspaceun1689-v1113\REPORT-1689-V1113.md`.
+  - EX-02: DB v11.12 → `mcp-workspaceackup-20261208-v1113` (BACKUP_MOVE_OK).
+  - EX-01 lượt mới run `[private-id]`: PASS, Đạt 414, V10 giảm 19, 1992,5 s; `V10_PREVIEW_STORE` write 625 / 142,8 MB / 0 lỗi / 2,5 s.
+  - EX-01 Lọc lại: PASS 344,5 s; replay 624 trúng / 0 trượt; V10 19 = 19 trùng từng ảnh; SESSION 69 = 69; Đạt 414 → 413 (chỉ sample_261); 0 vector SFace mới; DB không bị ghi.
+  - B1–B5 PASS. N1–N5 PASS ở test đơn vị (N4 thêm bằng chứng lượt thật); N1 trên run cũ thật và N6 NOT_RUN.
+  - Ruling: script Lọc lại v11.13 đánh giá PASS theo SESSION + tập V10 thả (B1/B3) và liệt kê lệch Đạt để chấm B2 bằng tay — v11.12 đòi Đạt trùng tuyệt đối, điều plan đã biết là không đạt được vì sample_261; nếu sai: chỉ ảnh hưởng nhãn PASS của script, số liệu vẫn đầy đủ.
+  - Owner GUI: GUI_PENDING_OWNER.
+- [x] G6 Local commit: commit code `580df54` + commit tài liệu này. Không push.
 
 Statuses:
-- CODE_DONE · TARGETED_LOGIC PASS (76) · BUILD NOT_RUN.
-- GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
+- CODE_DONE · TARGETED_LOGIC PASS (76) · BUILD_PASS.
+- GUI_PENDING_OWNER · REAL_RUN_EFFECTIVENESS PASS (EX-01, B1–B5) · PERFORMANCE_NOT_TESTED (thời gian EX-01 không phải benchmark).
 
 ## Receipts
 
