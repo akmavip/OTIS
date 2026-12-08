@@ -9,12 +9,12 @@ Interpreter (giống v11.7): `build\eta-python\cpython-3.12.10-windows-x86_64-no
 | G1: đọc code + hiệu chỉnh loạt trên bản sao catalog run [private-id] | Trước code | one-off | DONE 2026-12-08 | Ngưỡng PD-03 dựa trên dữ liệu thật |
 | `py_compile` các file Python đã đổi | Mỗi batch | ≤ 60 s | DONE 2026-12-08 (exit 0, 13 files) | Cú pháp |
 | `git diff --check` | Mỗi batch | ≤ 30 s | DONE 2026-12-08 (exit 0) | Whitespace |
-| `pytest tests/test_keep_budget_logic.py -q` (mới) | Sau Task 1–3 | ≤ 120 s | DONE 2026-12-08 (15 passed; RED đã quan sát) | Thuật toán, disposition, settings, category |
+| `pytest tests/test_keep_budget_logic.py -q` (mới) | Sau Task 1–3 + fix review | ≤ 120 s | DONE 2026-12-08 (16 passed sau `d41fad4`; RED đã quan sát) | Thuật toán, disposition, settings, category |
 | `pytest tests/test_table_coverage_logic.py -q` (fence) | Sau Task 2 | ≤ 120 s | DONE 2026-12-08 (15 passed) | `policy_disposition` dùng chung với table coverage |
 | `pytest tests/test_decision_profiles032.py tests/test_v9_phase2_contracts.py -q` (fence, thêm khi G3 vì `otis_profiles`/`settings` đổi) | Sau Task 2 | ≤ 120 s | DONE 2026-12-08 (16 passed + 4 subtests) | Bảo vệ hợp đồng Gu/policy hiện có |
-| DEV build `build.cmd` (chạy nền) + đọc build-report | Sau G3 PASS + commit | ≤ 15 phút | NOT_RUN | D002/D003 |
-| EX-02 move dữ liệu → backup-20261208-v118 | Trước EX-01 | one-off | NOT_RUN | Chạy sạch theo lệnh chủ |
-| EX-01 fresh 576 qua MainWindow (driver run576-v118, source checkout đã commit) | Sau G4 | ≤ 60 phút | NOT_RUN | Hiệu quả thật: số Đạt/Dự phòng/Lỗi/Duyệt, loạt, thời gian, `KEEP_BUDGET_SUMMARY` |
+| DEV build `build.cmd` (chạy nền) + đọc build-report | Sau G3 PASS + commit | ≤ 15 phút | DONE 2026-12-08 (`d41fad4`, PACKAGE_CONTENTS_VERIFIED) | D002/D003 |
+| EX-02 move dữ liệu → backup-20261208-v118 | Trước EX-01 | one-off | DONE 2026-12-08 | Chạy sạch theo lệnh chủ |
+| EX-01 fresh 576 qua MainWindow (driver run576-v118, source checkout đã commit) | Sau G4 | ≤ 60 phút | DONE 2026-12-08 (lần 2 run [private-id] PASS, 172/246/146/12; lần 1 race driver) | Hiệu quả thật: số Đạt/Dự phòng/Lỗi/Duyệt, loạt, thời gian, `KEEP_BUDGET_SUMMARY` |
 | Owner GUI checklist | Sau candidate + run | OWNER | UI_PENDING_OWNER | Dưới đây |
 
 ## Owner GUI checklist (G5)
