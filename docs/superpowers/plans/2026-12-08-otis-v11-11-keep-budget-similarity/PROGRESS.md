@@ -13,12 +13,12 @@ PLAN_CONTRACT_ACK=v1.1 · Build mode DEV_CANDIDATE · Nhánh `v9/update` · Base
   - Hành vi cần biết (giống v1): khi Lọc lại, ảnh đã Giữ tay làm mốc cho ảnh trùng với nó, nên ảnh trùng đó vào Dự phòng (`test_manual_keep_beats_v2_reserve`). Sau khi bấm Giữ, app không tự tính lại (out of scope, giống v11.8).
   - `save_factory_delivery` từ chối `keep_budget` không phải v2 (`INVALID_SETTING:keep_budget_version`). Bảng v1 chỉ được đọc, không bị ghi.
 - [x] G3 Lean verify: DONE 2026-12-08 (receipt bên dưới).
-- [ ] G4 Build DEV
+- [x] G4 Build DEV: BUILD_PASS `dist\dev-candidate-153eb99919ae-24915-9365` từ `153eb99`, sha256 [private-id]…be89 khớp report.
 - [ ] G5 Owner run + AI đọc log
 - [ ] G6 Local commit
 
 Statuses:
-- CODE_DONE · TARGETED_LOGIC PASS (68) · BUILD NOT_RUN.
+- CODE_DONE · TARGETED_LOGIC PASS (68) · BUILD_PASS.
 - GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
 ## Receipts
@@ -26,3 +26,5 @@ Statuses:
 - Quyết định chủ 2026-12-08 (trong phiên): trần cứng, trần trong Thiết lập gu, cảnh báo vượt/dưới; ảnh bàn trùng "cho phép, giữ 1"; thêm ca A4–A6 vào bộ kiểm tra lại.
 - (G3 2026-12-08) `py_compile` 7 file: PASS. `git diff --check`: PASS. Lần đầu báo lỗi vì script sửa file trên Windows ghi ra CRLF; đã chuyển về LF, diff chỉ còn phần thay đổi thật.
   - `pytest tests/test_keep_budget_v2_logic.py tests/test_keep_budget_logic.py tests/test_table_coverage_logic.py tests/test_decision_profiles032.py tests/test_v9_phase2_contracts.py -q`: 68 passed, 4 subtests passed. Interpreter `build\eta-python\cpython-3.12.10`, `PYTHONNOUSERSITE=1`.
+- (G4 2026-12-08) `build.cmd` (không cờ, giống v11.10), exit 0. Report: `PACKAGE_CONTENTS_VERIFIED`, `DEV_CANDIDATE`, `SHARED_CHECKOUT` `../../models`, commit 153eb99, EXE 171019000 B, sha256 61872c99d4f7b145294bf137b365cc9b78f796bac4517e88a83464cde7d1be89 (tính độc lập, khớp).
+  - Cạnh EXE không có `models/`. EXE gốc ở root không đổi: 165846548 B, sha256 [private-id]…
