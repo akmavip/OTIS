@@ -650,6 +650,7 @@ class SceneStream:
         self.undated_bands = set()
         self.undated_digests = set()
         self.watermark = None
+        self._zoom_seen = set()
 
     def _find(self, key):
         parents = self.parents

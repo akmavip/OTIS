@@ -181,3 +181,37 @@ def test_discard_blocks_closure():
     records["c"] = c
     assert stream.finalize_ready(records) == []
     assert stream.closed_snapshot() == {}
+
+
+def test_zoom_seen_initialized_and_dedupes(monkeypatch):
+    """Regression: v11.7 G5 attempt-1 FAIL - SceneStream.__init__ never
+    created _zoom_seen, so the first AMBIGUOUS zoom pair raised
+    AttributeError at scenes.py:779 during the fresh 576 run (99/576).
+    The G3 scene tests never drove the zoom branch (verify_ambiguous=None),
+    so they could not catch it."""
+    calls = []
+
+    def fake_zoom(a, b, cancel):
+        calls.append((a.asset.asset_id, b.asset.asset_id))
+        return False
+
+    monkeypatch.setattr("otis_culling.culling.v9_source.zoom_scene", fake_zoom)
+    # Bare CullingSettings has no delivery recipe, so v9_source.enabled
+    # is False; the real run enables zoom via delivery_selector_version 4
+    # + shoot_options.enabled. Force the gate open: this test covers the
+    # zoom branch itself, not the policy wiring.
+    monkeypatch.setattr("otis_culling.culling.v9_source.enabled", lambda settings: True)
+    service = DuplicateService(verify_ambiguous=lambda a, b: False,
+                               should_cancel=lambda: False)
+    stream = SceneStream(_settings(), service)
+    assert stream._zoom_seen == set()
+    a = _frame("a", "A.JPG", 20, captured_at=100.)
+    # Same colors (dist 0 <= 55) but opposite phashes (hamming 256 > limit),
+    # 3s apart: classify_pair -> AMBIGUOUS, so the zoom branch must run.
+    b = _frame("b", "B.JPG", 80, captured_at=103., phash=bytes([0xFF] * 32))
+    stream.add(a)
+    stream.add(b)
+    assert [tuple(sorted(c)) for c in calls] == [("a", "b")]
+    assert stream._zoom_seen == {("a", "b")}
+    # Zoom refused and hashes too far apart: no join either way.
+    assert stream._find("a") != stream._find("b")
