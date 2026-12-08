@@ -21,13 +21,18 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D004, D007, D009–D016 (+ D005/D006 chỉ theo
   - Targeted: `pytest tests/test_keep_session_logic.py` + 5 fence → 87 passed, 4 subtests passed; `py_compile` 9 file OK; `git diff --check` sạch; file đã sửa đều LF.
 - [x] G3 Lean verify: DONE 2026-12-08 — receipts ở G2 (87 passed, py_compile, diff --check, LF). Final review: self-review (no subagent tool, D011) trên 5 mục Review Focus — đều có test pass; không có lỗi Critical/Important.
   - Final: minor (deferred): ảnh mốc (anchor) của dòng "Cùng phiên chụp với …" có thể bị trần cắt sau đó, câu vẫn nhắc tên nó (giống SIMILAR ở v2).
-- [ ] G4 Build DEV
-- [ ] G5 Run + owner
-- [ ] G6 Local commit / dọn `g1_vectors.json`
+- [x] G4 Build DEV: BUILD_PASS 2026-12-08 — `dist\dev-candidate-2a2859a27f67-27554-8581\OTIS_CULLING.exe`, build-report `PACKAGE_CONTENTS_VERIFIED`, `DEV_CANDIDATE`, `SHARED_CHECKOUT`, không có `models/` cạnh EXE, exe_sha256 `[private-id]…18ff`.
+- [x] G5 Run (AI phần EX): DONE 2026-12-08 — báo cáo `mcp-workspace\run1689-v1112\REPORT-1689-V1112.md`. Owner GUI: PENDING.
+  - EX-02: `sessions-v3.db` + `analysis-fresh-2c2b….db` → `backup-20261208-v1112`.
+  - EX-01: run `[private-id]` PASS 1689/1689, Đạt 414 (24,5%, dưới mốc), Dự phòng 236 (167 trùng + 69 SESSION), 8 phiên / 23 cảnh, `session_ms` 95 676 (lạnh, 383 vector mới).
+  - B1 33 Đạt (81 trước), B2 6/5/2, B3 0 SESSION, B4 như v11.11, B5 13/216, B6 SESSION 69 = 69 trùng từng ảnh (Lọc lại qua `refilter_saved_run`, `session_ms` 376), B7 5 Đạt. N1–N3, N5 ✅; N4 chỉ test.
+  - G5: Ruling: B2 chấm theo thành viên phiên (6 Đạt), không theo khoảng số ảnh (8 Đạt, thêm 2 ảnh UNKNOWN sample_158/sample_161) — PD-02/N1 cấm cắt ảnh UNKNOWN — nếu sai: phải nới luật UNKNOWN, mâu thuẫn yêu cầu của chủ.
+  - Finding (ngoài phạm vi, V10 READ_ONLY): Lọc lại cache-only V10 xét 0 cụm (lượt mới 17) → Đạt 414 → 413, 22 ảnh đổi; A4 thành sample_242 + sample_273 (sample_263 vào Dự phòng), A2 sample_261 thành cùng khoảnh khắc. Tập SESSION không đổi. Chưa kiểm có từ v11.11 không.
+- [x] G6: `g1_vectors.json` đã xóa; commit docs local; không push, không handoff.
 
 Statuses:
-- CODE_DONE · TARGETED_LOGIC PASS (87) · BUILD NOT_RUN.
-- GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
+- CODE_DONE · TARGETED_LOGIC PASS (87) · BUILD_PASS (`2a2859a`).
+- GUI_PENDING_OWNER · REAL_RUN_EFFECTIVENESS PASS (EX-01, AI) · PERFORMANCE_NOT_TESTED (chỉ số đo quan sát).
 
 ## Receipts
 
