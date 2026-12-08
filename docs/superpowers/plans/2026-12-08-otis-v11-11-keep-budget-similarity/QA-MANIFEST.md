@@ -12,8 +12,8 @@ Interpreter (giống v11.8): `build\eta-python\cpython-3.12.10-windows-x86_64-no
 | `pytest tests/test_keep_budget_v2_logic.py -q` (mới) | Sau Task 1–3 | ≤ 120 s | PASS — chung 68 passed | Thuật toán v2, disposition, settings, chuỗi |
 | `pytest tests/test_keep_budget_logic.py -q` (fence v1) | Sau Task 1 | ≤ 120 s | PASS — chung 68 passed | Đường v1 không đổi (N3) |
 | `pytest tests/test_table_coverage_logic.py tests/test_decision_profiles032.py tests/test_v9_phase2_contracts.py -q` (fence) | Sau Task 2 | ≤ 120 s | PASS — chung 68 passed | `policy_disposition`, Gu/policy dùng chung |
-| EX-02 move dữ liệu → backup-20261208-v1111 | Trước EX-01 | one-off | NOT_RUN | Chạy sạch theo lệnh chủ |
-| EX-01 fresh 1689 qua MainWindow (driver run1689-v1111, source đã commit) | Sau G4 | ≤ 3 giờ (chạy nền) | NOT_RUN | A1–A7, N1–N2, `KEEP_BUDGET_SUMMARY`, thời gian |
+| EX-02 move dữ liệu → backup-20261208-v1111 | Trước EX-01 | one-off | DONE (3 run cũ trong backup) | Chạy sạch theo lệnh chủ |
+| EX-01 fresh 1689 qua MainWindow (driver run1689-v1111, source đã commit) | Sau G4 | ≤ 3 giờ (chạy nền) | PASS run [private-id] 1689/1689; A5 là giới hạn đã biết (REPORT-1689-V1111) | A1–A7, N1–N2, `KEEP_BUDGET_SUMMARY`, thời gian |
 | DEV build `build.cmd` (chạy nền) + đọc build-report | Sau G3 + commit | ≤ 15 phút | BUILD_PASS `dist\dev-candidate-153eb99919ae-24915-9365` (sha256 [private-id]…, không có models cạnh EXE, EXE gốc không đổi) | D002/D003 |
 | Owner GUI checklist | Sau candidate | OWNER | UI_PENDING_OWNER | Dưới đây |
 | Owner real run [dataset] | Sau candidate | OWNER | EFFECTIVENESS_NOT_TESTED | Bảng Acceptance |
