@@ -1138,6 +1138,11 @@ class MainWindow(QMainWindow):
         self._live_preview_pending = None
         self._live_preview_request = 0
         self._live_detail_dialog = None
+        # v11.18 PD-07: wall-clock run timer (includes pauses).
+        self._run_clock_started = None
+        self._run_clock_timer = QTimer(self)
+        self._run_clock_timer.setInterval(1000)
+        self._run_clock_timer.timeout.connect(self._tick_run_clock)
         self._history_active = False
         self._history_load_worker = None
         self._history_pending_entry = None
@@ -1618,7 +1623,6 @@ class MainWindow(QMainWindow):
             self.preview_complete = False
             self._preview_assets = []
             self._found_count = 0
-            self.review_now_button.setEnabled(False)
             self._scan_diagnostics = []
         if not resume_cached:
             self.set_show_filter_results(False)
@@ -1637,7 +1641,9 @@ class MainWindow(QMainWindow):
         self._reset_live_render()
         self._live_run_id = f"ui-run-{self._live_generation}"
         self.live_lanes.start(self._live_run_id, self._live_generation, keep_counts=resume_cached)
+        self.live_lanes.set_source_line(self._run_source_line())
         self.live_lanes.setVisible(True)
+        self._start_run_clock()
         self.live_progress.phase(RunPhase.INITIALIZING)
         self.live_progress.allow_eta_forecast = streaming and not (resume_cached or cpu_fallback or retry_current)
         self._render_live_updates(force=True)
@@ -1765,8 +1771,6 @@ class MainWindow(QMainWindow):
                 record,run_id=self._live_run_id,
                 generation=self._live_generation
             )
-        if self.settings.workflow_version >= 3 and needs_review(record):
-            self.review_now_button.setEnabled(True)
         self._schedule_live_update()
 
     @Slot(object)
@@ -2719,8 +2723,36 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _open_live_photo(self, asset_id: str):
+        # v11.18 PD-05: no photo detail while a run is in progress.
+        if self.cancel_button.isEnabled() or not self.live_lanes.isHidden():
+            return
         self.live_lanes.hover_photo(asset_id)
         self.open_photo(asset_id)
+
+    def _run_source_line(self):
+        from .otis_profiles import MODE_LABELS
+        folder = self.source_folder or self.raw_folder
+        policy = self.settings.decision_policy or {}
+        parts = [folder.name if folder is not None else "",
+                 policy.get("name") or "", MODE_LABELS.get(policy.get("mode"), ""),
+                 self.mode.currentText()]
+        return " · ".join(part for part in parts if part)
+
+    def _start_run_clock(self):
+        self._run_clock_started = time.monotonic()
+        self.live_lanes.set_elapsed(0)
+        self._run_clock_timer.start()
+
+    def _run_clock_seconds(self):
+        if self._run_clock_started is None:
+            return None
+        return max(0, int(time.monotonic() - self._run_clock_started))
+
+    def _tick_run_clock(self):
+        if self._close_pending or self._run_clock_started is None or self.live_lanes.isHidden():
+            self._run_clock_timer.stop()
+            return
+        self.live_lanes.set_elapsed(self._run_clock_seconds())
 
     @Slot(str)
     def open_photo(self, asset_id: str, *, focus_issue: str | None = None, show_details=False):
@@ -2806,7 +2838,6 @@ class MainWindow(QMainWindow):
         self._active_catalog_run_id=None
         self._live_run_id=None
         self._selected_jpg = self._selected_raw = None
-        self.review_now_button.setEnabled(False)
         self.source_folder=None
         self.raw_folder=None
         self.path_entry.clear()
@@ -2910,7 +2941,6 @@ class MainWindow(QMainWindow):
         finally:
             self.mode.blockSignals(blocked)
         self._refresh_raw_source_label()
-        self.review_now_button.setEnabled(False)
         if not records:
             if hasattr(self, "profiles"):
                 self.profiles.clear_active_policy()

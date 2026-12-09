@@ -29,9 +29,12 @@ class LiveLanePanel(QWidget):
     _ACCENTS = {'BLUR': '#ed7f89', 'EYES_CLOSED': '#d68fbb', 'DUPLICATE': '#d0af69'}
 
     def __init__(self, parent=None, *, max_visible_group: int = 4, max_recent_records: int = 512,
-                 deferred: bool = False):
+                 deferred: bool = False, summary_only: bool = False):
         super().__init__(parent)
         self.deferred = bool(deferred)
+        # v11.18 PD-05: run-and-forget page. No photos, lanes or detail opening;
+        # only stage progress, an elapsed clock and speed/ETA.
+        self.summary_only = bool(summary_only)
         self._dirty = False
         self.max_visible_group = max(1, int(max_visible_group))
         self.max_recent_records = max(16, int(max_recent_records))
@@ -72,6 +75,10 @@ class LiveLanePanel(QWidget):
                 background:#20262e;color:#ced9e9;border:1px solid #444e5c;border-radius:5px;font:12px 'Segoe UI';}
             QLabel#otisGroupSize {background:#493d28;color:#f0cd88;border-radius:7px;padding:0 4px;}
         ''')
+        if self.summary_only:
+            self._build_summary()
+            self._refresh()
+            return
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 4, 2, 4)
         layout.setSpacing(16)
@@ -175,6 +182,71 @@ class LiveLanePanel(QWidget):
         layout.addWidget(scroll, 2)
         self._refresh()
 
+    def _build_summary(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(2, 24, 2, 4)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        card = QFrame()
+        card.setObjectName('otisProgressCard')
+        card.setMinimumWidth(340)
+        card.setMaximumWidth(520)
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        body = QVBoxLayout(card)
+        body.setContentsMargins(20, 18, 20, 16)
+        body.setSpacing(6)
+        title = QLabel('Đang lọc ảnh')
+        title.setObjectName('otisProgressHeading')
+        body.addWidget(title)
+        self.source_line = QLabel()
+        self.source_line.setObjectName('otisProgressNote')
+        self.source_line.setTextFormat(Qt.TextFormat.PlainText)
+        self.source_line.setWordWrap(True)
+        body.addWidget(self.source_line)
+        body.addSpacing(6)
+        self.progress_text = QLabel('—')
+        self.progress_text.setObjectName('otisProgressHeading')
+        body.addWidget(self.progress_text)
+        self.stage_values = {}
+        for key, label in (('scan', 'Quét thư mục'), ('analyze', 'Chấm ảnh'), ('group', 'Dựng kết quả')):
+            line = QHBoxLayout()
+            line.addWidget(QLabel(label))
+            line.addStretch()
+            value = QLabel('—')
+            value.setObjectName('otisProgressNote')
+            line.addWidget(value)
+            self.stage_values[key] = value
+            body.addLayout(line)
+        body.addSpacing(6)
+        self.clock_label = QLabel('⏱ Đã chạy 00:00')
+        self.clock_label.setObjectName('otisProgressSection')
+        self.clock_label.setToolTip('Thời gian thực từ lúc bấm, gồm cả lúc tạm dừng.')
+        body.addWidget(self.clock_label)
+        self.speed_label = QLabel('')
+        self.speed_label.setObjectName('otisProgressNote')
+        self.speed_label.setWordWrap(True)
+        body.addWidget(self.speed_label)
+        body.addSpacing(6)
+        note = QLabel('Có thể để đó và làm việc khác. Xong sẽ báo ở chuông thông báo.')
+        note.setObjectName('otisProgressNote')
+        note.setWordWrap(True)
+        body.addWidget(note)
+        row.addWidget(card, 2)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(2)
+
+    def set_source_line(self, text: str):
+        if self.summary_only:
+            self.source_line.setText(text)
+            self.source_line.setVisible(bool(text))
+
+    def set_elapsed(self, seconds):
+        if self.summary_only:
+            from .elapsed_text import format_clock
+            self.clock_label.setText('⏱ Đã chạy ' + format_clock(seconds))
+
     def update_progress(self, completed: int, total: int | None, *, found: int = 0,
                         phase=RunPhase.ANALYZING, grouped=0, group_total=0, grouping=False):
         self.stage_values["scan"].setText(f"Đã tìm {found}" if total is None else f"{total} ảnh")
@@ -185,6 +257,18 @@ class LiveLanePanel(QWidget):
             if grouping or phase == RunPhase.GROUPING else
             "Xong" if phase in (RunPhase.SAVING, RunPhase.COMPLETE) else "Chờ"
         )
+        if self.summary_only:
+            if grouping or phase == RunPhase.GROUPING:
+                text = (f"Dựng kết quả · {grouped} / {group_total} cảnh" if group_total
+                        else "Dựng kết quả…")
+            elif phase in (RunPhase.SAVING, RunPhase.COMPLETE):
+                text = "Đang lưu kết quả…"
+            elif total:
+                percent = min(100, int(completed * 100 / total))
+                text = f"{percent}% · {completed:,} / {total:,} ảnh".replace(",", ".")
+            else:
+                text = f"Đang quét · đã tìm {found:,} ảnh".replace(",", ".")
+            self.progress_text.setText(text)
 
     @staticmethod
     def _lanes_for(record) -> frozenset[str]:
@@ -230,14 +314,19 @@ class LiveLanePanel(QWidget):
         self.set_speed(None, None)
         for value in self.stage_values.values():
             value.setText('—')
+        if self.summary_only:
+            self.progress_text.setText('Đang chuẩn bị…')
+            self.set_elapsed(0)
         self._refresh()
 
     def push(self, record: PhotoAnalysis, *, run_id: str, generation: int) -> bool:
         if self.run_id != run_id or self.generation != generation:
             return False
+        self._remember(record)
+        if self.summary_only:
+            return True
         self._latest_asset_id = record.asset.asset_id
         self._records[self._latest_asset_id] = record
-        self._remember(record)
         while len(self._records) > self.max_recent_records:
             del self._records[next(iter(self._records))]
         self._changed()
@@ -249,6 +338,8 @@ class LiveLanePanel(QWidget):
         records = list(records)
         for item in records:
             self._remember(item)
+        if self.summary_only:
+            return True
         recent = deque(records, maxlen=self.max_recent_records)
         self._records = {item.asset.asset_id: item for item in recent}
         self._changed()
@@ -268,6 +359,8 @@ class LiveLanePanel(QWidget):
     def select_lane(self, code: str):
         if code not in self._LANES:
             raise ValueError('INVALID_ISSUE_LANE')
+        if self.summary_only:
+            return
         self.selected_lane = code
         self._refresh()
         self.laneSelected.emit(code)
@@ -279,6 +372,8 @@ class LiveLanePanel(QWidget):
 
     def _refresh(self):
         self._dirty = False
+        if self.summary_only:
+            return
         lanes = {key: [] for key in self._LANES}
         group_sizes = Counter()
         for rec in self._records.values():

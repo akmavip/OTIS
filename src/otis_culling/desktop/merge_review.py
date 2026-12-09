@@ -121,7 +121,8 @@ def update_merge_button(window):
     button = window.merge_button
     ready = window.analysis_finished and bool(window._active_catalog_run_id)
     button.setEnabled(ready)
-    button.setVisible(window.settings.workflow_version >= 3)
+    # v11.18 PD-10: hidden while the progress page is shown.
+    button.setVisible(window.settings.workflow_version >= 3 and window.live_lanes.isHidden())
     count = len(merge_review_entries(window.model.analyses, window._active_catalog_run_id)) if ready else 0
     button.setText(f"Nhóm cần ghép ({count})")
     button.setAccessibleName(button.text())

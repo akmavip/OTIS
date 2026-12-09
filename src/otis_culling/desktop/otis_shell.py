@@ -763,10 +763,7 @@ def make_progress(window, layout):
     window.progress_bar.setTextVisible(False)
     window.progress_bar.setFixedHeight(6)
     progress.addWidget(window.progress_bar, 1)
-    window.review_now_button = action("Duyệt ngay", window._review_now, glyph="image")
-    window.review_now_button.setVisible(window.launch_workflow_version >= 3)
-    window.review_now_button.setEnabled(False)
-    progress.addWidget(window.review_now_button)
+    # v11.18 PD-06: no "Duyệt ngay"; review starts after the run is saved.
     window.pause_button = action("Tạm dừng", window.pause_analysis)
     window.resume_button = action("Tiếp tục", window.resume_analysis)
     window.cancel_button = action("Dừng", window.cancel_analysis, role="reject")
@@ -774,11 +771,14 @@ def make_progress(window, layout):
         control.setEnabled(False)
         progress.addWidget(control)
     layout.addWidget(window.progress_panel)
-    window.live_lanes = LiveLanePanel(window, deferred=window.launch_workflow_version >= 3)
+    v3 = window.launch_workflow_version >= 3
+    # v11.18 PD-05: v3 shows a summary page; no live photos, lanes or detail.
+    window.live_lanes = LiveLanePanel(window, deferred=v3, summary_only=v3)
     window.live_lanes.setVisible(False)
-    window.live_lanes.laneSelected.connect(window.set_issue_filter)
-    window.live_lanes.thumbnailRequested.connect(window._request_live_thumbnail)
-    window.live_lanes.openRequested.connect(window._open_live_photo)
+    if not v3:
+        window.live_lanes.laneSelected.connect(window.set_issue_filter)
+        window.live_lanes.thumbnailRequested.connect(window._request_live_thumbnail)
+        window.live_lanes.openRequested.connect(window._open_live_photo)
     layout.addWidget(window.live_lanes, 1)
 
 
@@ -959,6 +959,10 @@ class ShellState(QObject):
         scanning = has_source and not w.preview_complete and w._preview_worker is not None and w._preview_worker.isRunning()
         progress_page = not w.live_lanes.isHidden()
         w.gallery_toolbar.setVisible(not progress_page)
+        # v11.18 PD-10: review/export controls appear only after the run.
+        for control in (w.group_button, w.transfer_button):
+            control.setVisible(not progress_page)
+        w.merge_button.setVisible(w.settings.workflow_version >= 3 and not progress_page)
         w.gallery_frame.setVisible(not progress_page)
         w.batch_bar.setVisible(not progress_page and bool(w.grid.selectedIndexes()))
         w.back_button.setVisible(has_source)
@@ -970,7 +974,7 @@ class ShellState(QObject):
         if w.launch_workflow_version >= 3:
             show_rescan = w.analysis_finished and w._selected_source_matches_run()
             w.analyze_button.setVisible(not show_rescan)
-            w.rescan_button.setVisible(show_rescan)
+            w.rescan_button.setVisible(show_rescan and not progress_page)
         else:
             w.analyze_button.setVisible(not w.analysis_finished and not analyzing)
             w.rescan_button.setVisible(w.analysis_finished)
