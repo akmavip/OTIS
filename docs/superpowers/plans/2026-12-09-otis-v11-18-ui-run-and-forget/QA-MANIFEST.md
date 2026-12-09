@@ -4,12 +4,12 @@ Python: `build/eta-python/cpython-3.12.10-windows-x86_64-none/python.exe`, `PYTH
 
 | Check | Khi nào | Giới hạn | Trạng thái | Phủ |
 |---|---|---|---|---|
-| `py_compile` các file đã đổi | Mỗi task | ≤ 60 s | NOT_RUN | Cú pháp |
-| `git -c core.whitespace=cr-at-eol diff --check` | Mỗi task | ≤ 30 s | NOT_RUN | Whitespace |
-| `pytest tests/test_v11_18_ui_logic.py -q` (mới, non-Qt) | T2, T4, T5 | ≤ 60 s | NOT_RUN | PD-02 mask, PD-04 `snap_thumbnail_width`, PD-07/08 `format_clock`/`format_elapsed`, `_validated` elapsed/folder + N2, `notification_text` COMMITTED/CANCELLED, PD-12 `stop_gate` + N3 |
-| Fence `tests/unit/test_v9_ui_export_hotfix.py tests/unit/test_v6_notification_text.py tests/unit/test_labels_cleanup.py` | T2, T4 | ≤ 120 s | NOT_RUN | Mask/xuất ảnh theo mask, thông báo cũ, nhãn |
+| `py_compile` các file đã đổi | Mỗi task | ≤ 60 s | PASS (14) | Cú pháp |
+| `git -c core.whitespace=cr-at-eol diff --check` | Mỗi task | ≤ 30 s | PASS | Whitespace |
+| `pytest tests/test_v11_18_ui_logic.py -q` (mới, non-Qt) | T2, T4, T5 | ≤ 60 s | PASS (7) | PD-02 mask, PD-04 `snap_thumbnail_width`, PD-07/08 `format_clock`/`format_elapsed`, `_validated` elapsed/folder + N2, `notification_text` COMMITTED/CANCELLED, PD-12 `stop_gate` + N3 |
+| Fence `tests/unit/test_v9_ui_export_hotfix.py tests/unit/test_v6_notification_text.py tests/unit/test_labels_cleanup.py` | T2, T4 | ≤ 120 s | PASS (16 tính cả test mới) | Mask/xuất ảnh theo mask, thông báo cũ, nhãn |
 | Fence nếu T5 PD-13 chạm pool: test non-Qt hiện có của `analysis_pool` (xác định khi làm) | Chỉ khi PD-13 | ≤ 180 s | NOT_REQUESTED | Kết quả chấm ảnh/thứ tự không đổi |
-| DEV build `build.cmd` + build-report | T6 | ≤ 15 phút | NOT_RUN | D002/D003, models chung |
+| DEV build `build.cmd` + build-report | T6 | ≤ 15 phút | PASS (`54f72f8`, ~2,2 phút) | D002/D003, models chung |
 | Qt tests liệt kê ở impact map | — | — | NOT_RUN (STALE_RISK) | Thay bằng owner GUI |
 | `tests/unit/test_live_lane_counts.py`, `test_live_preview_size.py` | — | — | NOT_RUN (cần QApplication) | Thay bằng owner GUI |
 
