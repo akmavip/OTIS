@@ -2266,7 +2266,7 @@ class MainWindow(QMainWindow):
             summary_note is not None or self.status_label.text().startswith(("Đã lọc ", "Đã mở lại "))
         ):
             title = "Đã mở lại" if self._history_active else "Đã lọc"
-            summary = f"{title} {total} ảnh · {rejected_title} {rejected} · Đạt {kept} · Cần duyệt {review}"
+            summary = f"{title} {total} ảnh · Bỏ {rejected} · Đạt {kept} · Cần duyệt {review}"
             if reserve:
                 summary += f" · Dự phòng {reserve}"
             unclassified = total - rejected - kept - review - reserve
