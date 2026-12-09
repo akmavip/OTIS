@@ -1234,10 +1234,34 @@ class MainWindow(QMainWindow):
         return raw is not None if self._picking_raw_only() else jpg is not None
 
     def _select_active_source(self, path):
+        note = self._match_mode_to_folder(path)
         if self._picking_raw_only():
             self.set_raw_folder(path)
         else:
             self.set_source_folder(path)
+        if note and self._has_selected_sources():
+            self.status_label.setText(note)
+
+    def _match_mode_to_folder(self, path):
+        """v11.18 PD-14: a RAW-only folder picks "Chỉ RAW", a folder with JPG picks "JPG + RAW".
+
+        In "JPG + RAW" a RAW without its JPG is held back until the whole folder is
+        scanned, so progress stayed at 0 for RAW-only shoots. "Hai thư mục" is left alone.
+        """
+        if self.launch_workflow_version < 3 or self.mode.currentIndex() not in (0, 1):
+            return None
+        from .desktop.source_kind import detect_source_kind
+        kind = detect_source_kind(path, recursive=self.settings.recursive_scan)
+        wanted = {"RAW_ONLY": 1, "JPG": 0}.get(kind)
+        if wanted is None or wanted == self.mode.currentIndex():
+            return None
+        blocked = self.mode.blockSignals(True)
+        try:
+            self.mode.setCurrentIndex(wanted)
+        finally:
+            self.mode.blockSignals(blocked)
+        return ("Thư mục chỉ có RAW: đã chuyển sang Chỉ RAW. Bấm Phân tích để bắt đầu." if wanted == 1
+                else "Thư mục có JPG: đã chuyển sang JPG + RAW. Bấm Phân tích để bắt đầu.")
 
     def _tree_clicked(self, index):
         if index.model() is self.tree.model():
@@ -1914,7 +1938,7 @@ class MainWindow(QMainWindow):
         self.phase_label.setText(f"{label} · {percent_text(progress.percent)}")
         self.live_lanes.update_progress(progress.analyzed, progress.total, found=self._found_count,
                                         phase=progress.current_phase, grouped=progress.grouped,
-                                        group_total=progress.group_total)
+                                        group_total=progress.group_total, percent=progress.percent)
         if self._live_run_id is not None and progress.current_phase in (
                 RunPhase.INITIALIZING, RunPhase.SCANNING, RunPhase.ANALYZING, RunPhase.GROUPING, RunPhase.SAVING):
             self.status_label.setText(label + (" · " + self._live_measurement_label

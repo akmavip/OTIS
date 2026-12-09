@@ -775,7 +775,12 @@ def make_progress(window, layout):
     # v11.18 PD-05: v3 shows a summary page; no live photos, lanes or detail.
     window.live_lanes = LiveLanePanel(window, deferred=v3, summary_only=v3)
     window.live_lanes.setVisible(False)
-    if not v3:
+    if v3:
+        # The summary card carries its own Tạm dừng / Tiếp tục / Dừng (mirrored in ShellState.sync).
+        window.live_lanes.pauseRequested.connect(window.pause_analysis)
+        window.live_lanes.resumeRequested.connect(window.resume_analysis)
+        window.live_lanes.stopRequested.connect(window.cancel_analysis)
+    else:
         window.live_lanes.laneSelected.connect(window.set_issue_filter)
         window.live_lanes.thumbnailRequested.connect(window._request_live_thumbnail)
         window.live_lanes.openRequested.connect(window._open_live_photo)
@@ -983,7 +988,12 @@ class ShellState(QObject):
         w.cancel_button.setVisible(analyzing)
         finished = (w.analysis_finished and not w._history_active
                     and w.live_progress.current_phase == RunPhase.COMPLETE)
-        w.progress_panel.setVisible(analyzing or scanning or w.resume_button.isEnabled() or finished)
+        summary_page = progress_page and w.live_lanes.summary_only
+        w.live_lanes.set_controls(pause=w.pause_button.isEnabled(), resume=w.resume_button.isEnabled(),
+                                  stop=analyzing)
+        # v11.18: the summary card already shows the bar and controls; no duplicate strip.
+        w.progress_panel.setVisible(not summary_page and (
+            analyzing or scanning or w.resume_button.isEnabled() or finished))
         self.empty()
 
     def counts(self, total, kept, rejected, review):

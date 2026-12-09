@@ -18,11 +18,29 @@ from ..workflows.events import RunPhase
 PREVIEW_SIZE = (160, 120)
 
 
+def summary_speed_text(rate, eta_seconds):
+    """Plain speed/ETA line for the summary page (v11.18)."""
+    if rate is None and eta_seconds is None:
+        return "Đang đo tốc độ…"
+    parts = []
+    if eta_seconds is not None:
+        remaining = (f"{max(1, round(eta_seconds))} giây" if eta_seconds < 60
+                     else f"{round(eta_seconds / 60)} phút")
+        parts.append("Còn khoảng " + remaining)
+    if rate is not None and rate > 0:
+        value, unit = (rate, "ảnh/giây") if rate >= 1 else (1 / rate, "giây/ảnh")
+        parts.append(f"{value:.1f}".replace(".", ",") + " " + unit)
+    return " · ".join(parts) or "Đang đo tốc độ…"
+
+
 class LiveLanePanel(QWidget):
     laneSelected = Signal(str)
     thumbnailRequested = Signal(str, int)
     openRequested = Signal(str)
     groupExpanded = Signal(str)
+    pauseRequested = Signal()
+    resumeRequested = Signal()
+    stopRequested = Signal()
 
     _LANES = {'ANY': 'Tất cả', 'BLUR': 'Mờ / rung', 'EYES_CLOSED': 'Nhắm mắt',
               'DUPLICATE': 'Gần giống'}
@@ -182,60 +200,155 @@ class LiveLanePanel(QWidget):
         layout.addWidget(scroll, 2)
         self._refresh()
 
+    _SUMMARY_STYLE = '''
+        QFrame#otisSummaryCard {background:#171b22;border:1px solid #333b47;border-radius:12px;}
+        QLabel#otisSummaryTitle {font:600 18px 'Segoe UI';color:#eef2f7;}
+        QLabel#otisSummarySource {font:12px 'Segoe UI';color:#8f9db1;}
+        QLabel#otisSummaryBig {font:600 34px 'Segoe UI';color:#f3f5f8;}
+        QLabel#otisSummaryCaption {font:11px 'Segoe UI';color:#7f8ca0;}
+        QLabel#otisSummaryDetail {font:12px 'Segoe UI';color:#c4cedb;}
+        QLabel#otisSummaryStep {font:12px 'Segoe UI';color:#6f7b8e;}
+        QLabel#otisSummaryStep[state="active"] {color:#e2c27d;font-weight:600;}
+        QLabel#otisSummaryStep[state="done"] {color:#8fb59a;}
+        QLabel#otisSummaryNote {font:12px 'Segoe UI';color:#7f8ca0;}
+        QProgressBar#otisSummaryBar {background:#262c35;border:0;border-radius:4px;}
+        QProgressBar#otisSummaryBar::chunk {background:#c9a45c;border-radius:4px;}
+        QPushButton#otisSummaryButton {background:#252b34;color:#dce3ec;border:1px solid #3d4552;
+            border-radius:6px;padding:6px 14px;font:12px 'Segoe UI';}
+        QPushButton#otisSummaryButton:hover {background:#2e3540;}
+        QPushButton#otisSummaryStop {background:#3a2427;color:#f0c4c8;border:1px solid #6b3a40;
+            border-radius:6px;padding:6px 14px;font:12px 'Segoe UI';}
+        QPushButton#otisSummaryStop:hover {background:#4a2c30;}
+    '''
+    _STEPS = (('scan', 'Quét thư mục'), ('analyze', 'Chấm ảnh'), ('group', 'Dựng kết quả'))
+
     def _build_summary(self):
+        from PySide6.QtWidgets import QProgressBar
+        self.setStyleSheet(self.styleSheet() + self._SUMMARY_STYLE)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(2, 24, 2, 4)
+        outer.setContentsMargins(2, 8, 2, 4)
         outer.addStretch(1)
         row = QHBoxLayout()
         row.addStretch(1)
         card = QFrame()
-        card.setObjectName('otisProgressCard')
-        card.setMinimumWidth(340)
-        card.setMaximumWidth(520)
-        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        card.setObjectName('otisSummaryCard')
+        card.setMinimumWidth(460)
+        card.setMaximumWidth(640)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         body = QVBoxLayout(card)
-        body.setContentsMargins(20, 18, 20, 16)
-        body.setSpacing(6)
-        title = QLabel('Đang lọc ảnh')
-        title.setObjectName('otisProgressHeading')
-        body.addWidget(title)
+        body.setContentsMargins(26, 22, 26, 20)
+        body.setSpacing(0)
+
+        head = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(3)
+        self.summary_title = QLabel('Đang lọc ảnh')
+        self.summary_title.setObjectName('otisSummaryTitle')
+        titles.addWidget(self.summary_title)
         self.source_line = QLabel()
-        self.source_line.setObjectName('otisProgressNote')
+        self.source_line.setObjectName('otisSummarySource')
         self.source_line.setTextFormat(Qt.TextFormat.PlainText)
         self.source_line.setWordWrap(True)
-        body.addWidget(self.source_line)
-        body.addSpacing(6)
-        self.progress_text = QLabel('—')
-        self.progress_text.setObjectName('otisProgressHeading')
-        body.addWidget(self.progress_text)
-        self.stage_values = {}
-        for key, label in (('scan', 'Quét thư mục'), ('analyze', 'Chấm ảnh'), ('group', 'Dựng kết quả')):
-            line = QHBoxLayout()
-            line.addWidget(QLabel(label))
-            line.addStretch()
-            value = QLabel('—')
-            value.setObjectName('otisProgressNote')
-            line.addWidget(value)
-            self.stage_values[key] = value
-            body.addLayout(line)
-        body.addSpacing(6)
-        self.clock_label = QLabel('⏱ Đã chạy 00:00')
-        self.clock_label.setObjectName('otisProgressSection')
+        titles.addWidget(self.source_line)
+        head.addLayout(titles, 1)
+        self.pause_control = QPushButton('Tạm dừng')
+        self.resume_control = QPushButton('Tiếp tục')
+        self.stop_control = QPushButton('Dừng')
+        for button, name, signal in ((self.pause_control, 'otisSummaryButton', self.pauseRequested),
+                                     (self.resume_control, 'otisSummaryButton', self.resumeRequested),
+                                     (self.stop_control, 'otisSummaryStop', self.stopRequested)):
+            button.setObjectName(name)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(signal.emit)
+            button.setVisible(False)
+            head.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+        body.addLayout(head)
+        body.addSpacing(22)
+
+        stats = QHBoxLayout()
+        left, right = QVBoxLayout(), QVBoxLayout()
+        left.setSpacing(0)
+        right.setSpacing(0)
+        self.percent_label = QLabel('0%')
+        self.percent_label.setObjectName('otisSummaryBig')
+        left.addWidget(self.percent_label)
+        self.progress_text = QLabel('Đang chuẩn bị…')
+        self.progress_text.setObjectName('otisSummaryCaption')
+        left.addWidget(self.progress_text)
+        self.clock_label = QLabel('00:00')
+        self.clock_label.setObjectName('otisSummaryBig')
+        self.clock_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.clock_label.setToolTip('Thời gian thực từ lúc bấm, gồm cả lúc tạm dừng.')
-        body.addWidget(self.clock_label)
-        self.speed_label = QLabel('')
-        self.speed_label.setObjectName('otisProgressNote')
+        right.addWidget(self.clock_label)
+        clock_caption = QLabel('Thời gian chạy')
+        clock_caption.setObjectName('otisSummaryCaption')
+        clock_caption.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right.addWidget(clock_caption)
+        stats.addLayout(left, 1)
+        stats.addLayout(right, 1)
+        body.addLayout(stats)
+        body.addSpacing(14)
+
+        self.summary_bar = QProgressBar()
+        self.summary_bar.setObjectName('otisSummaryBar')
+        self.summary_bar.setRange(0, 1000)
+        self.summary_bar.setTextVisible(False)
+        self.summary_bar.setFixedHeight(8)
+        body.addWidget(self.summary_bar)
+        body.addSpacing(10)
+        self.speed_label = QLabel('Đang đo tốc độ…')
+        self.speed_label.setObjectName('otisSummaryDetail')
         self.speed_label.setWordWrap(True)
         body.addWidget(self.speed_label)
-        body.addSpacing(6)
+        body.addSpacing(18)
+
+        steps = QHBoxLayout()
+        steps.setSpacing(18)
+        self.step_labels = {}
+        for key, label in self._STEPS:
+            step = QLabel()
+            step.setObjectName('otisSummaryStep')
+            self.step_labels[key] = (step, label)
+            steps.addWidget(step)
+        steps.addStretch(1)
+        body.addLayout(steps)
+        body.addSpacing(16)
         note = QLabel('Có thể để đó và làm việc khác. Xong sẽ báo ở chuông thông báo.')
-        note.setObjectName('otisProgressNote')
+        note.setObjectName('otisSummaryNote')
         note.setWordWrap(True)
         body.addWidget(note)
-        row.addWidget(card, 2)
+
+        # Kept for the shared update_progress()/start() code paths; not shown.
+        self.stage_values = {key: QLabel() for key, _ in self._STEPS}
+        row.addWidget(card, 4)
         row.addStretch(1)
         outer.addLayout(row)
         outer.addStretch(2)
+        self._set_steps(RunPhase.INITIALIZING)
+
+    def _set_steps(self, phase):
+        order = {RunPhase.INITIALIZING: 0, RunPhase.SCANNING: 0, RunPhase.ANALYZING: 1,
+                 RunPhase.GROUPING: 2, RunPhase.SAVING: 3, RunPhase.COMPLETE: 3}
+        current = order.get(phase, 0)
+        for index, (key, _label) in enumerate(self._STEPS):
+            step, label = self.step_labels[key]
+            state = 'done' if index < current else 'active' if index == current else 'wait'
+            mark = {'done': '✓', 'active': '●', 'wait': '○'}[state]
+            step.setText(f'{mark}  {label}')
+            if step.property('state') != state:
+                step.setProperty('state', state)
+                step.style().unpolish(step)
+                step.style().polish(step)
+
+    def set_controls(self, *, pause: bool, resume: bool, stop: bool):
+        """Mirror the window's Tạm dừng / Tiếp tục / Dừng state (summary page only)."""
+        if not self.summary_only:
+            return
+        for button, enabled in ((self.pause_control, pause), (self.resume_control, resume),
+                                (self.stop_control, stop)):
+            button.setVisible(enabled)
+            button.setEnabled(enabled)
+        self.summary_title.setText('Đã tạm dừng' if resume and stop else 'Đang lọc ảnh')
 
     def set_source_line(self, text: str):
         if self.summary_only:
@@ -245,10 +358,11 @@ class LiveLanePanel(QWidget):
     def set_elapsed(self, seconds):
         if self.summary_only:
             from .elapsed_text import format_clock
-            self.clock_label.setText('⏱ Đã chạy ' + format_clock(seconds))
+            self.clock_label.setText(format_clock(seconds))
 
     def update_progress(self, completed: int, total: int | None, *, found: int = 0,
-                        phase=RunPhase.ANALYZING, grouped=0, group_total=0, grouping=False):
+                        phase=RunPhase.ANALYZING, grouped=0, group_total=0, grouping=False,
+                        percent=None):
         self.stage_values["scan"].setText(f"Đã tìm {found}" if total is None else f"{total} ảnh")
         self.stage_values["analyze"].setText(
             f"{completed} · đang xác định tổng" if total is None else f"{completed} / {total}")
@@ -258,17 +372,23 @@ class LiveLanePanel(QWidget):
             "Xong" if phase in (RunPhase.SAVING, RunPhase.COMPLETE) else "Chờ"
         )
         if self.summary_only:
-            if grouping or phase == RunPhase.GROUPING:
-                text = (f"Dựng kết quả · {grouped} / {group_total} cảnh" if group_total
+            grouping = grouping or phase == RunPhase.GROUPING
+            if grouping:
+                text = (f"Dựng kết quả · {grouped:,} / {group_total:,} cảnh" if group_total
                         else "Dựng kết quả…")
             elif phase in (RunPhase.SAVING, RunPhase.COMPLETE):
                 text = "Đang lưu kết quả…"
             elif total:
-                percent = min(100, int(completed * 100 / total))
-                text = f"{percent}% · {completed:,} / {total:,} ảnh".replace(",", ".")
+                text = f"{completed:,} / {total:,} ảnh đã chấm"
             else:
-                text = f"Đang quét · đã tìm {found:,} ảnh".replace(",", ".")
-            self.progress_text.setText(text)
+                text = f"Đang quét · đã tìm {found:,} ảnh"
+            self.progress_text.setText(text.replace(",", "."))
+            if percent is None:
+                percent = 100. * completed / total if total else 0.
+            value = max(0., min(100., float(percent)))
+            self.percent_label.setText(f"{int(value)}%")
+            self.summary_bar.setValue(round(value * 10))
+            self._set_steps(RunPhase.GROUPING if grouping else RunPhase(phase))
 
     @staticmethod
     def _lanes_for(record) -> frozenset[str]:
@@ -297,6 +417,9 @@ class LiveLanePanel(QWidget):
         return counts
 
     def set_speed(self, rate, eta_seconds, origin="UNKNOWN", *, approximate_eta=False):
+        if self.summary_only:
+            self.speed_label.setText(summary_speed_text(rate, eta_seconds))
+            return
         self.speed_label.setText(measurement_text(rate, eta_seconds, origin, approximate_eta=approximate_eta))
 
     def start(self, run_id: str, generation: int, *, keep_counts: bool = False):
@@ -316,6 +439,9 @@ class LiveLanePanel(QWidget):
             value.setText('—')
         if self.summary_only:
             self.progress_text.setText('Đang chuẩn bị…')
+            self.percent_label.setText('0%')
+            self.summary_bar.setValue(0)
+            self._set_steps(RunPhase.INITIALIZING)
             self.set_elapsed(0)
         self._refresh()
 

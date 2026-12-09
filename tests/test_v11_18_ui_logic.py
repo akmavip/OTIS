@@ -90,3 +90,36 @@ def test_stop_gate_pd12_n3():
     assert not can_queue_analysis([stopping], None, has_sources=True)
     assert not can_queue_analysis([stopping], stopping, has_sources=False)
     assert not can_queue_analysis([stopping], stopping, has_sources=True, busy=True)
+
+
+def test_detect_source_kind_pd14(tmp_path):
+    from otis_culling.desktop.source_kind import detect_source_kind
+    raw = tmp_path / "raw"
+    (raw / "sub").mkdir(parents=True)
+    (raw / "sub" / "A1.ARW").write_bytes(b"")
+    (raw / "notes.txt").write_text("x")
+    assert detect_source_kind(raw) == "RAW_ONLY"
+    assert detect_source_kind(raw, recursive=False) is None
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "A1.cr3").write_bytes(b"")
+    (mixed / "A1.JPG").write_bytes(b"")
+    assert detect_source_kind(mixed) == "JPG"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert detect_source_kind(empty) is None
+    assert detect_source_kind(tmp_path / "missing") is None
+    assert detect_source_kind(raw, limit=1) is None
+    hidden = tmp_path / "hidden"
+    (hidden / ".cache").mkdir(parents=True)
+    (hidden / ".cache" / "x.jpg").write_bytes(b"")
+    (hidden / "B.nef").write_bytes(b"")
+    assert detect_source_kind(hidden) == "RAW_ONLY"
+
+
+def test_summary_speed_text():
+    from otis_culling.desktop.live_lanes import summary_speed_text
+    assert summary_speed_text(None, None) == "Đang đo tốc độ…"
+    assert summary_speed_text(2.6, 420) == "Còn khoảng 7 phút · 2,6 ảnh/giây"
+    assert summary_speed_text(0.5, 30) == "Còn khoảng 30 giây · 2,0 giây/ảnh"
+    assert summary_speed_text(None, 75) == "Còn khoảng 1 phút"
