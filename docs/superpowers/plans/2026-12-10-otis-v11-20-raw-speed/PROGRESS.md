@@ -4,7 +4,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 
 | Gate | Trạng thái | Receipt |
 |---|---|---|
-| Plan | DRAFT, chờ duyệt OD-1..OD-5 | 00-README.md |
+| Plan | DRAFT, chờ duyệt OD-1, OD-3..OD-5; OD-2 đã chốt: luôn đủ độ phân giải | 00-README.md |
 | G0 | NOT_RUN | |
 | T1 | NOT_RUN | |
 | T2 | NOT_RUN | |
@@ -32,3 +32,6 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 - `thread_exp.py` (12 ảnh JPG, chạy riêng): ONNX 1 luồng 1,98 giây/ảnh, 3 luồng 1,66 giây/ảnh (−16%).
 - `mem_probe.py` (một worker từ source): 6 model ~215 MB; đỉnh JPG ~570 MB, RAW 740–920 MB (giải mã đủ). Arena ONNX tắt: −85 đến −90 MB, tốc độ không đổi.
 - `sim_pool.py` (pool thật, 72 RAW): v1.0.0 1,37 giây/ảnh ổn định → T1+T2+T4 0,74 giây/ảnh (−46%). Trần ở 12 lane (nhân thật − 2); 14/16 lane chậm hơn. 8 × 2 đạt 0,78 với 4,6 GB RAM so với 7,3 GB ở 12 × 1.
+- 2026-12-10 chủ chốt OD-2: "ưu tiên chất lượng tuyệt đối hơn tốc độ" → bỏ `half_size`.
+- Giả lập khung đủ đã cắt: tốt nhất 10 lane × 2 luồng ONNX × 2 luồng giải mã = 1,20 giây/ảnh (−12% so với A); 6 × 3 × 3 = 1,36 giây/ảnh với 4,8 GB RAM.
+- LibRaw OpenMP: sample_342 1 luồng 6,3 giây, 2 luồng 4,0, 4 luồng 3,2; SHA-256 mảng điểm ảnh giống hệt giữa 1 và 4 luồng (2 file).

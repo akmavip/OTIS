@@ -10,7 +10,7 @@
   - Lọc lại và lịch sử cũ giữ nguyên kết quả cũ.
 - D008 không áp dụng.
 
-**Trạng thái:** DRAFT, chờ chủ duyệt OD-1..OD-5.
+**Trạng thái:** DRAFT, chờ chủ duyệt OD-1, OD-3..OD-5. **OD-2 đã chốt** (2026-12-10, chủ: "ưu tiên chất lượng tuyệt đối hơn tốc độ"): khung RAW **luôn đủ độ phân giải**; không dùng `half_size`.
 
 **Baseline:** `v9/update`, HEAD `5c5d8a3`, ahead origin 22 commit, working tree sạch. Kiểm lại ở G0.
 
@@ -22,19 +22,19 @@
 
 **Ngoài phạm vi:**
 - Bước chọn ảnh Đạt và keep budget (1,7–3,5 phút, chạy một luồng). Để plan sau.
-- Bật GPU; chia sẻ model giữa các tiến trình.
-- Bật GPU.
+- Giảm độ phân giải khung RAW (`half_size`), đổi thuật toán demosaic, hay bất cứ cách nào làm giảm chất lượng ảnh dùng để phân tích (OD-2).
+- Bật GPU; chia sẻ model giữa các tiến trình. Hướng GPU để plan sau (giải phóng CPU cho giải mã RAW, không đổi ảnh đầu vào).
 - Đổi ngưỡng nhắm mắt/mờ.
 - Đổi model.
-- Ảnh JPG.
 
 **Goal:**
-1. Khung RAW giải mã đúng vùng ảnh thật, để bước soi kỹ mặt nhỏ và bước đo tay/tư thế trên ảnh gốc thực sự chạy.
+1. Khung RAW giải mã đúng vùng ảnh thật, **đủ độ phân giải**, để bước soi kỹ mặt nhỏ và bước đo tay/tư thế trên ảnh gốc thực sự chạy. Chất lượng ưu tiên trên tốc độ.
 2. Tiến trình phân tích không phải ngồi chờ giữa các đợt ảnh (T4). Áp dụng cho mọi album, RAW và JPG.
 3. Bước "kiểm tra lại lần cuối" ghi dữ liệu theo lô thay vì từng ảnh (T5).
-4. Nút **"Dùng tối đa tài nguyên"** trong Cài đặt chung (T6). Chủ tự bật/tắt tùy lúc. Số tiến trình và số luồng chọn theo số liệu giả lập, không mở tối đa cho có.
-5. Ước tính trên máy test 16 GB, sẽ đo ở G5:
-   - bộ 576 RAW: 23,6 phút → khoảng 10–14 phút (giả lập: phần phân tích nhanh gần gấp đôi);
+4. Giải mã RAW nhiều luồng (OpenMP của LibRaw), cho ra ảnh **giống hệt từng điểm ảnh** (T2).
+5. Nút **"Dùng tối đa tài nguyên"** trong Cài đặt chung (T6). Chủ tự bật/tắt tùy lúc. Số tiến trình và số luồng chọn theo số liệu giả lập, không mở tối đa cho có.
+6. Ước tính trên máy test 16 GB, sẽ đo ở G5:
+   - bộ 576 RAW: 23,6 phút → khoảng 15–18 phút. Phần phân tích ở trần giả lập nhanh hơn ~12%; lượt thật v1.0.0 còn bị giới hạn RAM (5–7 lane) và chờ theo đợt, nên có thể lợi hơn, nhưng chưa đo;
    - bộ 1689 JPG: 31,6 phút → khoảng 20–22 phút.
 
 ## Số liệu làm căn cứ
@@ -109,7 +109,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | A. v1.0.0 (theo đợt 8, khung đủ) | 1,37 | — | 11 × 1 | 27% | 7,4 GB | 3,7 GB |
 | B. Giao liên tục (T4) | 1,18 | −14% | 11 × 1 | 41% | 9,8 GB | 1,7 GB |
 | C. B + cắt khung (T1) | 1,30 | −5% | 11 × 1 | 41% | 10,3 GB | 1,2 GB |
-| D. C + nửa độ phân giải (T2), tự chọn | **0,74** | **−46%** | 12 × 1 | 48% | 7,4 GB | 4,1 GB |
+| D. C + nửa độ phân giải (đã bỏ, OD-2), tự chọn | **0,74** | **−46%** | 12 × 1 | 48% | 7,4 GB | 4,1 GB |
 | D + arena tắt | 0,81 | −41% | 6 × 3 | 29% | 3,4 GB | 7,9 GB |
 | D + arena tắt | 0,78 | −43% | 8 × 2 | 39% | 4,6 GB | 6,8 GB |
 | D + arena tắt | 0,74 | −46% | 12 × 1 | 44% | 7,3 GB | 4,2 GB |
@@ -117,7 +117,26 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | D + arena tắt | 0,76 | −45% | 14 × 1 | 54% | 8,1 GB | 3,5 GB |
 | D + arena tắt | 0,79 | −42% | 16 × 1 | 60% | 8,6 GB | 3,1 GB |
 
-- Máy test (Xeon 14 nhân thật / 28 luồng, 16 GB) đạt **trần ~0,74 giây/ảnh ở 12 tiến trình** (= số nhân thật − 2, đúng giới hạn CPU hiện có của `plan_lanes`). Quá số nhân thật (14, 16) thì **chậm đi** và tốn RAM hơn.
+**Khung đủ độ phân giải, đã cắt đúng (hướng được chọn theo OD-2):**
+
+| Cấu hình | Giây/ảnh ổn định | So với A | Tiến trình × luồng ONNX × luồng giải mã | CPU | RAM lane đỉnh | RAM trống thấp nhất |
+|---|---|---|---|---|---|---|
+| 6 × 3 × 1 | 1,66 | +21% (chậm hơn) | | 27% | 4,9 GB | 6,3 GB |
+| 8 × 2 × 1 | 1,41 | +3% | | 34% | 6,4 GB | 5,0 GB |
+| 10 × 2 × 1 | 1,23 | −10% | | 43% | 7,8 GB | 3,6 GB |
+| 12 × 1 × 1 | 1,31 | −4% | | 48% | 9,6 GB | 1,8 GB (gần cạn) |
+| **6 × 3 × 3** | **1,36** | −1% | | 40% | **4,8 GB** | 6,4 GB |
+| 8 × 2 × 2 | 1,31 | −4% | | 44% | 6,0 GB | 5,3 GB |
+| **10 × 2 × 2** | **1,20** | **−12%** | | 54% | 7,9 GB | 3,6 GB |
+| 12 × 1 × 2 | 1,31 | −4% | | 59% | 9,1 GB | 2,4 GB |
+
+- Giải mã nhiều luồng (đo riêng sample_342): 1 luồng 6,3 giây, 2 luồng 4,0 giây, 4 luồng 3,2 giây. Hash SHA-256 của mảng điểm ảnh **giống hệt** giữa 1 và 4 luồng (sample_342, sample_343). rawpy flags: `OPENMP: True`. Worker hiện ép `OMP_NUM_THREADS=1` (`analysis_pool._serve`).
+- Với khung đủ, trần máy test khoảng **1,20 giây/ảnh ở 10 × 2 × 2**. Từ 12 lane trở lên RAM gần cạn và không nhanh hơn.
+- 6 × 3 × 3 gần bằng v1.0.0 nhưng chỉ dùng 4,8 GB RAM và 40% CPU, nên máy vẫn làm việc khác được.
+
+**Các dòng nửa độ phân giải ở bảng trên chỉ để tham khảo; không dùng vì OD-2.**
+
+- Máy test (Xeon 14 nhân thật / 28 luồng, 16 GB), nửa độ phân giải, đạt **trần ~0,74 giây/ảnh ở 12 tiến trình** (= số nhân thật − 2, đúng giới hạn CPU hiện có của `plan_lanes`). Quá số nhân thật (14, 16) thì **chậm đi** và tốn RAM hơn.
 - **8 × 2** chỉ chậm hơn trần 5% nhưng dùng ít hơn khoảng 35% RAM và để lại nửa CPU cho việc khác.
 - Ở v1.0.0, lượt thật chỉ chạy được 5–7 lane vì mỗi lane RAW cần ~956 MB (khung đủ). Nửa độ phân giải gỡ giới hạn RAM đó.
 - Không phải do ổ đĩa (SSD NVMe) và không phải do `REORDER_CAP=24` (nới lên 500 không đổi).
@@ -127,18 +146,19 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | ID | Câu hỏi | Đề xuất | Hệ quả |
 |---|---|---|---|
 | OD-1 | Sửa cắt khung RAW (bật lại soi kỹ mặt nhỏ và đo tay trên ảnh gốc) cho các lần Phân tích mới? | **Có** | Kết quả mắt và tay ở **mặt nhỏ** có thể đổi so với v1.0.0, vì app đo trên ảnh nét hơn. Album cũ chỉ đổi khi Phân tích lại. |
-| OD-2 | Độ phân giải khung RAW sau khi sửa | **AI chọn theo luật ở T2**: dùng nửa độ phân giải nếu ≥ 19/20 ảnh cho cùng quyết định và cùng trạng thái mắt ở các mặt được soi; nếu không thì giữ đủ độ phân giải. | Nửa độ phân giải nhanh hơn ~2,5 lần mỗi ảnh. Đủ độ phân giải an toàn hơn cho mặt rất nhỏ. |
-| OD-3 | Sửa luôn viền thừa ở "Xem lớn" ảnh RAW? | **Có**, luôn dùng đủ độ phân giải, không theo OD-2 | Chỉ đổi hiển thị, không đổi quyết định. |
-| OD-5 | Thêm nút "Dùng tối đa tài nguyên" (T6) với hai mức như bảng T6? | **Có** | Tắt (mặc định): máy vẫn dùng được cho việc khác, chậm hơn trần khoảng 5% trên máy test. Bật: dùng tới trần hiệu quả, không chừa RAM/CPU cho việc khác. |
+| OD-2 | Độ phân giải khung RAW sau khi sửa | **ĐÃ CHỐT: luôn đủ độ phân giải** (chủ, 2026-12-10) | Chất lượng tuyệt đối; tốc độ chỉ lợi từ T2 (giải mã nhiều luồng, ảnh giống hệt), T4, T5, T6. |
+| OD-3 | Sửa luôn viền thừa ở "Xem lớn" ảnh RAW? | **Có**, đủ độ phân giải | Chỉ đổi hiển thị, không đổi quyết định. |
+| OD-5 | Thêm nút "Dùng tối đa tài nguyên" (T6) với hai mức như bảng T6? | **Có** | Tắt (mặc định): ~6 lane, máy vẫn làm việc khác được, tốc độ khoảng bằng v1.0.0 trên máy test với ít RAM hơn. Bật: ~10 lane, nhanh hơn ~12% so với trần cũ, không chừa RAM/CPU cho việc khác. |
 | OD-4 | Làm luôn T4 (nạp trước đợt kế tiếp) và T5 (ghi theo lô ở bước kiểm tra cuối) trong v11.20? | **Có** | Chỉ đổi cách xếp việc và ghi dữ liệu, không đổi kết quả lọc. Áp dụng cho mọi album. |
 
 ## Impact map (G1 phải kiểm lại trên source thật)
 
 | File / symbol | Action | Bất biến cần giữ | Kiểm tra |
 |---|---|---|---|
-| `analysis.py`: hàm mới `decode_raw_sensor(path, *, half=False)` và hàm thuần `raw_crop_box(sizes, shape, half)` | EDIT | Cùng cờ `use_camera_wb`, `no_auto_bright`, 8 bit, sRGB. Giữ giới hạn 80 MP. Ảnh dựng đúng chiều như hiện nay. | test non-Qt cho `raw_crop_box` (ngang, dọc, half, sizes thiếu hoặc lệch) |
-| `analysis.py: load_raw_sensor_rgb` | EDIT | Chữ ký giữ nguyên. Thêm tham số `half` mặc định False. | như trên |
-| `engine.py` ~336: chọn loader cho `FrameLease` | EDIT | Chỉ khi `raw_quality_version >= 4` mới dùng khung mới (đã cắt, half theo T2). Version cũ dùng loader cũ y nguyên. | test chọn loader theo version |
+| `analysis.py`: hàm mới `decode_raw_sensor(path)` và hàm thuần `raw_crop_box(sizes, shape)` | EDIT | Cùng cờ `use_camera_wb`, `no_auto_bright`, 8 bit, sRGB, **đủ độ phân giải**. Giữ giới hạn 80 MP. Ảnh dựng đúng chiều như hiện nay. | test non-Qt cho `raw_crop_box` (ngang, dọc, sizes thiếu hoặc lệch) |
+| `analysis.py: load_raw_sensor_rgb` | EDIT | Chữ ký giữ nguyên. | như trên |
+| `engine.py` ~336: chọn loader cho `FrameLease` | EDIT | Chỉ khi `raw_quality_version >= 4` mới dùng khung đã cắt. Version cũ dùng loader cũ y nguyên. | test chọn loader theo version |
+| `performance/analysis_pool.py: _serve` (`OMP_NUM_THREADS`) | EDIT (T2) | Số luồng giải mã lấy từ kế hoạch T6; ảnh giải mã giống hệt 1 luồng. | test hash cùng ảnh với 1 và N luồng (đọc-chỉ, 1 file RAW nếu có; nếu không có file RAW trong test thì ghi NOT_RUN và dùng receipt 2026-12-10) |
 | `models/face_detail.py: _source` | EDIT | Nhánh không có lease (đường cũ) dùng `decode_raw_sensor` đã cắt khi version ≥ 4. Gate tỉ lệ/tương quan giữ nguyên ngưỡng. | probe đọc-chỉ T1 |
 | `models/variant_landmarks.py: _source_rgb` | EDIT | Như trên. Gate 0,015 giữ nguyên. | probe đọc-chỉ T1 |
 | `media/full_preview.py: _decode_raw` | EDIT (OD-3) | Luôn đủ độ phân giải, đã cắt. Giữ `MAX_PIXELS`. | chủ xem bằng mắt |
@@ -173,7 +193,6 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 - [ ] **Witness đỏ:** test non-Qt cho `raw_crop_box`, dùng `ImageSizes` giả của sample_342:
   - khung đầu vào (5120, 7168, 3) → vùng 4672×7008 bắt đầu (8, 12);
   - trường hợp dọc (đã xoay);
-  - trường hợp `half` (chia đôi, làm tròn an toàn);
   - sizes thiếu crop thì trả nguyên khung.
 - [ ] Viết `decode_raw_sensor`.
   - Đề xuất: postprocess với `user_flip=0`, cắt theo crop margins, rồi xoay theo `sizes.flip` bằng numpy.
@@ -185,13 +204,10 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
   - `validate_raw_source` nhận khung;
   - ghi số mặt chuyển sang `WOULD_REFINE`.
 
-### T2 Chọn độ phân giải khung (OD-2)
-- [ ] Chạy lại `raw_decode_exp.py` trên cùng 20 ảnh với khung đã cắt, so đủ và nửa độ phân giải. Ghi:
-  - thời gian;
-  - số mặt `SOURCE_CROP`;
-  - trạng thái mắt từng mặt;
-  - vấn đề và quyết định.
-- [ ] Áp luật OD-2. Ghi kết quả và lựa chọn vào PROGRESS (PD-…). Nếu chọn nửa độ phân giải thì loader version 4 dùng `half=True`.
+### T2 Giải mã RAW nhiều luồng, ảnh giống hệt (thay cho phương án nửa độ phân giải đã bỏ)
+- [ ] `_serve` đặt `OMP_NUM_THREADS` theo số luồng giải mã của kế hoạch T6 (mặc định 1 nếu không có kế hoạch), **trước** lần giải mã đầu tiên trong lane.
+- [ ] Kiểm: hash mảng điểm ảnh giống hệt giữa 1 và N luồng trên ảnh RAW thật (đọc-chỉ).
+- [ ] Ghi vào PROGRESS: số mặt `SOURCE_CROP` và thời gian trên 20 ảnh (`raw_decode_exp.py`, chỉ chế độ đủ, khung đã cắt), làm mốc cho G5.
 
 ### T3 Version, cache, lane
 - [ ] `RAW_QUALITY_VERSION = 4` cùng validator và mọi chỗ kiểm version (bảng impact). Test: version 3 giữ hành vi cũ, version 4 bật khung mới.
@@ -214,21 +230,27 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 
 **Cài đặt chung:** thêm ô `Dùng tối đa tài nguyên (máy sẽ chậm khi làm việc khác)`, khoá `performance/max_resources`, mặc định tắt. Giá trị được chốt lúc bấm Phân tích và ghi vào log `V11_ANALYSIS_PLAN` (`resource_mode`).
 
+Số liệu căn cứ: bảng "Khung đủ độ phân giải" ở trên (máy test 14 nhân thật / 28 luồng, 16 GB).
+
 | | Tắt (Cân bằng) | Bật (Tối đa) |
 |---|---|---|
-| Số tiến trình | min(lane theo RAM, max(2, nhân thật ÷ 2)) | min(lane theo RAM, nhân thật − 2, 16) |
-| Luồng ONNX mỗi tiến trình | 2 | 1; nếu RAM giới hạn khiến số tiến trình < nhân thật − 2 thì tăng lên tối đa 3, sao cho tổng luồng ≤ số luồng logic − 2 |
+| Số tiến trình | min(lane theo RAM, max(2, nhân thật ÷ 2 − 1)) → máy test: 6 | min(lane theo RAM, max(2, nhân thật − 4), 16) → máy test: 10 |
+| Luồng ONNX / luồng giải mã RAW mỗi tiến trình | 3 / 3 | 2 / 2; nếu RAM chỉ cho ít tiến trình hơn thì tăng tới 3 / 3 |
+| Tổng luồng | ≤ số luồng logic × 2/3 | ≤ số luồng logic − 4 |
 | RAM chừa cho Windows / việc khác | như hiện nay: max(2,5 GiB, 15% RAM) | max(1 GiB, 6% RAM) |
 | Độ ưu tiên tiến trình | Below normal (máy vẫn mượt) | Normal |
-| Không bao giờ | vượt số nhân thật | vượt số nhân thật (giả lập: 14, 16 chậm hơn 12) |
+| Không bao giờ | vượt số nhân thật − 2 | vượt số nhân thật − 2 (giả lập: 12 lane đủ khung cạn RAM, không nhanh hơn) |
+| Máy test (giả lập) | 1,36 giây/ảnh, 4,8 GB RAM, CPU 40% | 1,20 giây/ảnh, 7,9 GB RAM, CPU 54% |
 
-- Arena ONNX tắt trong worker ở cả hai mức: tiết kiệm 0,7–0,9 GB ở 12 lane, tốc độ không đổi.
+- Các hệ số (÷2 − 1, − 4) hiệu chỉnh trên **một máy**. Máy 64 GB của chủ có thể khác: G5 đọc `V11_ANALYSIS_PLAN` + tốc độ để chỉnh lại nếu cần (D014: tối đa hai lần chỉnh).
+- Arena ONNX tắt trong worker ở cả hai mức: tiết kiệm 0,7–0,9 GB khi nhiều lane, tốc độ không đổi.
 - Áp dụng cho mọi loại ảnh. Số liệu chỉ có cho RAW trên máy test; JPG và máy 64 GB của chủ sẽ đo ở G5.
-- [ ] **Witness đỏ:** test non-Qt cho `plan_lanes(..., mode=...)` với máy 14/28 nhân, 16 GB và lane 500 MB / 956 MB:
-  - Cân bằng → 7 × 2;
-  - Tối đa → 12 × 1;
-  - Tối đa khi RAM chỉ đủ 6 lane → 6 × 3 (tổng 18 ≤ 26).
-- [ ] Sửa `perf_planner.plan_lanes` (thêm `mode`, trả về số luồng). `analysis_pool` truyền số luồng vào lane: `_serve` dùng `set_worker_thread_limit(threads)` thay cho 1 cố định. Đặt độ ưu tiên tiến trình lane.
+- [ ] **Witness đỏ:** test non-Qt cho `plan_lanes(..., mode=...)` với máy 14/28 nhân, 16 GB, lane 650 MB / spike 1,1 GB:
+  - Cân bằng → 6 × 3;
+  - Tối đa → 10 × 2;
+  - Tối đa khi RAM chỉ đủ 6 lane → 6 × 3;
+  - gọi cũ không có `mode` → kết quả như trước.
+- [ ] Sửa `perf_planner.plan_lanes` (thêm `mode`, trả về số luồng). `analysis_pool` truyền số luồng vào lane: `_serve` dùng `set_worker_thread_limit(threads)` và `OMP_NUM_THREADS` (T2) thay cho 1 cố định. Đặt độ ưu tiên tiến trình lane.
 - [ ] `session_factory.make_session`: `enable_cpu_mem_arena = False` khi chạy trong lane.
 - [ ] `desktop/general_settings.py`: ô mới và lưu/đọc khoá. `app.py`: truyền mode vào `RunStrategy` (thêm field `max_resources`).
 - [ ] Test xanh: planner, chuỗi chọn mode (non-Qt), arena trong lane.
@@ -261,7 +283,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | test `raw_crop_box`, chọn loader theo version, cache key, media_class | T1, T3 | < 2 phút | NOT_RUN |
 | `test_v11_3_quality.py`, `test_v11_19_modes_logic.py`, cụm keep budget | T3 | < 3 phút | NOT_RUN |
 | probe đọc-chỉ 6 ảnh RAW | T1 | < 3 phút | NOT_RUN |
-| thử nghiệm 20 ảnh đủ / nửa độ phân giải | T2 | < 12 phút; chỉ chạy khi app của chủ không phân tích | NOT_RUN |
+| hash giải mã 1 vs N luồng + 20 ảnh khung đủ đã cắt | T2 | < 6 phút; chỉ chạy khi app của chủ không phân tích | NOT_RUN |
 | test pool giả nạp trước đợt (T4), ghi lô (T5) | T4, T5 | < 2 phút | NOT_RUN |
 | test `plan_lanes` mode, arena trong lane, RunStrategy (T6) | T6 | < 1 phút | NOT_RUN |
 | giả lập lại `sim_pool.py` 72 RAW với code thật (thay hook) ở 2 mức | sau T6 | < 6 phút; chỉ khi app của chủ không chạy | NOT_RUN |
