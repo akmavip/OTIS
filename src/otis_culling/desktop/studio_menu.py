@@ -3,9 +3,7 @@ from .merge_review import open_merge_review
 
 
 def add_scene_actions(menu, window):
-    from .issue_presentation import open_glossary
-    glossary = menu.addAction("Ý nghĩa các nhãn…")
-    glossary.triggered.connect(lambda: open_glossary(window))
+    # v11.18 PD-03: the glossary entry is gone; meanings remain in filter tooltips.
     actions = []
     for key, label, callback in (
         ("retouch", "Nhóm để ghép mặt…", open_merge_review),

@@ -160,25 +160,17 @@ class GalleryActions(QObject):
             "QMenu::separator{height:1px;background:#363e48;margin:5px;}"
         )
         self.menu_actions = {}
-        for name, label, slot in (
-            ("analyze", "Phân tích lại", self.analyze),
-            ("source", "Mở thư mục đang lọc", self.open_source),
-            ("source-folders", "Thư mục JPG / RAW…", self.choose_sources),
-            ("errors", "Kiểm tra lỗi…", lambda: window.open_errors()),
-            ("report", "Lưu báo cáo lỗi", lambda: window.export_error_report()),
-            ("return", "Trả ảnh đạt về chỗ cũ", self.recover),
-        ):
-            if name == "return":
-                self.menu.addSeparator()
+
+        def add(key, label, slot, name=None):
             action = self.menu.addAction(label)
-            action.setObjectName("otis-filter-" + name)
+            action.setObjectName("otis-filter-" + (name or key))
             action.triggered.connect(slot)
-            self.menu_actions[name] = action
+            self.menu_actions[key] = action
+
+        # v11.18 PD-03: no duplicate entries ("Phân tích lại" = the Lọc lại button,
+        # "Thư mục JPG / RAW" = the source bar, glossary = filter tooltips).
+        # Three groups: Gu / analysis / errors and recovery.
         if window.launch_workflow_version >= 3:
-            fresh = self.menu.addAction("Phân tích mới · Không dùng cache/lựa chọn cũ")
-            fresh.setObjectName("otis-filter-fresh-analysis")
-            fresh.triggered.connect(self.analyze_fresh)
-            self.menu_actions["fresh"] = fresh
             from PySide6.QtWidgets import QWidgetAction
             profiles = window.profiles
             selectors = QWidgetAction(self.menu)
@@ -188,6 +180,14 @@ class GalleryActions(QObject):
             self.menu.addAction("Quyết định theo gu…", lambda: profiles.edit(1))
             from .studio_menu import add_scene_actions
             add_scene_actions(self.menu, window)
+            self.menu.addSeparator()
+            add("fresh", "Phân tích mới · Không dùng cache/lựa chọn cũ", self.analyze_fresh,
+                name="fresh-analysis")
+        add("source", "Mở thư mục đang lọc", self.open_source)
+        self.menu.addSeparator()
+        add("errors", "Kiểm tra lỗi…", lambda: window.open_errors())
+        add("report", "Lưu báo cáo lỗi", lambda: window.export_error_report())
+        add("return", "Trả ảnh đạt về chỗ cũ", self.recover)
         self.menu.aboutToShow.connect(self.prepare_menu)
         window.settings_button.setMenu(self.menu)
         window.rescan_button.clicked.connect(self.analyze)
@@ -356,12 +356,10 @@ class GalleryActions(QObject):
 
     def prepare_menu(self):
         self.refresh()
-        self.menu_actions["analyze"].setEnabled(self.can_analyze())
         if "fresh" in self.menu_actions:
             self.menu_actions["fresh"].setEnabled(self.can_analyze())
         source = self.window._active_source_folder()
         self.menu_actions["source"].setEnabled(bool(source and source.is_dir()))
-        self.menu_actions["source-folders"].setEnabled(self._can_choose_sources())
         self.menu_actions["return"].setEnabled(self._idle() and source is not None)
         self.refresh_recovery()
 

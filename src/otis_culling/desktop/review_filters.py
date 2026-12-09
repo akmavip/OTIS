@@ -5,13 +5,18 @@ from typing import NamedTuple
 from ..core import disposition, policy_disposition, record_outcome
 from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 
-DEFAULT_KEEP_EXCLUSIONS = frozenset({"tag/VARIANT"})
+VARIANT_KEY = "tag/VARIANT"
+# v11.18 PD-02: variants are shown by default again (v11.2 had hidden them).
+DEFAULT_KEEP_EXCLUSIONS = frozenset()
 
 
 def reset_keep_exclusions(current, *, preserve_variant=False):
-    """Reset the mask for a new display session or for a changed snapshot."""
+    """Reset the mask for a new display session or for a changed snapshot.
+
+    ``preserve_variant`` keeps the photographer's own variant choice.
+    """
     if preserve_variant:
-        return DEFAULT_KEEP_EXCLUSIONS.intersection(current)
+        return frozenset({VARIANT_KEY}).intersection(current)
     return DEFAULT_KEEP_EXCLUSIONS
 
 

@@ -721,12 +721,29 @@ def make_toolbar(window, layout):
     window.show_results_toggle.setToolTip("Chỉ đổi hiển thị, không đổi kết quả phân tích")
     window.show_results_toggle.toggled.connect(window.set_show_filter_results)
     bar.addWidget(window.show_results_toggle)
+    from .thumb_steps import THUMB_STEPS, snap_thumbnail_width
     window.thumb_slider = QSlider(Qt.Orientation.Horizontal)
-    window.thumb_slider.setRange(130, 420)
-    window.thumb_slider.setValue(194)
-    window.thumb_slider.setFixedWidth(70)
+    # v11.18 PD-04: six even steps; the grid re-lays out only on release/keys.
+    step = THUMB_STEPS[1] - THUMB_STEPS[0]
+    window.thumb_slider.setRange(THUMB_STEPS[0], THUMB_STEPS[-1])
+    window.thumb_slider.setSingleStep(step)
+    window.thumb_slider.setPageStep(step)
+    window.thumb_slider.setTickInterval(step)
+    window.thumb_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+    window.thumb_slider.setTracking(False)
+    window.thumb_slider.setValue(snap_thumbnail_width(194))
+    window.thumb_slider.setFixedWidth(84)
     window.thumb_slider.setToolTip("Kích thước ảnh thu nhỏ")
-    window.thumb_slider.valueChanged.connect(lambda value: window.grid.set_thumbnail_size(value))
+
+    def thumb_changed(value):
+        snapped = snap_thumbnail_width(value)
+        if snapped != value:
+            # Re-enters with the snapped value; that call resizes the grid.
+            window.thumb_slider.setValue(snapped)
+            return
+        window.grid.set_thumbnail_size(snapped)
+
+    window.thumb_slider.valueChanged.connect(thumb_changed)
     bar.addWidget(window.thumb_slider)
     window.view_grid_btn = action("Lưới", lambda: window.grid.set_display_mode("GRID"), glyph="grid", role="segment")
     window.view_large_btn = action("Xem lớn", lambda: window.grid.set_display_mode("LARGE"), glyph="image", role="segment")
@@ -894,8 +911,9 @@ class ShellState(QObject):
             control.setChecked(mode == name)
         w.thumb_slider.setEnabled(mode == "GRID")
         if mode == "GRID":
+            from .thumb_steps import snap_thumbnail_width
             previous = w.thumb_slider.blockSignals(True)
-            w.thumb_slider.setValue(w.grid.card_delegate.card_width)
+            w.thumb_slider.setValue(snap_thumbnail_width(w.grid.card_delegate.card_width))
             w.thumb_slider.blockSignals(previous)
 
     def selection(self, *_):

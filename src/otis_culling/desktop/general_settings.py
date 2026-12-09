@@ -178,26 +178,26 @@ class GeneralSettingsDialog(QDialog):
     def _restore_width(self, mode):
         if mode != 'GRID':
             return
+        from .thumb_steps import snap_thumbnail_width
         slider = self.review.thumb_slider
-        default = self.review.grid.card_delegate.card_width
-        try:
-            width = int(self.store.value('gallery/width-' + mode, default))
-        except (TypeError, ValueError, OverflowError):
-            width = default
-        width = min(slider.maximum(), max(slider.minimum(), width))
+        current = self.review.grid.card_delegate.card_width
+        # v11.18 PD-04: saved/default widths land on the nearest zoom step.
+        width = snap_thumbnail_width(self.store.value('gallery/width-' + mode, current))
         with QSignalBlocker(slider):
             slider.setValue(width)
-        if width != default:
+        if width != current:
             self.review.grid.set_thumbnail_size(width)
 
     def _gallery_mode_changed(self, mode):
         self._restore_width(mode)
         self._store({'gallery/view': mode})
 
-    def _gallery_width_changed(self, width):
+    def _gallery_width_changed(self, _width=None):
+        from .thumb_steps import snap_thumbnail_width
         mode = self.review.grid.display_mode
         if mode == 'GRID' and not self.review.thumb_slider.isSliderDown():
-            self._store({'gallery/width-' + mode: width})
+            # The slider snaps re-entrantly; store the settled step, not the raw drag value.
+            self._store({'gallery/width-' + mode: snap_thumbnail_width(self.review.thumb_slider.value())})
 
 
 # Scale only native text and control padding. Pixel geometry of photo canvases,

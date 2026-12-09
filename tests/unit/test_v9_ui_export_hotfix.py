@@ -320,7 +320,8 @@ def test_unified_filter_choices_and_mask():
     assert filter_search_text("ĐẠT") == "dat"
     assert not unified_filter_choices(index, "KEEP", query="not a filter")
     mask = updated_filter_exclusions((), variant, False)
-    assert reset_keep_exclusions(()) == mask
+    # v11.18 PD-02: variants are shown by default (empty default mask).
+    assert reset_keep_exclusions(()) == frozenset()
     assert reset_keep_exclusions(mask, preserve_variant=True) == mask
     assert updated_filter_exclusions(mask, variant, False) == mask
     assert updated_filter_exclusions(mask, "ANY", False) == mask
@@ -334,7 +335,7 @@ def test_unified_filter_choices_and_mask():
         rows, keep=True, excluded_keys=both, expected_keep_ids={"blur", "plain"})} == {"blur", "plain"}
     restored = updated_filter_exclusions(both, variant, True)
     assert reset_keep_exclusions(restored, preserve_variant=True) == frozenset()
-    assert reset_keep_exclusions(restored) == mask
+    assert reset_keep_exclusions(restored) == frozenset()
     assert eligible_keep_ids(index, restored) == {"variant", "blur", "plain"}
     assert updated_filter_exclusions(restored, variant, True) == restored
     assert eligible_keep_ids(index, updated_filter_exclusions(restored, review, True)) == {
