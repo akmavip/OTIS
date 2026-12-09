@@ -23,3 +23,58 @@ def test_thumbnail_steps_pd04():
     for width, expected in cases.items():
         assert snap_thumbnail_width(width) == expected, width
     assert snap_thumbnail_width("bad") == 188
+
+
+def test_elapsed_wording_pd07_pd08():
+    from otis_culling.desktop.elapsed_text import format_clock, format_elapsed
+    assert format_clock(754) == "12:34"
+    assert format_clock(3725) == "1:02:05"
+    assert format_clock(-5) == "00:00"
+    assert format_elapsed(45) == "45 giây"
+    assert format_elapsed(1152) == "19 phút 12 giây"
+    assert format_elapsed(120) == "2 phút"
+    assert format_elapsed(3720) == "1 giờ 2 phút"
+    assert format_elapsed(None) == "0 giây"
+
+
+def _entry():
+    from types import SimpleNamespace
+    return SimpleNamespace(total=10, kept=6, review_count=1, rejected=3)
+
+
+def test_snapshot_optional_elapsed_and_folder_pd08():
+    from types import SimpleNamespace
+    from otis_culling.storage.notification_snapshot import _validated, result_snapshot, snapshot_lines
+    settings = SimpleNamespace(decision_policy={"name": "OTIS mặc định", "mode": "less_review", "version": 1})
+    old = result_snapshot(_entry(), settings)
+    assert "elapsed_s" not in old and "folder" not in old  # N2: old payload shape unchanged
+    new = result_snapshot(_entry(), settings, elapsed_s=1152, folder="Image 3")
+    assert new["elapsed_s"] == 1152 and new["folder"] == "Image 3"
+    assert _validated(new) == new
+    for bad in (-1, 1.5, True, "12"):
+        cleaned = _validated(dict(new, elapsed_s=bad))
+        assert cleaned is not None and "elapsed_s" not in cleaned
+    assert "folder" not in _validated(dict(new, folder="   "))
+    assert "folder" not in _validated(dict(new, folder=7))
+    event = {"kind": "analysis", "status": "COMMITTED", "result": new}
+    assert snapshot_lines(event) == snapshot_lines({**event, "result": old})
+
+
+def test_notification_text_elapsed_and_cancel_pd08_pd09():
+    from otis_culling.desktop.background_tasks import notification_text
+    result = {"total": 10, "kept": 6, "review": 1, "rejected": 3, "name": None, "mode": None,
+              "version": None, "elapsed_s": 1152, "folder": "Image 3"}
+    assert notification_text({"kind": "analysis", "status": "COMMITTED", "result": result}) == \
+        "Đã lọc xong Image 3 trong 19 phút 12 giây."
+    assert notification_text({"kind": "refilter", "status": "COMMITTED", "result": result}) == \
+        "Đã lọc lại Image 3 trong 19 phút 12 giây."
+    no_folder = dict(result, folder=None)
+    assert notification_text({"kind": "analysis", "status": "COMMITTED", "result": no_folder}) == \
+        "Đã lọc xong trong 19 phút 12 giây."
+    # Old records keep their old wording (N2).
+    assert notification_text({"kind": "analysis", "status": "COMMITTED"}) == "Đã phân tích và lưu kết quả."
+    assert notification_text({"kind": "analysis", "status": "CANCELLED",
+                              "diagnostic": "sau 12 phút 3 giây · 1.240/2.000 ảnh"}) == \
+        "Đã dừng phân tích sau 12 phút 3 giây · 1.240/2.000 ảnh."
+    assert notification_text({"kind": "analysis", "status": "CANCELLED", "diagnostic": ""}) == \
+        "Đã dừng phân tích."

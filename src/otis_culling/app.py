@@ -2028,7 +2028,8 @@ class MainWindow(QMainWindow):
         self.grid.viewport().update()
         timing.mark("DONE_SHOWN")
         if self.launch_workflow_version >= 3 and self._active_catalog_run_id:
-            self._notify_committed_result("analysis", self._active_catalog_run_id, run_settings, entry=entry)
+            self._notify_committed_result("analysis", self._active_catalog_run_id, run_settings, entry=entry,
+                                          elapsed_s=self._run_clock_seconds(), folder=self._run_folder_name())
 
     def _make_error_dialog(self):
         from .desktop.errors_page import ErrorDialog
@@ -3268,6 +3269,7 @@ class MainWindow(QMainWindow):
         run_id = self._active_catalog_run_id
         if run_id is None or not self.analysis_finished or not self.model.analyses:
             return False
+        refilter_started = time.monotonic()
         preferences = self.session_store.load_settings()
         draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
                         destination_root=preferences.destination_root)
@@ -3298,14 +3300,21 @@ class MainWindow(QMainWindow):
                     trace_id=trace_id, records=self.model.analyses, settings=self.settings)
             except Exception:
                 pass
-            self._notify_committed_result("refilter", run_id, self.settings)
+            self._notify_committed_result("refilter", run_id, self.settings,
+                                          elapsed_s=max(0, int(time.monotonic() - refilter_started)),
+                                          folder=self._run_folder_name())
         return True
 
-    def _notify_committed_result(self, kind, run_id, settings, *, entry=None):
+    def _run_folder_name(self):
+        folder = self.source_folder or self.raw_folder
+        return folder.name if folder is not None else None
+
+    def _notify_committed_result(self, kind, run_id, settings, *, entry=None, elapsed_s=None, folder=None):
         from .storage.notification_snapshot import result_snapshot
         result = None
         try:
-            result = result_snapshot(entry if entry is not None else self.session_catalog._entry(run_id), settings)
+            result = result_snapshot(entry if entry is not None else self.session_catalog._entry(run_id), settings,
+                                     elapsed_s=elapsed_s, folder=folder)
             if result is None:
                 raise ValueError("NOTIFICATION_SNAPSHOT_INVALID")
         except Exception as exc:
@@ -3468,6 +3477,8 @@ class MainWindow(QMainWindow):
         from .desktop.background_tasks import notification_text
         self.notification_bell.refresh()
         if not self._close_pending:
+            # v11.18 PD-08: flash the taskbar when the app is minimised or behind.
+            QApplication.alert(self)
             self.notification_toast.show_notice(notification_text(event),
                                                 lambda row=dict(event): self._activate_notification(row))
             self.otis_actions.refresh_recovery()
@@ -3532,6 +3543,7 @@ class MainWindow(QMainWindow):
 
     def cancel_analysis(self):
         """Cancel without marking run as completed, even with queued signals."""
+        self._notify_stopped()
         self._resume_available = True
         self._source_refresh_timer.stop()
         self.live_progress.phase(RunPhase.STOPPED)
@@ -3547,6 +3559,23 @@ class MainWindow(QMainWindow):
             self.profiles.finish_running_policy()
         self.status_label.setText("Đã yêu cầu dừng. Kết quả tạm đã lưu; bấm Tiếp tục sau khi worker dừng.")
         self._analysis_idle()
+
+    def _notify_stopped(self):
+        """v11.18 PD-09: one bell entry per Stop, with run time and progress."""
+        worker = self._analysis_worker
+        if (self.launch_workflow_version < 3 or worker is None or not worker.isRunning()
+                or self._close_pending):
+            return
+        from .desktop.elapsed_text import format_elapsed
+        parts = []
+        elapsed = self._run_clock_seconds()
+        if elapsed is not None:
+            parts.append("sau " + format_elapsed(elapsed))
+        done, total = self.live_progress.analyzed, self.live_progress.total
+        if total:
+            parts.append(f"{done:,}/{total:,} ảnh".replace(",", "."))
+        self._task_finished(self.task_manager.notify(kind="analysis", status="CANCELLED", run_id=None,
+                                                     diagnostic=" · ".join(parts)))
 
     def pause_analysis(self):
         if self._analysis_worker is not None and self._analysis_worker.isRunning():

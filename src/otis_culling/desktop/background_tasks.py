@@ -315,6 +315,19 @@ def notification_text(event):
         if status == "PARTIAL":
             return "Sao chép chưa hoàn tất. Mở Khôi phục để kiểm tra."
         return "Không thể hoàn tất sao chép. Mở Khôi phục để kiểm tra."
+    if kind in ("analysis", "refilter") and status == "COMMITTED":
+        # v11.18 PD-08: folder name and total run time when the snapshot has them.
+        result = event.get("result") if isinstance(event.get("result"), dict) else {}
+        elapsed, folder = result.get("elapsed_s"), result.get("folder")
+        if type(elapsed) is int or folder:
+            from .elapsed_text import format_elapsed
+            verb = "Đã lọc xong" if kind == "analysis" else "Đã lọc lại"
+            text = f"{verb} {folder}" if folder else verb
+            return text + (f" trong {format_elapsed(elapsed)}." if type(elapsed) is int else ".")
+    if kind == "analysis" and status == "CANCELLED":
+        # v11.18 PD-09: the diagnostic carries a display-only "sau … · x/N ảnh".
+        detail = (event.get("diagnostic") or "").strip()
+        return f"Đã dừng phân tích {detail}." if detail else "Đã dừng phân tích."
     if kind == "refilter":
         return "Đã lọc lại từ dữ liệu đã lưu." if status == "COMMITTED" else "Lọc lại chưa hoàn tất."
     if kind == "analysis":

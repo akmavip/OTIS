@@ -31,15 +31,23 @@ def _validated(value):
     result.update(name=name if isinstance(name, str) and name.strip() else None,
                   mode=mode if isinstance(mode, str) and mode in MODE_LABELS else None,
                   version=version if type(version) is int and version >= 0 else None)
+    # v11.18 PD-08: optional, additive keys. An invalid value drops only that key,
+    # and payloads without them keep their exact pre-v11.18 shape.
+    elapsed, folder = value.get("elapsed_s"), value.get("folder")
+    if type(elapsed) is int and elapsed >= 0:
+        result["elapsed_s"] = elapsed
+    if isinstance(folder, str) and folder.strip():
+        result["folder"] = folder.strip()[:120]
     return result
 
 
-def result_snapshot(entry, settings):
+def result_snapshot(entry, settings, *, elapsed_s=None, folder=None):
     policy = getattr(settings, "decision_policy", None)
     policy = policy if isinstance(policy, dict) else {}
     return _validated(dict(total=entry.total, kept=entry.kept, review=entry.review_count,
                            rejected=entry.rejected, name=policy.get("name"),
-                           mode=policy.get("mode"), version=policy.get("version")))
+                           mode=policy.get("mode"), version=policy.get("version"),
+                           elapsed_s=elapsed_s, folder=folder))
 
 
 def _is_result(event):
