@@ -13,7 +13,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · DEV_CANDIDATE · baseline 
   - Cụm chế độ/Gu cũ: 144 PASS, 3 FAIL **có sẵn từ trước** (cũng FAIL khi chạy với src của `6159b78` và `b956539`): `test_named_policy_outcomes::test_natural_missing_face…[less_review]`, `::test_group_missing_tracked_member…`, `test_g05_modes_quota::test_new_factory_modes_and_legacy`.
 - [x] G4 `build.cmd` DEV_CANDIDATE exit 0: `dist/dev-candidate-770a6b3b6222-5796-4144/OTIS_CULLING.exe`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, SHARED_CHECKOUT, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, 171.074.428 byte. native_gui_smoke NOT_RUN.
 - [ ] G5 Owner run (GUI_PENDING_OWNER).
-  - Fit: Thiết lập gu → Số ảnh Đạt = Fit đúng % (25) → Lọc lại Image, Image, `576 file`; AI đọc `KEEP_BUDGET_SUMMARY` (`fit_target`, `fit_added`, `fit_removed`, `fit_short`, `fit_over`).
+  - Fit: Thiết lập gu → Số ảnh Đạt = Fit đúng % (25) → Lọc lại [dataset], [dataset], `576 file`; AI đọc `KEEP_BUDGET_SUMMARY` (`fit_target`, `fit_added`, `fit_removed`, `fit_short`, `fit_over`).
   - Thận trọng: chọn Thận trọng → Lọc lại một album; ảnh lỗi rõ và ảnh "Cùng tư thế, khác khoảnh khắc" nằm ở Duyệt, ảnh trùng vẫn ở Dự phòng.
   - Nhánh RAW (T4) chỉ áp dụng khi **Phân tích** mới (không phải Lọc lại). EX-01 replay chỉ đọc 3 album NOT_RUN (là phân tích lại cả album, ngoài mặc định contract); thay bằng lượt phân tích thật của chủ ở chế độ JPG + RAW.
 
