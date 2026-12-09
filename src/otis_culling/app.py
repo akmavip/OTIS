@@ -2768,8 +2768,9 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _open_live_photo(self, asset_id: str):
-        # v11.18 PD-05: no photo detail while a run is in progress.
-        if self.cancel_button.isEnabled() or not self.live_lanes.isHidden():
+        # v11.18 PD-05: no photo detail while a v3 run is in progress (v2 unchanged).
+        if self.launch_workflow_version >= 3 and (self.cancel_button.isEnabled()
+                                                  or not self.live_lanes.isHidden()):
             return
         self.live_lanes.hover_photo(asset_id)
         self.open_photo(asset_id)
@@ -3595,9 +3596,9 @@ class MainWindow(QMainWindow):
             path = getattr(worker, "trace_path", None)
             if path is not None:
                 from .diagnostics import timing
+                done, total = self._stop_progress_counts()
                 with timing.run_log(path):
-                    timing.mark("ANALYSIS_CANCEL_REQUESTED", analyzed=self.live_progress.analyzed,
-                                total=self.live_progress.total)
+                    timing.mark("ANALYSIS_CANCEL_REQUESTED", analyzed=done, total=total)
         self._resume_available = True
         self._source_refresh_timer.stop()
         self.live_progress.phase(RunPhase.STOPPED)
@@ -3614,6 +3615,12 @@ class MainWindow(QMainWindow):
         self.status_label.setText("Đang dừng… (chờ ảnh đang xử lý). Có thể bấm Phân tích, app sẽ tự chạy khi dừng xong.")
         self._analysis_idle()
 
+    def _stop_progress_counts(self):
+        try:
+            return int(self.live_progress.analyzed), self.live_progress.total
+        except (TypeError, ValueError):
+            return 0, None
+
     def _notify_stopped(self):
         """v11.18 PD-09: one bell entry per Stop, with run time and progress."""
         worker = self._analysis_worker
@@ -3625,7 +3632,7 @@ class MainWindow(QMainWindow):
         elapsed = self._run_clock_seconds()
         if elapsed is not None:
             parts.append("sau " + format_elapsed(elapsed))
-        done, total = self.live_progress.analyzed, self.live_progress.total
+        done, total = self._stop_progress_counts()
         if total:
             parts.append(f"{done:,}/{total:,} ảnh".replace(",", "."))
         self._task_finished(self.task_manager.notify(kind="analysis", status="CANCELLED", run_id=None,
