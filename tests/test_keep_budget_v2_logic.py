@@ -261,8 +261,8 @@ def test_factory_v2_migrates_targets_from_v1():
     db.execute("CREATE TABLE factory_keep_budget_v1 (slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
     db.execute("INSERT INTO factory_keep_budget_v1 VALUES(1,?)", (json.dumps(old),))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 5, "enabled": True, "target_max_percent": 35,
-                                   "target_min_percent": 20, "series_cap": 2}   # v11.15 PD-02
+    assert snap["keep_budget"] == {"version": 6, "enabled": True, "target_max_percent": 35,
+                                   "target_min_percent": 20, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True}   # v11.16 PD-02
     validate_decision_policy(snap)
     stored = db.execute("SELECT payload FROM factory_keep_budget_v1").fetchone()[0]
     assert json.loads(stored) == old

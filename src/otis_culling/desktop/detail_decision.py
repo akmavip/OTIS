@@ -165,8 +165,11 @@ def detail_summary(record, peer):
         return "Cần duyệt · " + question
     if action == "reject":
         if reason == "KEEP_BUDGET_RESERVE":
-            new = (quality.get("keep_budget_v5") or quality.get("keep_budget_v3")
+            new = (quality.get("keep_budget_v6") or quality.get("keep_budget_v5") or quality.get("keep_budget_v3")
                    or quality.get("keep_budget_v2") or {})
+            # v11.16 PD-09: pose pass reason.
+            if new.get("cause") == "POSE" and new.get("anchor_name"):
+                return f"Dự phòng · Cùng tư thế, cùng khung hình với {new['anchor_name']}. Bấm Giữ để đưa về Đạt."
             # v11.15 PD-08: series pass reasons.
             if new.get("cause") == "MOMENT" and new.get("anchor_name"):
                 return f"Dự phòng · Cùng khoảnh khắc với {new['anchor_name']}. Bấm Giữ để đưa về Đạt."

@@ -140,6 +140,14 @@ def mark_committed(path, *, kind, run_id, generation, trace_id, records, setting
                  trace_id=trace_id, counts=dict(counts), assets=len(records),
                  selector_version=policy.get("delivery_selector_version", 1),
                  workflow=settings.workflow_version, **build_identity())
+            if kind == "refilter":
+                # v11.16 PD-08: a refilter runs the keep budget outside any run log; replay its
+                # stored summary here so the refilter trace carries it.
+                summary = next((row.quality_evidence.get(key) for key in ("keep_budget_summary_v6",
+                                                                          "keep_budget_summary_v5")
+                                for row in records if isinstance(row.quality_evidence.get(key), dict)), None)
+                if summary:
+                    mark("KEEP_BUDGET_SUMMARY", trace_id=trace_id, generation=generation, **summary)
     except Exception:
         # Optional diagnostics must not affect the existing transaction/signal path.
         pass

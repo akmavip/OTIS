@@ -13,6 +13,11 @@ Cues (every present cue must agree; a missing cue abstains):
 Pixels come from the analysis thumbnail already in memory, else from the V10 preview the run
 stored (read only). No source decode, no model, no DB write. Constants were calibrated by the
 offline V2 simulation on private calibration set (dup-sim-20261209) and are not settings.
+
+v11.16 (plan 2026-12-09-otis-v11-16-pose-dedupe, PD-03..PD-07, PD-11) adds, for keep budget v6
+only: pose groups inside a series (orientation, face size, DINO CLS of the subject crop from the
+pinned shared model, computed lazily on CPU), the representative check against the previous kept
+photo, and a read-only source decode when neither thumbnail nor preview exists. v5 is unchanged.
 """
 from __future__ import annotations
 
@@ -45,6 +50,19 @@ LOOKBACK = 3                # members of a series compared with a new photo
 OPEN_SERIES = 4             # recent series a new photo may join
 SHORT_SPAN_S = 15.0         # a series this short keeps one photo
 LONG_SERIES = 25            # a series with this many candidates keeps series_cap + 1
+# v11.16 PD-11 (budget v6 only; calibrated by the 2026-12-09 simulation, not settings).
+POSE_ZOOM = 1.5             # largest-face size ratio from which the shot size counts as changed
+POSE_SUBJECT = 0.65         # subject-crop DINO CLS cosine below this = another pose
+POSE_ANCHOR_SLACK = 0.10    # the first photo of a pose group may sit this far below POSE_SUBJECT
+POSE_OPEN = 4               # recent pose groups a photo may join
+POSE_LOOKBACK = 3           # last members of a pose group compared with a new photo
+REP_PHASH = 40              # representative check: near-identical by pHash ...
+REP_DINO = 0.97             # ... or by the stored DINO group embedding
+REP_FILES = 6               # only within this many files ...
+REP_SECONDS = 10.0          # ... and seconds
+REP_LOOKBACK = 3            # previous kept photos compared
+SUBJECT_SIDE = 224
+PIXEL_SIDE = 450
 
 
 @dataclass(frozen=True)
@@ -122,25 +140,27 @@ def look_from_rgb(row, rgb):
                 np.asarray(persons, np.float32) if persons else None)
 
 
-def collect_looks(rows, connection, should_cancel=None):
-    """{id(row): Look} from the in-memory thumbnail, else the stored V10 preview (read only)."""
-    from .lean_retrieval_v10 import check
-    from .shoot_evidence_v2 import _thumbnail
-    store = None
-    looks, stats = {}, Counter()
-    start = perf_counter()
-    for row in rows:
-        check(should_cancel)
+class Pixels:
+    """Oriented RGB of at most PIXEL_SIDE: the in-memory thumbnail, else the stored V10 preview (read
+    only), else, only when ``source_fallback`` (budget v6, PD-07), the source file decoded read only."""
+
+    def __init__(self, connection, source_fallback=False):
+        self.connection = connection
+        self.source_fallback = source_fallback
+        self.store = None
+
+    def fetch(self, row):
+        from .shoot_evidence_v2 import _thumbnail
         png = getattr(row, "thumbnail_png", None)
         source = "look_thumbnail"
         if not png:
-            if store is None and connection is not None:
+            if self.store is None and self.connection is not None:
                 from ..storage.v10_preview_store import V10PreviewStore
-                store = V10PreviewStore(connection, create=False)
-            if store is not None:
+                self.store = V10PreviewStore(self.connection, create=False)
+            if self.store is not None:
                 from ..storage.v10_preview_store import preview_key
                 try:
-                    png = store.get(preview_key(row))
+                    png = self.store.get(preview_key(row))
                 except Exception:
                     png = None
             source = "look_preview"
@@ -150,6 +170,27 @@ def collect_looks(rows, connection, should_cancel=None):
                 rgb = _thumbnail(SimpleNamespace(thumbnail_png=png))
             except Exception:
                 rgb = None
+        if rgb is None and self.source_fallback:
+            from ..analysis import load_rgb
+            try:
+                rgb, source = load_rgb(row.asset.path, PIXEL_SIDE), "look_source"
+            except Exception:
+                rgb = None
+        return rgb, source
+
+    def rgb(self, row):
+        return self.fetch(row)[0]
+
+
+def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False, pixels=None):
+    """{id(row): Look} from Pixels; v5 calls it without the source fallback (unchanged behaviour)."""
+    from .lean_retrieval_v10 import check
+    pixels = pixels or Pixels(connection, source_fallback)
+    looks, stats = {}, Counter()
+    start = perf_counter()
+    for row in rows:
+        check(should_cancel)
+        rgb, source = pixels.fetch(row)
         if rgb is None:
             stats["look_missing"] += 1
             continue
@@ -366,3 +407,181 @@ def select_series(c, members, fixed_ids, ranked, cap):
         else:
             kept.append(row)
             yield row, "keep", None, None
+
+
+# --- v11.16 keep budget v6: pose groups and the representative check ------------------------------
+
+def frame(row):
+    """(orientation "L"/"P" or None, largest face height as a share of the long side or None)."""
+    v = row.quality_evidence.get("variant_observation") or {}
+    size = v.get("size")
+    W, H = (size if isinstance(size, (list, tuple)) and len(size) == 2
+            else (getattr(row.asset, "width", None), getattr(row.asset, "height", None)))
+    if not (isinstance(W, (int, float)) and isinstance(H, (int, float)) and W > 0 and H > 0):
+        return None, None
+    faces = _boxes(roster(row).get("faces"))
+    return ("L" if W > H else "P"), (max(h for _, _, _, h in faces) * H / max(W, H) if faces else None)
+
+
+def subject_box(row):
+    """Union of body boxes and faces widened to head + torso, as (x0, y0, x1, y1) in the frame."""
+    r = roster(row)
+    boxes = list(_boxes(r.get("bodies")))
+    boxes += [(x - 1.5 * w, y - 0.5 * h, 4 * w, 8 * h) for x, y, w, h in _boxes(r.get("faces"))]
+    if not boxes:
+        return None
+    x0, y0 = max(0.0, min(b[0] for b in boxes)), max(0.0, min(b[1] for b in boxes))
+    x1, y1 = min(1.0, max(b[0] + b[2] for b in boxes)), min(1.0, max(b[1] + b[3] for b in boxes))
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def _open_dino():
+    """The pinned shared DINOv2 model (D002/D009); raises when it is missing or its hash differs."""
+    from ..models.pilot_assets import pilot_path, verified_pilot_file
+    from ..performance.session_factory import make_session
+    path = pilot_path("dino")
+    if not verified_pilot_file(path, "dino"):
+        raise RuntimeError("MODEL_UNAVAILABLE:dino")
+    return make_session(str(path), "dino")
+
+
+def _subject_cls(session, rgb, box):
+    from PIL import Image
+    H, W = rgb.shape[:2]
+    x0, y0, x1, y1 = box
+    left, top = int(x0 * W), int(y0 * H)
+    crop = Image.fromarray(np.ascontiguousarray(rgb, dtype=np.uint8), "RGB").crop(
+        (left, top, max(left + 2, int(x1 * W)), max(top + 2, int(y1 * H))))
+    a = np.asarray(crop.resize((SUBJECT_SIDE, SUBJECT_SIDE), Image.Resampling.BOX), np.float32) / 255.0
+    a = (a - np.asarray((.485, .456, .406), np.float32)) / np.asarray((.229, .224, .225), np.float32)
+    y, = session.run(["last_hidden_state"], {"pixel_values": np.ascontiguousarray(a.transpose(2, 0, 1)[None])})
+    v = np.asarray(y[0, 0], np.float32)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-9 else None
+
+
+class SubjectEncoder:
+    """PD-04: DINO CLS of the subject crop, lazily, one CPU session per run, cached per row."""
+
+    def __init__(self, pixels, should_cancel=None):
+        self.pixels = pixels
+        self.should_cancel = should_cancel
+        self.session = None
+        self.unavailable = False
+        self.cache = {}
+        self.stats = Counter()
+
+    def vector(self, row):
+        from .lean_retrieval_v10 import check
+        if id(row) in self.cache:
+            return self.cache[id(row)]
+        check(self.should_cancel)
+        start = perf_counter()
+        value, box = None, subject_box(row)
+        if box is not None and not self.unavailable:
+            if self.session is None:
+                try:
+                    self.session = _open_dino()
+                except Exception:
+                    self.unavailable = True
+            if self.session is not None:
+                try:
+                    rgb = self.pixels.rgb(row)
+                    value = None if rgb is None else _subject_cls(self.session, rgb, box)
+                except Exception:
+                    value = None
+        self.stats["subject_encoded" if value is not None else "subject_missing"] += 1
+        self.stats["subject_ms"] += (perf_counter() - start) * 1000
+        self.cache[id(row)] = value
+        return value
+
+
+def pose_groups(c, members, encoder, keep_orientations):
+    """PD-03: best-fit pose groups in file order; a missing cue abstains (never splits)."""
+    def sim(a, b):
+        x, y = encoder.vector(a), encoder.vector(b)
+        return None if x is None or y is None else float(x @ y)
+
+    def framing(a, b):
+        (oa, fa), (ob, fb) = frame(a), frame(b)
+        if keep_orientations and oa and ob and oa != ob:
+            return False
+        return not (fa and fb and max(fa, fb) / min(fa, fb) >= POSE_ZOOM)
+
+    def fits(group, row):
+        if not (framing(group[0], row) and framing(group[-1], row)):
+            return None
+        sims = [s for s in (sim(m, row) for m in group[-POSE_LOOKBACK:]) if s is not None]
+        if not sims:
+            return 0.0
+        anchor = sim(group[0], row)
+        if max(sims) < POSE_SUBJECT or (anchor is not None and anchor < POSE_SUBJECT - POSE_ANCHOR_SLACK):
+            return None
+        return max(sims)
+
+    groups = []
+    for row in sorted(members, key=lambda r: c.position[id(r)]):
+        scored = [(f, g) for g in groups[-POSE_OPEN:] for f in (fits(g, row),) if f is not None]
+        if scored:
+            max(scored, key=lambda t: t[0])[1].append(row)
+        else:
+            groups.append([row])
+    return groups
+
+
+def select_pose(c, members, groups, fixed_ids, ranked, pose_cap, moment_scope):
+    """PD-05: yield (row, role, cause, anchor, pose_index) for the free members of one series."""
+    index = {id(r): gi for gi, g in enumerate(groups) for r in g}
+    by_group = {gi: [r for r in g if id(r) in fixed_ids] for gi, g in enumerate(groups)}
+    series_kept = [r for r in members if id(r) in fixed_ids]
+    own = [r for r in members if id(r) not in fixed_ids]
+    for row in (ranked(own) if own else []):
+        gi = index[id(row)]
+        pool = series_kept if moment_scope == "series" else by_group[gi]
+        moment = next((k for k in pool if same_moment(c, k, row)), None)
+        if moment is not None:
+            yield row, "reserve", "MOMENT", moment, gi
+        elif len(by_group[gi]) >= pose_cap:
+            yield row, "reserve", "POSE", by_group[gi][0], gi
+        else:
+            by_group[gi].append(row)
+            series_kept.append(row)
+            yield row, "keep", None, None, gi
+
+
+def near_identical(c, a, b):
+    dn = abs(c.position[id(b)] - c.position[id(a)])
+    ta, tb = c.time(a), c.time(b)
+    if dn > REP_FILES or (ta is not None and tb is not None and abs(tb - ta) > REP_SECONDS):
+        return False
+    h, d = c.phash(a, b), c.dino(a, b)
+    return (h is not None and h <= REP_PHASH) or (d is not None and d >= REP_DINO)
+
+
+def representative_check(c, kept, fixed_ids, group_of, ranked):
+    """PD-06: each kept photo against the previous kept ones; returns [(loser, replacement|None, winner)].
+    A fixed (protected/table) photo never loses; the loser's pose group offers a replacement that is
+    not near-identical to any kept photo."""
+    order = sorted(kept, key=lambda r: c.position[id(r)])
+    alive = {id(r): r for r in order}
+    out = []
+    for i, b in enumerate(order):
+        if id(b) not in alive:
+            continue
+        prev = [a for a in order[max(0, i - REP_LOOKBACK):i] if id(a) in alive and near_identical(c, a, b)]
+        if not prev:
+            continue
+        a = prev[-1]
+        if id(a) in fixed_ids and id(b) in fixed_ids:
+            continue
+        win, lose = (a, b) if ranked([a, b])[0] is a else (b, a)
+        if id(lose) in fixed_ids:
+            win, lose = lose, win
+        del alive[id(lose)]
+        spare = [r for r in group_of(lose) if r is not lose and id(r) not in alive and id(r) not in fixed_ids]
+        replacement = next((r for r in (ranked(spare) if spare else [])
+                            if not any(near_identical(c, k, r) for k in alive.values())), None)
+        if replacement is not None:
+            alive[id(replacement)] = replacement
+        out.append((lose, replacement, win))
+    return out

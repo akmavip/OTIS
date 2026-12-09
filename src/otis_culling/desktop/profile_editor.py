@@ -20,7 +20,8 @@ from ..otis_profiles import (
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
-                               KEEP_BUDGET_DEFAULTS_V4, KEEP_BUDGET_DEFAULTS_V5, SHOOT_DEFAULTS,
+                               KEEP_BUDGET_DEFAULTS_V4, KEEP_BUDGET_DEFAULTS_V5, KEEP_BUDGET_DEFAULTS_V6,
+                               SHOOT_DEFAULTS,
                                validate_decision_policy)
 
 DELIVERY_FIELDS = {
@@ -56,8 +57,20 @@ KEEP_BUDGET_FIELDS = {
     "session_cap": ("Tối đa Đạt mỗi phiên tạo dáng", 1, 20, " ảnh"),
     # v11.15 PD-09: series cap (budget v5 only).
     "series_cap": ("Tối đa Đạt mỗi series", 1, 5, " ảnh"),
+    # v11.16 PD-10: pose cap (budget v6 only).
+    "pose_cap": ("Số ảnh giữ mỗi tư thế", 1, 3, " ảnh"),
 }
-BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4, **KEEP_BUDGET_DEFAULTS_V5}
+BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4, **KEEP_BUDGET_DEFAULTS_V5,
+                         **KEEP_BUDGET_DEFAULTS_V6}
+# v11.16 PD-10: the two non-numeric v6 options.
+MOMENT_SCOPE_LABEL = "Phạm vi cùng khoảnh khắc"
+MOMENT_SCOPE_CHOICES = (("Cả series", "series"), ("Trong cùng tư thế", "pose"))
+ORIENTATION_LABEL = "Giữ cả ảnh ngang và dọc"
+BUDGET_TOOLTIP_V6 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo thời gian và tên ảnh được gom thành series. "
+                     "Trong mỗi series, mỗi tư thế/khung hình khác hẳn (cỡ cảnh đổi từ 1,5 lần, dáng người/tay "
+                     "đổi rõ, ảnh ngang/dọc nếu bật) giữ số ảnh đã đặt; ảnh cùng khoảnh khắc giữ 1. Ảnh Đạt gần "
+                     "như giống hệt ảnh Đạt ngay trước nó cũng vào Dự phòng. Ảnh giữ tay được bảo vệ. "
+                     "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.")
 # v11.15 PD-06/PD-09: in budget v5 the ceiling only warns.
 WARNING_CEILING_LABEL = "Trần đầu ra (cảnh báo)"
 BUDGET_TOOLTIP_V5 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo thời gian và tên ảnh được gom thành series "
@@ -95,10 +108,16 @@ GuardedSlider = _focus_wheel(QSlider)
 def keep_budget_lines(options):
     if not options:
         return []
-    warn = options.get("version") == 5
-    return ["Ngân sách giữ ảnh: " + ("Bật" if options["enabled"] else "Tắt")] + [
+    warn = options.get("version") in (5, 6)
+    lines = ["Ngân sách giữ ảnh: " + ("Bật" if options["enabled"] else "Tắt")] + [
         f"{WARNING_CEILING_LABEL if warn and key == 'target_max_percent' else label}: {options[key]}{unit}"
         for key, (label, _, __, unit) in KEEP_BUDGET_FIELDS.items() if key in options]
+    if "moment_scope" in options:
+        lines.append(f"{MOMENT_SCOPE_LABEL}: " + dict((v, k) for k, v in MOMENT_SCOPE_CHOICES).get(
+            options["moment_scope"], options["moment_scope"]))
+    if "keep_orientations" in options:
+        lines.append(f"{ORIENTATION_LABEL}: " + ("Bật" if options["keep_orientations"] else "Tắt"))
+    return lines
 
 
 def delivery_lines(options, shoot=None, *, budget=None, v10=False):
@@ -489,6 +508,15 @@ class ProfileEditor(QDialog):
             spin.setSuffix(unit)
             self.keep_budget_inputs[key] = spin
             form.addRow(label, spin)
+        self.moment_scope = GuardedComboBox()
+        for text, value in MOMENT_SCOPE_CHOICES:
+            self.moment_scope.addItem(text, value)
+        self.moment_scope.setToolTip("Cả series: ảnh cùng khoảnh khắc với bất kỳ ảnh đã giữ nào trong series vào "
+                                     "Dự phòng (lọc trùng mạnh). Trong cùng tư thế: chỉ so trong cùng tư thế "
+                                     "(giữ nhiều tư thế hơn, loạt chụp nhanh dễ lọt trùng).")
+        form.addRow(MOMENT_SCOPE_LABEL, self.moment_scope)
+        self.keep_orientations = QCheckBox("Bật")
+        form.addRow(ORIENTATION_LABEL, self.keep_orientations)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -540,6 +568,8 @@ class ProfileEditor(QDialog):
         for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values(),*self.keep_budget_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
         self.keep_budget_enabled.toggled.connect(self.update_diff)
+        self.moment_scope.currentIndexChanged.connect(self.update_diff)
+        self.keep_orientations.toggled.connect(self.update_diff)
         for w in self.inputs.values():
             signal = (w.currentIndexChanged if isinstance(w,QComboBox) else
                       w.toggled if isinstance(w,QCheckBox) else w.valueChanged)
@@ -604,14 +634,20 @@ class ProfileEditor(QDialog):
         budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
         self.keep_budget_enabled.setChecked(budget["enabled"])
         self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
-        warn = budget.get("version") == 5
+        warn = budget.get("version") in (5, 6)
         for key, spin in self.keep_budget_inputs.items():
             spin.setValue(budget.get(key, BUDGET_FIELD_DEFAULTS[key]))
             self.delivery_form.setRowVisible(spin, budget_scope and key in budget)
+        scope_index = self.moment_scope.findData(budget.get("moment_scope", KEEP_BUDGET_DEFAULTS_V6["moment_scope"]))
+        self.moment_scope.setCurrentIndex(max(0, scope_index))
+        self.delivery_form.setRowVisible(self.moment_scope, budget_scope and "moment_scope" in budget)
+        self.keep_orientations.setChecked(budget.get("keep_orientations", KEEP_BUDGET_DEFAULTS_V6["keep_orientations"]))
+        self.delivery_form.setRowVisible(self.keep_orientations, budget_scope and "keep_orientations" in budget)
         ceiling = self.delivery_form.labelForField(self.keep_budget_inputs["target_max_percent"])
         if ceiling is not None:
             ceiling.setText(WARNING_CEILING_LABEL if warn else KEEP_BUDGET_FIELDS["target_max_percent"][0])
-        self.keep_budget_enabled.setToolTip(BUDGET_TOOLTIP_V5 if warn else self.budget_tooltip_v3)
+        self.keep_budget_enabled.setToolTip({5: BUDGET_TOOLTIP_V5, 6: BUDGET_TOOLTIP_V6}.get(
+            budget.get("version"), self.budget_tooltip_v3))
         if budget_scope:
             self.shoot_reference.setText(
                 "Áp dụng bằng Ngân sách giữ ảnh bên dưới (25–30% chỉ cảnh báo; ảnh trùng vào Dự phòng)" if warn else
@@ -668,9 +704,13 @@ class ProfileEditor(QDialog):
         if "keep_budget" in snapshot:
             old_budget = snapshot["keep_budget"]
             snapshot["keep_budget"] = dict(
-                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4, 5) else {},
+                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4, 5, 6) else {},
                 enabled=self.keep_budget_enabled.isChecked(),
                 **{k: w.value() for k, w in self.keep_budget_inputs.items() if k in old_budget})
+            if "moment_scope" in old_budget:
+                snapshot["keep_budget"]["moment_scope"] = self.moment_scope.currentData()
+            if "keep_orientations" in old_budget:
+                snapshot["keep_budget"]["keep_orientations"] = self.keep_orientations.isChecked()
         if self.v9_compact.isEnabled():
             if self.v9_compact.isChecked():
                 snapshot["v9_recipe_version"] = 1
@@ -771,7 +811,8 @@ class ProfileEditor(QDialog):
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         if "keep_budget" in self.original:
             snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3,
-                                            4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5}.get(
+                                            4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5,
+                                            6: KEEP_BUDGET_DEFAULTS_V6}.get(
                 self.original["keep_budget"].get("version"), KEEP_BUDGET_DEFAULTS))
         self.fill(snapshot)
 

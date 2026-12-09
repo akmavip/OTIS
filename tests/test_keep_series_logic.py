@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from otis_culling.core import PhotoDecision, policy_disposition
 from otis_culling.culling import keep_budget as kb
 from otis_culling.culling import keep_series as ks
-from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V5, SettingsValidationError,
+from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V5, KEEP_BUDGET_DEFAULTS_V6, SettingsValidationError,
                                           validate_keep_budget_options)
 
 PROFILE = {"id": "otis", "mode": "less_review", "policy_version": 1,
@@ -108,7 +108,7 @@ def _table(db, name, payload):
     db.execute(f"INSERT INTO {name} VALUES(1,?)", (json.dumps(payload),))
 
 
-def test_factory_v5_seeds_from_v4():
+def test_factory_v5_seeds_from_v4():   # factory is v6 since v11.16 (PD-02)
     import json
     from otis_culling.domain.settings import validate_decision_policy
     from otis_culling.otis_profiles import FACTORY
@@ -116,17 +116,17 @@ def test_factory_v5_seeds_from_v4():
     v4 = {"version": 4, "enabled": False, "target_max_percent": 40, "target_min_percent": 20, "session_cap": 1}
     _table(db, "factory_keep_budget_v4", v4)
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 5, "enabled": False, "target_max_percent": 40,
-                                   "target_min_percent": 20, "series_cap": 2}        # session_cap not carried
+    assert snap["keep_budget"] == dict(KEEP_BUDGET_DEFAULTS_V6, enabled=False, target_max_percent=40,
+                                       target_min_percent=20)                  # session_cap not carried
     validate_decision_policy(snap)
-    store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], series_cap=3)), expected=snap)
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"]["series_cap"] == 3
+    store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], pose_cap=3)), expected=snap)
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"]["pose_cap"] == 3
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v4").fetchone()[0]) == v4   # N4
     snap = store.snapshot(FACTORY, "less_review")
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v4)), expected=snap)
     _, store = _store()
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V5
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V6
 
 
 # --- Task 2: series rules ---------------------------------------------------------------------

@@ -192,19 +192,29 @@ KEEP_BUDGET_DEFAULTS_V4 = dict(KEEP_BUDGET_DEFAULTS_V3, version=4, session_cap=6
 # v11.15 keep budget v5 (plan 2026-12-09-otis-v11-15-series-dedupe, PD-01): series pass
 # (culling/keep_series.py); series_cap 1-5. Ceiling and lower mark are warnings only (PD-06).
 KEEP_BUDGET_DEFAULTS_V5 = dict(KEEP_BUDGET_DEFAULTS_V3, version=5, series_cap=2)
+# v11.16 keep budget v6 (plan 2026-12-09-otis-v11-16-pose-dedupe, PD-01): v5 series, then one keep per
+# pose/framing (pose_cap 1-3); moment rule scope "series" (as v5) or "pose"; landscape/portrait apart.
+MOMENT_SCOPES = ("series", "pose")
+KEEP_BUDGET_DEFAULTS_V6 = dict(KEEP_BUDGET_DEFAULTS_V3, version=6, pose_cap=1, moment_scope="series",
+                               keep_orientations=True)
 
 
 def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
     if isinstance(options, Mapping) and "version" in options:
         version = options["version"]
-        shape = ({4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5}.get(version, KEEP_BUDGET_DEFAULTS_V2)
-                 if type(version) is int else KEEP_BUDGET_DEFAULTS_V2)
-        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5)):
+        shape = ({4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5, 6: KEEP_BUDGET_DEFAULTS_V6}.get(
+                     version, KEEP_BUDGET_DEFAULTS_V2) if type(version) is int else KEEP_BUDGET_DEFAULTS_V2)
+        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5, 6)):
             raise SettingsValidationError("INVALID_SETTING:keep_budget")
         if version == 4:
             _require_integer("keep_budget.session_cap", options["session_cap"], 1, 20)
         if version == 5:
             _require_integer("keep_budget.series_cap", options["series_cap"], 1, 5)
+        if version == 6:
+            _require_integer("keep_budget.pose_cap", options["pose_cap"], 1, 3)
+            _require_bool("keep_budget.keep_orientations", options["keep_orientations"])
+            if options["moment_scope"] not in MOMENT_SCOPES or type(options["moment_scope"]) is not str:
+                raise SettingsValidationError("INVALID_SETTING:keep_budget.moment_scope")
         _require_bool("keep_budget.enabled", options["enabled"])
         _require_integer("keep_budget.target_max_percent", options["target_max_percent"], 5, 100)
         _require_integer("keep_budget.target_min_percent", options["target_min_percent"], 1, 100)

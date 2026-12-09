@@ -35,6 +35,8 @@ KEY3 = "keep_budget_v3"
 SUMMARY_KEY3 = "keep_budget_summary_v3"
 KEY5 = "keep_budget_v5"
 SUMMARY_KEY5 = "keep_budget_summary_v5"
+KEY6 = "keep_budget_v6"
+SUMMARY_KEY6 = "keep_budget_summary_v6"
 REASON = "KEEP_BUDGET_RESERVE"
 BACKGROUND_BREAK = 80.0      # mean-RGB distance; p95 of consecutive frames on the 576 calibration set
 SUBJECT_PERSIST = 2          # frames a new subject count must hold before it starts a series
@@ -60,7 +62,7 @@ def budget_options(policy):
 
 
 def clear_keep_budget(record):
-    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2, KEY3, SUMMARY_KEY3, KEY5, SUMMARY_KEY5):
+    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2, KEY3, SUMMARY_KEY3, KEY5, SUMMARY_KEY5, KEY6, SUMMARY_KEY6):
         record.quality_evidence.pop(key, None)
 
 
@@ -69,7 +71,7 @@ def is_reserve(decision, quality):
         return False
     return any(isinstance(m, dict) and m.get("version") == v and m.get("role") == "reserve"
                for m, v in ((quality.get(KEY), 1), (quality.get(KEY2), 2), (quality.get(KEY3), 3),
-                            (quality.get(KEY5), 5)))
+                            (quality.get(KEY5), 5), (quality.get(KEY6), 6)))
 
 
 def _id(row):
@@ -173,13 +175,16 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     """
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
-    touched = {id(row) for row in records if any(k in row.quality_evidence for k in (KEY, KEY2, KEY3, KEY5))}
+    touched = {id(row) for row in records if any(k in row.quality_evidence for k in (KEY, KEY2, KEY3, KEY5, KEY6))}
     for row in records:
         clear_keep_budget(row)
     options = budget_options(getattr(settings, "decision_policy", None))
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
+    if options.get("version") == 6:
+        return _apply_v6(records, settings, options, touched, should_cancel, rank or _default_rank,
+                         identity=identity)
     if options.get("version") == 5:
         return _apply_v5(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
@@ -671,8 +676,119 @@ def _apply_v5(records, settings, options, touched, should_cancel, rank, identity
     return summary
 
 
+def _apply_v6(records, settings, options, touched, should_cancel, rank, identity=None):
+    """v11.16 PD-03..PD-09: v5 protected + tables + series, then pose groups and the representative
+    check. Ceiling and lower mark only warn (as v5)."""
+    from ..core import policy_disposition
+    from . import keep_series as ks
+    from .lean_retrieval_v10 import check
+
+    def mark(role, cause=None, signal=None, anchor=None, series_id=None, pose_id=None):
+        marker = _marker2(role, cause, signal, anchor, version=6)
+        marker.update(series_id=series_id, pose_id=pose_id)
+        return marker
+    start = perf_counter()
+    total = len(records)
+    cache = {"hash": {}, "layout": {}}
+    stats = Counter()
+    candidates = [r for r in records if r.quality_evidence.get("policy_result")
+                  and policy_disposition(r.status, r.decision, r.quality_evidence)[0] == "keep"]
+    hard = [r for r in candidates if r.decision.override is True or r.quality_evidence.get("merge_protected")]
+    hard_ids = {id(r) for r in hard}
+    table = [r for r in candidates if id(r) not in hard_ids
+             and any(k in r.quality_evidence for k in PROTECTED_KEYS)]
+    table_ids = {id(r) for r in table}
+    free = [r for r in candidates if id(r) not in hard_ids and id(r) not in table_ids]
+    for row in hard:
+        row.quality_evidence[KEY6] = mark("protected")
+    table_kept = []
+    for members in _components(table, TABLE_WINDOW_S, lambda a, b: _table_link(a, b, cache), should_cancel):
+        check(should_cancel)
+        kept = []
+        for row, anchor, _ in _greedy(_ranked(members, settings, rank), kept,
+                                      lambda k, r: "TABLE" if _table_link(k, r, cache) else None):
+            row.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "TABLE", anchor)
+            stats["reserved_table"] += 1
+        for row in kept:
+            row.quality_evidence[KEY6] = mark("table")
+        table_kept += kept
+    fixed = hard + table_kept
+    fixed_ids = {id(r) for r in fixed}
+    pool = free + fixed
+    connection = getattr(identity, "connection", None)
+    pixels = ks.Pixels(connection, source_fallback=True)
+    looks, look_stats = ks.collect_looks(pool, connection, should_cancel, pixels=pixels)
+    faces, face_stats = ks.collect_faces(pool, connection, should_cancel)
+    series_start = perf_counter()
+    cues = ks.Cues(records, looks, faces)
+    encoder = ks.SubjectEncoder(pixels, should_cancel)
+    ranked = lambda rows: _ranked(rows, settings, rank)
+    series = ks.build_series(cues, pool, should_cancel)
+    group_of, kept_rows, pose_total = {}, [], 0
+    for number, members in enumerate(series, 1):
+        check(should_cancel)
+        sid = f"ks-{number:04d}"
+        groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"])
+        pose_total += len(groups)
+        for gi, group in enumerate(groups):
+            for row in group:
+                group_of[id(row)] = (group, sid, f"{sid}-p{gi + 1}")
+                if id(row) in fixed_ids:
+                    row.quality_evidence[KEY6].update(series_id=sid, pose_id=f"{sid}-p{gi + 1}")
+                    kept_rows.append(row)
+        for row, role, cause, anchor, gi in ks.select_pose(cues, members, groups, fixed_ids, ranked,
+                                                          options["pose_cap"], options["moment_scope"]):
+            row.quality_evidence[KEY6] = mark(role, cause, None, anchor, sid, f"{sid}-p{gi + 1}")
+            if role == "reserve":
+                stats["reserved_" + cause.lower()] += 1
+            else:
+                kept_rows.append(row)
+    rep_start = perf_counter()
+    swaps = ks.representative_check(cues, kept_rows, fixed_ids, lambda r: group_of[id(r)][0], ranked)
+    for lose, replacement, win in swaps:
+        _, sid, pid = group_of[id(lose)]
+        lose.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE", win, sid, pid)
+        if replacement is not None:
+            _, rsid, rpid = group_of[id(replacement)]
+            replacement.quality_evidence[KEY6] = mark("keep", None, None, None, rsid, rpid)
+            stats["rep_swapped"] += 1
+        else:
+            stats["rep_reserved"] += 1
+    rep_ms = round((perf_counter() - rep_start) * 1000, 2)
+    keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
+    limit = floor(total * options["target_max_percent"] / 100)
+    subject = encoder.stats
+    summary = dict(version=6, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+                   reserved_table=stats["reserved_table"], series=len(series),
+                   multi_series=sum(len(s) > 1 for s in series),
+                   largest_series=max((len(s) for s in series), default=0), pose_groups=pose_total,
+                   reserved_moment=stats["reserved_moment"], reserved_pose=stats["reserved_pose"],
+                   rep_swapped=stats["rep_swapped"], rep_reserved=stats["rep_reserved"],
+                   look_thumbnail=look_stats["look_thumbnail"], look_preview=look_stats["look_preview"],
+                   look_source=look_stats["look_source"], look_missing=look_stats["look_missing"],
+                   subject_encoded=subject["subject_encoded"], subject_missing=subject["subject_missing"],
+                   identity_frames=face_stats["identity_frames"],
+                   identity_cache_hits=face_stats["identity_cache_hits"],
+                   identity_missing=face_stats["identity_missing"], pose_cap=options["pose_cap"],
+                   moment_scope=options["moment_scope"], keep_orientations=options["keep_orientations"],
+                   keep_before=len(candidates), keep_after=keep_after, denominator=total, limit=limit,
+                   target_min=options["target_min_percent"], target_max=options["target_max_percent"],
+                   over_ceiling=keep_after > limit,
+                   below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
+                   look_ms=look_stats["look_ms"], subject_ms=round(subject["subject_ms"], 2),
+                   series_ms=round((rep_start - series_start) * 1000, 2), rep_ms=rep_ms,
+                   elapsed_ms=round((perf_counter() - start) * 1000, 2))
+    _sync_final([row for row in records if id(row) in touched or KEY6 in row.quality_evidence])
+    if records:
+        records[0].quality_evidence[SUMMARY_KEY6] = summary
+    from ..diagnostics import timing
+    timing.mark("KEEP_BUDGET_SUMMARY", **summary)
+    return summary
+
+
 def budget_status(records):
-    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY5, SUMMARY_KEY3, SUMMARY_KEY2, SUMMARY_KEY)
+    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY6, SUMMARY_KEY5, SUMMARY_KEY3, SUMMARY_KEY2,
+                                                            SUMMARY_KEY)
                     for r in records
                     if r.quality_evidence.get(key)), None)
     if not summary or not summary.get("denominator"):
@@ -685,7 +801,7 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += {5: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
+        text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
                  3: " · vượt trần (còn ảnh không thể cắt)"}.get(summary.get("version"), " · vượt trần do phủ loạt")
     if summary.get("below_min"):
         text += " · dưới mốc"
