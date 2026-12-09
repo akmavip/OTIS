@@ -293,6 +293,10 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
             raise SettingsValidationError("INVALID_SETTING:shoot_enabled_mirror")
     elif "shoot_options" in policy:
         raise SettingsValidationError("INVALID_SETTING:delivery_selector_version")
+    if "cautious_review_version" in policy:   # v11.19 T2: only the factory Ít duyệt pipeline
+        if (type(policy["cautious_review_version"]) is not int or policy["cautious_review_version"] != 1
+                or policy.get("delivery_selector_version") != 4):
+            raise SettingsValidationError("INVALID_SETTING:cautious_review_version")
     if "keep_budget" in policy:
         if policy.get("delivery_selector_version") != 4:
             raise SettingsValidationError("INVALID_SETTING:keep_budget_scope")

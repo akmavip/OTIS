@@ -248,7 +248,24 @@ def valid_delivery_proof_v4(asset_id,delivery,base_reason):
     return sources=={asset_id,*spares}
 
 
+# v11.19 T2: defects that Ít duyệt rejects by itself; aligned Thận trọng sends them to Duyệt.
+CAUTIOUS_DEFECTS = frozenset({"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER",
+                              "POSSIBLE_OUTSIDER"})
+CAUTIOUS_POSE_REVIEW = "CAUTIOUS_POSE_REVIEW"
+
+
 def policy_disposition(status, decision, quality):
+    action, reason = _policy_disposition_budgeted(status, decision, quality)
+    if (action == "reject" and decision.override is None and not quality.get("merge_protected")
+            and quality.get("policy_result", {}).get("profile", {}).get("cautious_review_version") == 1):
+        if reason in CAUTIOUS_DEFECTS:
+            return "review", reason
+        if reason == "KEEP_BUDGET_RESERVE" and (quality.get("keep_budget_v6") or {}).get("cause") == "POSE":
+            return "review", CAUTIOUS_POSE_REVIEW
+    return action, reason
+
+
+def _policy_disposition_budgeted(status, decision, quality):
     action, reason = _policy_disposition_base(status, decision, quality)
     action, reason = _table_coverage_disposition(action, reason, decision, quality)
     # v11.8 keep budget: a recorded surplus keep becomes "Dự phòng". Manual and

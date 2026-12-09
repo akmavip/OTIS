@@ -250,7 +250,8 @@ def policy_explanation(record):
         lines.append("Đã giữ " + delivery.get("replacement_name",""))
     if reason == "COMPACT_SHOOT":
         lines.append("Đã giữ " + record.quality_evidence.get("burst_v3",{}).get("replacement_name",""))
-    profile_info = [profile.get("name"), MODE_LABELS.get(profile.get("mode"))]
+    from ..otis_profiles import mode_key
+    profile_info = [profile.get("name"), MODE_LABELS.get(mode_key(profile))]
     if profile.get("version") is not None:
         profile_info.append(f"v{profile['version']}")
     if parts := list(filter(None, profile_info)):

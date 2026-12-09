@@ -7,8 +7,13 @@ from uuid import uuid4
 from .storage.transactions import atomic_write
 
 FACTORY = "otis"
-MODES = {"automatic": "Tự động", "less_review": "Ít duyệt", "cautious": "Thận trọng"}
-MODE_LABELS = {**MODES, "standard": "Lọc tiêu chuẩn"}
+# v11.19 T2 (OD-2a): "Tự động" is merged into Ít duyệt and no longer offered; old runs and Gu
+# with mode "automatic" still open and refilter with their own rules (label kept below).
+MODES = {"less_review": "Ít duyệt", "cautious": "Thận trọng"}
+MODE_LABELS = {"automatic": "Tự động", **MODES, "standard": "Lọc tiêu chuẩn"}
+# v11.19 T2: the factory Thận trọng runs the Ít duyệt pipeline (snapshot mode "less_review", so
+# every Ít duyệt gate and proof applies) and differs only in the final step (core.policy_disposition).
+CAUTIOUS_REVIEW_VERSION = 1
 ALL_MODES = ("automatic", "less_review", "cautious", "standard")
 ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
            "technical": "Chưa đo được"}
@@ -52,6 +57,12 @@ def policy_schema(policy):
 def less_review_v7(policy):
     recipe = (policy or {}).get("less_review_policy_version", 0)
     return type(recipe) is int and recipe == 1 and policy_schema(policy) == 1 and policy.get("mode") == "less_review"
+
+
+def mode_key(policy):
+    """The mode the photographer chose: aligned Thận trọng is stored as an Ít duyệt snapshot."""
+    policy = policy or {}
+    return "cautious" if policy.get("cautious_review_version") == CAUTIOUS_REVIEW_VERSION else policy.get("mode")
 
 
 def compact_cap(policy):
@@ -285,6 +296,12 @@ class ProfileStore:
             self.db.execute("INSERT OR REPLACE INTO decision_profile_default VALUES(1,?,?)", (identifier, mode))
 
     def snapshot(self, identifier, mode, *, selector_version=None):
+        if identifier == FACTORY and mode == "cautious" and self.enable_shoot_v4 and selector_version in (None, 4):
+            # v11.19 T2: Thận trọng = the Ít duyệt pipeline + a review-biased final step.
+            snapshot = self.snapshot(FACTORY, "less_review", selector_version=4)
+            if snapshot.get("delivery_selector_version") == 4:
+                snapshot["cautious_review_version"] = CAUTIOUS_REVIEW_VERSION
+                return snapshot
         snapshot = factory_snapshot(mode)
         requested = (4 if self.enable_shoot_v4 else 3 if self.enable_shoot_v3 else 2 if self.enable_shoot_v2 else 1) if selector_version is None else selector_version
         if type(requested) is not int or requested not in (1, 2, 3, 4):
@@ -410,6 +427,10 @@ class ProfileStore:
         """The only editable fields on the protected factory Less Review profile."""
         from .domain.settings import validate_decision_policy
         validate_decision_policy(draft)
+        # v11.19 T2: Thận trọng shares the factory options; its marker is not an editable field.
+        draft = {k: v for k, v in draft.items() if k != "cautious_review_version"}
+        if expected is not None:
+            expected = {k: v for k, v in expected.items() if k != "cautious_review_version"}
         options = delivery_options(draft)
         if options is None:
             raise ValueError("INVALID_SETTING:delivery_scope")

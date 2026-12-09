@@ -339,6 +339,8 @@ def evaluate(record, settings):
     if "less_review_policy_version" in policy:
         profile["less_review_policy_version"] = policy["less_review_policy_version"]
         profile["representative_strategy"] = params.get("representative", "quality")
+    if policy.get("cautious_review_version") == 1:   # v11.19 T2
+        profile["cautious_review_version"] = 1
     if policy.get("v9_recipe_version") == 1:
         profile["v9_recipe_version"] = 1
         profile["compact_shoot_cap"] = compact_cap(policy)

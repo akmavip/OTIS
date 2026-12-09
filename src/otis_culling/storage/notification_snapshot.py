@@ -1,7 +1,7 @@
 """Additive, per-event result snapshots; no dependency on GUI or the live run."""
 import json
 
-from ..otis_profiles import MODE_LABELS
+from ..otis_profiles import MODE_LABELS, mode_key
 from .transactions import atomic_write
 
 _FIELDS = ("job_id", "kind", "status", "dest", "run_id", "diagnostic", "copied", "created_utc")
@@ -46,7 +46,7 @@ def result_snapshot(entry, settings, *, elapsed_s=None, folder=None):
     policy = policy if isinstance(policy, dict) else {}
     return _validated(dict(total=entry.total, kept=entry.kept, review=entry.review_count,
                            rejected=entry.rejected, name=policy.get("name"),
-                           mode=policy.get("mode"), version=policy.get("version"),
+                           mode=mode_key(policy), version=policy.get("version"),
                            elapsed_s=elapsed_s, folder=folder))
 
 

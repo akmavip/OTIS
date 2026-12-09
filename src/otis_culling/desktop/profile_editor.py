@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
-    compact_cap, factory_snapshot, less_review_v7, policy_schema, rule_actions, snapshot_settings,
+    compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
     factory_delivery_only, delivery_options,
 )
 from ..storage.transactions import atomic_write
@@ -273,7 +273,7 @@ class ProfileController:
         # Standard was not selectable in V7. Retain it only for a saved selection.
         self.modes = {**MODES, "standard": "Tiêu chuẩn"} if self.mode == "standard" else MODES
         if self.mode not in self.modes:
-            self.mode = "automatic"
+            self.mode = "less_review"   # v11.19 T2: a saved "Tự động" selection opens as Ít duyệt
         self.profile_box = QComboBox()
         self.profile_box.setAccessibleName("Gu lọc cho lần phân tích")
         self.mode_box = combo(self.modes)
@@ -305,7 +305,7 @@ class ProfileController:
     def _policy_label(policy):
         if not policy:
             return "Phiên cũ · Không xác định Gu"
-        mode = policy.get("mode")
+        mode = mode_key(policy)
         return f"{policy.get('name', 'Không xác định Gu')} · {MODE_LABELS.get(mode, mode or 'Không xác định')}"
 
     def update_status(self):

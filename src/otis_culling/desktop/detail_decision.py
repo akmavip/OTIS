@@ -105,6 +105,9 @@ _QUESTIONS = {
     "DARK_IMAGE": "Chủ thể có đủ sáng để giao?",
     "TILT_WARNING": "Góc nghiêng có phù hợp với bố cục?",
     "POSSIBLE_OUTSIDER": "Người tách khỏi nhóm có thuộc cảnh chụp?",
+    "EDGE_INTRUDER": "Người hoặc tay lọt mép khung có làm hỏng ảnh?",
+    "MOTION_BLUR": "Ảnh có rung / nhòe quá mức để giao?",
+    "CAUTIOUS_POSE_REVIEW": "Cùng tư thế với ảnh đã giữ nhưng khác khoảnh khắc. Có giữ thêm tấm này?",
 }
 
 

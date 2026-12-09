@@ -2805,11 +2805,11 @@ class MainWindow(QMainWindow):
         self.open_photo(asset_id)
 
     def _run_source_line(self):
-        from .otis_profiles import MODE_LABELS
+        from .otis_profiles import MODE_LABELS, mode_key
         folder = self.source_folder or self.raw_folder
         policy = self.settings.decision_policy or {}
         parts = [folder.name if folder is not None else "",
-                 policy.get("name") or "", MODE_LABELS.get(policy.get("mode"), ""),
+                 policy.get("name") or "", MODE_LABELS.get(mode_key(policy), ""),
                  self.mode.currentText()]
         return " · ".join(part for part in parts if part)
 

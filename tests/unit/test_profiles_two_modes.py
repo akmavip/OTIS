@@ -7,7 +7,8 @@ from otis_culling.otis_profiles import (ALL_MODES, MODE_LABELS, MODES, PARAMS, R
 
 
 def test_three_visible_modes_and_new_params():
-    assert list(MODES) == ["automatic", "less_review", "cautious"]
+    assert list(MODES) == ["less_review", "cautious"]   # v11.19 T2: Tự động merged into Ít duyệt
+    assert MODE_LABELS["automatic"] == "Tự động" and "automatic" in ALL_MODES
     assert MODE_LABELS["cautious"] == "Thận trọng" and "cautious" in ALL_MODES
     assert PARAMS["review_quota_percent"] == 10 and PARAMS["burst_gap_s"] == 2.0
     assert PARAMS["keep_wide_and_close"] is False and PARAMS["allow_group_turned_away"] is True
