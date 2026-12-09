@@ -13,6 +13,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D006, D009–D016 (D007 chỉ mask hiển thị
 - [x] G4 Build DEV: BUILD_PASS (receipt bên dưới).
 - [ ] G5 Owner GUI + log lượt dừng.
   - Lượt 1 (EXE `54f72f8`, 17:21): chủ báo kẹt 0/576 và thẻ tiến độ xấu → chẩn đoán + sửa `eadc183`, build lại (receipt G4b).
+  - Lượt 2 (EXE `eadc183`): chủ yêu cầu thẻ dọc + đèn 3 màu, chữ to, đưa tốc độ/còn lại vào giữa; ẩn dải "Đã lưu kết quả 100%" sau khi xong; đổi nhãn Lỗi → Bỏ. Sửa `b83cfcf`, build lại (receipt G4c). Ý 1 và ý 4 chuyển sang plan v11.19.
 
 Statuses: CODE_COMPLETE (trừ PD-13 có điều kiện) · TARGETED_LOGIC_PASS · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
@@ -38,6 +39,8 @@ Statuses: CODE_COMPLETE (trừ PD-13 có điều kiện) · TARGETED_LOGIC_PASS 
   - Nguyên nhân: `stream_analysis.analyze_stream` đặt `stable = asset.media_type != "RAW" or mode == RAW_ONLY`, nên ở JPG + RAW mọi RAW bị giữ lại, không phát `on_sample` cho tới bước manifest cuối. UI đứng 0/576. Hành vi có từ trước v11.18; v11.18 chỉ làm lộ ra vì double-click không đổi chế độ.
   - Chế độ JPG + RAW với thư mục chỉ RAW còn chạy thiếu nhánh chất lượng RAW (`raw_quality_version`) so với Chỉ RAW → kết quả khác lượt trước. PD-14 sửa ở khâu chọn.
 - **(G3b)** code `eadc183`: py_compile PASS; diff --check PASS; `tests/test_v11_18_ui_logic.py` 9 PASS (thêm `detect_source_kind`, `summary_speed_text`); fence 18 PASS tổng.
+- **(G3c)** code `b83cfcf`: py_compile PASS; diff --check PASS; test v11.18 10 PASS; fence 19 PASS tổng. Đối chiếu `--ignore-cr-at-eol` toàn bộ file so `f7fa606`: không còn file chỉ đổi xuống dòng (đã trả 8 dòng LF của `otis_actions.py`).
+- **(G4c)** `build.cmd` DEV_CANDIDATE exit 0: `dist/dev-candidate-b83cfcf84c4e-1926-14034/OTIS_CULLING.exe`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, SHARED_CHECKOUT, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, 171.084.842 byte. native_gui_smoke NOT_RUN.
 - **(G4b)** `build.cmd` DEV_CANDIDATE exit 0: `dist/dev-candidate-eadc18389684-30273-9684/OTIS_CULLING.exe`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, SHARED_CHECKOUT `../../models`, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, 171.083.605 byte. native_gui_smoke NOT_RUN.
 
 - (G3) Python pinned 3.12.10, `PYTHONPATH=src`, code `54f72f8`:
