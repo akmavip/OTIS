@@ -24,7 +24,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
     - `test_reclassification_dispatch_snapshot::test_cancelling_verified_preview_stops_at_the_current_pair` FAIL. Đây là test Qt, nằm ngoài manifest. Nó lỗi ngay ở dữ liệu mẫu (`burst_gap_s` ngoài 1..4 trong `validate_decision_policy` params), trước khi chạm tới ngân sách → không liên quan v11.15, ghi lại để biết.
 - [x] Task 5 EX-01: DONE 2026-12-09 (receipt dưới).
 - [x] G4 Build DEV: BUILD_PASS 2026-12-09 — `dist/dev-candidate-b945b57f7913-6388-8248`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT (`../../models`), không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, native_gui_smoke NOT_RUN.
-- [ ] G5 Owner GUI + real run
+- [ ] G5 Owner GUI + real run — lượt chạy thật của chủ 2026-12-09 đã được AI đọc (REAL_RUN OBSERVED, xem receipt G5); GUI acceptance chưa được chủ xác nhận; hiệu quả: phát hiện gộp quá tay, chờ chủ quyết hướng sửa.
 
 Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS (20 mới + 109 fence) · EX-01 replay OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED (lượt chạy thật của chủ) · PERFORMANCE_NOT_TESTED (lượt chạy thật).
 
@@ -53,3 +53,17 @@ Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS (20 mới + 109 fence) · EX-01 r
     - sample_258–sample_271: 20 → 9 (sample_257 vào Dự phòng `SERIES`).
   - `over_ceiling` = False cả 3 album; `below_min` = True (chỉ cảnh báo).
   - So với `session_ms` 45–63 s của v3, toàn bộ ngân sách v5 mất 1,3–8,5 s. Đây là đo trên bản sao, chưa phải lượt chạy thật.
+- (G5) Lượt chạy thật của chủ trên EXE `b945b57` (exe_sha256 `[private-id]…`), AI đọc log `diagnostics/v9-*.jsonl` và một **bản sao** `sessions-v3.db` (script `live_check.py`, `live_span.py`, `live_moment.py`, `live_sheet.py` trong `mcp-workspace\dup-sim-20261209\`).
+
+  | Album (run, loại) | Đạt | Series lớn nhất | MOMENT / SERIES | Look thiếu | Ngân sách |
+  |---|---|---|---|---|---|
+  | [dataset] (`[private-id]`, Lọc lại gen 1) | 316 / 1689 (18,7%) | 68 ảnh, 785 s, giữ 3 | 175 / 153 | 70 / 650 | 8,7 s |
+  | [dataset] (`[private-id]`, Phân tích mới gen 7) | 200 / 1321 (15,1%) | 40 ảnh, 424 s, giữ 3 | 180 / 57 | 0 / 438 | 7,8 s |
+  | [dataset] (`[private-id]`, Lọc lại gen 4) | 39 / 474 (8,2%) | 61 ảnh, 402 s, giữ 3 | 64 / 73 | 23 / 176 | 1,2 s |
+
+  - Khớp EX-01 (313/199/39). Các ca B3 cho kết quả như replay.
+  - **Phát hiện 1, gộp quá tay:** series = cùng người + cùng phông + cùng trang phục, nối liền 7–13 phút. Trong đó có nhiều tư thế/khung hình khác nhau: ngồi, toàn thân, nửa người, cận mặt, có quạt, ảnh ngang. Allowance chỉ 2–3 ảnh nên cả tư thế bị mất. Kiểm tra bằng mắt (`sample_294.jpg`, `sample_295.jpg`, `sample_296.jpg`): [dataset] mất trọn tư thế cầm quạt và ảnh ngang; [dataset] mất trọn loạt cận mặt có voan; [dataset] có khoảng 7 tư thế, chỉ giữ 3. Riêng các series ≥10 ảnh: 341 ảnh → giữ 36.
+  - **Phát hiện 2, MOMENT theo DINO không giới hạn thời gian:** DINO ≥0.90 một mình đã đủ gán MOMENT cho ảnh cách 30–95 s, có tư thế khác (sample_298 cầm quạt ~ sample_299 không quạt, DINO 0,91). [dataset]: 47/64 MOMENT do DINO; 14 ảnh cách >30 s. MOMENT do thời gian ≤4 s một mình cũng gom được ảnh khác hẳn (pHash >90): 21 / 16 / 2 ảnh.
+  - **Phát hiện 3, log:** lượt Lọc lại không ghi `KEEP_BUDGET_SUMMARY` vào diagnostics jsonl (chỉ `RUN_COMMITTED`); summary chỉ có trong catalog. Lượt Phân tích thì có.
+  - **Phát hiện 4, độ phủ:** khi Lọc lại, preview V10 thiếu 70 ảnh ([dataset]) và 23 ảnh ([dataset]) → các ảnh này đứng riêng và được giữ. Lượt Phân tích mới đọc thumbnail đủ 437/438.
+  - Thời gian lượt Phân tích [dataset]: 444 s. Riêng finalize 80 s, trong đó V10 delivery 48,8 s và ngân sách v5 7,8 s.
