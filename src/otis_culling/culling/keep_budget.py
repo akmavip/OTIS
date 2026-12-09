@@ -9,6 +9,11 @@ trims the densest stretches first.
 v3 (v11.12, plan 2026-12-08-otis-v11-12-posed-session-budget, PD-01..PD-12): the v2
 duplicate pass, then long posed sessions keep a few photos per scene (keep_session.py,
 SFace through the caller's IdentityRun, prefiltered runs only), then the v2 ceiling.
+v5 (v11.15, plan 2026-12-09-otis-v11-15-series-dedupe, PD-03..PD-07): protected photos and the
+banquet-table pass as in v3, then the series pass (keep_series.py: same people + same scene +
+close in time / file order; one photo per moment, a few per series). No ceiling trim: the
+ceiling and the lower mark are warnings only. Colour comes from the in-memory thumbnail or the
+stored V10 preview; SFace is cache only.
 
 Runs last in DuplicateService.apply_groups, after V10 and table coverage, on
 stored evidence only (no decode, no model). It never touches review/reject
@@ -28,6 +33,8 @@ KEY2 = "keep_budget_v2"
 SUMMARY_KEY2 = "keep_budget_summary_v2"
 KEY3 = "keep_budget_v3"
 SUMMARY_KEY3 = "keep_budget_summary_v3"
+KEY5 = "keep_budget_v5"
+SUMMARY_KEY5 = "keep_budget_summary_v5"
 REASON = "KEEP_BUDGET_RESERVE"
 BACKGROUND_BREAK = 80.0      # mean-RGB distance; p95 of consecutive frames on the 576 calibration set
 SUBJECT_PERSIST = 2          # frames a new subject count must hold before it starts a series
@@ -53,7 +60,7 @@ def budget_options(policy):
 
 
 def clear_keep_budget(record):
-    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2, KEY3, SUMMARY_KEY3):
+    for key in (KEY, SUMMARY_KEY, KEY2, SUMMARY_KEY2, KEY3, SUMMARY_KEY3, KEY5, SUMMARY_KEY5):
         record.quality_evidence.pop(key, None)
 
 
@@ -61,7 +68,8 @@ def is_reserve(decision, quality):
     if decision.override is not None or quality.get("merge_protected"):
         return False
     return any(isinstance(m, dict) and m.get("version") == v and m.get("role") == "reserve"
-               for m, v in ((quality.get(KEY), 1), (quality.get(KEY2), 2), (quality.get(KEY3), 3)))
+               for m, v in ((quality.get(KEY), 1), (quality.get(KEY2), 2), (quality.get(KEY3), 3),
+                            (quality.get(KEY5), 5)))
 
 
 def _id(row):
@@ -165,13 +173,16 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     """
     from ..core import policy_disposition
     from .lean_retrieval_v10 import check
-    touched = {id(row) for row in records if any(k in row.quality_evidence for k in (KEY, KEY2, KEY3))}
+    touched = {id(row) for row in records if any(k in row.quality_evidence for k in (KEY, KEY2, KEY3, KEY5))}
     for row in records:
         clear_keep_budget(row)
     options = budget_options(getattr(settings, "decision_policy", None))
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
+    if options.get("version") == 5:
+        return _apply_v5(records, settings, options, touched, should_cancel, rank or _default_rank,
+                         identity=identity)
     if options.get("version") in (2, 3, 4):
         return _apply_v2(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
@@ -579,8 +590,89 @@ def _apply_v2(records, settings, options, touched, should_cancel, rank, identity
     return summary
 
 
+def _apply_v5(records, settings, options, touched, should_cancel, rank, identity=None):
+    """PD-03: protected + banquet tables as in v3, then the series pass; no ceiling trim (PD-06)."""
+    from ..core import policy_disposition
+    from . import keep_series as ks
+    from .lean_retrieval_v10 import check
+
+    def mark(role, cause=None, signal=None, anchor=None, series_id=None):
+        marker = _marker2(role, cause, signal, anchor, version=5)
+        marker["series_id"] = series_id
+        return marker
+    start = perf_counter()
+    total = len(records)
+    cache = {"hash": {}, "layout": {}}
+    stats = Counter()
+    candidates = [r for r in records if r.quality_evidence.get("policy_result")
+                  and policy_disposition(r.status, r.decision, r.quality_evidence)[0] == "keep"]
+    hard = [r for r in candidates if r.decision.override is True or r.quality_evidence.get("merge_protected")]
+    hard_ids = {id(r) for r in hard}
+    table = [r for r in candidates if id(r) not in hard_ids
+             and any(k in r.quality_evidence for k in PROTECTED_KEYS)]
+    table_ids = {id(r) for r in table}
+    free = [r for r in candidates if id(r) not in hard_ids and id(r) not in table_ids]
+    for row in hard:
+        row.quality_evidence[KEY5] = mark("protected")
+    table_kept = []
+    for members in _components(table, TABLE_WINDOW_S, lambda a, b: _table_link(a, b, cache), should_cancel):
+        check(should_cancel)
+        kept = []
+        for row, anchor, _ in _greedy(_ranked(members, settings, rank), kept,
+                                      lambda k, r: "TABLE" if _table_link(k, r, cache) else None):
+            row.quality_evidence[KEY5] = mark("reserve", "SIMILAR", "TABLE", anchor)
+            stats["reserved_table"] += 1
+        for row in kept:
+            row.quality_evidence[KEY5] = mark("table")
+        table_kept += kept
+    fixed = hard + table_kept
+    fixed_ids = {id(r) for r in fixed}
+    pool = free + fixed
+    connection = getattr(identity, "connection", None)
+    looks, look_stats = ks.collect_looks(pool, connection, should_cancel)
+    faces, face_stats = ks.collect_faces(pool, connection, should_cancel)
+    series_start = perf_counter()
+    cues = ks.Cues(records, looks, faces)
+    cap = options["series_cap"]
+    series = ks.build_series(cues, pool, should_cancel)
+    for number, members in enumerate(series, 1):
+        check(should_cancel)
+        sid = f"ks-{number:04d}"
+        for row in members:
+            if id(row) in fixed_ids:
+                row.quality_evidence[KEY5]["series_id"] = sid
+        for row, role, cause, anchor in ks.select_series(cues, members, fixed_ids,
+                                                         lambda rows: _ranked(rows, settings, rank), cap):
+            row.quality_evidence[KEY5] = mark(role, cause, None, anchor, sid)
+            if role == "reserve":
+                stats["reserved_" + cause.lower()] += 1
+    keep_after = sum(r.quality_evidence[KEY5]["role"] != "reserve" for r in candidates)
+    limit = floor(total * options["target_max_percent"] / 100)
+    summary = dict(version=5, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+                   reserved_table=stats["reserved_table"], series=len(series),
+                   multi_series=sum(len(s) > 1 for s in series),
+                   largest_series=max((len(s) for s in series), default=0),
+                   reserved_moment=stats["reserved_moment"], reserved_series=stats["reserved_series"],
+                   look_thumbnail=look_stats["look_thumbnail"], look_preview=look_stats["look_preview"],
+                   look_missing=look_stats["look_missing"], identity_frames=face_stats["identity_frames"],
+                   identity_cache_hits=face_stats["identity_cache_hits"],
+                   identity_missing=face_stats["identity_missing"], series_cap=cap,
+                   keep_before=len(candidates), keep_after=keep_after, denominator=total, limit=limit,
+                   target_min=options["target_min_percent"], target_max=options["target_max_percent"],
+                   over_ceiling=keep_after > limit,
+                   below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
+                   look_ms=look_stats["look_ms"], series_ms=round((perf_counter() - series_start) * 1000, 2),
+                   elapsed_ms=round((perf_counter() - start) * 1000, 2))
+    _sync_final([row for row in records if id(row) in touched or KEY5 in row.quality_evidence])
+    if records:
+        records[0].quality_evidence[SUMMARY_KEY5] = summary
+    from ..diagnostics import timing
+    timing.mark("KEEP_BUDGET_SUMMARY", **summary)
+    return summary
+
+
 def budget_status(records):
-    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY3, SUMMARY_KEY2, SUMMARY_KEY)
+    summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY5, SUMMARY_KEY3, SUMMARY_KEY2, SUMMARY_KEY)
                     for r in records
                     if r.quality_evidence.get(key)), None)
     if not summary or not summary.get("denominator"):
@@ -593,7 +685,8 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += " · vượt trần (còn ảnh không thể cắt)" if summary.get("version") in (2, 3) else " · vượt trần do phủ loạt"
+        text += {5: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
+                 3: " · vượt trần (còn ảnh không thể cắt)"}.get(summary.get("version"), " · vượt trần do phủ loạt")
     if summary.get("below_min"):
         text += " · dưới mốc"
     return text

@@ -166,12 +166,12 @@ def test_validate_keep_budget():
 def test_factory_snapshot_v4_has_keep_budget_defaults():
     # v11.11 PD-05: new factory snapshots carry keep budget v2 (no per-series options).
     import sqlite3
-    from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS_V4, validate_decision_policy
+    from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS_V5, validate_decision_policy
     from otis_culling.otis_profiles import FACTORY, ProfileStore, factory_delivery_only
     db = sqlite3.connect(":memory:")
     store = ProfileStore(db, SimpleNamespace(), ui_less_review_default=True, enable_shoot_v4=True)
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == KEEP_BUDGET_DEFAULTS_V4  # v11.14 PD-02 (was v3, v11.12 PD-09)
+    assert snap["keep_budget"] == KEEP_BUDGET_DEFAULTS_V5  # v11.15 PD-02 (v4 in v11.14, v3 in v11.12)
     validate_decision_policy(snap)
     draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=35))
     assert factory_delivery_only(snap, draft)

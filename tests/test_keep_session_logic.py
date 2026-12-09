@@ -317,7 +317,7 @@ def _table(db, name, payload):
     db.execute(f"INSERT INTO {name} VALUES(1,?)", (json.dumps(payload),))
 
 
-def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 since v11.14
+def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 since v11.14, v5 since v11.15
     import json
     from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS, validate_decision_policy
     from otis_culling.otis_profiles import FACTORY
@@ -326,17 +326,17 @@ def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 sinc
     _table(db, "factory_keep_budget_v2", v2)
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v2, version=4, session_cap=6)
+    assert snap["keep_budget"] == dict(v2, version=5, series_cap=2)
     validate_decision_policy(snap)
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v2").fetchone()[0]) == v2
     db, store = _store()
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35, target_min_percent=20))
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 4, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "session_cap": 6}
+        "version": 5, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "series_cap": 2}
     _, store = _store()
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 4, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
-                                   "session_cap": 6}
+    assert snap["keep_budget"] == {"version": 5, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
+                                   "series_cap": 2}
     draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=40))
     store.save_factory_delivery(draft, expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["target_max_percent"] == 40
@@ -436,7 +436,7 @@ def test_validate_keep_budget_v4_shape():
         validate_keep_budget_options({k: v for k, v in KEEP_BUDGET_DEFAULTS_V4.items() if k != "session_cap"})
 
 
-def test_factory_v4_seeds_from_v3_once():
+def test_factory_v4_seeds_from_v3_once():   # v11.14 test; the factory is v5 since v11.15 (PD-02)
     import json
     from otis_culling.domain.settings import validate_decision_policy
     from otis_culling.otis_profiles import FACTORY
@@ -444,17 +444,17 @@ def test_factory_v4_seeds_from_v3_once():
     v3 = {"version": 3, "enabled": False, "target_max_percent": 40, "target_min_percent": 20}
     _table(db, "factory_keep_budget_v3", v3)
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v3, version=4, session_cap=6)
+    assert snap["keep_budget"] == dict(v3, version=5, series_cap=2)
     validate_decision_policy(snap)
-    store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], session_cap=1)), expected=snap)
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"]["session_cap"] == 1
+    store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], series_cap=1)), expected=snap)
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"]["series_cap"] == 1
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v3").fetchone()[0]) == v3   # N2
     snap = store.snapshot(FACTORY, "less_review")
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v3, version=3)), expected=snap)
     _, store = _store()
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 4, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "session_cap": 6}
+        "version": 5, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "series_cap": 2}
 
 
 def test_editor_text_matches_budget():

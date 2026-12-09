@@ -369,19 +369,21 @@ class ProfileStore:
         return snapshot
 
     def _factory_keep_budget(self):
-        """v11.14 PD-02: factory keep budget v4 in its own table, seeded once from the v3 table,
-        else v2, else v1 (session_cap starts at 6). v11.12 PD-09 did the same for v3.
+        """v11.15 PD-02: factory keep budget v5 in its own table, seeded once from the v4 table,
+        else v3, v2, v1 (enabled and the two marks only; series_cap starts at 2; the v4
+        session_cap is not carried over). v11.14 PD-02 / v11.12 PD-09 did the same for v4 / v3.
 
-        factory_keep_budget_v1..v3 are read only, never rewritten.
+        factory_keep_budget_v1..v4 are read only, never rewritten.
         """
-        from .domain.settings import KEEP_BUDGET_DEFAULTS_V4, validate_keep_budget_options
+        from .domain.settings import KEEP_BUDGET_DEFAULTS_V5, validate_keep_budget_options
         with atomic_write(self.db):
-            self.db.execute("CREATE TABLE IF NOT EXISTS factory_keep_budget_v4 "
+            self.db.execute("CREATE TABLE IF NOT EXISTS factory_keep_budget_v5 "
                             "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
-            row = self.db.execute("SELECT payload FROM factory_keep_budget_v4 WHERE slot=1").fetchone()
+            row = self.db.execute("SELECT payload FROM factory_keep_budget_v5 WHERE slot=1").fetchone()
             if row is None:
-                options = dict(KEEP_BUDGET_DEFAULTS_V4)
-                for table in ("factory_keep_budget_v3", "factory_keep_budget_v2", "factory_keep_budget_v1"):
+                options = dict(KEEP_BUDGET_DEFAULTS_V5)
+                for table in ("factory_keep_budget_v4", "factory_keep_budget_v3", "factory_keep_budget_v2",
+                              "factory_keep_budget_v1"):
                     exists = self.db.execute("SELECT name FROM sqlite_master WHERE type='table' "
                                              "AND name=?", (table,)).fetchone()
                     old = exists and self.db.execute(f"SELECT payload FROM {table} WHERE slot=1").fetchone()
@@ -391,7 +393,7 @@ class ProfileStore:
                         options.update({k: prior[k] for k in ("enabled", "target_max_percent", "target_min_percent")})
                         break
                 validate_keep_budget_options(options)
-                self.db.execute("INSERT INTO factory_keep_budget_v4 VALUES(1,?)",
+                self.db.execute("INSERT INTO factory_keep_budget_v5 VALUES(1,?)",
                                 (json.dumps(options, sort_keys=True),))
             else:
                 options = json.loads(row[0])
@@ -422,10 +424,10 @@ class ProfileStore:
                 if "keep_budget" in draft:
                     from .domain.settings import validate_keep_budget_options
                     validate_keep_budget_options(draft["keep_budget"])
-                    if draft["keep_budget"].get("version") != 4:
+                    if draft["keep_budget"].get("version") != 5:
                         raise ValueError("INVALID_SETTING:keep_budget_version")
                     self._factory_keep_budget()
-                    self.db.execute("INSERT OR REPLACE INTO factory_keep_budget_v4 VALUES(1,?)",
+                    self.db.execute("INSERT OR REPLACE INTO factory_keep_budget_v5 VALUES(1,?)",
                                     (json.dumps(draft["keep_budget"], sort_keys=True),))
             else:
                 self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",

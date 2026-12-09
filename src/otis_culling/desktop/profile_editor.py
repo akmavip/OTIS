@@ -20,7 +20,7 @@ from ..otis_profiles import (
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
-                               KEEP_BUDGET_DEFAULTS_V4, SHOOT_DEFAULTS,
+                               KEEP_BUDGET_DEFAULTS_V4, KEEP_BUDGET_DEFAULTS_V5, SHOOT_DEFAULTS,
                                validate_decision_policy)
 
 DELIVERY_FIELDS = {
@@ -54,8 +54,17 @@ KEEP_BUDGET_FIELDS = {
     "series_max_span_s": ("Loạt dài tối đa", 30, 900, " giây"),
     # v11.14 PD-01: posed-session cap (budget v4 only).
     "session_cap": ("Tối đa Đạt mỗi phiên tạo dáng", 1, 20, " ảnh"),
+    # v11.15 PD-09: series cap (budget v5 only).
+    "series_cap": ("Tối đa Đạt mỗi series", 1, 5, " ảnh"),
 }
-BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4}
+BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4, **KEEP_BUDGET_DEFAULTS_V5}
+# v11.15 PD-06/PD-09: in budget v5 the ceiling only warns.
+WARNING_CEILING_LABEL = "Trần đầu ra (cảnh báo)"
+BUDGET_TOOLTIP_V5 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo thời gian và tên ảnh được gom thành series "
+                     "(so số người, mặt, trang phục từng người, phông nền). Mỗi khoảnh khắc giữ 1 ảnh; series ngắn "
+                     "(≤15 giây) giữ 1, series dài giữ tối đa số ảnh đã đặt, series rất dài (từ 25 ảnh) thêm 1. "
+                     "Ảnh dư vào Dự phòng. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. "
+                     "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.")
 # v11.14 PD-05: V10 has no hard time boundary; these legacy rows stay in the snapshot, hidden.
 V10_HIDDEN_SHOOT = frozenset({"context_gap_s", "context_max_span_s"})
 
@@ -86,9 +95,10 @@ GuardedSlider = _focus_wheel(QSlider)
 def keep_budget_lines(options):
     if not options:
         return []
+    warn = options.get("version") == 5
     return ["Ngân sách giữ ảnh: " + ("Bật" if options["enabled"] else "Tắt")] + [
-        f"{label}: {options[key]}{unit}" for key, (label, _, __, unit) in KEEP_BUDGET_FIELDS.items()
-        if key in options]
+        f"{WARNING_CEILING_LABEL if warn and key == 'target_max_percent' else label}: {options[key]}{unit}"
+        for key, (label, _, __, unit) in KEEP_BUDGET_FIELDS.items() if key in options]
 
 
 def delivery_lines(options, shoot=None, *, budget=None, v10=False):
@@ -471,6 +481,7 @@ class ProfileEditor(QDialog):
         self.keep_budget_enabled = QCheckBox("Bật")
         self.keep_budget_enabled.setToolTip("Ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; phiên tạo dáng dài (từ 20 ảnh cùng người) giữ tối đa số ảnh đã đặt; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
         form.addRow("Ngân sách giữ ảnh", self.keep_budget_enabled)
+        self.budget_tooltip_v3 = self.keep_budget_enabled.toolTip()
         self.keep_budget_inputs = {}
         for key, (label, lo, hi, unit) in KEEP_BUDGET_FIELDS.items():
             spin = GuardedSpinBox()
@@ -593,11 +604,18 @@ class ProfileEditor(QDialog):
         budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
         self.keep_budget_enabled.setChecked(budget["enabled"])
         self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
+        warn = budget.get("version") == 5
         for key, spin in self.keep_budget_inputs.items():
             spin.setValue(budget.get(key, BUDGET_FIELD_DEFAULTS[key]))
             self.delivery_form.setRowVisible(spin, budget_scope and key in budget)
+        ceiling = self.delivery_form.labelForField(self.keep_budget_inputs["target_max_percent"])
+        if ceiling is not None:
+            ceiling.setText(WARNING_CEILING_LABEL if warn else KEEP_BUDGET_FIELDS["target_max_percent"][0])
+        self.keep_budget_enabled.setToolTip(BUDGET_TOOLTIP_V5 if warn else self.budget_tooltip_v3)
         if budget_scope:
-            self.shoot_reference.setText("Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
+            self.shoot_reference.setText(
+                "Áp dụng bằng Ngân sách giữ ảnh bên dưới (25–30% chỉ cảnh báo; ảnh trùng vào Dự phòng)" if warn else
+                "Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -650,7 +668,7 @@ class ProfileEditor(QDialog):
         if "keep_budget" in snapshot:
             old_budget = snapshot["keep_budget"]
             snapshot["keep_budget"] = dict(
-                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4) else {},
+                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4, 5) else {},
                 enabled=self.keep_budget_enabled.isChecked(),
                 **{k: w.value() for k, w in self.keep_budget_inputs.items() if k in old_budget})
         if self.v9_compact.isEnabled():
@@ -753,7 +771,7 @@ class ProfileEditor(QDialog):
             snapshot["delivery_options"]["enabled"]=SHOOT_DEFAULTS["enabled"]
         if "keep_budget" in self.original:
             snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3,
-                                            4: KEEP_BUDGET_DEFAULTS_V4}.get(
+                                            4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5}.get(
                 self.original["keep_budget"].get("version"), KEEP_BUDGET_DEFAULTS))
         self.fill(snapshot)
 
