@@ -15,7 +15,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · DEV_CANDIDATE · baseline 
   - `dist/dev-candidate-b8255e797c02-5980-6209`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED.
   - DEV_CANDIDATE, SHARED_CHECKOUT `../../models`, không có `models/` cạnh EXE.
   - exe_sha256 `[private-id]…`, ~2,4 phút. native_gui_smoke NOT_RUN.
-- [ ] G5 Owner GUI + real run
+- [~] G5 Owner real run OBSERVED 2026-12-09 (Lọc lại [dataset], [dataset] trên EXE `[private-id]…`); chưa có xác nhận riêng về ô gu.
 
 Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
@@ -43,3 +43,18 @@ Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS �
     - Thêm sample_329 (cô dâu quay lưng, không phát hiện mặt nên xử lý như decor; khác dáng tay so với sample_330).
   - [dataset]: thêm sample_331, sample_332, sample_333, sample_334, sample_335, sample_336, sample_321, sample_060, sample_337, sample_338, sample_339.
   - Không ảnh nào bị bớt.
+
+- **(G5) Lượt Lọc lại thật của chủ**, EXE `b8255e7`, máy test.
+  - Nguồn: log `v9-refilter-*.jsonl` (`KEEP_BUDGET_SUMMARY` version 7) và so **bản sao** catalog trước (`db3`, 14:47) với sau (`db4`).
+
+  | Album | Đạt (log) | Nhóm tư thế | layout encoded / missing | subject_ms | Tổng |
+  |---|---|---|---|---|---|
+  | [dataset] | 310 (18,4%) | 339 | 27 / 0 | 47,4 s | 64,3 s |
+  | [dataset] | 54 (11,4%) | 58 | 16 / 0 | 16,6 s | 20,5 s |
+
+  - Khớp EX-01. Ảnh mới Đạt đều là decor (không có box người/mặt):
+    - [dataset]: sample_331, sample_332, sample_333, sample_334, sample_335, sample_336, sample_321, sample_060, sample_337, sample_338, sample_339.
+    - [dataset]: sample_324, sample_322, sample_326, sample_327, sample_323, sample_325, sample_328, sample_329.
+  - [dataset] có 4 ảnh rời Đạt, không do v7:
+    - sample_311, sample_312, sample_340: chủ chọn Loại tay sau lượt Lọc lại.
+    - sample_341: MOMENT~sample_311 (lúc Lọc lại, sample_311 đang được chủ Giữ tay).
