@@ -9,7 +9,7 @@ import numpy as np
 from ..models.lean_subject_v10 import observed_view,compare_observed
 from ..models.shoot_subject_v3 import SubjectProof
 from ..models.face_identity import valid_box
-from ..otis_profiles import raw_quality_revision_enabled
+from ..otis_profiles import raw_quality_nearby, raw_quality_revision_enabled
 from ..sources.capture_timeline import clock_for
 from ..workflows.reclassification_evidence import source_matches_saved
 from ..diagnostics import timing
@@ -256,8 +256,7 @@ class LeanPairEvidence:
         else:
             self.attempts+=1
             first,second=(self.feature(self.rows[k]) for k in key)
-            nearby_people = (raw_quality_revision_enabled(self.settings)
-                             and self.settings.decision_policy.get("raw_quality_version") == 2
+            nearby_people = (raw_quality_nearby(self.settings)
                              and 0 < a.face_count == b.face_count and near_capture(a,b))
             p=direct_geometry(first,second,self.cancel,nearby_people=nearby_people) if first is not None and second is not None else BackgroundProof(reason="BACKGROUND_FEATURES_MISSING",witness_ids=key)
             if p.state==SAME and not all(self.source(r) for r in (a,b)):
@@ -333,8 +332,7 @@ class LeanPairEvidence:
         mat=np.asarray(bg.transform,dtype=np.float64)
         if key!=canonical(*key):mat=cv2.invertAffineTransform(mat)
         inv=cv2.invertAffineTransform(mat)
-        new_raw = (raw_quality_revision_enabled(self.settings)
-                   and self.settings.decision_policy.get("raw_quality_version") == 2)
+        new_raw = raw_quality_nearby(self.settings)
         if new_raw and max(a.face_count,b.face_count) >= 8:
             toast_a, toast_b = looks_like_table_toast(a), looks_like_table_toast(b)
             if (toast_a or toast_b) and not (toast_a and toast_b and near_capture(a,b)

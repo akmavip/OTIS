@@ -91,7 +91,7 @@ def looks_like_table_toast(record):
 
 def suggest_table_toast(rows, settings):
     """Provide a bounded, explicit-confirmation hint from existing measurements."""
-    if (settings.workflow_version != 3 or settings.source_mode != "RAW_ONLY"
+    if (settings.workflow_version != 3 or (settings.source_mode != "RAW_ONLY" and (settings.decision_policy or {}).get("raw_quality_version") != 3)
             or not enabled_for_profile(settings.decision_policy or {})):
         return []
     from .scenes import has_deliverable_source

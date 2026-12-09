@@ -463,7 +463,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             q = record.quality_evidence
             evidence = measured("ASSET_SEVERE_RAW_MOTION", measure_severe_raw_motion,
                                 record.thumbnail_png, q.get("global_blur", {}), q.get("motion_blur", {}))
-            if evidence is not None and opts.decision_policy.get("raw_quality_version") == 2:
+            if evidence is not None and opts.decision_policy.get("raw_quality_version") in (2, 3):
                 # Only the borderline candidates need source pixels on a warm replay.
                 from .workflows.reclassification_evidence import source_matches_saved
 

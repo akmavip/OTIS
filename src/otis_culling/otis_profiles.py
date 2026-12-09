@@ -109,24 +109,35 @@ def delivery_enabled(settings):
     return bool(getattr(settings, "workflow_version", 2) == 3 and options and options["enabled"])
 
 
-def _raw_quality_scope(settings):
+# v11.19 T4: revision 3 = revision 2 for every source mode (JPG + RAW, RAW only, two folders).
+# Revisions 1 and 2 stay RAW-only, so runs analysed with them keep their results.
+RAW_QUALITY_VERSION = 3
+
+
+def _raw_quality_profile(settings):
     profile = settings.decision_policy or {}
-    return (settings.workflow_version == 3 and settings.source_mode == "RAW_ONLY"
+    return (settings.workflow_version == 3
             and profile.get("id") == FACTORY and profile.get("mode") == "less_review"
             and delivery_selector_version(profile) == 4)
 
 
 def enable_raw_quality_revision(settings):
     """Freeze the quality revision only at the new-analysis entry point."""
-    if not _raw_quality_scope(settings):
+    if not _raw_quality_profile(settings):
         return settings
-    return replace(settings, decision_policy=dict(settings.decision_policy, raw_quality_version=2))
+    return replace(settings, decision_policy=dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION))
 
 
 def raw_quality_revision_enabled(settings):
-    return (_raw_quality_scope(settings)
-            and type(settings.decision_policy.get("raw_quality_version")) is int
-            and settings.decision_policy["raw_quality_version"] in (1, 2))
+    version = (settings.decision_policy or {}).get("raw_quality_version")
+    if not _raw_quality_profile(settings) or type(version) is not int:
+        return False
+    return version == RAW_QUALITY_VERSION or (version in (1, 2) and settings.source_mode == "RAW_ONLY")
+
+
+def raw_quality_nearby(settings):
+    """Revision 2 behaviour (nearby groups, table surface, confirmed motion); revision 3 keeps it."""
+    return raw_quality_revision_enabled(settings) and settings.decision_policy["raw_quality_version"] in (2, 3)
 
 
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,

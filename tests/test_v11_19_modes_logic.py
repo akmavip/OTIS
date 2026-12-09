@@ -93,3 +93,28 @@ def test_studio_menu_not_installed():                                       # T3
     text = (ROOT / "src/otis_culling/desktop/otis_actions.py").read_text(encoding="utf-8")
     assert "install_studio_action(window)" not in text
     assert (ROOT / "src/otis_culling/desktop/studio_preferences.py").exists()   # data and code kept
+
+
+def test_raw_quality_revision_3_all_source_modes():                         # T4
+    from dataclasses import replace
+    from otis_culling.otis_profiles import (enable_raw_quality_revision, raw_quality_nearby,
+                                            raw_quality_revision_enabled)
+    from otis_culling.domain.settings import CullingSettings as AnalysisSettings
+    _, store = _store()
+    base = replace(AnalysisSettings(), workflow_version=3, decision_policy=store.snapshot(FACTORY, "less_review"))
+    for mode in ("JPG_PLUS_RAW", "RAW_ONLY"):
+        run = enable_raw_quality_revision(replace(base, source_mode=mode))
+        assert run.decision_policy["raw_quality_version"] == 3
+        assert raw_quality_revision_enabled(run) and raw_quality_nearby(run)
+    cautious = enable_raw_quality_revision(replace(base, decision_policy=store.snapshot(FACTORY, "cautious")))
+    assert raw_quality_revision_enabled(cautious)
+    for old in (1, 2):                                   # analysed runs keep their scope
+        policy = dict(base.decision_policy, raw_quality_version=old)
+        assert not raw_quality_revision_enabled(replace(base, source_mode="JPG_PLUS_RAW", decision_policy=policy))
+        assert raw_quality_revision_enabled(replace(base, source_mode="RAW_ONLY", decision_policy=policy))
+    assert raw_quality_nearby(replace(base, source_mode="RAW_ONLY",
+                                      decision_policy=dict(base.decision_policy, raw_quality_version=2)))
+    assert not raw_quality_nearby(replace(base, source_mode="RAW_ONLY",
+                                          decision_policy=dict(base.decision_policy, raw_quality_version=1)))
+    custom = replace(base, decision_policy=dict(factory_snapshot("automatic")))
+    assert enable_raw_quality_revision(custom) is custom
