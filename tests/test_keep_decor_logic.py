@@ -8,7 +8,7 @@ import pytest
 
 from otis_culling.culling import keep_budget as kb
 from otis_culling.culling import keep_series as ks
-from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V6, KEEP_BUDGET_DEFAULTS_V7,
+from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V6, KEEP_BUDGET_DEFAULTS_V7, KEEP_BUDGET_DEFAULTS_V8,
                                           SettingsValidationError, validate_keep_budget_options)
 from tests.test_keep_pose_logic import _store, by_sharpness, kept, mark, rec, settings
 
@@ -70,7 +70,7 @@ def test_factory_v7_seeds_from_v6_keeping_choices():                           #
     db.execute("CREATE TABLE factory_keep_budget_v6 (slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
     db.execute("INSERT INTO factory_keep_budget_v6 VALUES(1,?)", (json.dumps(v6),))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v6, version=7, decor_layout=True)
+    assert snap["keep_budget"] == dict(v6, version=8, decor_layout=True, fit_mode="content", fit_percent=25, fit_count=300, fit_absolute=False)   # v11.19: factory v8
     validate_decision_policy(snap)
     store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], decor_layout=False)), expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["decor_layout"] is False
@@ -79,7 +79,7 @@ def test_factory_v7_seeds_from_v6_keeping_choices():                           #
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v6)), expected=snap)
     _, store = _store()
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V7
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V8
 
 
 def test_keep_budget_lines_v7():

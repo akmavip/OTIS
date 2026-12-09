@@ -72,7 +72,7 @@ def is_reserve(decision, quality):
     # v11.17 PD-03: budget v7 writes the v6 marker key with version 7.
     return any(isinstance(m, dict) and m.get("version") in v and m.get("role") == "reserve"
                for m, v in ((quality.get(KEY), (1,)), (quality.get(KEY2), (2,)), (quality.get(KEY3), (3,)),
-                            (quality.get(KEY5), (5,)), (quality.get(KEY6), (6, 7))))
+                            (quality.get(KEY5), (5,)), (quality.get(KEY6), (6, 7, 8))))
 
 
 def _id(row):
@@ -183,7 +183,7 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
-    if options.get("version") in (6, 7):
+    if options.get("version") in (6, 7, 8):
         return _apply_v6(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
     if options.get("version") == 5:
@@ -758,8 +758,9 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         else:
             stats["rep_reserved"] += 1
     rep_ms = round((perf_counter() - rep_start) * 1000, 2)
+    fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode", "content") != "content" else None
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
-    limit = floor(total * options["target_max_percent"] / 100)
+    limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
     subject = encoder.stats
     summary = dict(version=options["version"], candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
                    reserved_table=stats["reserved_table"], series=len(series),
@@ -784,12 +785,108 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     if "decor_layout" in options:
         summary.update(decor_layout=options["decor_layout"], layout_encoded=subject["layout_encoded"],
                        layout_missing=subject["layout_missing"])
+    if "fit_mode" in options:
+        # v11.19 PD-F2: in v8 the old marks are hidden; only a fit target can warn.
+        summary.update(fit_mode=options["fit_mode"], over_ceiling=False, below_min=False)
+        if fit:
+            summary.update(fit, over_ceiling=keep_after > limit, below_min=keep_after < limit)
     _sync_final([row for row in records if id(row) in touched or KEY6 in row.quality_evidence])
     if records:
         records[0].quality_evidence[SUMMARY_KEY6] = summary
     from ..diagnostics import timing
     timing.mark("KEEP_BUDGET_SUMMARY", **summary)
     return summary
+
+
+FIT_ADD_TIERS = ("POSE", "REPRESENTATIVE", "MOMENT")
+
+
+def _fit_warnings(row):
+    """Suspicions that applied to a kept photo but did not decide it (fewer = cleaner)."""
+    rules = row.quality_evidence.get("policy_result", {}).get("rules", ())
+    return sum(1 for rule in rules if isinstance(rule, dict) and rule.get("applies")
+               and rule.get("action") in ("reject", "review"))
+
+
+def _fit_add_tier(marker):
+    cause, signal = marker.get("cause"), marker.get("signal")
+    if cause == "POSE":
+        return "POSE"
+    if cause == "SIMILAR" and signal in ("REPRESENTATIVE", "TABLE"):
+        return "REPRESENTATIVE"
+    if cause == "MOMENT":
+        return "MOMENT"
+    return None
+
+
+def _fit(candidates, options, total, ranked, mark):
+    """v11.19 T1 (keep budget v8): move reserves to Đạt, or Đạt to reserve, until the target.
+
+    Only budget markers change: manual Giữ/Bỏ, merge-protected photos and photos rejected for a real
+    defect are never touched (they are not reserves). Order is in the v11.19 plan, Đề xuất 1.
+    """
+    target = (min(total, floor(total * options["fit_percent"] / 100)) if options["fit_mode"] == "percent"
+              else min(total, options["fit_count"]))
+    marker = lambda r: r.quality_evidence[KEY6]
+    series_of = lambda r: marker(r).get("series_id") or f"solo-{_id(r)}"
+    keeps = Counter(series_of(r) for r in candidates if marker(r)["role"] != "reserve")
+    keep = sum(keeps.values())
+    order = {_id(r): i for i, r in enumerate(ranked(list(candidates)))}
+    quality = lambda r: (_fit_warnings(r), order.get(_id(r), len(order)), _id(r))
+    added, removed, unique_removed = Counter(), Counter(), 0
+    if keep < target:
+        for tier in FIT_ADD_TIERS:
+            pools = {}
+            for row in candidates:
+                if marker(row)["role"] == "reserve" and _fit_add_tier(marker(row)) == tier:
+                    pools.setdefault(series_of(row), []).append(row)
+            for rows in pools.values():
+                rows.sort(key=quality)
+            while keep < target and pools:
+                sid = min(pools, key=lambda s: (keeps[s], quality(pools[s][0]), s))
+                row = pools[sid].pop(0)
+                if not pools[sid]:
+                    del pools[sid]
+                old = marker(row)
+                row.quality_evidence[KEY6] = mark("keep", "FIT", tier, None, old.get("series_id"),
+                                                  old.get("pose_id"))
+                keeps[sid] += 1
+                keep += 1
+                added[tier] += 1
+    elif keep > target:
+        def droppable(row):
+            return marker(row)["role"] in ("keep", "table")
+        # Bậc 1: series with the most Đạt first; never the series' last Đạt here.
+        while keep > target:
+            pool = [r for r in candidates if droppable(r) and keeps[series_of(r)] >= 2]
+            if not pool:
+                break
+            row = min(pool, key=lambda r: (-keeps[series_of(r)], marker(r)["role"] == "table",
+                                           -_fit_warnings(r), -order.get(_id(r), len(order)), _id(r)))
+            removed["SERIES"] += 1
+            _fit_drop(row, marker, mark, keeps, series_of)
+            keep -= 1
+        # Bậc 2 (OD-3): a moment's only Đạt goes only with "Fit tuyệt đối".
+        if keep > target and options.get("fit_absolute"):
+            pool = sorted((r for r in candidates if droppable(r)),
+                          key=lambda r: (marker(r)["role"] == "table", -_fit_warnings(r),
+                                         -order.get(_id(r), len(order)), _id(r)))
+            for row in pool:
+                if keep <= target:
+                    break
+                _fit_drop(row, marker, mark, keeps, series_of)
+                removed["UNIQUE"] += 1
+                unique_removed += 1
+                keep -= 1
+    return dict(fit_target=target, fit_added=dict(added), fit_removed=dict(removed),
+                fit_short=max(0, target - keep), fit_over=max(0, keep - target),
+                fit_unique_removed=unique_removed)
+
+
+def _fit_drop(row, marker, mark, keeps, series_of):
+    old = marker(row)
+    keeps[series_of(row)] -= 1
+    row.quality_evidence[KEY6] = mark("reserve", "FIT", "OVER", None, old.get("series_id"), old.get("pose_id"))
 
 
 def budget_status(records):
@@ -807,8 +904,16 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 7: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
+        text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 7: " · vượt trần (cảnh báo)",
+                 8: "", 2: " · vượt trần (còn ảnh không thể cắt)",
                  3: " · vượt trần (còn ảnh không thể cắt)"}.get(summary.get("version"), " · vượt trần do phủ loạt")
+    if summary.get("version") == 8 and summary.get("fit_target") is not None:
+        # v11.19 T1: a fit target replaces the warning marks.
+        if summary.get("fit_short"):
+            text += f" · thiếu {summary['fit_short']} so với mục tiêu {summary['fit_target']}"
+        elif summary.get("fit_over"):
+            text += f" · thừa {summary['fit_over']} so với mục tiêu {summary['fit_target']}"
+        return text
     if summary.get("below_min"):
         text += " · dưới mốc"
     return text

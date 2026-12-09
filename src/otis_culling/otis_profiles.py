@@ -369,20 +369,21 @@ class ProfileStore:
         return snapshot
 
     def _factory_keep_budget(self):
-        """v11.17 PD-02: factory keep budget v7 in its own table, seeded once from the v6 table (every
-        v6 choice kept), else v5, v4, v3, v2, v1 (enabled and the two marks only). decor_layout starts
-        at its default. v11.15/v11.16 PD-02 did the same for v5/v6.
+        """v11.19 T1: factory keep budget v8 in its own table, seeded once from the v7 table (every
+        v7 choice kept), else v6, v5, ... v1. The fit options start at their defaults (fit off, PD-F1).
+        v11.15/v11.16/v11.17 PD-02 did the same for v5/v6/v7.
 
-        factory_keep_budget_v1..v6 are read only, never rewritten.
+        factory_keep_budget_v1..v7 are read only, never rewritten.
         """
-        from .domain.settings import KEEP_BUDGET_DEFAULTS_V7, validate_keep_budget_options
+        from .domain.settings import KEEP_BUDGET_DEFAULTS_V8, validate_keep_budget_options
         with atomic_write(self.db):
-            self.db.execute("CREATE TABLE IF NOT EXISTS factory_keep_budget_v7 "
+            self.db.execute("CREATE TABLE IF NOT EXISTS factory_keep_budget_v8 "
                             "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
-            row = self.db.execute("SELECT payload FROM factory_keep_budget_v7 WHERE slot=1").fetchone()
+            row = self.db.execute("SELECT payload FROM factory_keep_budget_v8 WHERE slot=1").fetchone()
             if row is None:
-                options = dict(KEEP_BUDGET_DEFAULTS_V7)
-                for table in ("factory_keep_budget_v6", "factory_keep_budget_v5", "factory_keep_budget_v4",
+                options = dict(KEEP_BUDGET_DEFAULTS_V8)
+                for table in ("factory_keep_budget_v7", "factory_keep_budget_v6", "factory_keep_budget_v5",
+                              "factory_keep_budget_v4",
                               "factory_keep_budget_v3", "factory_keep_budget_v2", "factory_keep_budget_v1"):
                     exists = self.db.execute("SELECT name FROM sqlite_master WHERE type='table' "
                                              "AND name=?", (table,)).fetchone()
@@ -391,12 +392,14 @@ class ProfileStore:
                         prior = json.loads(old[0])
                         validate_keep_budget_options(prior)
                         keys = ("enabled", "target_max_percent", "target_min_percent")
-                        if prior.get("version") == 6:
+                        if prior.get("version") in (6, 7):
                             keys += ("pose_cap", "moment_scope", "keep_orientations")
+                        if prior.get("version") == 7:
+                            keys += ("decor_layout",)
                         options.update({k: prior[k] for k in keys})
                         break
                 validate_keep_budget_options(options)
-                self.db.execute("INSERT INTO factory_keep_budget_v7 VALUES(1,?)",
+                self.db.execute("INSERT INTO factory_keep_budget_v8 VALUES(1,?)",
                                 (json.dumps(options, sort_keys=True),))
             else:
                 options = json.loads(row[0])
@@ -427,10 +430,10 @@ class ProfileStore:
                 if "keep_budget" in draft:
                     from .domain.settings import validate_keep_budget_options
                     validate_keep_budget_options(draft["keep_budget"])
-                    if draft["keep_budget"].get("version") != 7:
+                    if draft["keep_budget"].get("version") != 8:
                         raise ValueError("INVALID_SETTING:keep_budget_version")
                     self._factory_keep_budget()
-                    self.db.execute("INSERT OR REPLACE INTO factory_keep_budget_v7 VALUES(1,?)",
+                    self.db.execute("INSERT OR REPLACE INTO factory_keep_budget_v8 VALUES(1,?)",
                                     (json.dumps(draft["keep_budget"], sort_keys=True),))
             else:
                 self.db.execute("INSERT OR REPLACE INTO factory_delivery_options VALUES(1,?)",

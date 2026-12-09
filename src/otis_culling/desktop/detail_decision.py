@@ -181,6 +181,8 @@ def detail_summary(record, peer):
                         "Bấm Giữ để đưa về Đạt.")
             if new.get("cause") == "SIMILAR" and new.get("anchor_name"):
                 return f"Dự phòng · Trùng với {new['anchor_name']}. Bấm Giữ để đưa về Đạt."
+            if new.get("cause") == "FIT":   # v11.19 T1
+                return "Dự phòng · Bớt cho đúng số ảnh Đạt mục tiêu. Bấm Giữ để đưa về Đạt."
             if new.get("cause") == "CEILING":
                 return "Dự phòng · Cắt theo trần đầu ra (đoạn nhiều ảnh Đạt). Bấm Giữ để đưa về Đạt."
             marker = quality.get("keep_budget_v1", {})

@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from otis_culling.core import PhotoDecision, policy_disposition
 from otis_culling.culling import keep_budget as kb
 from otis_culling.culling import keep_series as ks
-from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V5, KEEP_BUDGET_DEFAULTS_V6, KEEP_BUDGET_DEFAULTS_V7,
+from otis_culling.domain.settings import (KEEP_BUDGET_DEFAULTS_V5, KEEP_BUDGET_DEFAULTS_V6, KEEP_BUDGET_DEFAULTS_V7, KEEP_BUDGET_DEFAULTS_V8,
                                           SettingsValidationError, validate_keep_budget_options)
 
 PROFILE = {"id": "otis", "mode": "less_review", "policy_version": 1,
@@ -128,7 +128,7 @@ def test_factory_v6_seeds_from_v5_once():   # factory is v7 since v11.17 (PD-02)
     db.execute("CREATE TABLE factory_keep_budget_v5 (slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL)")
     db.execute("INSERT INTO factory_keep_budget_v5 VALUES(1,?)", (json.dumps(v5),))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(KEEP_BUDGET_DEFAULTS_V7, enabled=False, target_max_percent=40,
+    assert snap["keep_budget"] == dict(KEEP_BUDGET_DEFAULTS_V8, enabled=False, target_max_percent=40,
                                        target_min_percent=20)
     validate_decision_policy(snap)
     store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], pose_cap=2,
@@ -139,7 +139,7 @@ def test_factory_v6_seeds_from_v5_once():   # factory is v7 since v11.17 (PD-02)
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v5)), expected=snap)
     _, store = _store()
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V7
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V8
 
 
 def test_v6_detail_text_pose():

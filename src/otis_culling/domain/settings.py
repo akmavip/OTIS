@@ -200,23 +200,35 @@ KEEP_BUDGET_DEFAULTS_V6 = dict(KEEP_BUDGET_DEFAULTS_V3, version=6, pose_cap=1, m
 # v11.17 keep budget v7 (plan 2026-12-09-otis-v11-17-decor-layout, PD-01): v6 + decor photos (no people)
 # split by whole-frame layout.
 KEEP_BUDGET_DEFAULTS_V7 = dict(KEEP_BUDGET_DEFAULTS_V6, version=7, decor_layout=True)
+# v11.19 keep budget v8 (plan 2026-12-09-otis-v11-19-fit-and-modes, T1): v7 + hard fit of the Đạt
+# count. fit_mode "content" = as v7 (default, PD-F1); "percent" / "count" add reserves or push keeps
+# to reserve until the target. fit_absolute also allows dropping a series' last keep (OD-3).
+FIT_MODES = ("content", "percent", "count")
+KEEP_BUDGET_DEFAULTS_V8 = dict(KEEP_BUDGET_DEFAULTS_V7, version=8, fit_mode="content", fit_percent=25,
+                               fit_count=300, fit_absolute=False)
 
 
 def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
     if isinstance(options, Mapping) and "version" in options:
         version = options["version"]
         shape = ({4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5, 6: KEEP_BUDGET_DEFAULTS_V6,
-                  7: KEEP_BUDGET_DEFAULTS_V7}.get(
+                  7: KEEP_BUDGET_DEFAULTS_V7, 8: KEEP_BUDGET_DEFAULTS_V8}.get(
                      version, KEEP_BUDGET_DEFAULTS_V2) if type(version) is int else KEEP_BUDGET_DEFAULTS_V2)
-        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5, 6, 7)):
+        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5, 6, 7, 8)):
             raise SettingsValidationError("INVALID_SETTING:keep_budget")
         if version == 4:
             _require_integer("keep_budget.session_cap", options["session_cap"], 1, 20)
         if version == 5:
             _require_integer("keep_budget.series_cap", options["series_cap"], 1, 5)
-        if version == 7:
+        if version in (7, 8):
             _require_bool("keep_budget.decor_layout", options["decor_layout"])
-        if version in (6, 7):
+        if version == 8:
+            if type(options["fit_mode"]) is not str or options["fit_mode"] not in FIT_MODES:
+                raise SettingsValidationError("INVALID_SETTING:keep_budget.fit_mode")
+            _require_integer("keep_budget.fit_percent", options["fit_percent"], 5, 100)
+            _require_integer("keep_budget.fit_count", options["fit_count"], 1, 50000)
+            _require_bool("keep_budget.fit_absolute", options["fit_absolute"])
+        if version in (6, 7, 8):
             _require_integer("keep_budget.pose_cap", options["pose_cap"], 1, 3)
             _require_bool("keep_budget.keep_orientations", options["keep_orientations"])
             if options["moment_scope"] not in MOMENT_SCOPES or type(options["moment_scope"]) is not str:
