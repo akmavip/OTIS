@@ -10,7 +10,7 @@
   - Lọc lại và lịch sử cũ giữ nguyên kết quả cũ.
 - D008 không áp dụng.
 
-**Trạng thái:** DRAFT, chờ chủ duyệt OD-1..OD-4.
+**Trạng thái:** DRAFT, chờ chủ duyệt OD-1..OD-5.
 
 **Baseline:** `v9/update`, HEAD `5c5d8a3`, ahead origin 22 commit, working tree sạch. Kiểm lại ở G0.
 
@@ -22,7 +22,7 @@
 
 **Ngoài phạm vi:**
 - Bước chọn ảnh Đạt và keep budget (1,7–3,5 phút, chạy một luồng). Để plan sau.
-- Số luồng ONNX trong mỗi tiến trình: thử 1 → 3 luồng chỉ nhanh hơn 16%/ảnh. Để sau T4.
+- Bật GPU; chia sẻ model giữa các tiến trình.
 - Bật GPU.
 - Đổi ngưỡng nhắm mắt/mờ.
 - Đổi model.
@@ -32,8 +32,9 @@
 1. Khung RAW giải mã đúng vùng ảnh thật, để bước soi kỹ mặt nhỏ và bước đo tay/tư thế trên ảnh gốc thực sự chạy.
 2. Tiến trình phân tích không phải ngồi chờ giữa các đợt ảnh (T4). Áp dụng cho mọi album, RAW và JPG.
 3. Bước "kiểm tra lại lần cuối" ghi dữ liệu theo lô thay vì từng ảnh (T5).
-4. Ước tính trên máy test 16 GB, sẽ đo ở G5:
-   - bộ 576 RAW: 23,6 phút → khoảng 9–11 phút;
+4. Nút **"Dùng tối đa tài nguyên"** trong Cài đặt chung (T6). Chủ tự bật/tắt tùy lúc. Số tiến trình và số luồng chọn theo số liệu giả lập, không mở tối đa cho có.
+5. Ước tính trên máy test 16 GB, sẽ đo ở G5:
+   - bộ 576 RAW: 23,6 phút → khoảng 10–14 phút (giả lập: phần phân tích nhanh gần gấp đôi);
    - bộ 1689 JPG: 31,6 phút → khoảng 20–22 phút.
 
 ## Số liệu làm căn cứ
@@ -97,6 +98,30 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 - Dispatcher (`performance/analysis_pool.py: _dispatch_loop`) chỉ còn việc khi đợt mới được nạp. Vì vậy cuối mỗi đợt các lane rảnh dần và phải chờ ảnh chậm nhất của đợt.
 - Docstring `score_batch` mô tả ý định "keeps lanes busy across batch boundaries", nhưng vòng lặp gọi nó chưa nạp trước đợt kế tiếp.
 
+### Giả lập song song bộ RAW (2026-12-10, `scratchpad/exp/sim_pool.py`)
+
+- Dùng `OrderedAnalysisPool` thật, tiến trình spawn thật, 72 ảnh rải đều bộ 576 (68 ảnh có người), chỉ đọc nguồn.
+- Các biến thể được bật qua `simhook/sitecustomize.py`: cắt khung, nửa độ phân giải, tắt arena ONNX, số luồng.
+- "Ổn định" = tốc độ sau 16 ảnh đầu, bỏ qua phần khởi động lane.
+
+| Cấu hình | Giây/ảnh ổn định | So với v1.0.0 | Tiến trình × luồng | CPU | RAM lane đỉnh | RAM trống thấp nhất |
+|---|---|---|---|---|---|---|
+| A. v1.0.0 (theo đợt 8, khung đủ) | 1,37 | — | 11 × 1 | 27% | 7,4 GB | 3,7 GB |
+| B. Giao liên tục (T4) | 1,18 | −14% | 11 × 1 | 41% | 9,8 GB | 1,7 GB |
+| C. B + cắt khung (T1) | 1,30 | −5% | 11 × 1 | 41% | 10,3 GB | 1,2 GB |
+| D. C + nửa độ phân giải (T2), tự chọn | **0,74** | **−46%** | 12 × 1 | 48% | 7,4 GB | 4,1 GB |
+| D + arena tắt | 0,81 | −41% | 6 × 3 | 29% | 3,4 GB | 7,9 GB |
+| D + arena tắt | 0,78 | −43% | 8 × 2 | 39% | 4,6 GB | 6,8 GB |
+| D + arena tắt | 0,74 | −46% | 12 × 1 | 44% | 7,3 GB | 4,2 GB |
+| D + arena tắt | 0,74 | −46% | 12 × 2 | 54% | 7,0 GB | 4,5 GB |
+| D + arena tắt | 0,76 | −45% | 14 × 1 | 54% | 8,1 GB | 3,5 GB |
+| D + arena tắt | 0,79 | −42% | 16 × 1 | 60% | 8,6 GB | 3,1 GB |
+
+- Máy test (Xeon 14 nhân thật / 28 luồng, 16 GB) đạt **trần ~0,74 giây/ảnh ở 12 tiến trình** (= số nhân thật − 2, đúng giới hạn CPU hiện có của `plan_lanes`). Quá số nhân thật (14, 16) thì **chậm đi** và tốn RAM hơn.
+- **8 × 2** chỉ chậm hơn trần 5% nhưng dùng ít hơn khoảng 35% RAM và để lại nửa CPU cho việc khác.
+- Ở v1.0.0, lượt thật chỉ chạy được 5–7 lane vì mỗi lane RAW cần ~956 MB (khung đủ). Nửa độ phân giải gỡ giới hạn RAM đó.
+- Không phải do ổ đĩa (SSD NVMe) và không phải do `REORDER_CAP=24` (nới lên 500 không đổi).
+
 ## Quyết định cần chủ duyệt
 
 | ID | Câu hỏi | Đề xuất | Hệ quả |
@@ -104,6 +129,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | OD-1 | Sửa cắt khung RAW (bật lại soi kỹ mặt nhỏ và đo tay trên ảnh gốc) cho các lần Phân tích mới? | **Có** | Kết quả mắt và tay ở **mặt nhỏ** có thể đổi so với v1.0.0, vì app đo trên ảnh nét hơn. Album cũ chỉ đổi khi Phân tích lại. |
 | OD-2 | Độ phân giải khung RAW sau khi sửa | **AI chọn theo luật ở T2**: dùng nửa độ phân giải nếu ≥ 19/20 ảnh cho cùng quyết định và cùng trạng thái mắt ở các mặt được soi; nếu không thì giữ đủ độ phân giải. | Nửa độ phân giải nhanh hơn ~2,5 lần mỗi ảnh. Đủ độ phân giải an toàn hơn cho mặt rất nhỏ. |
 | OD-3 | Sửa luôn viền thừa ở "Xem lớn" ảnh RAW? | **Có**, luôn dùng đủ độ phân giải, không theo OD-2 | Chỉ đổi hiển thị, không đổi quyết định. |
+| OD-5 | Thêm nút "Dùng tối đa tài nguyên" (T6) với hai mức như bảng T6? | **Có** | Tắt (mặc định): máy vẫn dùng được cho việc khác, chậm hơn trần khoảng 5% trên máy test. Bật: dùng tới trần hiệu quả, không chừa RAM/CPU cho việc khác. |
 | OD-4 | Làm luôn T4 (nạp trước đợt kế tiếp) và T5 (ghi theo lô ở bước kiểm tra cuối) trong v11.20? | **Có** | Chỉ đổi cách xếp việc và ghi dữ liệu, không đổi kết quả lọc. Áp dụng cho mọi album. |
 
 ## Impact map (G1 phải kiểm lại trên source thật)
@@ -124,6 +150,11 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | `workflows/stream_analysis.py` ~268–300: vòng `scan_events` → `pool.score_batch` | EDIT (T4) | Kết quả vẫn được tiêu thụ đúng thứ tự (`route_scored`, `ANALYSIS_ORDER_MISMATCH` giữ nguyên). Cache probe `misses` của từng đợt giữ nguyên. Ghép cặp JPG/RAW theo `by_stem` qua nhiều đợt không đổi. Hủy giữa chừng không mất ảnh: các seq bị bỏ vẫn chạy serial như cũ. | test non-Qt với pool giả: đợt N+1 được nạp trước khi đợt N tiêu thụ xong; thứ tự kết quả và tập ảnh giống hệt chạy tuần tự |
 | `performance/analysis_pool.py: score_batch / _dispatch_loop` | READ_ONLY (CONDITIONAL nếu T4 cần) | `REORDER_CAP=24`, lane timeout, calibration witness giữ nguyên | test pool giả |
 | `engine.py` ~487 `put_observation` (pass final_verify), `storage/analysis_checkpoints` | EDIT (T5) | Mỗi quan sát vẫn được xác minh nguồn trước khi ghi. Lỗi một ảnh không làm mất các ảnh khác trong lô. Hủy thì không ghi dở. | test non-Qt: ghi lô N ảnh = N lần ghi đơn (cùng nội dung đọc lại) |
+| `performance/perf_planner.py: plan_lanes` | EDIT (T6) | Gọi cũ không truyền `mode` thì giữ nguyên kết quả cũ (giới hạn CPU = nhân thật − 2). | test planner |
+| `performance/analysis_pool.py: _Lane`, `_serve`, `_target` | EDIT (T6) | Lane chết vì RAM vẫn rơi về serial như cũ; `MEMORY_PRESSURE` vẫn nhả lane ngay. | test planner + đọc code |
+| `performance/session_factory.py: make_session` | EDIT (T6) | Chỉ tắt arena khi đang trong lane (có `_worker_threads`); tiến trình chính giữ nguyên. | test non-Qt |
+| `workflows/adaptive_prefetch.py: RunStrategy` | EDIT (T6) | Thêm field có giá trị mặc định, nên các chỗ tạo `RunStrategy` cũ không vỡ. | test |
+| `desktop/general_settings.py`, `app.py` ~1702 | EDIT (T6) | "Tối ưu hiệu năng tự động" giữ nguyên ý nghĩa. Ô mới chỉ có tác dụng khi ô đó bật. | chủ kiểm GUI |
 | `merge_review.py`, `sources/raw_decoder.py`, fallback xem trước trong `analysis.py` | READ_ONLY | Chỉ dùng khi không có ảnh nhúng; ngoài phạm vi. | — |
 
 **Hard negatives:**
@@ -179,6 +210,29 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 - [ ] Gom các lần ghi quan sát của pass final_verify vào transaction theo lô (ví dụ 32 ảnh). Giữ kiểm nguồn từng ảnh trước khi đưa vào lô.
 - [ ] Test xanh: đọc lại giống hệt ghi đơn; lỗi giữa lô không làm hỏng ảnh đã ghi.
 
+### T6 Nút "Dùng tối đa tài nguyên" (OD-5)
+
+**Cài đặt chung:** thêm ô `Dùng tối đa tài nguyên (máy sẽ chậm khi làm việc khác)`, khoá `performance/max_resources`, mặc định tắt. Giá trị được chốt lúc bấm Phân tích và ghi vào log `V11_ANALYSIS_PLAN` (`resource_mode`).
+
+| | Tắt (Cân bằng) | Bật (Tối đa) |
+|---|---|---|
+| Số tiến trình | min(lane theo RAM, max(2, nhân thật ÷ 2)) | min(lane theo RAM, nhân thật − 2, 16) |
+| Luồng ONNX mỗi tiến trình | 2 | 1; nếu RAM giới hạn khiến số tiến trình < nhân thật − 2 thì tăng lên tối đa 3, sao cho tổng luồng ≤ số luồng logic − 2 |
+| RAM chừa cho Windows / việc khác | như hiện nay: max(2,5 GiB, 15% RAM) | max(1 GiB, 6% RAM) |
+| Độ ưu tiên tiến trình | Below normal (máy vẫn mượt) | Normal |
+| Không bao giờ | vượt số nhân thật | vượt số nhân thật (giả lập: 14, 16 chậm hơn 12) |
+
+- Arena ONNX tắt trong worker ở cả hai mức: tiết kiệm 0,7–0,9 GB ở 12 lane, tốc độ không đổi.
+- Áp dụng cho mọi loại ảnh. Số liệu chỉ có cho RAW trên máy test; JPG và máy 64 GB của chủ sẽ đo ở G5.
+- [ ] **Witness đỏ:** test non-Qt cho `plan_lanes(..., mode=...)` với máy 14/28 nhân, 16 GB và lane 500 MB / 956 MB:
+  - Cân bằng → 7 × 2;
+  - Tối đa → 12 × 1;
+  - Tối đa khi RAM chỉ đủ 6 lane → 6 × 3 (tổng 18 ≤ 26).
+- [ ] Sửa `perf_planner.plan_lanes` (thêm `mode`, trả về số luồng). `analysis_pool` truyền số luồng vào lane: `_serve` dùng `set_worker_thread_limit(threads)` thay cho 1 cố định. Đặt độ ưu tiên tiến trình lane.
+- [ ] `session_factory.make_session`: `enable_cpu_mem_arena = False` khi chạy trong lane.
+- [ ] `desktop/general_settings.py`: ô mới và lưu/đọc khoá. `app.py`: truyền mode vào `RunStrategy` (thêm field `max_resources`).
+- [ ] Test xanh: planner, chuỗi chọn mode (non-Qt), arena trong lane.
+
 ### G3 Verify lean
 - [ ] AST và `git diff --check` các file đổi.
 - [ ] Chạy test mới, `tests/unit/test_v11_3_quality.py`, `tests/test_v11_19_modes_logic.py`, cụm test keep budget đã có.
@@ -190,6 +244,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 ### G5 Owner run
 - [ ] Chủ: **Phân tích mới** `[dataset] file` và `[dataset]` bằng EXE mới. Báo tổng thời gian.
 - [ ] Chủ: mở "Xem lớn" vài ảnh RAW (ngang và dọc), kiểm hết viền thừa.
+- [ ] Chủ: chạy bộ 576 một lần với "Dùng tối đa tài nguyên" **tắt** và một lần **bật**; thử làm việc khác lúc đang chạy ở mức tắt.
 - [ ] AI đọc log lượt đó:
   - thời gian từng giai đoạn so với 23,6 phút (576) và 31,6 phút (1689);
   - tỉ lệ thời gian tiến trình làm việc (mục tiêu ≥ 85%);
@@ -208,6 +263,8 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | probe đọc-chỉ 6 ảnh RAW | T1 | < 3 phút | NOT_RUN |
 | thử nghiệm 20 ảnh đủ / nửa độ phân giải | T2 | < 12 phút; chỉ chạy khi app của chủ không phân tích | NOT_RUN |
 | test pool giả nạp trước đợt (T4), ghi lô (T5) | T4, T5 | < 2 phút | NOT_RUN |
+| test `plan_lanes` mode, arena trong lane, RunStrategy (T6) | T6 | < 1 phút | NOT_RUN |
+| giả lập lại `sim_pool.py` 72 RAW với code thật (thay hook) ở 2 mức | sau T6 | < 6 phút; chỉ khi app của chủ không chạy | NOT_RUN |
 | DEV build | G4 | < 10 phút | NOT_RUN |
 | Owner GUI + real run 576 | G5 | OWNER | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED |
 
