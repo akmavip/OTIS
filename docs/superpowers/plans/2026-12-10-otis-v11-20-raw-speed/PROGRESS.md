@@ -4,11 +4,13 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 
 | Gate | Trạng thái | Receipt |
 |---|---|---|
-| Plan | DRAFT, chờ duyệt OD-1..OD-3 | 00-README.md |
+| Plan | DRAFT, chờ duyệt OD-1..OD-4 | 00-README.md |
 | G0 | NOT_RUN | |
 | T1 | NOT_RUN | |
 | T2 | NOT_RUN | |
 | T3 | NOT_RUN | |
+| T4 | NOT_RUN | |
+| T5 | NOT_RUN | |
 | G3 | NOT_RUN | |
 | G4 | NOT_RUN | |
 | G5 | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED | |
@@ -25,3 +27,5 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
   - tương quan 0,61–0,83;
   - `SOURCE_REJECTED` 13/13.
 - LibRaw 0.22.2 / rawpy 0.28.0: crop 7008×4672 tại (left 12, top 8) có trong `raw.sizes` nhưng `postprocess()` không áp dụng.
+- Log bộ 1689 JPG (run `[private-id]…`, 31,6 phút): tiến trình chỉ làm việc 61% thời gian, chờ trung vị 2,5 giây giữa 2 ảnh (576 RAW: 67%, 3,9 giây). Nguyên nhân: `stream_analysis` chờ hết từng đợt quét (~8 ảnh) mới nạp đợt sau.
+- `thread_exp.py` (12 ảnh JPG, chạy riêng): ONNX 1 luồng 1,98 giây/ảnh, 3 luồng 1,66 giây/ảnh (−16%).

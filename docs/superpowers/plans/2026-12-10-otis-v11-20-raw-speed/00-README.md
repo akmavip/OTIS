@@ -1,4 +1,4 @@
-# OTIS v11.20 — Sửa khung RAW bị lệch và tăng tốc phân tích RAW
+# OTIS v11.20 — Sửa khung RAW bị lệch và tăng tốc phân tích (RAW + JPG)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (một agent chính, D011). Mỗi bước là một checkbox `- [ ]`.
 
@@ -10,7 +10,7 @@
   - Lọc lại và lịch sử cũ giữ nguyên kết quả cũ.
 - D008 không áp dụng.
 
-**Trạng thái:** DRAFT, chờ chủ duyệt OD-1..OD-3.
+**Trạng thái:** DRAFT, chờ chủ duyệt OD-1..OD-4.
 
 **Baseline:** `v9/update`, HEAD `5c5d8a3`, ahead origin 22 commit, working tree sạch. Kiểm lại ở G0.
 
@@ -21,7 +21,8 @@
 - AI đọc log `ASSET_STAGE_TIMING`, `V11_WORKER_RESULT`, `RESOURCE_SAMPLE` và `KEEP_BUDGET_SUMMARY` của đúng lượt đó.
 
 **Ngoài phạm vi:**
-- Bước "kiểm tra lại lần cuối" (~1,7 phút) và bước chọn ảnh Đạt (~1,7 phút).
+- Bước chọn ảnh Đạt và keep budget (1,7–3,5 phút, chạy một luồng). Để plan sau.
+- Số luồng ONNX trong mỗi tiến trình: thử 1 → 3 luồng chỉ nhanh hơn 16%/ảnh. Để sau T4.
 - Bật GPU.
 - Đổi ngưỡng nhắm mắt/mờ.
 - Đổi model.
@@ -29,7 +30,11 @@
 
 **Goal:**
 1. Khung RAW giải mã đúng vùng ảnh thật, để bước soi kỹ mặt nhỏ và bước đo tay/tư thế trên ảnh gốc thực sự chạy.
-2. Rút thời gian phân tích bộ 576 RAW từ 23,6 phút xuống khoảng 13–15 phút trên máy test 16 GB. Đây là ước tính, sẽ đo ở G5.
+2. Tiến trình phân tích không phải ngồi chờ giữa các đợt ảnh (T4). Áp dụng cho mọi album, RAW và JPG.
+3. Bước "kiểm tra lại lần cuối" ghi dữ liệu theo lô thay vì từng ảnh (T5).
+4. Ước tính trên máy test 16 GB, sẽ đo ở G5:
+   - bộ 576 RAW: 23,6 phút → khoảng 9–11 phút;
+   - bộ 1689 JPG: 31,6 phút → khoảng 20–22 phút.
 
 ## Số liệu làm căn cứ
 
@@ -68,6 +73,30 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
   - **Mỗi ảnh mất ~6–7 giây giải mã mà kết quả không được dùng.** Vì vậy bản đủ và bản nửa độ phân giải cho kết quả giống hệt nhau.
 - "Xem lớn" ảnh RAW (`media/full_preview.py: _decode_raw`) dùng cùng khung này, nên đang hiện viền đen/thừa khoảng 160 px ngang và 448 px dọc. Cần chủ xác nhận bằng mắt.
 
+### Lần chạy thật bộ 1689 JPG (`[dataset]`, run `[private-id]…`, 2026-12-09 23:32)
+
+| Giai đoạn | Thời gian |
+|---|---|
+| Phân tích từng ảnh | 24,2 phút; mỗi ảnh 4,2 giây trong worker (chạy riêng một ảnh chỉ mất 2,0 giây) |
+| Kiểm tra lại lần cuối | 2,8 phút; `ASSET_RAW_STORE` 73 ms × 1689 = 123 giây, ghi từng ảnh một |
+| Chọn Đạt (166 giây) + keep budget (46 giây) | 4,3 phút |
+| **Tổng** | **31,6 phút** |
+
+- Trong worker: FACE_STACK 42% (riêng `SELFIE_FACE` 318 ms × 3,6 lần/ảnh), FACE_DETAIL 20%, POSE_HAND 8%.
+- 8–12 tiến trình, CPU 20–30%, RAM trống khoảng 4 GB. Lane profile `RASTER-8`: typical 729 MB.
+
+### Điểm nghẽn chung: tiến trình đứng chờ giữa các đợt
+
+| Lượt | Tỉ lệ thời gian tiến trình làm việc | Chờ giữa 2 ảnh (trung vị / p90) |
+|---|---|---|
+| 1689 JPG | 61% | 2,5 / 4,3 giây |
+| 576 RAW | 67% | 3,9 / 10,4 giây |
+
+- Nguyên nhân (đọc code): `workflows/stream_analysis.py` ~291 gọi `pool.score_batch(flat)` cho từng đợt quét (~8 ảnh, 212 đợt ở bộ 1689).
+- Sau đó nó tiêu thụ hết kết quả của đợt theo thứ tự rồi mới đọc đợt quét tiếp theo.
+- Dispatcher (`performance/analysis_pool.py: _dispatch_loop`) chỉ còn việc khi đợt mới được nạp. Vì vậy cuối mỗi đợt các lane rảnh dần và phải chờ ảnh chậm nhất của đợt.
+- Docstring `score_batch` mô tả ý định "keeps lanes busy across batch boundaries", nhưng vòng lặp gọi nó chưa nạp trước đợt kế tiếp.
+
 ## Quyết định cần chủ duyệt
 
 | ID | Câu hỏi | Đề xuất | Hệ quả |
@@ -75,6 +104,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | OD-1 | Sửa cắt khung RAW (bật lại soi kỹ mặt nhỏ và đo tay trên ảnh gốc) cho các lần Phân tích mới? | **Có** | Kết quả mắt và tay ở **mặt nhỏ** có thể đổi so với v1.0.0, vì app đo trên ảnh nét hơn. Album cũ chỉ đổi khi Phân tích lại. |
 | OD-2 | Độ phân giải khung RAW sau khi sửa | **AI chọn theo luật ở T2**: dùng nửa độ phân giải nếu ≥ 19/20 ảnh cho cùng quyết định và cùng trạng thái mắt ở các mặt được soi; nếu không thì giữ đủ độ phân giải. | Nửa độ phân giải nhanh hơn ~2,5 lần mỗi ảnh. Đủ độ phân giải an toàn hơn cho mặt rất nhỏ. |
 | OD-3 | Sửa luôn viền thừa ở "Xem lớn" ảnh RAW? | **Có**, luôn dùng đủ độ phân giải, không theo OD-2 | Chỉ đổi hiển thị, không đổi quyết định. |
+| OD-4 | Làm luôn T4 (nạp trước đợt kế tiếp) và T5 (ghi theo lô ở bước kiểm tra cuối) trong v11.20? | **Có** | Chỉ đổi cách xếp việc và ghi dữ liệu, không đổi kết quả lọc. Áp dụng cho mọi album. |
 
 ## Impact map (G1 phải kiểm lại trên source thật)
 
@@ -91,6 +121,9 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | `domain/settings.py`: validator `raw_quality_version` | EDIT | Chấp nhận 4. | test validator |
 | Cache: `storage/observation_cache.py` / `analysis_checkpoints` | CONDITIONAL | Quan sát RAW đo bằng khung cũ **không được** dùng lại như mới cho run version 4. G1 phải chỉ rõ khoá cache và cách tách (thêm version khung vào chữ ký RAW), không xoá cache cũ. | test khoá cache khác nhau giữa v3 và v4 |
 | `performance/lane_profile.py: media_class` | CONDITIONAL | Lane profile `RAW-32` đo theo khung cũ (956 MB/lane). Thêm hậu tố version để lần đầu đo lại, không dùng số cũ. | test media_class |
+| `workflows/stream_analysis.py` ~268–300: vòng `scan_events` → `pool.score_batch` | EDIT (T4) | Kết quả vẫn được tiêu thụ đúng thứ tự (`route_scored`, `ANALYSIS_ORDER_MISMATCH` giữ nguyên). Cache probe `misses` của từng đợt giữ nguyên. Ghép cặp JPG/RAW theo `by_stem` qua nhiều đợt không đổi. Hủy giữa chừng không mất ảnh: các seq bị bỏ vẫn chạy serial như cũ. | test non-Qt với pool giả: đợt N+1 được nạp trước khi đợt N tiêu thụ xong; thứ tự kết quả và tập ảnh giống hệt chạy tuần tự |
+| `performance/analysis_pool.py: score_batch / _dispatch_loop` | READ_ONLY (CONDITIONAL nếu T4 cần) | `REORDER_CAP=24`, lane timeout, calibration witness giữ nguyên | test pool giả |
+| `engine.py` ~487 `put_observation` (pass final_verify), `storage/analysis_checkpoints` | EDIT (T5) | Mỗi quan sát vẫn được xác minh nguồn trước khi ghi. Lỗi một ảnh không làm mất các ảnh khác trong lô. Hủy thì không ghi dở. | test non-Qt: ghi lô N ảnh = N lần ghi đơn (cùng nội dung đọc lại) |
 | `merge_review.py`, `sources/raw_decoder.py`, fallback xem trước trong `analysis.py` | READ_ONLY | Chỉ dùng khi không có ảnh nhúng; ngoài phạm vi. | — |
 
 **Hard negatives:**
@@ -134,6 +167,18 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 - [ ] Tách khoá cache quan sát RAW theo version khung (G1 chốt cách làm). Test: v3 và v4 không dùng chung quan sát.
 - [ ] Lane profile: hậu tố version trong `media_class` cho RAW.
 
+### T4 Nạp trước đợt kế tiếp cho pool (OD-4)
+- [ ] **Witness đỏ:** test non-Qt dùng pool giả có ghi thứ tự `score_batch`. Hiện tại đợt N+1 chỉ được nạp sau khi đợt N tiêu thụ xong.
+- [ ] Sửa vòng lặp: đọc trước tối đa 1–2 đợt quét và gọi `score_batch` cho chúng trước khi tiêu thụ kết quả đợt hiện tại.
+  - Giữ thứ tự tiêu thụ và `route_scored`.
+  - `misses` được tính trên `records` tại thời điểm nạp; G1 phải xác nhận ảnh của đợt sau không phụ thuộc kết quả đợt trước, nếu có thì nạp trước chỉ các ảnh độc lập.
+- [ ] Test xanh: thứ tự, tập ảnh, hủy giữa chừng.
+
+### T5 Ghi theo lô ở bước kiểm tra cuối (OD-4)
+- [ ] **Witness:** đo trong test `put_observation` N lần (mỗi lần một transaction).
+- [ ] Gom các lần ghi quan sát của pass final_verify vào transaction theo lô (ví dụ 32 ảnh). Giữ kiểm nguồn từng ảnh trước khi đưa vào lô.
+- [ ] Test xanh: đọc lại giống hệt ghi đơn; lỗi giữa lô không làm hỏng ảnh đã ghi.
+
 ### G3 Verify lean
 - [ ] AST và `git diff --check` các file đổi.
 - [ ] Chạy test mới, `tests/unit/test_v11_3_quality.py`, `tests/test_v11_19_modes_logic.py`, cụm test keep budget đã có.
@@ -143,10 +188,11 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 - [ ] `build.cmd` (DEV_CANDIDATE). Kiểm build-report, không có `models/` cạnh EXE, `runtime_model_relative_path` đúng.
 
 ### G5 Owner run
-- [ ] Chủ: **Phân tích mới** `[dataset] file` bằng EXE mới. Báo tổng thời gian.
+- [ ] Chủ: **Phân tích mới** `[dataset] file` và `[dataset]` bằng EXE mới. Báo tổng thời gian.
 - [ ] Chủ: mở "Xem lớn" vài ảnh RAW (ngang và dọc), kiểm hết viền thừa.
 - [ ] AI đọc log lượt đó:
-  - thời gian từng giai đoạn so với 23,6 phút;
+  - thời gian từng giai đoạn so với 23,6 phút (576) và 31,6 phút (1689);
+  - tỉ lệ thời gian tiến trình làm việc (mục tiêu ≥ 85%);
   - số mặt `SOURCE_CROP`;
   - lane và RAM;
   - số Đạt/Duyệt/Bỏ so với v1.0.0 (274/12/147/143 ở lượt cũ cùng bộ);
@@ -161,6 +207,7 @@ Chạy 2026-12-10, script `scratchpad/exp/raw_decode_exp.py`, dùng đúng `anal
 | `test_v11_3_quality.py`, `test_v11_19_modes_logic.py`, cụm keep budget | T3 | < 3 phút | NOT_RUN |
 | probe đọc-chỉ 6 ảnh RAW | T1 | < 3 phút | NOT_RUN |
 | thử nghiệm 20 ảnh đủ / nửa độ phân giải | T2 | < 12 phút; chỉ chạy khi app của chủ không phân tích | NOT_RUN |
+| test pool giả nạp trước đợt (T4), ghi lô (T5) | T4, T5 | < 2 phút | NOT_RUN |
 | DEV build | G4 | < 10 phút | NOT_RUN |
 | Owner GUI + real run 576 | G5 | OWNER | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED |
 
