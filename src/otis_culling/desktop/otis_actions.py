@@ -521,6 +521,6 @@ class GalleryActions(QObject):
 
 def install_actions(window, side: QVBoxLayout):
     window.otis_actions = GalleryActions(window, side)
-    from .studio_preferences import install_studio_action
-    install_studio_action(window)
+    # v11.19 OD-4 (T3): "Gu của studio" is hidden; its data and code are kept. Without the
+    # dialog no shoot can be named, so no studio vote or eye correction becomes learnable.
     return window.otis_actions

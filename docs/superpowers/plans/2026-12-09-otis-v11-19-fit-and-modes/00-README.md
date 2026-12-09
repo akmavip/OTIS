@@ -4,7 +4,12 @@
 
 **Contract:** `docs/engineering-contract/00-START-HERE.md` v1.1 + 01, 02, 03, 04, 06, 07 (đã đọc trong phiên 2026-12-09). `PLAN_CONTRACT_ACK=v1.1`.
 **D IDs áp dụng:** D001–D006, D009–D016. **D007 áp dụng trực tiếp:** plan này đổi ngữ nghĩa quyết định (số ảnh Đạt, chế độ, phạm vi nhánh RAW). Mỗi thay đổi có version mới; snapshot/Gu cũ chạy lại cho kết quả cũ. D008 không áp dụng.
-**Trạng thái:** DRAFT 2026-12-09. Chủ đã chọn OD-1..OD-4 (cột "Chủ chọn"); chờ chủ duyệt thực thi.
+**Trạng thái:** APPROVED 2026-12-09 ("Làm v11.19"), với OD-1..OD-4 theo cột "Chủ chọn".
+
+**Quyết định kỹ thuật thêm khi thực thi (ghi để chủ tra):**
+- PD-F1: Fit **mặc định tắt** (`fit_mode = "content"`, mục tiêu soạn sẵn 25%). Bật ở Thiết lập gu. Lý do: bật mặc định sẽ đổi số Đạt của mọi album ngay lần Lọc lại tới (D007). Nếu sai: chủ chỉ cần bật một lần, Gu gốc nhớ.
+- PD-F2: v8 giữ khoá `target_min_percent` / `target_max_percent` trong dữ liệu (validator dùng chung) nhưng ẩn khỏi Gu; summary v8 dùng mục tiêu Fit làm `limit`.
+- PD-F3: T3 chỉ ẩn mục menu. Không có hộp thoại thì không đặt được tên buổi chụp, nên phiếu học và nhãn mắt không bao giờ đủ điều kiện (cả hai cần `studio_shoots`). Ô "Học gu cục bộ" giữ nguyên.
 **Baseline:** `v9/update`, HEAD sau v11.18 (`b83cfcf` hoặc mới hơn). Kiểm lại Git ở G0.
 **Build mode:** `DEV_CANDIDATE`.
 **GUI / real-run:** chủ nghiệm thu GUI và Lọc lại trên [dataset], [dataset], [dataset], `576 file`; AI đọc `KEEP_BUDGET_SUMMARY` + catalog bản sao.

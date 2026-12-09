@@ -4,7 +4,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · DEV_CANDIDATE · baseline 
 
 - [x] G0 Preflight 2026-12-09: contract đọc trong phiên; số liệu `KEEP_BUDGET_SUMMARY` v7 từ log (chỉ đọc); rà `keep_budget._apply_v6`, `keep_series.select_pose`, `otis_profiles` gating, `raw_quality_revision_enabled` callers.
 - [x] OD-1..OD-4 chủ đã chọn (2026-12-09, hộp hỏi trong phiên).
-- [ ] G1 Plan APPROVED (chờ chủ duyệt thực thi).
+- [x] G1 Plan APPROVED 2026-12-09 ("Làm v11.19").
 - [ ] G2 T1 Fit · T2 Chế độ · T3 Gu studio · T4 Nhánh RAW
 - [ ] G3 Verify lean · G4 Build DEV · G5 Owner run
 
