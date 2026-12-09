@@ -9,7 +9,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 - [x] G3 Verify lean: py_compile PASS (13 file); `git -c core.whitespace=cr-at-eol diff --check` PASS; `tests/test_keep_pose_logic.py` 17 PASS; fence 109 PASS (tổng 126, 4 subtests).
 - [x] EX-01 OBSERVED (xem receipt).
 - [x] G4 Build DEV: BUILD_PASS — `dist/dev-candidate-faa1b6fcac38-17744-12939`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT (`../../models`), không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, native_gui_smoke NOT_RUN.
-- [ ] G5 Owner GUI + real run
+- [~] G5 Owner real run OBSERVED 2026-12-09 (Lọc lại 3 album trên EXE `[private-id]…`); GUI các ô gu chưa có xác nhận riêng của chủ.
 
 Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
@@ -44,3 +44,20 @@ Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS �
     - sample_060 / sample_061 → POSE~sample_310 (sample_310 đại diện tư thế đó).
     - sample_247 + sample_265 vẫn 2 (bàn tiệc, giới hạn cũ).
   - **Hiệu năng (máy test, CPU):** bước vùng người tốn 13–39 s mỗi lượt Lọc lại, cao hơn v5 (1–9 s). Đây là đo trên bản sao, chưa phải lượt chạy thật.
+
+- **(G5) Lượt Lọc lại thật của chủ** trên EXE `faa1b6f`, máy test.
+  - Nguồn: log `diagnostics/v9-refilter-*.jsonl` (đủ `KEEP_BUDGET_SUMMARY` v6) và marker đọc từ **bản sao** `sessions-v3.db` (14:47).
+
+  | Album | Đạt (log) | Series / nhóm tư thế | MOMENT / POSE / REPRESENTATIVE (marker cuối) | look thumb / preview / source / missing | subject_ms | Tổng |
+  |---|---|---|---|---|---|---|
+  | [dataset] | 299 (17,7%) | 275 / 327 | 192 / 127 / 24 | 10 / 560 / 72 / 0 | 43,9 s | 60,6 s |
+  | [dataset] | 176 (13,3%) | 179 / 205 | 183 / 48 / 29 | 7 / 409 / 20 / 0 | 30,8 s | 41,6 s |
+  | [dataset] | 45 (9,5%) | 26 / 50 | 78 / 52 / 1 | 9 / 141 / 26 / 0 | 14,2 s | 18,3 s |
+
+  - Khớp EX-01 (±1 ảnh ở [dataset], do catalog đổi sau bản sao 11:00).
+  - Các ca B5 giữ đúng như EX-01. Thêm [dataset] sample_129 / sample_259 / sample_257 → POSE, sample_245 → MOMENT.
+  - Cả 3 album `below_min=true` so với mốc 25% (chỉ cảnh báo).
+  - Chủ bấm Giữ tay 2 ảnh ở [dataset]: sample_311 và sample_312.
+    - sample_312 trước đó là MOMENT~sample_311: cùng dáng, khác biểu cảm (mắt mở / nhắm).
+  - **Ghi chú log:** trong summary, `reserved_moment` đếm trước bước đổi đại diện, và `rep_reserved` không tính ca đã đổi. Marker cuối là MOMENT = reserved_moment − rep_swapped, REPRESENTATIVE = rep_reserved + rep_swapped. Tổng vẫn khớp.
+  - **Ghi chú hiển thị:** [dataset] sample_313 POSE~sample_314, mà sample_314 lại thua đại diện sample_221. Chỉ 1 ca có anchor là ảnh Dự phòng.
