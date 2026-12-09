@@ -17,16 +17,16 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
   - **Ruling — chữ lọc "Dự phòng":** chú thích trong `review_filters.MEANINGS["KEEP_BUDGET_RESERVE"]` để nguyên. Chữ này chung cho mọi version, nằm ngoài impact map (D010). Nếu sai: tooltip bộ lọc vẫn nhắc "phiên chụp / trần".
   - **Ruling — bộ xếp hạng có sẵn:** `_default_rank` → `portrait_rank.row_pose_penalties` → `moments._read_preview` vốn đọc ảnh xem trước từ file nguồn để chấm tư thế; v3 cũng gọi đường này. Code mới của v5 (màu, SFace) không đọc ảnh gốc; bộ xếp hạng không đổi (ngoài phạm vi). EX-01 đo được bộ xếp hạng chiếm 5,2 / 8,8 s ở [dataset].
 - [x] G3 Lean verify: DONE 2026-12-09.
-  - `py_compile` 11 file OK; `git diff --check` sạch; xuống dòng CRLF đồng nhất như HEAD (số CR = số dòng ở mọi file đã đổi và mới).
+  - `py_compile` 11 file OK; `git diff --check` sạch; xuống dòng LF, CR=0 ở mọi file đã đổi và mới (đếm byte; như HEAD).
   - `pytest tests/test_keep_series_logic.py`: 20 passed (B1, B2, N1–N6, chữ UI, tóm tắt).
   - Fence (keep session/budget v1–v4, editorial disposition, V10 lean, phase2 contracts) + test mới: 109 passed, 4 subtests. Trước khi đổi kỳ vọng factory: 4 failed đúng như dự kiến.
   - Fence thêm (refilter / preview / snapshot): `test_v10_preview_store`, `test_cached_reclassification`, `test_review_only_cached_settings`, `test_reclassification_snapshot_persistence`: 16 passed.
     - `test_reclassification_dispatch_snapshot::test_cancelling_verified_preview_stops_at_the_current_pair` FAIL. Đây là test Qt, nằm ngoài manifest. Nó lỗi ngay ở dữ liệu mẫu (`burst_gap_s` ngoài 1..4 trong `validate_decision_policy` params), trước khi chạm tới ngân sách → không liên quan v11.15, ghi lại để biết.
 - [x] Task 5 EX-01: DONE 2026-12-09 (receipt dưới).
-- [ ] G4 Build DEV
+- [x] G4 Build DEV: BUILD_PASS 2026-12-09 — `dist/dev-candidate-b945b57f7913-6388-8248`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT (`../../models`), không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, native_gui_smoke NOT_RUN.
 - [ ] G5 Owner GUI + real run
 
-Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS (20 mới + 109 fence) · EX-01 replay OBSERVED · BUILD pending · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED (lượt chạy thật của chủ) · PERFORMANCE_NOT_TESTED (lượt chạy thật).
+Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS (20 mới + 109 fence) · EX-01 replay OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED (lượt chạy thật của chủ) · PERFORMANCE_NOT_TESTED (lượt chạy thật).
 
 ## Receipts
 
