@@ -9,9 +9,9 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 - [x] G3 Verify lean: py_compile PASS (13 file); `git -c core.whitespace=cr-at-eol diff --check` PASS; `tests/test_keep_pose_logic.py` 17 PASS; fence 109 PASS (tổng 126, 4 subtests).
 - [x] EX-01 OBSERVED (xem receipt).
 - [x] G4 Build DEV: BUILD_PASS — `dist/dev-candidate-faa1b6fcac38-17744-12939`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, DEV_CANDIDATE, SHARED_CHECKOUT (`../../models`), không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, native_gui_smoke NOT_RUN.
-- [~] G5 Owner real run OBSERVED 2026-12-09 (Lọc lại 3 album trên EXE `[private-id]…`); GUI các ô gu chưa có xác nhận riêng của chủ.
+- [x] G5 Owner: real run OBSERVED 2026-12-09 (Lọc lại 3 album trên EXE `[private-id]…`); chủ xác nhận 3 ô gu v6 ổn (GUI_OWNER PASS).
 
-Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
+Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_OWNER_PASS · REAL_RUN_OBSERVED · PERFORMANCE_OBSERVED (máy test: 18–61 s mỗi lượt Lọc lại).
 
 ## Rulings
 
