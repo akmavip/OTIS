@@ -15,9 +15,9 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · DEV_CANDIDATE · baseline 
   - `dist/dev-candidate-b8255e797c02-5980-6209`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED.
   - DEV_CANDIDATE, SHARED_CHECKOUT `../../models`, không có `models/` cạnh EXE.
   - exe_sha256 `[private-id]…`, ~2,4 phút. native_gui_smoke NOT_RUN.
-- [~] G5 Owner real run OBSERVED 2026-12-09 (Lọc lại [dataset], [dataset] trên EXE `[private-id]…`); chưa có xác nhận riêng về ô gu.
+- [x] G5 Owner real run OBSERVED 2026-12-09 (Lọc lại [dataset], [dataset] trên EXE `[private-id]…`); chủ xác nhận ô "Tách ảnh decor theo bố cục" ổn (GUI_OWNER PASS).
 
-Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
+Statuses: CODE_COMPLETE · TARGETED_LOGIC_PASS · EX-01 OBSERVED · BUILD_PASS · GUI_OWNER_PASS · REAL_RUN_OBSERVED · PERFORMANCE_OBSERVED (máy test: 21–64 s mỗi lượt Lọc lại).
 
 ## Rulings
 
