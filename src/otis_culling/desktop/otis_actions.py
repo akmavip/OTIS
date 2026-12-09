@@ -345,7 +345,7 @@ class GalleryActions(QObject):
             w.rescan_button.setEnabled(self._has_preview() and idle)
         keep = w.settings.transfer_target == "KEEP"
         count = self.counts[0 if keep else 1]
-        label = f"Chuyển ảnh {'đạt' if keep else 'lỗi'} · {count}"
+        label = f"Chuyển ảnh {'đạt' if keep else 'bỏ'} · {count}"
         if w.transfer_button.text() != label:
             w.transfer_button.setText(label)
             w.transfer_button.setAccessibleName(label)
@@ -407,7 +407,7 @@ class GalleryActions(QObject):
         kept = self.counts[0] if active else entry.kept
         rejected = self.counts[1] if active else entry.rejected
         review = self.review_count if active else entry.review_count
-        summary = f"{entry.total} ảnh · {kept} ảnh đạt\n{rejected} lỗi · {review} cần duyệt"
+        summary = f"{entry.total} ảnh · {kept} ảnh đạt\n{rejected} bỏ · {review} cần duyệt"
         self.history_title.setText(title)
         self.history_counts.setText(summary)
         self.history_card.setToolTip(str(path or title))

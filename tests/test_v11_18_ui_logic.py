@@ -123,3 +123,13 @@ def test_summary_speed_text():
     assert summary_speed_text(2.6, 420) == "Còn khoảng 7 phút · 2,6 ảnh/giây"
     assert summary_speed_text(0.5, 30) == "Còn khoảng 30 giây · 2,0 giây/ảnh"
     assert summary_speed_text(None, 75) == "Còn khoảng 1 phút"
+
+
+def test_summary_rate_and_eta_text():
+    from otis_culling.desktop.live_lanes import summary_eta_text, summary_rate_text
+    assert summary_rate_text(None) == "Đang đo…"
+    assert summary_rate_text(2.64) == "2,6 ảnh/giây"
+    assert summary_rate_text(0.25) == "4,0 giây/ảnh"
+    assert summary_eta_text(None) == "Đang đo…"
+    assert summary_eta_text(42) == "42 giây"
+    assert summary_eta_text(420) == "7 phút"

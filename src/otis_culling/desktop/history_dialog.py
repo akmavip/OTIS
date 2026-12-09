@@ -107,7 +107,7 @@ class HistoryDialog(DetailOverlay):
             prefix = "Thiếu nguồn · " if missing else ""
             label = (
                 f"{prefix}{entry.created_at_utc[:16]} · {entry.total} ảnh · "
-                f"Đạt {entry.kept} · Lỗi {entry.rejected} · Cần duyệt {entry.review_count}\n{shown_path}"
+                f"Đạt {entry.kept} · Bỏ {entry.rejected} · Cần duyệt {entry.review_count}\n{shown_path}"
             )
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, entry.run_id)

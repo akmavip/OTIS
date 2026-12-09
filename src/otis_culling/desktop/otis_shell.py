@@ -659,7 +659,7 @@ def make_toolbar(window, layout):
     controls.addLayout(bar)
 
     window.all_btn = action("Tất cả 0", lambda: window.set_filter("ALL"), role="segment")
-    window.rej_btn = action("Lỗi 0", lambda: window.set_filter("REJECT"), role="segment")
+    window.rej_btn = action("Bỏ 0", lambda: window.set_filter("REJECT"), role="segment")
     window.keep_btn = action("Đạt 0", lambda: window.set_filter("KEEP"), role="segment")
     window.review_btn = action("Cần duyệt 0", lambda: window.set_filter("REVIEW"), role="segment")
     window.review_btn.setObjectName("otisNeedsReview")
@@ -992,8 +992,10 @@ class ShellState(QObject):
         w.live_lanes.set_controls(pause=w.pause_button.isEnabled(), resume=w.resume_button.isEnabled(),
                                   stop=analyzing)
         # v11.18: the summary card already shows the bar and controls; no duplicate strip.
+        # v11.18: after a v3 run the "Đã lưu kết quả 100%" strip is not kept on screen.
         w.progress_panel.setVisible(not summary_page and (
-            analyzing or scanning or w.resume_button.isEnabled() or finished))
+            analyzing or scanning or w.resume_button.isEnabled()
+            or (finished and not w.live_lanes.summary_only)))
         self.empty()
 
     def counts(self, total, kept, rejected, review):
@@ -1005,7 +1007,7 @@ class ShellState(QObject):
         formats = Counter(record.asset.media_type for record in w.model.analyses)
         w.source_count.setText("  ·  ".join(f"{name} {n}" for name, n in sorted(formats.items())))
         w.source_count.setVisible(bool(total))
-        w.footer_stats.setText(f"{total} ảnh · {kept} đạt · {rejected} lỗi · {review} cần duyệt")
+        w.footer_stats.setText(f"{total} ảnh · {kept} đạt · {rejected} bỏ · {review} cần duyệt")
         w.footer_stats.setVisible(bool(total) and not w.status_label.text().startswith(("Đã lọc ", "Đã mở lại ")))
         self.filters()
         self.selection()

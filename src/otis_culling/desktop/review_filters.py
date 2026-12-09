@@ -34,7 +34,7 @@ LABELS = {
     "COMPACT_SHOOT": "Thu gọn lượt chụp",
     "PENDING": "Chờ phân tích", "UNSUPPORTED": "Định dạng chưa hỗ trợ",
     "STALE_SOURCE": "Nguồn đã đổi", "STALE_MEASUREMENTS": "Cần cập nhật phép đo",
-    "KEPT": "Đạt", "REJECTED": "Lỗi", "UNDECIDED": "Chưa quyết định",
+    "KEPT": "Đạt", "REJECTED": "Bỏ", "UNDECIDED": "Chưa quyết định",
     "SUSPECT_REJECT": "App tự bỏ vì nghi lỗi mắt", "SUSPECT_REVIEW": "Nghi lỗi · cần xem",
     "SUSPECT_OUTSIDE_QUOTA": "Nghi ngờ ngoài hạn mức", "POSED_CLOSED_EYES": "Nhắm mắt tạo dáng",
 }
@@ -61,7 +61,7 @@ MEANINGS = {
     "COORDINATED_POSE": "Cả nhóm cùng làm một động tác.",
 }
 DISPLAY_GROUPS = {
-    "Lỗi": ("EYES_CLOSED", "BLUR", "DARK_IMAGE", "DUPLICATE", "SUSPECT_REJECT", "TURNED_AWAY", "UNREADABLE", "RAW_UNSUPPORTED"),
+    "Bỏ": ("EYES_CLOSED", "BLUR", "DARK_IMAGE", "DUPLICATE", "SUSPECT_REJECT", "TURNED_AWAY", "UNREADABLE", "RAW_UNSUPPORTED"),
     "Cảnh báo": ("TABLE_TOAST_UNCERTAIN", "SIMILAR_REVIEW", "SUSPECT_REVIEW", "POSSIBLE_OUTSIDER", "FACE_REGION_UNCERTAIN",
                  "HEAD_DOWN_EYE", "AWAY_FROM_CAMERA", "SUSPECT_OUTSIDE_QUOTA", "FACE_CHECK_UNAVAILABLE", "PAIR_CONFLICT"),
     "Quan hệ nhóm": ("REPRESENTATIVE", "VARIANT", "COORDINATED_POSE", "MERGE_SOURCE", "POSED_CLOSED_EYES"),

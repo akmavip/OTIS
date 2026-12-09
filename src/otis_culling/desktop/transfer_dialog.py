@@ -269,7 +269,7 @@ class TransferPlanDialog(QDialog):
         self.selection_box = QComboBox()
         self.selection_box.setAccessibleName("Nhóm ảnh cần chuyển")
         self.selection_box.addItem("Ảnh đạt (KEEP)", True)
-        self.selection_box.addItem("Ảnh lỗi (REJECT)", False)
+        self.selection_box.addItem("Ảnh bỏ (REJECT)", False)
         if settings is not None and getattr(settings, "transfer_target", "KEEP") == "REJECT":
             self.selection_box.setCurrentIndex(1)
         form.addWidget(QLabel("Ảnh cần chuyển"), 1, 0)
@@ -392,7 +392,7 @@ class TransferPlanDialog(QDialog):
 
     def _target_changed(self, *_args):
         keep = self.selection_box.currentData()
-        self.target_label = "ảnh đạt" if keep else "ảnh lỗi"
+        self.target_label = "ảnh đạt" if keep else "ảnh bỏ"
         selection_error = None
         try:
             if keep is True and self.keep_excluded_keys:

@@ -843,7 +843,7 @@ class SettingsDialog(QDialog):
         self._segments = []
         for label, combo, options in (
                 ("Ảnh cần chuyển", self.target_box, (("KEEP", "Ảnh đạt sang thư mục mới"),
-                                                    ("REJECT", "Ảnh lỗi ra riêng"))),):
+                                                    ("REJECT", "Ảnh bỏ ra riêng"))),):
             container, line = horizontal()
             group = QButtonGroup(container)
             group.setExclusive(True)
@@ -863,7 +863,7 @@ class SettingsDialog(QDialog):
         self.templates = QStackedWidget()
         self.keep_folder = QLineEdit()
         self.reject_folder = QLineEdit()
-        for edit, label in ((self.keep_folder, "Mẫu tên thư mục ảnh đạt"), (self.reject_folder, "Mẫu tên thư mục ảnh lỗi")):
+        for edit, label in ((self.keep_folder, "Mẫu tên thư mục ảnh đạt"), (self.reject_folder, "Mẫu tên thư mục ảnh bỏ")):
             edit.setAccessibleName(label)
             edit.textChanged.connect(self._validate_draft)
             self.templates.addWidget(edit)
@@ -1040,7 +1040,7 @@ class SettingsDialog(QDialog):
         destination = self.destination.text().strip()
         if destination and not Path(destination).is_absolute():
             raise ValueError("Hãy chọn đường dẫn đầy đủ cho thư mục đích.")
-        for edit, group in ((self.keep_folder, "đạt"), (self.reject_folder, "lỗi")):
+        for edit, group in ((self.keep_folder, "đạt"), (self.reject_folder, "bỏ")):
             try:
                 self._preview_name(edit)
             except ValueError as exc:
@@ -1939,7 +1939,12 @@ class MainWindow(QMainWindow):
         self.live_lanes.update_progress(progress.analyzed, progress.total, found=self._found_count,
                                         phase=progress.current_phase, grouped=progress.grouped,
                                         group_total=progress.group_total, percent=progress.percent)
-        if self._live_run_id is not None and progress.current_phase in (
+        summary = self.live_lanes.summary_only and not self.live_lanes.isHidden()
+        if summary and progress.current_phase in (
+                RunPhase.INITIALIZING, RunPhase.SCANNING, RunPhase.ANALYZING, RunPhase.GROUPING, RunPhase.SAVING):
+            # v11.18: speed and remaining time live in the centre card, not the footer.
+            self.status_label.setText("")
+        elif self._live_run_id is not None and progress.current_phase in (
                 RunPhase.INITIALIZING, RunPhase.SCANNING, RunPhase.ANALYZING, RunPhase.GROUPING, RunPhase.SAVING):
             self.status_label.setText(label + (" · " + self._live_measurement_label
                                               if self._live_measurement_label else ""))
@@ -2244,8 +2249,8 @@ class MainWindow(QMainWindow):
         compact = self.launch_workflow_version >= 3
         if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):
             self.model.set_filter("KEEP" if kept else "REVIEW" if review else "REJECT")
-        rejected_title = "Lỗi" if compact or not has_moments else "Bỏ"
-        self.rej_btn.setText(f"{rejected_title} {rejected}")
+        # v11.18: the rejected bucket is "Bỏ" (mostly duplicates), not "Lỗi".
+        self.rej_btn.setText(f"Bỏ {rejected}")
         self.keep_btn.setText(f"Đạt {kept}")
         self.review_btn.setText(f"Duyệt {review}" if compact else f"Cần duyệt {review}")
         self.reserve_btn.setText(f"Dự phòng {reserve}")

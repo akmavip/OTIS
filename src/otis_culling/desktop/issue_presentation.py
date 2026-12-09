@@ -310,7 +310,7 @@ def record_explanation_parts(record, lookup=None):
     from ..culling.scenes import relation_label
     from .review_filters import LABELS, POSITIVE, canonical, primary_reason, tags
     rel = record.quality_evidence.get("burst_v3") or {}
-    verdict = {"keep": "Đạt", "review": "Duyệt", "reject": "Lỗi", "technical": "Chưa đo được",
+    verdict = {"keep": "Đạt", "review": "Duyệt", "reject": "Bỏ", "technical": "Chưa đo được",
                "source": "Vấn đề nguồn"}.get(disposition(record), "")
     reason = canonical(primary_reason(record))
     if reason == "KEEP_BUDGET_RESERVE":

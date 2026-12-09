@@ -94,4 +94,4 @@ def snapshot_lines(event):
     mode = MODE_LABELS.get(result["mode"], "Không xác định chế độ")
     version = f" v{result['version']}" if result["version"] is not None else ""
     return (f"Gu: {name}{version} · {mode}",
-            f"Tổng {result['total']} · Đạt {result['kept']} · Duyệt {result['review']} · Lỗi {result['rejected']}")
+            f"Tổng {result['total']} · Đạt {result['kept']} · Duyệt {result['review']} · Bỏ {result['rejected']}")
