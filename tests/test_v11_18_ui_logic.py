@@ -78,3 +78,15 @@ def test_notification_text_elapsed_and_cancel_pd08_pd09():
         "Đã dừng phân tích sau 12 phút 3 giây · 1.240/2.000 ảnh."
     assert notification_text({"kind": "analysis", "status": "CANCELLED", "diagnostic": ""}) == \
         "Đã dừng phân tích."
+
+
+def test_stop_gate_pd12_n3():
+    from otis_culling.desktop.stop_gate import can_queue_analysis
+    stopping, other = object(), object()
+    assert can_queue_analysis([stopping], stopping, has_sources=True)
+    assert not can_queue_analysis([stopping, other], stopping, has_sources=True)
+    assert not can_queue_analysis([other], stopping, has_sources=True)
+    assert not can_queue_analysis([], stopping, has_sources=True)
+    assert not can_queue_analysis([stopping], None, has_sources=True)
+    assert not can_queue_analysis([stopping], stopping, has_sources=False)
+    assert not can_queue_analysis([stopping], stopping, has_sources=True, busy=True)

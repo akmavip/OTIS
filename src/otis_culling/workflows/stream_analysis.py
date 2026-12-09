@@ -370,6 +370,13 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
     except FingerprintCancelled:
         return []
     finally:
-        if pool is not None:pool.close()
+        if pool is not None:
+            # v11.18 PD-11: stop latency witness (lane count and close time only).
+            from time import perf_counter
+            from ..diagnostics import timing
+            lanes, started = len(getattr(pool, "lanes", ()) or ()), perf_counter()
+            pool.close()
+            timing.mark("ANALYSIS_POOL_CLOSE", lanes=lanes, cancelled=bool(should_cancel()),
+                        elapsed_ms=round((perf_counter() - started) * 1000, 1))
         events.close()
     return []

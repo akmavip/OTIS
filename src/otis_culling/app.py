@@ -1143,6 +1143,11 @@ class MainWindow(QMainWindow):
         self._run_clock_timer = QTimer(self)
         self._run_clock_timer.setInterval(1000)
         self._run_clock_timer.timeout.connect(self._tick_run_clock)
+        # v11.18 PD-12: a stopped analysis may still be winding down; a click on
+        # Phân tích is remembered and started once that worker has finished.
+        self._analysis_stopping = False
+        self._start_after_stop = None
+        self._stop_requested_at = None
         self._history_active = False
         self._history_load_worker = None
         self._history_pending_entry = None
@@ -1328,6 +1333,7 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _selection_changed(self):
+        self._start_after_stop = None  # v11.18 PD-12: a new source cancels a queued start.
         self._refresh_raw_source_label()
         self._refresh_counters()
         if self._analysis_worker is not None and self._analysis_worker.isRunning():
@@ -1564,6 +1570,14 @@ class MainWindow(QMainWindow):
 
     def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False, fresh=False):
         streaming = self.launch_workflow_version >= 3
+        if (streaming and self._analysis_stopping and self._analysis_worker is not None
+                and self._analysis_worker.isRunning()):
+            if not self._close_pending and not self._history_loading and self._has_selected_sources():
+                self._start_after_stop = dict(resume_cached=resume_cached, force_cold=force_cold,
+                                              cpu_fallback=cpu_fallback, retry_current=retry_current,
+                                              fresh=fresh)
+                self.status_label.setText("Đang dừng phiên trước. App sẽ tự phân tích khi dừng xong.")
+            return
         fresh_token = None
         if fresh and streaming:
             from uuid import uuid4
@@ -1822,6 +1836,36 @@ class MainWindow(QMainWindow):
             self.analyze_button.setEnabled(True)
         if self.launch_workflow_version >= 3:
             self._refresh_counters()
+        if self._analysis_stopping and not worker.isRunning():
+            self._stop_finished(worker)
+
+    def _stop_finished(self, worker):
+        """v11.18 PD-11/PD-12: log stop latency, then run a queued analysis once."""
+        self._analysis_stopping = False
+        requested, self._stop_requested_at = self._stop_requested_at, None
+        path = getattr(worker, "trace_path", None)
+        if path is not None and requested is not None:
+            from .diagnostics import timing
+            with timing.run_log(path):
+                timing.mark("ANALYSIS_WORKER_FINISHED",
+                            stop_ms=round((time.monotonic() - requested) * 1000))
+        queued, self._start_after_stop = self._start_after_stop, None
+        if queued is None:
+            self.status_label.setText("Đã dừng. Kết quả tạm đã lưu; bấm Tiếp tục hoặc Phân tích.")
+            return
+        self._start_queued_analysis(queued, attempts=25)
+
+    def _start_queued_analysis(self, queued, *, attempts):
+        if self._close_pending or self._history_loading or not self._has_selected_sources():
+            return
+        if self._active_workers():
+            # Other finish slots (thumbnails, detail prefetch) may still be draining.
+            if attempts > 0:
+                QTimer.singleShot(200, lambda: self._start_queued_analysis(queued, attempts=attempts - 1))
+            else:
+                self.status_label.setText("Đã dừng. Bấm Phân tích để chạy lại.")
+            return
+        self.start_analysis(**queued)
 
     def retry_analysis(self):
         if self._active_workers():
@@ -3544,6 +3588,16 @@ class MainWindow(QMainWindow):
     def cancel_analysis(self):
         """Cancel without marking run as completed, even with queued signals."""
         self._notify_stopped()
+        worker = self._analysis_worker
+        if worker is not None and worker.isRunning():
+            self._analysis_stopping = True
+            self._stop_requested_at = time.monotonic()
+            path = getattr(worker, "trace_path", None)
+            if path is not None:
+                from .diagnostics import timing
+                with timing.run_log(path):
+                    timing.mark("ANALYSIS_CANCEL_REQUESTED", analyzed=self.live_progress.analyzed,
+                                total=self.live_progress.total)
         self._resume_available = True
         self._source_refresh_timer.stop()
         self.live_progress.phase(RunPhase.STOPPED)
@@ -3557,7 +3611,7 @@ class MainWindow(QMainWindow):
         self.live_lanes.hide()
         if hasattr(self, "profiles"):
             self.profiles.finish_running_policy()
-        self.status_label.setText("Đã yêu cầu dừng. Kết quả tạm đã lưu; bấm Tiếp tục sau khi worker dừng.")
+        self.status_label.setText("Đang dừng… (chờ ảnh đang xử lý). Có thể bấm Phân tích, app sẽ tự chạy khi dừng xong.")
         self._analysis_idle()
 
     def _notify_stopped(self):

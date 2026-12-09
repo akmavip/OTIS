@@ -333,7 +333,13 @@ class GalleryActions(QObject):
         idle = not workers and not w._history_loading and not w._source_refresh_timer.isActive()
         if w.launch_workflow_version >= 3:
             available = w._has_selected_sources() and idle
-            w.analyze_button.setEnabled(available)
+            # v11.18 PD-12: Phân tích stays clickable while a stopped run winds down.
+            from .stop_gate import can_queue_analysis
+            queue = can_queue_analysis(
+                workers, w._analysis_worker if w._analysis_stopping else None,
+                has_sources=w._has_selected_sources(),
+                busy=w._history_loading or w._source_refresh_timer.isActive())
+            w.analyze_button.setEnabled(available or queue)
             w.rescan_button.setEnabled(available and w._selected_source_matches_run())
         else:
             w.rescan_button.setEnabled(self._has_preview() and idle)
