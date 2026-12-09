@@ -34,7 +34,7 @@ Statuses: CODE_COMPLETE (trừ PD-13 có điều kiện) · TARGETED_LOGIC_PASS 
 
 - **(G5 lượt 1, chẩn đoán)** Log `diagnostics/v9-[private-id]….jsonl`, build `54f72f8`, `ANALYSIS_START` 17:21:01:
   - Worker chạy bình thường: 183 ảnh `ASSET_DONE` (origin CACHE, ~1 s/ảnh) tới 17:24:07.
-  - Catalog (chỉ đọc): lượt trước của `Imagež file` (16:39) là `RAW_ONLY`; thư mục chỉ có 576 `.ARW`. Lượt này chạy `JPG + RAW` (ảnh chụp màn hình).
+  - Catalog (chỉ đọc): lượt trước của `[dataset] file` (16:39) là `RAW_ONLY`; thư mục chỉ có 576 `.ARW`. Lượt này chạy `JPG + RAW` (ảnh chụp màn hình).
   - Nguyên nhân: `stream_analysis.analyze_stream` đặt `stable = asset.media_type != "RAW" or mode == RAW_ONLY`, nên ở JPG + RAW mọi RAW bị giữ lại, không phát `on_sample` cho tới bước manifest cuối. UI đứng 0/576. Hành vi có từ trước v11.18; v11.18 chỉ làm lộ ra vì double-click không đổi chế độ.
   - Chế độ JPG + RAW với thư mục chỉ RAW còn chạy thiếu nhánh chất lượng RAW (`raw_quality_version`) so với Chỉ RAW → kết quả khác lượt trước. PD-14 sửa ở khâu chọn.
 - **(G3b)** code `eadc183`: py_compile PASS; diff --check PASS; `tests/test_v11_18_ui_logic.py` 9 PASS (thêm `detect_source_kind`, `summary_speed_text`); fence 18 PASS tổng.
