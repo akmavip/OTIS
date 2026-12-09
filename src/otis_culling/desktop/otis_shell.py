@@ -203,9 +203,19 @@ class SourceDirectoryProxy(QSortFilterProxyModel):
 
 
 class SourceTree(QTreeView):
-    """Only an explicit confirmation emits a source directory."""
+    """Only an explicit confirmation (Enter or double-click) emits a source directory."""
 
     sourceSelected = Signal(QModelIndex)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # v11.18 PD-01: double-click selects the folder (expansion still toggles).
+        self.doubleClicked.connect(self._confirm_index)
+
+    def _confirm_index(self, index):
+        if index.isValid():
+            self.setCurrentIndex(index)
+            self.confirm_selection()
 
     def can_confirm(self):
         proxy = self.model()

@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import record_outcome
-from .otis_shell import action
 
 
 SIDEBAR_STYLE = """
@@ -74,10 +73,8 @@ class SourceFolders(QObject):
         self.empty.setWordWrap(True)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignTop)
         side.insertWidget(position + 3, self.empty, 1)
-        self.choose = action("Chọn thư mục", self._confirm)
-        side.insertWidget(position + 4, self.choose)
-        self.tree.selectionModel().currentChanged.connect(self._update_choice)
-        self.results.currentItemChanged.connect(self._update_choice)
+        # v11.18 PD-01: Enter or double-click selects; no separate confirm button.
+        self.results.itemDoubleClicked.connect(self.select)
         self.search.textChanged.connect(self.render)
         self.fs.directoryLoaded.connect(self._directory_loaded)
         self.render()
@@ -137,17 +134,6 @@ class SourceFolders(QObject):
                     self.results.setCurrentItem(item)
         self.results.setVisible(bool(query and self.results.count()))
         self.empty.setVisible(bool(query and not self.results.count()))
-        self._update_choice()
-
-    def _update_choice(self, *_):
-        self.choose.setEnabled(self.results.currentItem() is not None if self.search.text().strip()
-                               else self.tree.can_confirm())
-
-    def _confirm(self):
-        if self.search.text().strip():
-            self._choose_result()
-        else:
-            self.tree.confirm_selection()
 
     def _choose_result(self):
         self.select(self.results.currentItem())
