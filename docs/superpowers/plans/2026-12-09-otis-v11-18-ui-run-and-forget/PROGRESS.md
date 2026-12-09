@@ -12,6 +12,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D006, D009–D016 (D007 chỉ mask hiển thị
 - [x] G3 Verify lean, sau tự review: sửa `54f72f8`.
 - [x] G4 Build DEV: BUILD_PASS (receipt bên dưới).
 - [ ] G5 Owner GUI + log lượt dừng.
+  - Lượt 1 (EXE `54f72f8`, 17:21): chủ báo kẹt 0/576 và thẻ tiến độ xấu → chẩn đoán + sửa `eadc183`, build lại (receipt G4b).
 
 Statuses: CODE_COMPLETE (trừ PD-13 có điều kiện) · TARGETED_LOGIC_PASS · BUILD_PASS · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED.
 
@@ -26,7 +27,18 @@ Statuses: CODE_COMPLETE (trừ PD-13 có điều kiện) · TARGETED_LOGIC_PASS 
 - PD-12: hàng đợi tự chạy thử lại tối đa 25 × 200 ms nếu còn worker khác (thumbnail/prefetch) đang thoát; hết lượt thì báo "Bấm Phân tích để chạy lại".
 - Không có pyflakes trong môi trường pinned (D009: không cài). Kiểm tra tên bằng đọc diff.
 
+- **PD-14 (thêm sau G5 lượt 1, cùng phạm vi ý 9):** chọn thư mục thì tự chọn chế độ nguồn theo nội dung (chỉ RAW → Chỉ RAW; có JPG → JPG + RAW; "Hai thư mục" và không rõ thì giữ nguyên). Liệt kê thư mục chỉ đọc, có giới hạn 20.000 mục, bỏ đường mạng / thư mục ẩn / liên kết. Nếu sai: thư mục lẫn JPG không liên quan sẽ chạy JPG + RAW; chủ vẫn đổi tay được trước khi bấm Phân tích.
+- Thẻ tiến độ làm lại: thanh tiến độ, % tổng (theo `LiveProgressController.percent`), đồng hồ, dấu bước ✓/●/○, nút Tạm dừng/Tiếp tục/Dừng ngay trong thẻ (phản chiếu nút của cửa sổ trong `ShellState.sync`); dải tiến độ cũ phía trên bị ẩn khi thẻ hiện. Bỏ icon ⏱ (font Windows vẽ thành ô đen).
+
 ## Receipts
+
+- **(G5 lượt 1, chẩn đoán)** Log `diagnostics/v9-[private-id]….jsonl`, build `54f72f8`, `ANALYSIS_START` 17:21:01:
+  - Worker chạy bình thường: 183 ảnh `ASSET_DONE` (origin CACHE, ~1 s/ảnh) tới 17:24:07.
+  - Catalog (chỉ đọc): lượt trước của `Imagež file` (16:39) là `RAW_ONLY`; thư mục chỉ có 576 `.ARW`. Lượt này chạy `JPG + RAW` (ảnh chụp màn hình).
+  - Nguyên nhân: `stream_analysis.analyze_stream` đặt `stable = asset.media_type != "RAW" or mode == RAW_ONLY`, nên ở JPG + RAW mọi RAW bị giữ lại, không phát `on_sample` cho tới bước manifest cuối. UI đứng 0/576. Hành vi có từ trước v11.18; v11.18 chỉ làm lộ ra vì double-click không đổi chế độ.
+  - Chế độ JPG + RAW với thư mục chỉ RAW còn chạy thiếu nhánh chất lượng RAW (`raw_quality_version`) so với Chỉ RAW → kết quả khác lượt trước. PD-14 sửa ở khâu chọn.
+- **(G3b)** code `eadc183`: py_compile PASS; diff --check PASS; `tests/test_v11_18_ui_logic.py` 9 PASS (thêm `detect_source_kind`, `summary_speed_text`); fence 18 PASS tổng.
+- **(G4b)** `build.cmd` DEV_CANDIDATE exit 0: `dist/dev-candidate-eadc18389684-30273-9684/OTIS_CULLING.exe`, source `[private-id]`, PACKAGE_CONTENTS_VERIFIED, SHARED_CHECKOUT `../../models`, không có `models/` cạnh EXE, exe_sha256 `[private-id]…`, 171.083.605 byte. native_gui_smoke NOT_RUN.
 
 - (G3) Python pinned 3.12.10, `PYTHONPATH=src`, code `54f72f8`:
   - py_compile 14 file .py đã đổi: PASS.
