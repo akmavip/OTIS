@@ -69,9 +69,10 @@ def clear_keep_budget(record):
 def is_reserve(decision, quality):
     if decision.override is not None or quality.get("merge_protected"):
         return False
-    return any(isinstance(m, dict) and m.get("version") == v and m.get("role") == "reserve"
-               for m, v in ((quality.get(KEY), 1), (quality.get(KEY2), 2), (quality.get(KEY3), 3),
-                            (quality.get(KEY5), 5), (quality.get(KEY6), 6)))
+    # v11.17 PD-03: budget v7 writes the v6 marker key with version 7.
+    return any(isinstance(m, dict) and m.get("version") in v and m.get("role") == "reserve"
+               for m, v in ((quality.get(KEY), (1,)), (quality.get(KEY2), (2,)), (quality.get(KEY3), (3,)),
+                            (quality.get(KEY5), (5,)), (quality.get(KEY6), (6, 7))))
 
 
 def _id(row):
@@ -182,7 +183,7 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
-    if options.get("version") == 6:
+    if options.get("version") in (6, 7):
         return _apply_v6(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
     if options.get("version") == 5:
@@ -678,13 +679,14 @@ def _apply_v5(records, settings, options, touched, should_cancel, rank, identity
 
 def _apply_v6(records, settings, options, touched, should_cancel, rank, identity=None):
     """v11.16 PD-03..PD-09: v5 protected + tables + series, then pose groups and the representative
-    check. Ceiling and lower mark only warn (as v5)."""
+    check. Ceiling and lower mark only warn (as v5). v11.17 PD-03: budget v7 runs here too (decor
+    layout groups); markers keep the v6 keys and record the real version."""
     from ..core import policy_disposition
     from . import keep_series as ks
     from .lean_retrieval_v10 import check
 
     def mark(role, cause=None, signal=None, anchor=None, series_id=None, pose_id=None):
-        marker = _marker2(role, cause, signal, anchor, version=6)
+        marker = _marker2(role, cause, signal, anchor, version=options["version"])
         marker.update(series_id=series_id, pose_id=pose_id)
         return marker
     start = perf_counter()
@@ -728,7 +730,8 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     for number, members in enumerate(series, 1):
         check(should_cancel)
         sid = f"ks-{number:04d}"
-        groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"])
+        groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"],
+                                options.get("decor_layout", False))
         pose_total += len(groups)
         for gi, group in enumerate(groups):
             for row in group:
@@ -758,7 +761,7 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
     limit = floor(total * options["target_max_percent"] / 100)
     subject = encoder.stats
-    summary = dict(version=6, candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+    summary = dict(version=options["version"], candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
                    reserved_table=stats["reserved_table"], series=len(series),
                    multi_series=sum(len(s) > 1 for s in series),
                    largest_series=max((len(s) for s in series), default=0), pose_groups=pose_total,
@@ -778,6 +781,9 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
                    look_ms=look_stats["look_ms"], subject_ms=round(subject["subject_ms"], 2),
                    series_ms=round((rep_start - series_start) * 1000, 2), rep_ms=rep_ms,
                    elapsed_ms=round((perf_counter() - start) * 1000, 2))
+    if "decor_layout" in options:
+        summary.update(decor_layout=options["decor_layout"], layout_encoded=subject["layout_encoded"],
+                       layout_missing=subject["layout_missing"])
     _sync_final([row for row in records if id(row) in touched or KEY6 in row.quality_evidence])
     if records:
         records[0].quality_evidence[SUMMARY_KEY6] = summary
@@ -801,7 +807,7 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("over_ceiling"):
-        text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
+        text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 7: " · vượt trần (cảnh báo)", 2: " · vượt trần (còn ảnh không thể cắt)",
                  3: " · vượt trần (còn ảnh không thể cắt)"}.get(summary.get("version"), " · vượt trần do phủ loạt")
     if summary.get("below_min"):
         text += " · dưới mốc"

@@ -326,17 +326,17 @@ def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 sinc
     _table(db, "factory_keep_budget_v2", v2)
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35))
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v2, version=6, pose_cap=1, moment_scope="series", keep_orientations=True)
+    assert snap["keep_budget"] == dict(v2, version=7, pose_cap=1, moment_scope="series", keep_orientations=True, decor_layout=True)
     validate_decision_policy(snap)
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v2").fetchone()[0]) == v2
     db, store = _store()
     _table(db, "factory_keep_budget_v1", dict(KEEP_BUDGET_DEFAULTS, target_max_percent=35, target_min_percent=20))
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 6, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True}
+        "version": 7, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True}
     _, store = _store()
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 6, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
-                                   "pose_cap": 1, "moment_scope": "series", "keep_orientations": True}
+    assert snap["keep_budget"] == {"version": 7, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
+                                   "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True}
     draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=40))
     store.save_factory_delivery(draft, expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["target_max_percent"] == 40
@@ -444,7 +444,7 @@ def test_factory_v4_seeds_from_v3_once():   # v11.14 test; the factory is v5 sin
     v3 = {"version": 3, "enabled": False, "target_max_percent": 40, "target_min_percent": 20}
     _table(db, "factory_keep_budget_v3", v3)
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == dict(v3, version=6, pose_cap=1, moment_scope="series", keep_orientations=True)
+    assert snap["keep_budget"] == dict(v3, version=7, pose_cap=1, moment_scope="series", keep_orientations=True, decor_layout=True)
     validate_decision_policy(snap)
     store.save_factory_delivery(dict(snap, keep_budget=dict(snap["keep_budget"], pose_cap=2)), expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["pose_cap"] == 2
@@ -454,7 +454,7 @@ def test_factory_v4_seeds_from_v3_once():   # v11.14 test; the factory is v5 sin
         store.save_factory_delivery(dict(snap, keep_budget=dict(v3, version=3)), expected=snap)
     _, store = _store()
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 6, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True}
+        "version": 7, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True}
 
 
 def test_editor_text_matches_budget():

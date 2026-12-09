@@ -63,6 +63,9 @@ REP_SECONDS = 10.0          # ... and seconds
 REP_LOOKBACK = 3            # previous kept photos compared
 SUBJECT_SIDE = 224
 PIXEL_SIDE = 450
+# v11.17 PD-04: decor photos (no person/face box) compare whole-frame DINO CLS (budget v7, decor_layout).
+DECOR_LAYOUT = 0.80         # whole-frame cosine below this = another layout; the group's first photo
+                            # may sit POSE_ANCHOR_SLACK below it
 
 
 @dataclass(frozen=True)
@@ -495,11 +498,42 @@ class SubjectEncoder:
         self.cache[id(row)] = value
         return value
 
+    def layout(self, row):
+        """v11.17 PD-05: DINO CLS of the whole frame, for decor photos; lazy, cached, cancellable."""
+        from .lean_retrieval_v10 import check
+        key = ("layout", id(row))
+        if key in self.cache:
+            return self.cache[key]
+        check(self.should_cancel)
+        start = perf_counter()
+        value = None
+        if not self.unavailable:
+            if self.session is None:
+                try:
+                    self.session = _open_dino()
+                except Exception:
+                    self.unavailable = True
+            if self.session is not None:
+                try:
+                    rgb = self.pixels.rgb(row)
+                    value = None if rgb is None else _subject_cls(self.session, rgb, (0.0, 0.0, 1.0, 1.0))
+                except Exception:
+                    value = None
+        self.stats["layout_encoded" if value is not None else "layout_missing"] += 1
+        self.stats["subject_ms"] += (perf_counter() - start) * 1000
+        self.cache[key] = value
+        return value
 
-def pose_groups(c, members, encoder, keep_orientations):
-    """PD-03: best-fit pose groups in file order; a missing cue abstains (never splits)."""
+
+def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
+    """PD-03: best-fit pose groups in file order; a missing cue abstains (never splits).
+    v11.17 PD-04: with decor_layout, photos without people form their own groups by whole-frame layout."""
+    def decor(row):
+        return decor_layout and subject_box(row) is None
+
     def sim(a, b):
-        x, y = encoder.vector(a), encoder.vector(b)
+        get = encoder.layout if decor(a) else encoder.vector
+        x, y = get(a), get(b)
         return None if x is None or y is None else float(x @ y)
 
     def framing(a, b):
@@ -509,13 +543,16 @@ def pose_groups(c, members, encoder, keep_orientations):
         return not (fa and fb and max(fa, fb) / min(fa, fb) >= POSE_ZOOM)
 
     def fits(group, row):
+        if decor(group[0]) != decor(row):
+            return None
         if not (framing(group[0], row) and framing(group[-1], row)):
             return None
         sims = [s for s in (sim(m, row) for m in group[-POSE_LOOKBACK:]) if s is not None]
         if not sims:
             return 0.0
         anchor = sim(group[0], row)
-        if max(sims) < POSE_SUBJECT or (anchor is not None and anchor < POSE_SUBJECT - POSE_ANCHOR_SLACK):
+        floor = DECOR_LAYOUT if decor(row) else POSE_SUBJECT
+        if max(sims) < floor or (anchor is not None and anchor < floor - POSE_ANCHOR_SLACK):
             return None
         return max(sims)
 
