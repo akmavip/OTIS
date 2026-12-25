@@ -14,15 +14,15 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 |---|---|---|
 | Plan | APPROVED 2026-12-25 (OD-1, OD-3..OD-5; OD-2 lật sang half-res) | 00-README.md |
 | G0 | PASS 2026-12-25 | contract read; branch v11.20/raw-speed @ 7f699aa |
-| T1 | NOT_RUN | |
-| T2 | NOT_RUN | |
-| T3 | NOT_RUN | |
-| T4 | DONE_BY_PR01 | scheduler liên tục; kiểm bất biến ở G3 |
-| T5 | NOT_RUN | |
-| T6 | NOT_RUN | |
-| G3 | NOT_RUN | |
+| T1 | PASS 2026-12-25 | `e46d40f`; probe 6 ARW thật: ratio lệch ≤0,0005, corr 0,957–0,984, validate_raw_source OK 6/6 (trước: REJECTED 13/13 mặt); flip 5 (dọc) đúng hướng |
+| T2 | PASS 2026-12-25 | `e670fb9`; hash điểm ảnh giống hệt OMP 1/2/4/8 (2 ARW, half+full); half decode 1,52s→1,29s (1→4 luồng) |
+| T3 | PASS 2026-12-25 | `e46d40f`; RAW_QUALITY_VERSION=4, v3 giữ hành vi, cache key `raw_frame=crop-half-v4`, lane profile `RAW4-*` |
+| T4 | DONE_BY_PR01 | scheduler liên tục PR-01; test_perf_continuous_logic PASS trong G3 (thứ tự/hủy/cặp) |
+| T5 | PASS 2026-12-25 | `e670fb9`; batch_observations 32/txn trong final_pass, hủy/lỗi bỏ buffer chưa flush; test đọc lại = ghi lẻ |
+| T6 | PASS 2026-12-25 | `e670fb9`; balanced ≤6 lane 2×2 Below Normal, max ≤12 lane (cores−2) 1×2, reserve max(1GiB,6%), arena OFF trong lane, mặc định tắt |
+| G3 | PASS 2026-12-25 | 96 passed: test_v11_20 (9) + test_v11_3_quality + test_v11_19_modes + keep-budget ×2 + test_perf_* ×7; git diff --check sạch. Không Qt/full suite |
 | G4 | NOT_RUN | |
-| G5 | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED | |
+| G5 | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED | owner chạy 576 + 1689, GUI acceptance 100% |
 
 ## Bằng chứng trước plan (2026-12-10, đọc-chỉ)
 
@@ -43,3 +43,17 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 - 2026-12-10 chủ chốt OD-2: "ưu tiên chất lượng tuyệt đối hơn tốc độ" → bỏ `half_size`.
 - Giả lập khung đủ đã cắt: tốt nhất 10 lane × 2 luồng ONNX × 2 luồng giải mã = 1,20 giây/ảnh (−12% so với A); 6 × 3 × 3 = 1,36 giây/ảnh với 4,8 GB RAM.
 - LibRaw OpenMP: sample_342 1 luồng 6,3 giây, 2 luồng 4,0, 4 luồng 3,2; SHA-256 mảng điểm ảnh giống hệt giữa 1 và 4 luồng (2 file).
+
+## Receipt triển khai 2026-12-25 (branch v11.20/raw-speed)
+
+- Commits: `62e837a` docs, `e46d40f` T1+T3, `e670fb9` T2+T5+T6, `642345d` test freeze v4.
+- Benchmark decode đọc-chỉ, 24 ARW thật (mỗi 24 file của bộ 576), OMP=1 như lane cũ:
+  cũ full không cắt median 7,08 s/ảnh, tổng 160,3 s; mới half đã cắt median 1,50 s/ảnh,
+  tổng 33,4 s → decode nhanh 4,79×. Đây là decode thuần, chưa phải thời gian Phân tích
+  toàn album (G5 owner đo).
+- Probe 6 ARW (gồm dọc flip=5 và file nhỏ 14 MP): khung half 3504×2336 (hoặc dọc),
+  ratio lệch preview ≤0,0005, tương quan 0,957–0,984, `validate_raw_source` nhận 6/6.
+- Đánh đổi đã duyệt: mặt rất nhỏ (preview < ~24 px) không còn qua cổng tile soi chi
+  tiết ở khung half; cổng giữ nguyên, không nới ngưỡng.
+- Một số file nguồn CRLF được chuẩn hoá LF khi sửa (face_detail, app, general_settings);
+  nội dung logic ghi trong diff từng commit.
