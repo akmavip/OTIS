@@ -10,9 +10,9 @@
   - Lọc lại và lịch sử cũ giữ nguyên kết quả cũ.
 - D008 không áp dụng.
 
-**Trạng thái:** DRAFT, chờ chủ duyệt OD-1, OD-3..OD-5. **OD-2 đã chốt** (2026-12-10, chủ: "ưu tiên chất lượng tuyệt đối hơn tốc độ"): khung RAW **luôn đủ độ phân giải**; không dùng `half_size`.
+**Trạng thái:** APPROVED 2026-12-25. Chủ duyệt OD-1, OD-3..OD-5, ưu tiên tốc độ. **OD-2 lật ngày 2026-12-25**: khung RAW phân tích dùng **nửa độ phân giải đã cắt đúng** (`half_size`); Zoom/Xem lớn vẫn đủ độ phân giải.
 
-**Baseline:** `v9/update`, HEAD `5c5d8a3`, ahead origin 22 commit, working tree sạch. Kiểm lại ở G0.
+**Baseline:** `perf/pr00-pr04-import` @ `7f699aa`; branch triển khai `v11.20/raw-speed`. T4 đã xong bằng PR-01, không làm lookahead theo bản cũ.
 
 **Build mode:** `DEV_CANDIDATE`. Bản cài v1.0.1 chỉ làm khi chủ yêu cầu riêng sau G5.
 
@@ -22,7 +22,7 @@
 
 **Ngoài phạm vi:**
 - Bước chọn ảnh Đạt và keep budget (1,7–3,5 phút, chạy một luồng). Để plan sau.
-- Giảm độ phân giải khung RAW (`half_size`), đổi thuật toán demosaic, hay bất cứ cách nào làm giảm chất lượng ảnh dùng để phân tích (OD-2).
+- Đổi thuật toán demosaic. (`half_size` cho khung phân tích đã được chủ duyệt 2026-12-25; Zoom vẫn đủ độ phân giải.)
 - Bật GPU; chia sẻ model giữa các tiến trình. Hướng GPU để plan sau (giải phóng CPU cho giải mã RAW, không đổi ảnh đầu vào).
 - Đổi ngưỡng nhắm mắt/mờ.
 - Đổi model.

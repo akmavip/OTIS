@@ -1,15 +1,23 @@
 # v11.20 PROGRESS (checkpoint duy nhất)
 
-PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE · Baseline `v9/update` @ `5c5d8a3`.
+PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE · Baseline `perf/pr00-pr04-import` @ `7f699aa` (branch `v11.20/raw-speed`).
+
+## Quyết định owner 2026-12-25
+
+- Duyệt OD-1, OD-3, OD-4, OD-5. Ưu tiên tốc độ; chất lượng không đổi hoặc đổi ít chấp nhận được.
+- LẬT OD-2: khung RAW phân tích dùng nửa độ phân giải, đã cắt đúng vùng ảnh (`half_size`). Zoom/Xem lớn vẫn đủ độ phân giải + cắt đúng viền (OD-3).
+- T4 = DONE_BY_PR01 (scheduler liên tục trong perf import); không triển khai lookahead theo plan cũ, chỉ kiểm bất biến.
+- T5 ghi theo lô làm trong đợt này. T6 làm, mặc định tắt, hệ số lane/luồng hiệu chỉnh lại trên nền perf + half-res (tối đa hai lần chỉnh, D014).
+- G0: đã đọc AGENTS.md + contract 00/01/02/03/04/06/07 ngày 2026-12-25; Git thật: branch mới `v11.20/raw-speed` từ `perf/pr00-pr04-import` @ `7f699aa`, tree sạch khi bắt đầu. Không merge `v9/update`, không đụng `main`.
 
 | Gate | Trạng thái | Receipt |
 |---|---|---|
-| Plan | DRAFT, chờ duyệt OD-1, OD-3..OD-5; OD-2 đã chốt: luôn đủ độ phân giải | 00-README.md |
-| G0 | NOT_RUN | |
+| Plan | APPROVED 2026-12-25 (OD-1, OD-3..OD-5; OD-2 lật sang half-res) | 00-README.md |
+| G0 | PASS 2026-12-25 | contract read; branch v11.20/raw-speed @ 7f699aa |
 | T1 | NOT_RUN | |
 | T2 | NOT_RUN | |
 | T3 | NOT_RUN | |
-| T4 | NOT_RUN | |
+| T4 | DONE_BY_PR01 | scheduler liên tục; kiểm bất biến ở G3 |
 | T5 | NOT_RUN | |
 | T6 | NOT_RUN | |
 | G3 | NOT_RUN | |
