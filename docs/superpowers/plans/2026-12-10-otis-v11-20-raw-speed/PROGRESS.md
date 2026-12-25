@@ -95,3 +95,20 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
   bật lại 147,9s diff 0; refilter nữa 144,5s diff 0. RSS 240 -> ~394 MB.
 - JPG 1689 (`refilter-fix-jpg.log`): refilter không đổi gu 374,4s,
   506/1180/3, Dự phòng 150, diff 0 từng ảnh.
+
+## Gu save raw-quality freeze fix (owner approved 2026-12-25)
+
+- Appendix: 03-GU-RAW-QUALITY-FREEZE-2026-12-25.md. Root cause: Gu draft from
+  profile store has no raw_quality_version; applying it to the open session dropped
+  the session freeze (sample_193 revived, candidates 411 -> 412, reserve 239 -> 240).
+- Fix: snapshot_settings carries a valid session freeze only for the same
+  id/mode/delivery selector; the store snapshot payload is not mutated, so saving
+  Gu for future scans does not store the freeze.
+- Tests: 3 new freeze tests (red before fix); targeted set 35 passed
+  (v11.20 raw speed, decision profiles, v11.19 modes, refilter hydration,
+  keep-range hard). git diff --check clean.
+- Real acceptance, isolated copy (ui-test-v1120-2/gu-freeze-accept.log): store
+  snapshot freeze None, applied/catalog freeze 4 at every step; Gu-save no-change
+  refilter 148.5s diff 0 (172/391/13, reserve 239, candidates 411, series 212);
+  target off 144.8s = 366 keeps; target on 145.7s diff 0. sample_193 stays
+  reject/MOTION_BLUR.

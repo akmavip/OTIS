@@ -105,3 +105,47 @@ def test_batched_observation_writes_one_transaction(tmp_path):
             assert store.has_observation(key)
     finally:
         store.close()
+
+
+def _frozen_session_settings():
+    from dataclasses import replace
+    from otis_culling import otis_profiles as profiles
+    from test_v10_lean_culling import settings4
+    return profiles.enable_raw_quality_revision(replace(settings4(), source_mode="RAW_ONLY"))
+
+
+def test_snapshot_settings_preserves_session_raw_quality_freeze():
+    from copy import deepcopy
+    from otis_culling.otis_profiles import snapshot_settings
+    active = _frozen_session_settings()
+    draft = deepcopy(active.decision_policy)
+    draft.pop("raw_quality_version")
+    draft["params"]["blur_sensitivity"] = 80
+    applied = snapshot_settings(active, draft)
+    assert applied.decision_policy["raw_quality_version"] == 4
+    assert applied.blur_sensitivity == 80  # the Gu edit still applies
+    assert "raw_quality_version" not in draft  # profile-store payload is not mutated
+
+
+def test_snapshot_settings_does_not_carry_freeze_across_identity():
+    from copy import deepcopy
+    from dataclasses import replace
+    from otis_culling.otis_profiles import snapshot_settings
+    active = _frozen_session_settings()
+    draft = deepcopy(active.decision_policy)
+    draft.pop("raw_quality_version")
+    for changes in ({"id": "custom-profile"}, {"mode": "cautious"}, {"delivery_selector_version": 3}):
+        other = replace(active, decision_policy=dict(active.decision_policy, **changes))
+        assert "raw_quality_version" not in snapshot_settings(other, deepcopy(draft)).decision_policy
+
+
+def test_snapshot_settings_ignores_invalid_session_freeze():
+    from copy import deepcopy
+    from dataclasses import replace
+    from otis_culling.otis_profiles import snapshot_settings
+    active = _frozen_session_settings()
+    draft = deepcopy(active.decision_policy)
+    draft.pop("raw_quality_version")
+    for invalid in ("4", True, 99, None):
+        broken = replace(active, decision_policy=dict(active.decision_policy, raw_quality_version=invalid))
+        assert "raw_quality_version" not in snapshot_settings(broken, deepcopy(draft)).decision_policy

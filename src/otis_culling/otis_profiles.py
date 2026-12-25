@@ -234,7 +234,19 @@ def snapshot_settings(settings, snapshot):
     if delivery_selector_version(snapshot) in (2, 3, 4) and getattr(settings, "workflow_version", 2) != 3:
         raise ValueError("INVALID_SETTING:shoot_workflow")
     mapped = {k: v for k, v in snapshot["params"].items() if k in PARAMS and hasattr(settings, k)}
-    return replace(settings, **mapped, decision_policy=deepcopy(snapshot))
+    policy = deepcopy(snapshot)
+    current = getattr(settings, "decision_policy", None) or {}
+    version = current.get("raw_quality_version")
+    # The freeze is stamped on the open session at new analysis, never stored in
+    # the profile store. Applying a store snapshot to that same session (Gu save/
+    # preview/refilter) must not drop it; a different profile/mode/selector must
+    # not inherit it.
+    if (type(version) is int and version in (1, 2, 3, RAW_QUALITY_VERSION)
+            and current.get("id") == policy.get("id")
+            and current.get("mode") == policy.get("mode")
+            and delivery_selector_version(current) == delivery_selector_version(policy)):
+        policy["raw_quality_version"] = version
+    return replace(settings, **mapped, decision_policy=policy)
 
 
 MIGRATION_IGNORED = frozenset({"dark_warning_enabled"})
