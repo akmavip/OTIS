@@ -30,34 +30,68 @@ class LanePlan:
     budget_bytes: int
     limit: str      # CPU / RAM / CAP
     reason: str     # ADAPTIVE / SERIAL_MEMORY / UNKNOWN_RESOURCES
+    onnx_threads: int = 1
+    decode_threads: int = 1
+    resource_mode: str = "legacy"
 
 
 MAX_LANES=16
 
 
-def plan_lanes(total,available,cores,typical,spike,k=2):
+def thread_plan(cores, mode):
+    """(onnx, decode) threads per lane for a resource mode (v11.20 T6).
+
+    Calibrated on the owner machine (14 physical cores, half-res RAW):
+    decode gains flatten after 2 OpenMP threads, and many lanes with
+    1 ONNX thread beat fewer lanes with more threads. Balanced keeps
+    half the machine free; max uses up to cores-2 lanes.
+    """
+    if mode == "max":
+        return (1, 2) if cores >= 10 else (2, 2)
+    if mode == "balanced":
+        return (2, 2)
+    return (1, 1)
+
+
+def lane_cap(cores, mode):
+    if mode == "max":
+        return min(MAX_LANES, max(2, cores - 2))
+    if mode == "balanced":
+        return min(MAX_LANES, max(2, cores // 2 - 1))
+    return min(MAX_LANES, max(1, cores - 2))
+
+
+def plan_lanes(total,available,cores,typical,spike,k=2,mode=None):
     """v11.9 PD-02: lanes from measured per-asset RSS.
 
     n lanes cost n*typical plus at most k concurrent transient spikes
-    (spike-typical each). OS reserve and CPU cap are unchanged from plan_analysis.
+    (spike-typical each). ``mode=None`` is the legacy plan, unchanged.
+    v11.20 T6: ``balanced`` caps lanes at cores/2-1 with the legacy OS
+    reserve; ``max`` allows cores-2 lanes with a smaller reserve.
     """
     if (not all(type(v) is int and v>0 for v in (total,available,cores,typical,spike,k))
             or available>total):
         return LanePlan(1,0,0,"RAM","UNKNOWN_RESOURCES")
     spike=max(spike,typical)
-    reserve=max(int(2.5*GIB),math.ceil(.15*total))
+    if mode == "max":
+        reserve=max(GIB,math.ceil(.06*total))
+    else:
+        reserve=max(int(2.5*GIB),math.ceil(.15*total))
     budget=max(0,available-reserve)
     extra=spike-typical
     if budget<k*(typical+extra):
         n_ram=budget//spike          # within the first k lanes every lane may spike
     else:
         n_ram=k+(budget-k*spike)//typical
-    cpu=max(1,cores-2)
+    cpu=lane_cap(cores,mode)
     workers=min(MAX_LANES,cpu,n_ram)
     limit="RAM" if n_ram<=min(MAX_LANES,cpu) else ("CAP" if MAX_LANES<cpu else "CPU")
+    onnx_threads,decode_threads=thread_plan(cores,mode)
     if n_ram<1:
-        return LanePlan(1,reserve,budget,"RAM","SERIAL_MEMORY")
-    return LanePlan(workers,reserve,budget,limit,"ADAPTIVE")
+        return LanePlan(1,reserve,budget,"RAM","SERIAL_MEMORY",
+                        onnx_threads,decode_threads,mode or "legacy")
+    return LanePlan(workers,reserve,budget,limit,"ADAPTIVE",
+                    onnx_threads,decode_threads,mode or "legacy")
 
 
 def batch_limit(available,measured_bytes,supported_batches):

@@ -54,6 +54,11 @@ class RunStrategy:
     full_res_gate: object = None
     io_gate: object = None
     frame_budget: object = None
+    # v11.20 T6: owner max-resources toggle + per-lane thread plan chosen
+    # by the pool. Defaults preserve legacy behaviour for old callers.
+    max_resources: bool = False
+    onnx_threads: int = 1
+    decode_threads: int = 1
 
 
 def hardware_budget():

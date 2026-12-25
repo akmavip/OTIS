@@ -56,6 +56,13 @@ class GeneralSettingsDialog(QDialog):
         self.auto_performance.setStyleSheet('color:#e8e7e2;')
         self.auto_performance.setToolTip('Tự chọn số worker theo CPU, RAM và kích thước ảnh; áp dụng cho lần lọc mới R3.')
         layout.addWidget(self.auto_performance)
+        # v11.20 T6: max-resources opt-in, default off, only under auto.
+        self.max_resources = QCheckBox('Dùng tối đa tài nguyên (máy sẽ chậm khi làm việc khác)')
+        self.max_resources.setObjectName('gsMaxResources')
+        self.max_resources.setStyleSheet('color:#e8e7e2;')
+        self.max_resources.setToolTip('Dùng gần hết CPU/RAM cho lần lọc để nhanh nhất; chỉ có tác dụng khi bật tối ưu hiệu năng tự động.')
+        layout.addWidget(self.max_resources)
+        self.auto_performance.toggled.connect(self.max_resources.setEnabled)
         row = QHBoxLayout()
         layout.addLayout(row)
         for caption, name, slot in (
@@ -94,9 +101,18 @@ class GeneralSettingsDialog(QDialog):
             return value
         return value!="false" if isinstance(value,str) and value in ("true","false") else True
 
+    def performance_max_resources(self):
+        # v11.20 T6: default off; only effective with auto performance.
+        value=self.store.value("performance/max_resources",False)
+        if type(value) is bool:
+            return value
+        return value=="true" if isinstance(value,str) and value in ("true","false") else False
+
     def show_settings(self):
         self.set_destination(self.review.session_store.load_settings().destination_root)
         self.auto_performance.setChecked(self.performance_auto())
+        self.max_resources.setChecked(self.performance_max_resources())
+        self.max_resources.setEnabled(self.auto_performance.isChecked())
         self.open()
 
     def set_destination(self, path):
@@ -120,10 +136,18 @@ class GeneralSettingsDialog(QDialog):
             return
         previous=self.performance_auto()
         requested=self.auto_performance.isChecked()
-        if requested!=previous and not self._store({'performance/auto':requested}):
+        previous_max=self.performance_max_resources()
+        requested_max=self.max_resources.isChecked()
+        changes={}
+        if requested!=previous:
+            changes['performance/auto']=requested
+        if requested_max!=previous_max:
+            changes['performance/max_resources']=requested_max
+        if changes and not self._store(changes):
             # Export destination is already saved by its own transaction.
             # Do not report success for the preference when its write failed.
             self.store.setValue('performance/auto',previous)
+            self.store.setValue('performance/max_resources',previous_max)
             self.store.sync()
             self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu tùy chọn hiệu năng.')
             self.notice.show()

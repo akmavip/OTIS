@@ -19,6 +19,9 @@ def make_session(path, model_key, options=None, *, provider="CPUExecutionProvide
     if _worker_threads is not None:
         options.intra_op_num_threads=_worker_threads
         options.inter_op_num_threads=_worker_threads
+        # v11.20 T6: in a lane the CPU arena only retains memory between
+        # photos (~85-90 MB measured); speed is unchanged with it off.
+        options.enable_cpu_mem_arena=False
     if provider=="DmlExecutionProvider":
         options.enable_mem_pattern=False
         options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL

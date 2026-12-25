@@ -76,6 +76,7 @@ class AnalysisCheckpointStore:
                  measurement_signature=None, defer_observations=False):
         self._measurement_signature = measurement_signature
         self._observation_writer = _PENDING_OBSERVATIONS if defer_observations else _OBSERVATIONS
+        self._observation_batch = None   # v11.20 T5: list while batching
         path = Path(path).resolve()
         self.path = path  # v11.9: lets the analysis pool locate lane-profile.json beside it
         roots = [Path(root).resolve() if root is not None else None
@@ -246,6 +247,59 @@ class AnalysisCheckpointStore:
         )
         return value
 
+    def batch_observations(self, size=32):
+        """v11.20 T5: buffer observation writes, flush per ``size`` rows.
+
+        One transaction + one trim per batch instead of per photo.
+        Cancel/exception discards the unflushed buffer (no partial batch).
+        """
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _batch():
+            previous = self._observation_batch
+            self._observation_batch = []
+            try:
+                yield self
+                self._flush_observation_batch()
+            except BaseException:
+                self._observation_batch = []
+                raise
+            finally:
+                self._observation_batch = previous
+        self._observation_batch_size = max(1, int(size))
+        return _batch()
+
+    def _flush_observation_batch(self, should_cancel=None):
+        batch = self._observation_batch or []
+        if not batch:
+            return True
+        self._observation_batch = []
+        if should_cancel and should_cancel():
+            return False
+        db = self.connection
+        table = self._observation_writer
+        # A TEMP-only write must not reserve the main database's writer.
+        db.execute("BEGIN" if table == _PENDING_OBSERVATIONS else "BEGIN IMMEDIATE")
+        try:
+            protected = set()
+            for key, payload, digest, size, pinned in batch:
+                protected.add(key)
+                protected.update(pinned)
+                db.execute(
+                    f"INSERT OR REPLACE INTO {table} ({_OBSERVATION_COLUMNS}) "
+                    f"VALUES (?,?,?,?,(SELECT COALESCE(MAX(last_access),0)+1 FROM {table}))",
+                    (key, payload, digest, size),
+                )
+            if not self._trim_observations(table, protected) or (should_cancel and should_cancel()):
+                db.rollback()
+                return False
+            db.commit()
+            return True
+        except BaseException:
+            db.rollback()
+            raise
+
     def _put_observation_payload(self, key, value, *, pinned_keys=(), should_cancel=None):
         if not isinstance(key, str) or not _OBSERVATION_KEY.fullmatch(key) or not isinstance(value, dict) or not value:
             return False
@@ -259,6 +313,11 @@ class AnalysisCheckpointStore:
         if size > _OBSERVATION_MAX_BYTES or _OBSERVATION_MAX_ROWS < 1:
             return False
         digest = sha256(key.encode("ascii") + payload).hexdigest()
+        if self._observation_batch is not None:
+            self._observation_batch.append((key, payload, digest, size, tuple(pinned_keys)))
+            if len(self._observation_batch) >= getattr(self, "_observation_batch_size", 32):
+                return self._flush_observation_batch(should_cancel)
+            return True
         db = self.connection
         table = self._observation_writer
         # A TEMP-only write must not reserve the main database's writer.

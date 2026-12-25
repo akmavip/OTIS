@@ -1701,7 +1701,7 @@ class MainWindow(QMainWindow):
         if (streaming and not (resume_cached or cpu_fallback or retry_current)
                 and (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4)):
             from .workflows.adaptive_prefetch import RunStrategy
-            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4,parallel_analysis=True)
+            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4,parallel_analysis=True,max_resources=self.general_settings_dialog.performance_max_resources())
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation
         if streaming:

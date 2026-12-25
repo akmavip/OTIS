@@ -51,14 +51,19 @@ class _FaceInWorker:
 def _serve(conn,stop,face,blink,settings,strategy):
     analyzer=None
     try:
-        # Native libraries otherwise create a full machine-sized pool per process.
-        os.environ["OMP_NUM_THREADS"]="1"
+        # Native libraries otherwise create a full machine-sized pool per
+        # process. v11.20 T2/T6: thread counts come from the pool plan;
+        # RAW decode pixels are identical for any OpenMP thread count
+        # (hash-verified on real ARW, 1 vs 2 vs 4 vs 8 threads).
+        decode_threads=max(1,int(getattr(strategy,"decode_threads",1) or 1))
+        onnx_threads=max(1,int(getattr(strategy,"onnx_threads",1) or 1))
+        os.environ["OMP_NUM_THREADS"]=str(decode_threads)
         os.environ["OPENBLAS_NUM_THREADS"]="1"
         os.environ["MKL_NUM_THREADS"]="1"
         import cv2
-        cv2.setNumThreads(1)
+        cv2.setNumThreads(onnx_threads)
         from .session_factory import set_worker_thread_limit
-        set_worker_thread_limit(1)
+        set_worker_thread_limit(onnx_threads)
         from ..engine import analyze_asset
         from ..diagnostics import timing
         from ..sources.fingerprints import set_io_gate
@@ -217,6 +222,12 @@ class OrderedAnalysisPool:
             cores=None
             available=0
         self.io_workers=io_workers_for(cores)
+        # v11.20 T6: resource mode frozen for the run. Only the auto
+        # performance path may raise lane/thread counts.
+        self.resource_mode=("max" if getattr(strategy,"max_resources",False) else "balanced") \
+            if getattr(strategy,"auto",False) else None
+        from .perf_planner import thread_plan
+        self._onnx_threads,self._decode_threads=thread_plan(cores or 1,self.resource_mode)
         from ..media.analysis_frame_v3 import FrameBudget
         # Retained RGB is a subset of the planner's RSS envelope.
         self._frame_budget = FrameBudget(self.ctx, max(1, available // 10))
@@ -228,10 +239,17 @@ class OrderedAnalysisPool:
         try:
             from dataclasses import replace as _replace
             strategy=_replace(strategy,full_res_gate=self._full_res_gate,io_gate=self._io_gate,
-                              frame_budget=self._frame_budget)
+                              frame_budget=self._frame_budget,
+                              onnx_threads=self._onnx_threads,decode_threads=self._decode_threads)
         except Exception:
             pass   # strategy without gate fields: lanes run ungated as before
         lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy)
+        if self.resource_mode == "balanced":
+            try:
+                import psutil
+                psutil.Process(lane.process.pid).nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            except Exception:
+                pass   # priority is a courtesy, never a correctness gate
         with self._lanes_lock:
             self.lanes.append(lane)
         if lane.receive(self.cancel,monotonic()+45)[0]!="ready":
@@ -293,9 +311,11 @@ class OrderedAnalysisPool:
             return workers,"MEMORY_PRESSURE"
         # Include RSS the lanes hold now so repeated planning doesn't double count.
         owned=sum(getattr(l,"rss_now",0) or 0 for l in lanes)
-        plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,self.SPIKES_CONCURRENT)
+        plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,
+                        self.SPIKES_CONCURRENT,mode=self.resource_mode)
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
-                    limit=plan.limit,reason=plan.reason,**fields)
+                    limit=plan.limit,reason=plan.reason,resource_mode=plan.resource_mode,
+                    onnx_threads=plan.onnx_threads,decode_threads=plan.decode_threads,**fields)
         target = self._throughput.limit(plan.workers) if plan.reason == "ADAPTIVE" else plan.workers
         if target < plan.workers:
             timing.mark("LANE_THROUGHPUT_LIMIT", workers=target, planner=plan.workers)

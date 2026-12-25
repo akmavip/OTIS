@@ -330,10 +330,18 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         # Progress callbacks and other processes can modify later files.
         # Verify at the point each family is consumed, never from a batch snapshot.
         timing.mark("FINAL_VERIFY_START", photos=len(manifest))
-        for i, asset in enumerate(manifest, 1):
-            score(asset, final=True)
-            if on_progress:
-                on_progress(i, len(manifest))
+        # v11.20 T5: observation writes of the final pass go in batches
+        # of 32 (one transaction + trim per batch, source still verified
+        # per photo inside analyze_asset before the write is buffered).
+        from contextlib import nullcontext
+        batch = (checkpoint_store.batch_observations(size=32)
+                 if checkpoint_store is not None
+                 and hasattr(checkpoint_store, "batch_observations") else nullcontext())
+        with batch:
+            for i, asset in enumerate(manifest, 1):
+                score(asset, final=True)
+                if on_progress:
+                    on_progress(i, len(manifest))
         timing.mark("FINAL_VERIFY_END", photos=len(manifest))
         ordered = [records[a.asset_id] for a in manifest]
         timing.mark("FINALIZE_START", photos=len(ordered))
