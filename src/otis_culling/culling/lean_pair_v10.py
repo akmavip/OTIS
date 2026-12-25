@@ -11,7 +11,7 @@ from ..models.shoot_subject_v3 import SubjectProof
 from ..models.face_identity import valid_box
 from ..otis_profiles import raw_quality_nearby, raw_quality_revision_enabled
 from ..sources.capture_timeline import clock_for
-from ..workflows.reclassification_evidence import source_matches_saved
+from ..workflows.reclassification_evidence import source_matches_saved, source_stat_matches_saved
 from ..diagnostics import timing
 from ..storage.v10_preview_store import V10PreviewStore,preview_key
 from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread
@@ -201,7 +201,10 @@ class LeanPairEvidence:
             # Refilter trusts the sources it hashed itself this run; it never re-reads them.
             return bool(valid_source(row) and k in self.validated)
         if refresh or k not in self.sources:
-            self.sources[k]=valid_source(row) and source_matches_saved(row,should_cancel=self.cancel)
+            # Sources were full-hashed earlier this run (lane pre/post + final
+            # pass); size+mtime catches a mid-run change without re-reading
+            # every file again in the serial tail (owner 2026-12-25).
+            self.sources[k]=valid_source(row) and source_stat_matches_saved(row)
         return self.sources[k]
 
     def stored_preview(self,row):

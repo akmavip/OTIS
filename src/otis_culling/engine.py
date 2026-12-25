@@ -200,7 +200,7 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
                   on_sample=None, active_time=None, prepared=None, strategy=None,
-                  verified_fingerprints=None):
+                  verified_fingerprints=None, stat_verify_prior=False):
     """Score one logical asset. Late sidecars only require new member fingerprints.
 
     ``verified_fingerprints`` is a run-local token: full SHA-256 family
@@ -242,7 +242,21 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             pass
 
     try:
-        if (verified_fingerprints is not None and prior is None and force_cold
+        if (stat_verify_prior and prior is not None and publish_raw
+                and prior.source_fingerprints
+                and set(prior.source_fingerprints) == {str(member) for member in family}):
+            from .sources.fingerprints import preview_metadata_matches
+            if preview_metadata_matches(family, prior.source_fingerprints):
+                # Final pass: family already hashed this run and size+mtime
+                # are unchanged; reuse instead of re-reading ~40MB per photo.
+                from copy import deepcopy as _deepcopy
+                record.source_fingerprints = _deepcopy(prior.source_fingerprints)
+                timing.perf_count("hash_calls", purpose="final_stat_skip")
+            else:
+                record.source_fingerprints = measured(
+                    "ASSET_SOURCE_HASH", capture_source_fingerprints,
+                    family, should_cancel=should_cancel, purpose="final")
+        elif (verified_fingerprints is not None and prior is None and force_cold
                 and checkpoint_store is None and not resume_cached
                 and set(verified_fingerprints) == {str(member) for member in family}):
             record.source_fingerprints = verified_fingerprints

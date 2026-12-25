@@ -98,6 +98,19 @@ def source_matches_saved(record, *, should_cancel=None, purpose="verify") -> boo
     return current == saved
 
 
+def source_stat_matches_saved(record) -> bool:
+    """Size+mtime check against fingerprints hashed earlier in this run.
+
+    Owner 2026-12-25 tail cut: the final pass and delivery selection no
+    longer re-hash every source. Any size, mtime or family change returns
+    False and the caller falls back to a full SHA-256 capture, so a source
+    changed mid-run is still detected.
+    """
+    from ..sources.fingerprints import preview_metadata_matches
+    paths = (record.asset.path, *record.asset.companions)
+    return preview_metadata_matches(paths, record.source_fingerprints)
+
+
 def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool, bytes | None]:
     """Decode identity-verified source and recheck its full family after decoding.
 

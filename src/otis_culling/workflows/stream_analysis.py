@@ -249,6 +249,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                                     should_cancel=should_cancel, checkpoint_store=checkpoint_store,
                                     resume_cached=resume_cached, force_cold=force_cold,
                                     raw_reused=raw_reused, publish_raw=final,
+                                    stat_verify_prior=final,
                                     on_sample=captured.append if on_sample is not None else None,
                                     active_time=progress_clock.now if progress_clock is not None else None,
                                     **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
