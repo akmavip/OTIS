@@ -104,7 +104,7 @@ def test_raw_quality_revision_3_all_source_modes():                         # T4
     base = replace(AnalysisSettings(), workflow_version=3, decision_policy=store.snapshot(FACTORY, "less_review"))
     for mode in ("JPG_PLUS_RAW", "RAW_ONLY"):
         run = enable_raw_quality_revision(replace(base, source_mode=mode))
-        assert run.decision_policy["raw_quality_version"] == 3
+        assert run.decision_policy["raw_quality_version"] == 4  # v11.20 freeze
         assert raw_quality_revision_enabled(run) and raw_quality_nearby(run)
     cautious = enable_raw_quality_revision(replace(base, decision_policy=store.snapshot(FACTORY, "cautious")))
     assert raw_quality_revision_enabled(cautious)
