@@ -55,7 +55,13 @@ def thread_plan(cores, mode):
 
 def lane_cap(cores, mode):
     if mode == "max":
-        return min(MAX_LANES, max(2, cores - 2))
+        cap = max(2, cores - 2)
+        if cores >= 10:
+            # D014 second recalibration (owner 2026-12-25): 12 lanes on the
+            # 14-core owner machine ran slower than 6; cap max at 8, never
+            # below the balanced cap on many-core machines.
+            cap = max(cores // 2 - 1, min(8, cap))
+        return min(MAX_LANES, cap)
     if mode == "balanced":
         return min(MAX_LANES, max(2, cores // 2 - 1))
     return min(MAX_LANES, max(1, cores - 2))
@@ -85,7 +91,8 @@ def plan_lanes(total,available,cores,typical,spike,k=2,mode=None):
         n_ram=k+(budget-k*spike)//typical
     cpu=lane_cap(cores,mode)
     workers=min(MAX_LANES,cpu,n_ram)
-    limit="RAM" if n_ram<=min(MAX_LANES,cpu) else ("CAP" if MAX_LANES<cpu else "CPU")
+    raw_cap=max(2,cores-2) if mode=="max" else max(1,cores-2)
+    limit="RAM" if n_ram<=min(MAX_LANES,cpu) else ("CAP" if workers>=MAX_LANES and raw_cap>MAX_LANES else "CPU")
     onnx_threads,decode_threads=thread_plan(cores,mode)
     if n_ram<1:
         return LanePlan(1,reserve,budget,"RAM","SERIAL_MEMORY",
@@ -102,7 +109,7 @@ def batch_limit(available,measured_bytes,supported_batches):
     return max([1]+[b for b in allowed if b<=limit])
 
 
-def io_workers_for(cores):
+def io_workers_for(cores, mode=None):
     """PR-02: initial concurrent full-file read budget for one run.
 
     Conservative while source media class (SSD/HDD/removable/network) is
@@ -112,14 +119,29 @@ def io_workers_for(cores):
     """
     if type(cores) is not int or cores < 1:
         return 2
-    return 2 if cores <= 4 else 4
+    if cores <= 4:
+        return 2
+    # D014 second recalibration: max mode measured io-gate bound at 4.
+    return 6 if mode == "max" else 4
 
 
 class ThroughputWindows:
-    """Compare only sustained, naturally observed worker counts in this run."""
+    """Compare only sustained, naturally observed worker counts in this run.
+
+    D014 second recalibration (owner 2026-12-25): the planner jumps straight
+    to its cap, so only one lane count was ever observed and limit() could
+    never compare (12 lanes stayed despite running slower than 6). Once the
+    safe target has 3 sustained windows and no smaller count does, probe
+    3/4 of the safe target once; the median comparison then decides.
+    """
     def __init__(self):
         self.start = None
         self.rates = {}
+        self._probed = set()
+
+    def reset_media(self):
+        self.rates.clear()
+        self.start = None
 
     def observe(self, lanes, completed, now, *, busy):
         if not busy or lanes < 2:
@@ -139,6 +161,13 @@ class ThroughputWindows:
         from statistics import median
         observed = {n: median(rates) for n, rates in self.rates.items()
                     if n <= safe_target and len(rates) == 3}
+        if safe_target in observed and len(observed) < 2 and safe_target >= 4:
+            probe = max(2, safe_target * 3 // 4)
+            if probe < safe_target and probe not in self._probed:
+                if len(self.rates.get(probe, [])) >= 3:
+                    self._probed.add(probe)
+                else:
+                    return probe
         if safe_target not in observed or len(observed) < 2:
             return safe_target
         threshold = .95 * max(observed.values())

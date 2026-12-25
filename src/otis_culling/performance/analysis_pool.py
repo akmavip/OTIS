@@ -221,17 +221,20 @@ class OrderedAnalysisPool:
         except Exception:
             cores=None
             available=0
-        self.io_workers=io_workers_for(cores)
         # v11.20 T6: resource mode frozen for the run. Only the auto
         # performance path may raise lane/thread counts.
         self.resource_mode=("max" if getattr(strategy,"max_resources",False) else "balanced") \
             if getattr(strategy,"auto",False) else None
+        self.io_workers=io_workers_for(cores,self.resource_mode)
+        # D014 second recalibration: max mode was full-res-gate bound at k=2
+        # with 12 lanes; at the new 8-lane cap, k=4 lets half the lanes spike.
+        self.spikes_concurrent=4 if self.resource_mode=="max" else self.SPIKES_CONCURRENT
         from .perf_planner import thread_plan
         self._onnx_threads,self._decode_threads=thread_plan(cores or 1,self.resource_mode)
         from ..media.analysis_frame_v3 import FrameBudget
         # Retained RGB is a subset of the planner's RSS envelope.
         self._frame_budget = FrameBudget(self.ctx, max(1, available // 10))
-        self._full_res_gate=self.ctx.Semaphore(self.SPIKES_CONCURRENT)
+        self._full_res_gate=self.ctx.Semaphore(self.spikes_concurrent)
         self._io_gate=self.ctx.Semaphore(self.io_workers)
 
     def _start(self):
@@ -312,7 +315,7 @@ class OrderedAnalysisPool:
         # Include RSS the lanes hold now so repeated planning doesn't double count.
         owned=sum(getattr(l,"rss_now",0) or 0 for l in lanes)
         plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,
-                        self.SPIKES_CONCURRENT,mode=self.resource_mode)
+                        self.spikes_concurrent,mode=self.resource_mode)
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
                     limit=plan.limit,reason=plan.reason,resource_mode=plan.resource_mode,
                     onnx_threads=plan.onnx_threads,decode_threads=plan.decode_threads,**fields)
@@ -542,8 +545,7 @@ class OrderedAnalysisPool:
                     media = {getattr(a, "media_type", None) for a in self._sent.copy().values()}
                     current = next(iter(media)) if len(media) == 1 else None
                     if current != self._sample_media:
-                        self._throughput.rates.clear()
-                        self._throughput.start = None
+                        self._throughput.reset_media()
                         self._sample_media = current
                     self._throughput.observe(len(self.lanes), self._completed_total - self._serial_retries,
                                              monotonic(), busy=bool(pending) and not self._in_backpressure
