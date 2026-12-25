@@ -21,7 +21,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 | T5 | PASS 2026-12-25 | `e670fb9`; batch_observations 32/txn trong final_pass, hủy/lỗi bỏ buffer chưa flush; test đọc lại = ghi lẻ |
 | T6 | PASS 2026-12-25 | `e670fb9`; balanced ≤6 lane 2×2 Below Normal, max ≤12 lane (cores−2) 1×2, reserve max(1GiB,6%), arena OFF trong lane, mặc định tắt |
 | G3 | PASS 2026-12-25 | 96 passed: test_v11_20 (9) + test_v11_3_quality + test_v11_19_modes + keep-budget ×2 + test_perf_* ×7; git diff --check sạch. Không Qt/full suite |
-| G4 | NOT_RUN | |
+| G4 | PASS 2026-12-25 | DEV_CANDIDATE `dist/dev-candidate-0baf62d8c20e-6073-24076/OTIS_CULLING.exe`, PACKAGE_CONTENTS_VERIFIED, exe sha256 `fc4e7eaf6653658af9c9140207e2b1d007f3f2a35d72adcbde51023d15a78202`, 163.613.865 byte, shared models `../../models`, native_gui_smoke NOT_RUN (owner) |
 | G5 | UI_PENDING_OWNER / PERFORMANCE_NOT_TESTED | owner chạy 576 + 1689, GUI acceptance 100% |
 
 ## Bằng chứng trước plan (2026-12-10, đọc-chỉ)
