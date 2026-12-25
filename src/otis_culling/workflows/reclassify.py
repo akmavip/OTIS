@@ -5,8 +5,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 from ..core import CullingSettings, update_face_check_issue
-from ..engine import PhotoAnalysis
-from ..sources.fingerprints import FingerprintCancelled
+from ..engine import PhotoAnalysis, _make_thumbnail
+from ..sources.fingerprints import FingerprintCancelled, capture_source_fingerprints
 from ..culling.groups import DuplicateService
 from ..media.global_blur import GlobalBlurObservation, classify_global_blur
 from ..media.pose_warning import classify_tilt
@@ -39,6 +39,92 @@ class EvidenceContext:
         return self.source_matches(record) and self.model_matches(record)
 
 class CachedReclassifier:
+    def __init__(self, thumbnail_service=None):
+        self._thumbnail_service = thumbnail_service
+
+    def _decode_verified_thumbnail(self, record, should_cancel):
+        """Rebuild the analysis thumbnail only from fingerprint-verified source."""
+        from ..analysis import UnsupportedRawPreview, load_rgb
+
+        family = (record.asset.path, *record.asset.companions)
+        saved = record.source_fingerprints
+        try:
+            if capture_source_fingerprints(family, should_cancel) != saved:
+                return None
+            png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
+            if capture_source_fingerprints(family, should_cancel) != saved:
+                return None
+        except FingerprintCancelled:
+            raise
+        except (OSError, ValueError, SyntaxError, UnsupportedRawPreview):
+            return None
+        return png
+
+    def _hydrate_analysis_thumbnails(self, records, contexts, should_cancel):
+        """Restore analysis thumbnails the catalog drops, before grouping.
+
+        Fresh analysis records carry the 450px thumbnail in RAM and framing
+        evidence (burst ORB, delivery geometry) reads it. Catalog records
+        reopen with thumbnail_png=b"" and the source fallback in
+        framing_match excludes RAW, so a no-change refilter used to drift.
+        Hydrated thumbnails are working evidence only; the caller releases
+        them after grouping so returned records keep the catalog shape.
+        """
+        from time import perf_counter
+
+        started = perf_counter()
+        missing = []
+        for record in records:
+            if record.thumbnail_png or record.status != "OK":
+                continue
+            context = (contexts or {}).get(record.asset.asset_id)
+            if context is not None and not context.source_matches(record):
+                continue
+            fingerprint = record.source_fingerprints.get(str(record.asset.path))
+            if not isinstance(fingerprint, dict) or not fingerprint.get("sha256"):
+                if "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" not in record.diagnostics:
+                    record.diagnostics.append("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
+                continue
+            missing.append((record, fingerprint))
+        if not missing:
+            return set()
+        service = self._thumbnail_service
+        if service is None:
+            from ..media.thumbnail_service import ThumbnailService
+
+            service = ThumbnailService()
+        hydrated = set()
+        total_bytes = 0
+        for record, fingerprint in missing:
+            if should_cancel and should_cancel():
+                raise FingerprintCancelled()
+            png = None
+            try:
+                png = service.get_analysis(record.asset, fingerprint, direct=False)
+                if png is None:
+                    png = service.get_analysis(record.asset, fingerprint, direct=True)
+            except (OSError, ValueError, KeyError):
+                png = None
+            if png is None:
+                png = self._decode_verified_thumbnail(record, should_cancel)
+                if png is not None:
+                    try:
+                        service.save_analysis(record.asset, fingerprint, png, direct=False)
+                    except (OSError, ValueError, KeyError):
+                        pass
+            if png:
+                record.thumbnail_png = png
+                hydrated.add(record.asset.asset_id)
+                total_bytes += len(png)
+            elif "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" not in record.diagnostics:
+                record.diagnostics.append("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
+        from ..diagnostics import timing
+
+        timing.mark("REFILTER_THUMBNAIL_HYDRATION", hydrated=len(hydrated),
+                    missing=len(missing), bytes=total_bytes,
+                    elapsed_ms=round((perf_counter() - started) * 1000, 3))
+        return hydrated
+
     HARD_ISSUES=frozenset({"BLUR","EYES_CLOSED","UNREADABLE"})
     FACE_ISSUES = frozenset({"BLUR", "EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN",
                              "AWAY_FROM_CAMERA", "FACE_REGION_UNCERTAIN", "FACE_NOT_VISIBLE", "POSSIBLE_OUTSIDER"})
@@ -187,6 +273,19 @@ class CachedReclassifier:
         from ..models.embeddings import CandidateVerifier
         verifier = (CandidateVerifier.configured(cached_only=True)
                     if any(r.quality_evidence.get("group_embedding") for r in updated) else None)
+        from ..otis_profiles import delivery_enabled
+        hydrated = (self._hydrate_analysis_thumbnails(updated, contexts, should_cancel)
+                    if getattr(settings, "workflow_version", 2) >= 3 else set())
+        try:
+            return self._apply_groups(updated, settings, contexts, should_cancel,
+                                      identity_cache_path, verifier)
+        finally:
+            for record in updated:
+                if record.asset.asset_id in hydrated:
+                    record.thumbnail_png = b""
+
+    def _apply_groups(self, updated, settings, contexts, should_cancel,
+                      identity_cache_path, verifier):
         from ..otis_profiles import delivery_enabled
         if delivery_enabled(settings):
             import sqlite3

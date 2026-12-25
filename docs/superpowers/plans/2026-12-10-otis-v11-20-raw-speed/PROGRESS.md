@@ -74,3 +74,24 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
 - Build DEV_CANDIDATE dist/dev-candidate-c4192b08d1ca-32720-11136,
   PACKAGE_CONTENTS_VERIFIED, shared models, EXE gốc không đè.
 - Tests: 160 targeted non-Qt passed. GUI + merge: owner quyết.
+
+## Sửa refilter mất thumbnail phân tích (owner duyệt 2026-12-25 14:29 +07)
+
+- Phụ lục: `02-REFILTER-THUMBNAIL-2026-12-25.md`. Gốc rễ: catalog mở lại
+  `thumbnail_png=b""`, framing ORB cần thumbnail 450px cho cặp gap 2-10s,
+  đường bổ sung từ source loại trừ RAW; refilter không đổi gu trôi
+  172/391/13 + Dự phòng 239 thành 172/390/14 + Dự phòng 282.
+- Sửa: `CachedReclassifier` nạp thumbnail phân tích theo fingerprint đã lưu
+  (direct=False rồi direct=True) trước grouping, cache miss thì decode preview
+  đã kiểm chứng fingerprint trước/sau rồi lưu cache, không được thì ghi
+  diagnostic `REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE`; giải phóng thumbnail
+  đã nạp sau grouping. Không đổi ngưỡng/chính sách.
+- Tests: `test_refilter_thumbnail_hydration` 5 passed (đỏ trước khi sửa);
+  cached reclassification + burst rule 15 passed cùng lượt; keep-budget 37 passed.
+  Một test dispatch snapshot fail sẵn ở fixture `burst_gap_s` ngoài phạm vi.
+- Nghiệm thu thật bản sao cách ly (`ui-test-v1120-2/refilter-fix-accept.log`):
+  refilter không đổi gu 148,2s về đúng base 172/391/13, Dự phòng 239,
+  SAME_MOMENT 146, diff 0 từng ảnh; tắt mục tiêu 143,8s ra 366 Đạt;
+  bật lại 147,9s diff 0; refilter nữa 144,5s diff 0. RSS 240 -> ~394 MB.
+- JPG 1689 (`refilter-fix-jpg.log`): refilter không đổi gu 374,4s,
+  506/1180/3, Dự phòng 150, diff 0 từng ảnh.
