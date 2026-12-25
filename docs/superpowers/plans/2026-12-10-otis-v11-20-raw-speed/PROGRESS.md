@@ -57,3 +57,20 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D007, D009–D016 · Build mode DEV_CANDIDATE �
   tiết ở khung half; cổng giữ nguyên, không nới ngưỡng.
 - Một số file nguồn CRLF được chuẩn hoá LF khi sửa (face_detail, app, general_settings);
   nội dung logic ghi trong diff từng commit.
+
+## Gói sửa 2026-12-25 (owner duyệt 09:40 +07) — xem 01-FIX-PACKAGE-2026-12-25.md
+
+- Phần 1 fit cứng 25–30%: `add7eb5`. 576: Đạt 172 (29,9%), cắt 194 RANGE
+  vào Dự phòng, mất 40 series, mất 0 ảnh bàn; thiếu lấy Dự phòng rồi Bỏ
+  trùng lặp không lỗi nặng; manual không cắt, table cắt cuối.
+- Phần 2 max lane D014 lần hai: `30a7d33`. Trần max 8 (guard ≥ balanced),
+  full-res gate k=4 + io=6 ở max, ThroughputWindows probe 3/4 một lần
+  (kích hoạt thật: max 8→6, balanced 6→4), sửa nhãn CAP.
+- Phần 3 cắt đuôi: `c4192b0`. Final pass + delivery source stat-verify
+  (size+mtime, đổi thì hash đầy đủ). Đuôi 198,6→112,3 s; hash 97,4→68,9 GB.
+  Chưa đạt <80 s: delivery 66,9 s + keep-budget 24,8 s còn lại.
+- Đo lại 576 fresh (run576-v1120-fix/REPORT-576-FIX.md): A cân bằng 519,3 s,
+  B tối đa 512,6 s, cả hai 172/391/13, A/B 0 diff, diff vs cũ đúng 194 RANGE.
+- Build DEV_CANDIDATE dist/dev-candidate-c4192b08d1ca-32720-11136,
+  PACKAGE_CONTENTS_VERIFIED, shared models, EXE gốc không đè.
+- Tests: 160 targeted non-Qt passed. GUI + merge: owner quyết.
