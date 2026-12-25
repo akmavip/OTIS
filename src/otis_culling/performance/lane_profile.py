@@ -37,7 +37,9 @@ def media_class(assets):
             continue
         pixels = size[0] * size[1]
         if pixels > best:
-            best, kind = pixels, ("RAW" if getattr(asset, "media_type", None) == "RAW" else "RASTER")
+            # v11.20 T3: RAW4 = cropped half-res analysis frame; old RAW
+            # lane statistics (full frame) must not seed the new profile.
+            best, kind = pixels, ("RAW4" if getattr(asset, "media_type", None) == "RAW" else "RASTER")
     if not best:
         return None
     return f"{kind}-{int(round(best / 1e6 / 4)) * 4}"

@@ -202,6 +202,10 @@ class AnalysisCheckpointStore:
         signature = {**self._measurement_signature, "settings": {
             **self._measurement_signature["settings"],
             "raw_decoder": decoder if decoder in RAW_EXTENSIONS else None,
+            # v11.20 T3: observations measured on the cropped half-res
+            # frame (quality v4) must never reuse full/uncropped ones.
+            "raw_frame": ("crop-half-v4" if (settings.decision_policy or {}).get("raw_quality_version") == 4
+                          else "legacy"),
             "full_source_histogram": bool(settings.decision_policy),
         }}
         return observation_key(fingerprints, signature, family=(asset.path, *asset.companions))

@@ -49,9 +49,8 @@ def _source_rgb(record, preview, frame_lease=None):
                 raise ValueError("RAW_FULL_SOURCE_UNAVAILABLE")
         else:
             def decode():
-                import rawpy
-                with rawpy.imread(str(path)) as raw:
-                    return raw.postprocess(use_camera_wb=True,no_auto_bright=True,output_bps=8,output_color=rawpy.ColorSpace.sRGB)
+                from ..analysis import decode_raw_sensor
+                return decode_raw_sensor(path, half=False)
             full=measure_call("V11_RAW_SENSOR_DECODE",decode)
     else:
         full = frame_lease.get(path) if frame_lease is not None else None

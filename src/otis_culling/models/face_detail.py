@@ -11,16 +11,15 @@ from ..analysis import RAW_EXTENSIONS
 from .face_observations import classify_face_observations
 
 
-def _source(path, preview):
+def _source(path, preview, *, half=False):
     if Path(path).suffix.lower() in RAW_EXTENSIONS:
-        import rawpy
-        with rawpy.imread(str(path)) as raw:
-            if raw.sizes.width * raw.sizes.height > 80_000_000:
-                return None
-            # Embedded preview may be too small. Decode the sensor image once.
-            image = Image.fromarray(raw.postprocess(use_camera_wb=True, no_auto_bright=True,
-                                                    output_bps=8, output_color=rawpy.ColorSpace.sRGB))
-        return validate_raw_source(image, preview)
+        from ..analysis import decode_raw_sensor
+        # Embedded preview may be too small. Decode the sensor image once,
+        # cropped to the real image area (v11.20 T1).
+        frame = decode_raw_sensor(Path(path), half=half)
+        if frame is None:
+            return None
+        return validate_raw_source(Image.fromarray(frame), preview)
     with Image.open(path) as image:
         if image.width * image.height > 80_000_000 or max(image.size) <= max(preview.shape[:2]):
             return None
@@ -60,7 +59,7 @@ def refine_face_detail(details, source_path, rgb, analyzer, settings, should_can
     try:
         source,handled = frame_lease.face_source(source_path,rgb) if frame_lease is not None else (None,False)
         if not handled:
-            source = _source(source_path, rgb)
+            source = _source(source_path, rgb, half=(settings.decision_policy or {}).get("raw_quality_version") == 4)
     except (ImportError, OSError, ValueError, RuntimeError, Image.DecompressionBombError):
         source = None
     if source is None:

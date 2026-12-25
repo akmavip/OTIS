@@ -351,9 +351,13 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 raster_lease=(asset.path.suffix.lower() in {".jpg",".jpeg"} or
                               (selector_version==4 and strategy.compatible_media and asset.media_type!="RAW"))
                 if raw_lease or raster_lease:
-                    from .analysis import load_raw_sensor_rgb
+                    from .analysis import decode_raw_sensor, load_raw_sensor_rgb
+                    # v11.20: quality revision 4 analyses the cropped
+                    # half-resolution RAW frame; older revisions keep full.
+                    _half = (opts.decision_policy or {}).get("raw_quality_version") == 4
+                    _raw_loader = (lambda p: decode_raw_sensor(p, half=True)) if _half else load_raw_sensor_rgb
                     frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,
-                                             load_raw_sensor_rgb if raw_lease else load_rgb,
+                                             _raw_loader if raw_lease else load_rgb,
                                              should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media,
                                              raw=raw_lease,gate=getattr(strategy,"full_res_gate",None),
                                              budget=getattr(strategy,"frame_budget",None))
@@ -483,7 +487,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             q = record.quality_evidence
             evidence = measured("ASSET_SEVERE_RAW_MOTION", measure_severe_raw_motion,
                                 record.thumbnail_png, q.get("global_blur", {}), q.get("motion_blur", {}))
-            if evidence is not None and opts.decision_policy.get("raw_quality_version") in (2, 3):
+            if evidence is not None and opts.decision_policy.get("raw_quality_version") in (2, 3, 4):
                 # Only the borderline candidates need source pixels on a warm replay.
                 from .workflows.reclassification_evidence import source_matches_saved
 

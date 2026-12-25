@@ -61,8 +61,8 @@ def test_severe_raw_motion_requires_corroborated_regions(tmp_path):
     evaluate(record, active)
     assert disposition(record) == "keep"
     record.quality_evidence["variant_observation"]["people"] = []
-    # v11.19 T4: revision 3 applies to every source mode; a revision 2 run stays RAW-only.
-    assert active.decision_policy["raw_quality_version"] == 3
+    # v11.19 T4 / v11.20: revision 4 applies to every source mode; a revision 2 run stays RAW-only.
+    assert active.decision_policy["raw_quality_version"] == 4  # v11.20
     evaluate(record, replace(active, source_mode="JPG_PLUS_RAW"))
     assert disposition(record) == "reject"
     v2 = replace(active, decision_policy=dict(active.decision_policy, raw_quality_version=2))

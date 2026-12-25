@@ -110,8 +110,9 @@ def delivery_enabled(settings):
 
 
 # v11.19 T4: revision 3 = revision 2 for every source mode (JPG + RAW, RAW only, two folders).
+# v11.20: revision 4 = revision 3 + cropped half-resolution RAW analysis frame.
 # Revisions 1 and 2 stay RAW-only, so runs analysed with them keep their results.
-RAW_QUALITY_VERSION = 3
+RAW_QUALITY_VERSION = 4
 
 
 def _raw_quality_profile(settings):
@@ -132,12 +133,13 @@ def raw_quality_revision_enabled(settings):
     version = (settings.decision_policy or {}).get("raw_quality_version")
     if not _raw_quality_profile(settings) or type(version) is not int:
         return False
-    return version == RAW_QUALITY_VERSION or (version in (1, 2) and settings.source_mode == "RAW_ONLY")
+    # v11.20: revision 3 runs keep their behaviour; 4 is the new-analysis freeze.
+    return version in (3, RAW_QUALITY_VERSION) or (version in (1, 2) and settings.source_mode == "RAW_ONLY")
 
 
 def raw_quality_nearby(settings):
     """Revision 2 behaviour (nearby groups, table surface, confirmed motion); revision 3 keeps it."""
-    return raw_quality_revision_enabled(settings) and settings.decision_policy["raw_quality_version"] in (2, 3)
+    return raw_quality_revision_enabled(settings) and settings.decision_policy["raw_quality_version"] in (2, 3, 4)
 
 
 def factory_snapshot(mode="automatic", *, policy_version=1, variant_policy_version=0,

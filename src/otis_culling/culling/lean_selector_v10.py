@@ -180,7 +180,7 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
     deep=set(retrieval.deep_pairs)
     priority = set()
     if raw_quality_revision_enabled(settings):
-        if settings.decision_policy.get("raw_quality_version") in (2, 3):   # v11.19 T4
+        if settings.decision_policy.get("raw_quality_version") in (2, 3, 4):   # v11.19 T4, v11.20 inherits
             deep, priority = _prioritize_nearby_groups(retrieval, by_id, evidence, should_cancel)
         else:
             priority = _portrait_replacements(retrieval, by_id, evidence, should_cancel)

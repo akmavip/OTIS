@@ -162,14 +162,66 @@ def _decode_raw_preview(path: Path) -> Image.Image:
         raise UnsupportedRawPreview(f"RAW_PREVIEW_UNAVAILABLE:{type(exc).__name__}") from exc
 
 
-def load_raw_sensor_rgb(path: Path) -> np.ndarray | None:
-    """Upright sensor RGB using the same flags as legacy detail/hand fallback."""
+def raw_crop_box(sizes, shape):
+    """Crop box (top, left, bottom, right) in decoded sensor coordinates.
+
+    LibRaw postprocess() returns the full sensor frame and does not apply
+    the crop margins in raw.sizes, so the usable image area must be cut
+    here. ``shape`` is the decoded array shape (full or half resolution);
+    margins scale with it. Missing/invalid crop metadata returns the
+    whole frame. Pure function: no I/O.
+    """
+    height, width = int(shape[0]), int(shape[1])
+    sensor_w = int(getattr(sizes, "width", 0) or 0)
+    sensor_h = int(getattr(sizes, "height", 0) or 0)
+    left = int(getattr(sizes, "crop_left_margin", 0) or 0)
+    top = int(getattr(sizes, "crop_top_margin", 0) or 0)
+    crop_w = int(getattr(sizes, "crop_width", 0) or 0)
+    crop_h = int(getattr(sizes, "crop_height", 0) or 0)
+    if (sensor_w <= 0 or sensor_h <= 0 or crop_w <= 0 or crop_h <= 0
+            or left < 0 or top < 0 or left + crop_w > sensor_w
+            or top + crop_h > sensor_h):
+        return (0, 0, height, width)
+    scale_x = width / sensor_w
+    scale_y = height / sensor_h
+    box = (round(top * scale_y), round(left * scale_x),
+           round((top + crop_h) * scale_y), round((left + crop_w) * scale_x))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return (0, 0, height, width)
+    return box
+
+
+def decode_raw_sensor(path: Path, *, half: bool = False) -> np.ndarray | None:
+    """Upright sensor RGB cut to the real image area (v11.20 T1).
+
+    Same colour flags as the legacy detail/hand fallback. ``half=True``
+    decodes at half resolution for analysis (owner decision 2026-12-25,
+    speed first); zoom/preview keeps the full frame. Orientation is
+    applied after cropping so crop margins stay in sensor coordinates.
+    """
     import rawpy
     with rawpy.imread(str(path)) as raw:
-        if raw.sizes.width * raw.sizes.height > 80_000_000:
+        sizes = raw.sizes
+        if sizes.width * sizes.height > 80_000_000:
             return None
-        return np.ascontiguousarray(raw.postprocess(use_camera_wb=True,no_auto_bright=True,
-                                                    output_bps=8,output_color=rawpy.ColorSpace.sRGB))
+        image = raw.postprocess(use_camera_wb=True, no_auto_bright=True,
+                                output_bps=8, output_color=rawpy.ColorSpace.sRGB,
+                                half_size=half, user_flip=0)
+        top, left, bottom, right = raw_crop_box(sizes, image.shape)
+        image = image[top:bottom, left:right]
+        flip = int(getattr(sizes, "flip", 0) or 0)
+        if flip == 3:
+            image = np.rot90(image, 2)
+        elif flip == 5:
+            image = np.rot90(image, 1)
+        elif flip == 6:
+            image = np.rot90(image, -1)
+        return np.ascontiguousarray(image)
+
+
+def load_raw_sensor_rgb(path: Path) -> np.ndarray | None:
+    """Full-resolution cropped sensor RGB (zoom/preview, legacy callers)."""
+    return decode_raw_sensor(path, half=False)
 
 
 def load_rgb(path: Path, max_side: int = 1600) -> np.ndarray:
