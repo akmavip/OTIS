@@ -155,7 +155,7 @@ def delivery_lines(options, shoot=None, *, budget=None, v10=False):
         return ["Thu gọn theo cụm nội dung: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
             f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()
             if not (v10 and key in V10_HIDDEN_SHOOT)] + (
-            [] if budget else ["Mục tiêu tham khảo 25–30% (không ép bỏ hoặc bù ảnh)."])
+            [] if budget else ["Mục tiêu cứng 25–30% khi bật Ngân sách giữ ảnh (thừa vào Dự phòng, thiếu lấy thêm)."])
     if options is None:
         return []
     return ["Thu gọn theo cụm nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
@@ -524,7 +524,7 @@ class ProfileEditor(QDialog):
                 spin.setSuffix(unit)
                 controls[key] = spin
                 form.addRow(label, spin)
-        self.shoot_reference = QLabel("25–30% · chỉ tham khảo, không ép tỷ lệ")
+        self.shoot_reference = QLabel("25–30% · ép cứng khi bật mục tiêu")
         form.addRow("Mục tiêu đầu ra",self.shoot_reference)
         self.keep_budget_enabled = QCheckBox("Bật")
         self.keep_budget_enabled.setToolTip("Ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; phiên tạo dáng dài (từ 20 ảnh cùng người) giữ tối đa số ảnh đã đặt; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
@@ -551,7 +551,7 @@ class ProfileEditor(QDialog):
                                      "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
         form.addRow(DECOR_LABEL, self.decor_layout)
         self.soft_range = QCheckBox("Mục tiêu 25–30% ảnh Đạt")
-        self.soft_range.setToolTip("Ưu tiên ảnh tốt và khác nhau. Có thể nằm ngoài khoảng để giữ đủ khoảnh khắc.")
+        self.soft_range.setToolTip("Ép cứng ảnh Đạt vào 25–30%: thừa đưa vào Dự phòng, thiếu lấy thêm từ Dự phòng/ảnh trùng. Ảnh giữ tay không bị cắt; ảnh bàn cắt sau cùng.")
         form.addRow(self.soft_range)
         self.fit_mode = GuardedComboBox()
         for text, value in FIT_CHOICES:

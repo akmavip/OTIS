@@ -268,6 +268,13 @@ def policy_disposition(status, decision, quality):
 def _policy_disposition_budgeted(status, decision, quality):
     action, reason = _policy_disposition_base(status, decision, quality)
     action, reason = _table_coverage_disposition(action, reason, decision, quality)
+    # Hard 25-30% range (owner 2026-12-25): a redundancy reject the budget
+    # promoted to fill the floor counts as keep; manual/merge always win.
+    marker = quality.get("keep_budget_v6") or {}
+    if (action == "reject" and decision.override is None and not quality.get("merge_protected")
+            and marker.get("role") == "keep" and marker.get("cause") == "RANGE"
+            and marker.get("signal") == "ADD"):
+        return "keep", "KEEP_BUDGET_RANGE_ADD"
     # v11.8 keep budget: a recorded surplus keep becomes "Dự phòng". Manual and
     # merge protection win inside is_reserve; snapshots without a marker are unchanged.
     if (action == "keep" and ("keep_budget_v1" in quality or "keep_budget_v2" in quality

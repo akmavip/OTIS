@@ -769,10 +769,14 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         else:
             stats["rep_reserved"] += 1
     rep_ms = round((perf_counter() - rep_start) * 1000, 2)
+    range_fit = None
     if options.get("fit_mode") == "range":
-        stats.update(_soft_range(candidates, total, cues, ranked, mark, should_cancel))
+        range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel)
+        stats.update(range_fit)
     fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode") in ("percent", "count") else None
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
+    if range_fit:
+        keep_after += range_fit["range_added_reject"]
     limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
     subject = encoder.stats
     summary = dict(version=options["version"], candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
@@ -802,7 +806,12 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         # v11.19 PD-F2: in v8 the old marks are hidden; only a fit target can warn.
         summary.update(fit_mode=options["fit_mode"])
         if options["fit_mode"] == "range":
-            summary.update(range_added=stats["range_added"], range_removed=stats["range_removed"])
+            summary.update(range_added=stats["range_added"], range_removed=stats["range_removed"],
+                           range_added_reject=stats["range_added_reject"],
+                           range_series_lost=stats["range_series_lost"],
+                           range_table_lost=stats["range_table_lost"],
+                           range_lo=range_fit["range_lo"], range_hi=range_fit["range_hi"],
+                           fit_short=range_fit["fit_short"], fit_over=range_fit["fit_over"])
         if options["fit_mode"] != "range":
             summary.update(over_ceiling=False, below_min=False)
         if fit:
@@ -813,78 +822,6 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     from ..diagnostics import timing
     timing.mark("KEEP_BUDGET_SUMMARY", **summary)
     return summary
-
-
-def _soft_range(candidates, total, cues, ranked, mark, should_cancel):
-    """Only change optional views. A quota alone is never evidence of redundancy."""
-    from . import keep_series as ks
-    from .lean_retrieval_v10 import check
-    from .variants import compare_variants, protects_action
-    from collections import defaultdict
-
-    def marker(row):
-        return row.quality_evidence[KEY6]
-
-    by_series = defaultdict(list)
-    anchors = set()
-    alive = {}
-    for row in candidates:
-        m = marker(row)
-        if m["role"] != "reserve":
-            by_series[m["series_id"]].append(row)
-            alive[cues.position[id(row)]] = row
-        elif m.get("anchor_id"):
-            anchors.add(m["anchor_id"])
-    lo, hi = (total + 3) // 4, total * 3 // 10
-    delta = Counter()
-    if len(alive) > hi:
-        for members in sorted(by_series.values(), key=len, reverse=True):
-            if len(alive) <= hi:
-                break
-            if len(members) < 2:
-                continue
-            order = ranked(members)
-            for i in range(len(order)-1, 0, -1):
-                check(should_cancel)
-                if len(alive) <= hi:
-                    break
-                row = order[i]
-                m = marker(row)
-                if m["role"] != "keep" or _id(row) in anchors:
-                    continue
-                for win in order[:i]:
-                    if (ks.headcount(row) != ks.headcount(win) or not ks.same_series(cues, win, row)
-                            or cues.different_person(row, win) or cues.different_person(win, row)
-                            or ks.framing_conflict(row, win) or protects_action(row, win)
-                            or compare_variants(win, row).state != "CONFIRMED"):
-                        continue
-                    row.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE",
-                                                      win, m["series_id"], m["pose_id"])
-                    anchors.add(_id(win))
-                    del alive[cues.position[id(row)]]
-                    delta["range_removed"] += 1
-                    break
-    elif len(alive) < lo:
-        # Only a pose-cap exclusion can be a genuinely additional view.
-        extras = [r for r in candidates if marker(r).get("cause") == "POSE"
-                  and r.decision.override is None and not _fit_warnings(r)]
-        for row in (ranked(extras) if extras else []):
-            check(should_cancel)
-            if len(alive) >= lo:
-                break
-            m = marker(row)
-            peers = by_series[m["series_id"]]
-            pos = cues.position[id(row)]
-            if not peers or any(ks.near_identical(cues, row, alive[j])
-                                for j in range(pos-ks.REP_FILES, pos+ks.REP_FILES+1) if j in alive):
-                continue
-            if any(compare_variants(row, other).state != "VARIANT" for other in peers):
-                continue
-            row.quality_evidence[KEY6] = mark("keep", None, None, None, m["series_id"], m["pose_id"])
-            alive[pos] = row
-            peers.append(row)
-            delta["range_added"] += 1
-    return delta
 
 
 FIT_ADD_TIERS = ("POSE", "REPRESENTATIVE", "MOMENT")
@@ -978,6 +915,111 @@ def _fit_drop(row, marker, mark, keeps, series_of):
     row.quality_evidence[KEY6] = mark("reserve", "FIT", "OVER", None, old.get("series_id"), old.get("pose_id"))
 
 
+RANGE_SEVERE = frozenset({"EYES_CLOSED", "BLUR", "MOTION_BLUR", "DARK_IMAGE", "EDGE_INTRUDER",
+                          "POSSIBLE_OUTSIDER", "AWAY_FROM_CAMERA"})
+RANGE_PROMOTABLE = frozenset({"SAME_MOMENT", "SHOOT_CONTEXT_REDUNDANT", "DUPLICATE",
+                              "CONFIRMED_DUPLICATE", "COMPACT_SHOOT"})
+
+
+def _hard_range(candidates, records, total, options, ranked, mark, should_cancel):
+    """Owner 2026-12-25: the 25-30% target is HARD when enabled.
+
+    Excess keeps move to reserve down to floor(max% * total); a shortage is
+    filled from reserve first, then from redundancy rejects without a severe
+    defect, up to ceil(min% * total). Manual/merge-protected photos are never
+    cut; table photos are cut last. Deterministic: quality rank, then asset_id.
+    """
+    from ..core import policy_disposition
+    from .lean_retrieval_v10 import check
+    from math import ceil
+    lo = ceil(total * options["target_min_percent"] / 100) if total else 0
+    hi = floor(total * options["target_max_percent"] / 100) if total else 0
+    marker = lambda r: r.quality_evidence[KEY6]
+    series_of = lambda r: marker(r).get("series_id") or f"solo-{_id(r)}"
+    order = {_id(r): i for i, r in enumerate(ranked(list(candidates)))}
+    quality = lambda r: (_fit_warnings(r), order.get(_id(r), len(order)), _id(r))
+    keeps = Counter(series_of(r) for r in candidates if marker(r)["role"] != "reserve")
+    keep = sum(keeps.values())
+    delta = Counter()
+    series_lost = table_lost = 0
+    if keep > hi:
+        while keep > hi:
+            check(should_cancel)
+            pose_keeps = Counter(marker(r).get("pose_id") for r in candidates
+                                 if marker(r)["role"] != "reserve" and marker(r).get("pose_id"))
+            def tier(r):
+                if marker(r)["role"] == "table":
+                    return 3
+                if pose_keeps.get(marker(r).get("pose_id"), 0) >= 2:
+                    return 0
+                return 1 if keeps[series_of(r)] >= 2 else 2
+            pool = [r for r in candidates if marker(r)["role"] in ("keep", "table")]
+            if not pool:
+                break
+            row = min(pool, key=lambda r: (tier(r), -keeps[series_of(r)], -_fit_warnings(r),
+                                           -order.get(_id(r), len(order)), _id(r)))
+            sid = series_of(row)
+            if marker(row)["role"] == "table":
+                table_lost += 1
+            keeps[sid] -= 1
+            if keeps[sid] == 0:
+                series_lost += 1
+            old = marker(row)
+            row.quality_evidence[KEY6] = mark("reserve", "RANGE", "OVER", None,
+                                              old.get("series_id"), old.get("pose_id"))
+            keep -= 1
+            delta["range_removed"] += 1
+    elif keep < lo:
+        for tier_name in (*FIT_ADD_TIERS, None):
+            pools = {}
+            for row in candidates:
+                if marker(row)["role"] == "reserve" and _fit_add_tier(marker(row)) == tier_name:
+                    pools.setdefault(series_of(row), []).append(row)
+            for rows in pools.values():
+                rows.sort(key=quality)
+            while keep < lo and pools:
+                check(should_cancel)
+                sid = min(pools, key=lambda s: (keeps[s], quality(pools[s][0]), s))
+                row = pools[sid].pop(0)
+                if not pools[sid]:
+                    del pools[sid]
+                old = marker(row)
+                row.quality_evidence[KEY6] = mark("keep", "RANGE", "ADD", None,
+                                                  old.get("series_id"), old.get("pose_id"))
+                keeps[sid] += 1
+                keep += 1
+                delta["range_added"] += 1
+        if keep < lo:
+            extra = []
+            for row in records:
+                if KEY6 in row.quality_evidence or row.decision.override is not None:
+                    continue
+                if row.quality_evidence.get("merge_protected"):
+                    continue
+                action, reason = policy_disposition(row.status, row.decision, row.quality_evidence)
+                if action != "reject" or reason not in RANGE_PROMOTABLE:
+                    continue
+                rules = row.quality_evidence.get("policy_result", {}).get("rules", ())
+                if any(isinstance(x, dict) and x.get("applies") and x.get("code") in RANGE_SEVERE
+                       for x in rules):
+                    continue
+                extra.append(row)
+            extra.sort(key=lambda r: (_fit_warnings(r), -(r.sharpness or 0), _id(r)))
+            for row in extra:
+                if keep >= lo:
+                    break
+                check(should_cancel)
+                row.quality_evidence[KEY6] = mark("keep", "RANGE", "ADD", None, None, None)
+                keep += 1
+                delta["range_added"] += 1
+                delta["range_added_reject"] += 1
+    return dict(range_added=delta["range_added"], range_removed=delta["range_removed"],
+                range_added_reject=delta["range_added_reject"],
+                range_series_lost=series_lost, range_table_lost=table_lost,
+                range_lo=lo, range_hi=hi,
+                fit_short=max(0, lo - keep), fit_over=max(0, keep - hi))
+
+
 def budget_status(records):
     summary = next((r.quality_evidence.get(key) for key in (SUMMARY_KEY6, SUMMARY_KEY5, SUMMARY_KEY3, SUMMARY_KEY2,
                                                             SUMMARY_KEY)
@@ -993,11 +1035,19 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("fit_mode") == "range":
-        text += " · mục tiêu 25–30%"
-        if summary.get("below_min"):
-            text += " · dưới mốc, không bù ảnh trùng"
-        if summary.get("over_ceiling"):
-            text += " · vượt mốc để giữ nội dung khác biệt hoặc ảnh được bảo vệ"
+        text += " · mục tiêu cứng 25–30%"
+        if summary.get("range_removed"):
+            text += f" · cắt {summary['range_removed']} vào Dự phòng"
+        if summary.get("range_added"):
+            text += f" · lấy thêm {summary['range_added']}"
+        if summary.get("range_series_lost"):
+            text += f" · mất {summary['range_series_lost']} loạt"
+        if summary.get("range_table_lost"):
+            text += f" · mất {summary['range_table_lost']} ảnh bàn"
+        if summary.get("fit_short"):
+            text += f" · thiếu {summary['fit_short']} (không còn ảnh đủ điều kiện)"
+        if summary.get("fit_over"):
+            text += f" · thừa {summary['fit_over']} (ảnh giữ tay/bảo vệ)"
         return text
     if summary.get("over_ceiling"):
         text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 7: " · vượt trần (cảnh báo)",

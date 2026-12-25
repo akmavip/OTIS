@@ -26,29 +26,15 @@ def test_legacy_fit_unchanged_until_opt_in():
     assert json.loads(db.execute("SELECT payload FROM factory_keep_budget_v8").fetchone()[0]) == old
 
 
-def test_never_backfill_moment():
-    for mode in ("range", "content"):
-        rows = [rec(f"p{i}", 1, sharp=100-i) for i in range(20)]
-        result = kb.apply_keep_budget(rows, settings(V9, fit_mode=mode), rank=by_sharpness)
-        assert kept(rows) == ["p0"]
-        assert result["below_min"] == (mode == "range")
-        assert "fit_target" not in result
-
-
-def test_range_can_trim_only_directly_confirmed_secondary_views(monkeypatch):
-    from types import SimpleNamespace
-    from otis_culling.culling import variants, keep_series as ks
-    rows = [rec(f"a{i}", 1, sharp=90-i) for i in range(4)]
-    for r in rows:
-        r.quality_evidence[kb.KEY6] = dict(role="keep", series_id="s", pose_id="p")
-    cues = ks.Cues(rows)
-    monkeypatch.setattr(variants, "compare_variants", lambda a, b: SimpleNamespace(
-        state="CONFIRMED" if b is rows[-1] else "VARIANT"))
-    def mark(role, cause, signal, win, sid, pid):
-        return dict(role=role, anchor_id=win.asset.asset_id)
-    delta = kb._soft_range(rows, 10, cues, list, mark, lambda: False)
-    assert delta["range_removed"] == 1
-    assert rows[-1].quality_evidence[kb.KEY6]["anchor_id"] == rows[0].asset.asset_id
+def test_range_hard_backfills_to_floor_content_does_not():
+    # Owner 2026-12-25: range is hard — shortage is filled to ceil(25% * 20) = 5.
+    rows = [rec(f"p{i}", 1, sharp=100-i) for i in range(20)]
+    result = kb.apply_keep_budget(rows, settings(V9, fit_mode="range"), rank=by_sharpness)
+    assert kept(rows) == ["p0", "p1", "p2", "p3", "p4"]
+    assert result["below_min"] is False and result["fit_short"] == 0
+    rows = [rec(f"p{i}", 1, sharp=100-i) for i in range(20)]
+    result = kb.apply_keep_budget(rows, settings(V9, fit_mode="content"), rank=by_sharpness)
+    assert kept(rows) == ["p0"] and result["below_min"] is False
 
 
 def test_editor_soft_range_and_fit_are_exclusive(qtbot, tmp_path):
