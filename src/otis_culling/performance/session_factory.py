@@ -5,6 +5,7 @@ no mixed provider cache or silent session fallback. All current critical model
 callers use CPU until model/decision equivalence is established.
 """
 from __future__ import annotations
+import os
 
 _worker_threads=None
 
@@ -22,6 +23,10 @@ def make_session(path, model_key, options=None, *, provider="CPUExecutionProvide
         # v11.20 T6: in a lane the CPU arena only retains memory between
         # photos (~85-90 MB measured); speed is unchanged with it off.
         options.enable_cpu_mem_arena=False
+    if os.environ.get("OTIS_ONNX_SPIN_OFF")=="1":
+        # Round2 đợt 3: many sessions x lanes may spin-wait; env experiment.
+        options.add_session_config_entry("session.intra_op.allow_spinning","0")
+        options.add_session_config_entry("session.inter_op.allow_spinning","0")
     if provider=="DmlExecutionProvider":
         options.enable_mem_pattern=False
         options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL

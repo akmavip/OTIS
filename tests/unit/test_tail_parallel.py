@@ -1,0 +1,129 @@
+"""Round2 đợt 2 pure-logic tests: ORB byte cache, DINO/SFace prefetch order."""
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+
+def _row(aid):
+    return SimpleNamespace(asset=SimpleNamespace(asset_id=aid), thumbnail_png=b"x")
+
+
+def _feature(aid, kb=100):
+    return SimpleNamespace(asset_id=aid, preview=np.zeros((10, 10, 3), np.uint8),
+                           mask=np.zeros((10, 10), np.uint8),
+                           descriptors=np.zeros((kb, 32), np.uint8),
+                           keypoints=tuple(range(10)))
+
+
+def test_orb_byte_budget_evicts_lru_and_keeps_missing():
+    from otis_culling.culling import lean_pair_v10 as lp
+    rows = [_row(str(i)) for i in range(6)]
+    with patch.dict(os.environ, {"OTIS_ORB_CACHE_BYTES": "12000"}):
+        ev = lp.LeanPairEvidence(rows, SimpleNamespace(), None, 10)
+    size = ev._feature_size(_feature("0"))
+    assert 3000 < size < 6000
+    with patch.object(lp, "extract_background",
+                      side_effect=lambda row, png=None: None if row.asset.asset_id == "5" else _feature(row.asset.asset_id)):
+        for r in rows:
+            ev.feature(r)
+        assert ev._feature_bytes_total <= 12000 or len(ev.features) == 1
+        assert ev.orb_stats["extracts"] == 6 and ev.orb_stats["evictions"] >= 3
+        # Missing evidence stays missing and cached (no re-extract storm).
+        assert ev.feature(rows[5]) is None
+        assert ev.orb_stats["extracts"] == 6
+
+
+def test_orb_legacy_64_entries_env_zero():
+    from otis_culling.culling import lean_pair_v10 as lp
+    rows = [_row(str(i)) for i in range(70)]
+    with patch.dict(os.environ, {"OTIS_ORB_CACHE_BYTES": "0"}):
+        ev = lp.LeanPairEvidence(rows, SimpleNamespace(), None, 10)
+    assert ev.orb_cache_bytes == 0
+    with patch.object(lp, "extract_background",
+                      side_effect=lambda row, png=None: _feature(row.asset.asset_id)):
+        for r in rows:
+            ev.feature(r)
+    assert len(ev.features) == 64
+
+
+def test_tail_defaults_auto_budget_and_workers():
+    # Owner gate-exception 2026-12-26: 2A+2B default on, auto per machine.
+    from otis_culling.culling import keep_series as ks
+    from otis_culling.culling import lean_pair_v10 as lp
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("OTIS_ORB_CACHE_BYTES", None)
+        os.environ.pop("OTIS_DINO_WORKERS", None)
+        ev = lp.LeanPairEvidence([_row("0")], SimpleNamespace(), None, 10)
+        enc = ks.SubjectEncoder(SimpleNamespace(rgb=lambda r: None))
+    assert 0 <= ev.orb_cache_bytes <= 384 * 1024 * 1024
+    assert 1 <= enc.workers <= 4
+    with patch.dict(os.environ, {"OTIS_DINO_WORKERS": "8"}):
+        capped = ks.SubjectEncoder(SimpleNamespace(rgb=lambda r: None))
+    assert capped.workers == 4
+
+
+def test_dino_prefetch_resolves_same_value_and_cancel():
+    from otis_culling.culling import keep_series as ks
+    from otis_culling.sources.fingerprints import FingerprintCancelled
+    row = SimpleNamespace(quality_evidence={})
+    with patch.dict(os.environ, {"OTIS_DINO_WORKERS": "2"}):
+        enc = ks.SubjectEncoder(SimpleNamespace(rgb=lambda r: np.zeros((4, 4, 3), np.uint8)))
+    assert enc.workers == 2
+    with patch.object(ks, "subject_box", return_value=(0, 0, 1, 1)), \
+         patch.object(enc, "_worker_session", return_value=object()), \
+         patch.object(ks, "_subject_cls", return_value=np.array([1.0], np.float32)):
+        enc.prefetch(row)
+        value = enc.vector(row)
+    assert value is not None and float(value[0]) == 1.0
+    assert enc.stats["subject_encoded"] == 1
+    # Cancel while waiting raises instead of returning a stale vector.
+    row2 = SimpleNamespace(quality_evidence={})
+    enc.should_cancel = lambda: True
+    enc.prefetch(row2)
+    try:
+        enc.vector(row2)
+        raise AssertionError("expected cancel")
+    except FingerprintCancelled:
+        pass
+
+
+def test_sface_prefetch_workers_and_resolve_cancel():
+    from otis_culling.models.face_identity import IdentityRun
+    from otis_culling.sources.fingerprints import FingerprintCancelled
+    with patch.dict(os.environ, {"OTIS_SFACE_WORKERS": "4"}):
+        run = IdentityRun(None)
+    assert run.workers == 4
+    record = SimpleNamespace(status="OK", asset=SimpleNamespace(pair_conflict=False, path="x", root="r"),
+                             quality_evidence={}, diagnostics=[], face_evidence={"face_observations": []},
+                             source_fingerprints={})
+    future = run.prefetch(record, requested_face_ids=[])
+    assert run.resolve(future) == {}
+    with patch.dict(os.environ, {"OTIS_SFACE_WORKERS": "1"}):
+        legacy = IdentityRun(None)
+    assert legacy.prefetch(record) is None
+    run.should_cancel = lambda: True
+    future = run.prefetch(record, requested_face_ids=[])
+    try:
+        run.resolve(future)
+        raise AssertionError("expected cancel")
+    except FingerprintCancelled:
+        pass
+
+
+def test_timing_concurrent_marks_no_corrupt_lines(tmp_path):
+    import json, threading
+    from otis_culling.diagnostics import timing
+    path = tmp_path / "log.jsonl"
+    def write(n):
+        with timing.run_log(str(path)):
+            for i in range(50):
+                timing.mark("TEST_EVENT", n=n, i=i, payload="x" * 200)
+    threads = [threading.Thread(target=write, args=(n,)) for n in range(8)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 400
+    for line in lines:
+        json.loads(line)

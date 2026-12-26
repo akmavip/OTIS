@@ -198,8 +198,12 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
     if mode is not None:
         from ..performance.analysis_pool import OrderedAnalysisPool
         store_path=getattr(checkpoint_store,"path",None)
+        import os as _os
+        # Round2 đợt 1: internal C/D experiment, FRESH_POOL only, default C.
+        _lane_experiment=_os.environ.get("OTIS_LANE_EXPERIMENT","C") if mode=="FRESH" else "C"
         pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
-                                 profile_path=(store_path.parent/"lane-profile.json") if store_path else None)
+                                 profile_path=(store_path.parent/"lane-profile.json") if store_path else None,
+                                 lane_experiment=_lane_experiment)
         # v11.10 PD-02/PD-03: ordinary runs keep cache hits on the serial reuse path.
         if mode=="ORDINARY" and getattr(checkpoint_store,"raw_observations_configured",False):
             from ..performance.cache_probe import CacheProbe

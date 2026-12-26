@@ -57,11 +57,22 @@ def _serve(conn,stop,face,blink,settings,strategy):
         # (hash-verified on real ARW, 1 vs 2 vs 4 vs 8 threads).
         decode_threads=max(1,int(getattr(strategy,"decode_threads",1) or 1))
         onnx_threads=max(1,int(getattr(strategy,"onnx_threads",1) or 1))
+        # Round2 đợt 3A: split native thread budgets for measurement
+        # (env experiment; unset = planned values, cv2 follows onnx).
+        try:
+            onnx_threads=max(1,min(8,int(os.environ.get("OTIS_ONNX_THREADS",onnx_threads))))
+        except ValueError:
+            pass
+        cv_threads=onnx_threads
+        try:
+            cv_threads=max(1,min(8,int(os.environ.get("OTIS_CV_THREADS",cv_threads))))
+        except ValueError:
+            pass
         os.environ["OMP_NUM_THREADS"]=str(decode_threads)
         os.environ["OPENBLAS_NUM_THREADS"]="1"
         os.environ["MKL_NUM_THREADS"]="1"
         import cv2
-        cv2.setNumThreads(onnx_threads)
+        cv2.setNumThreads(cv_threads)
         from .session_factory import set_worker_thread_limit
         set_worker_thread_limit(onnx_threads)
         from ..engine import analyze_asset
@@ -169,7 +180,30 @@ class OrderedAnalysisPool:
     SPIKES_CONCURRENT=2
     PIXEL_BYTES=12   # unmeasured larger media, same factor as the pre-v11.9 reservation
 
-    def __init__(self,face_analyzer,settings,strategy,cancel,profile_path=None):
+    def __init__(self,face_analyzer,settings,strategy,cancel,profile_path=None,
+                 lane_experiment=None,lane_telemetry=None):
+        # Round2 đợt 1 internal experiment (no GUI setting): C = legacy
+        # throughput may shrink lanes (default); D = throughput observes
+        # only, CPU feedback + planner ceiling unchanged. Telemetry adds
+        # the separated plan fields; OTIS_LANE_TELEMETRY=0 restores the
+        # old log shape for the 1A overhead comparison.
+        if lane_experiment is None:
+            lane_experiment="C"  # env wiring lives in stream_analysis (FRESH only)
+        self.lane_experiment="D" if str(lane_experiment).upper()=="D" else "C"
+        if lane_telemetry is None:
+            lane_telemetry=os.environ.get("OTIS_LANE_TELEMETRY","1")!="0"
+        self.lane_telemetry=bool(lane_telemetry)
+        self._plan_seq=0
+        self._last_effective_target=None
+        self._lane_state=None       # (actual,busy,target,monotonic)
+        self._target_durations={}
+        self._actual_durations={}
+        self._busy_durations={}
+        self._spawn_count=0;self._spawn_cost_s=0.0;self._spawn_reasons={}
+        self._pop_count=0;self._pop_cost_s=0.0;self._pop_reasons={}
+        self._throughput_suggested_shrinks=0
+        self._throughput_applied_shrinks=0
+        self._cpu_trims=0;self._cpu_restores=0
         self.ctx=mp.get_context("spawn")
         self.samples=deque(maxlen=self.STAT_SAMPLES)   # (asset_peak, asset_mean, pixels)
         self.profile_path=profile_path
@@ -229,8 +263,15 @@ class OrderedAnalysisPool:
         # D014 second recalibration: max mode was full-res-gate bound at k=2
         # with 12 lanes; at the new 8-lane cap, k=4 lets half the lanes spike.
         self.spikes_concurrent=4 if self.resource_mode=="max" else self.SPIKES_CONCURRENT
-        from .perf_planner import thread_plan
-        self._onnx_threads,self._decode_threads=thread_plan(cores or 1,self.resource_mode)
+        from .perf_planner import CpuFeedback, thread_plan
+        self._cpu_feedback = CpuFeedback() if self.resource_mode == "max" else None
+        self._logical = None
+        if self._cpu_feedback and cores:
+            try:
+                self._logical = psutil.cpu_count(logical=True)
+            except Exception:
+                pass
+        self._onnx_threads,self._decode_threads=thread_plan(cores or 1,self.resource_mode,self._logical)
         from ..media.analysis_frame_v3 import FrameBudget
         # Retained RGB is a subset of the planner's RSS envelope.
         self._frame_budget = FrameBudget(self.ctx, max(1, available // 10))
@@ -288,8 +329,28 @@ class OrderedAnalysisPool:
             typical=spike   # too few measurements: every lane may peak
         return typical,spike,max(pixels,seed.get("max_pixels",0)),len(peaks)
 
+    def _note_lane_state(self,now=None):
+        """Attribute elapsed time to previous actual/busy/target levels."""
+        if not self.lane_telemetry:
+            return
+        now=monotonic() if now is None else now
+        with self._lanes_lock:
+            lanes=list(self.lanes)
+        actual=len(lanes)
+        busy=sum(1 for lane in lanes if lane.pending is not None)
+        target=self._last_effective_target
+        if self._lane_state is not None:
+            p_actual,p_busy,p_target,p_now=self._lane_state
+            dt=max(0.0,now-p_now)
+            if dt:
+                self._actual_durations[p_actual]=self._actual_durations.get(p_actual,0.0)+dt
+                self._busy_durations[p_busy]=self._busy_durations.get(p_busy,0.0)+dt
+                if p_target is not None:
+                    self._target_durations[p_target]=self._target_durations.get(p_target,0.0)+dt
+        self._lane_state=(actual,busy,target,now)
+
     def _target(self,assets):
-        from .perf_planner import GIB,plan_lanes
+        from .perf_planner import CPU_TARGET,GIB,effective_lane_target,plan_lanes
         from ..workflows.adaptive_prefetch import media_dimensions
         from ..diagnostics import timing
         import psutil
@@ -306,22 +367,79 @@ class OrderedAnalysisPool:
         cores=psutil.cpu_count(logical=False) or 1
         fields=dict(peak_worker_bytes=self.peak,typical_bytes=typical,spike_bytes=spike,
                     samples=count,seeded=self._seed is not None)
+        busy=sum(1 for lane in lanes if lane.pending is not None)
         # PD-05: real memory pressure releases a lane at once, whatever the plan says.
         if m.available<max(GIB,int(.05*m.total)):
             workers=max(1,len(lanes)-1)
+            self._last_effective_target=workers
+            if self.lane_telemetry:
+                self._plan_seq+=1
+                fields.update(plan_seq=self._plan_seq,experiment=self.lane_experiment,
+                              planner_workers=len(lanes),throughput_suggested=len(lanes),
+                              throughput_applied=False,throughput_applied_workers=workers,
+                              throughput_reason="memory_pressure",
+                              cpu_sample_percent=None,cpu_sample_interval_ms=None,
+                              cpu_sample_valid=False,cpu_reason="memory_pressure",
+                              cpu_streak=0,cpu_cap_before=None,cpu_cap_after=None,
+                              effective_workers=workers,actual_lanes=len(lanes),
+                              busy_lanes=busy,pending_count=len(assets),
+                              shrink_streak=self._shrink_streak,
+                              available_bytes=m.available,monotonic_s=round(monotonic(),3))
             timing.mark("V11_ANALYSIS_PLAN",workers=workers,budget_bytes=0,limit="RAM",
                         reason="MEMORY_PRESSURE",**fields)
             return workers,"MEMORY_PRESSURE"
         # Include RSS the lanes hold now so repeated planning doesn't double count.
         owned=sum(getattr(l,"rss_now",0) or 0 for l in lanes)
         plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,
-                        self.spikes_concurrent,mode=self.resource_mode)
+                        self.spikes_concurrent,mode=self.resource_mode,logical=self._logical)
+        if plan.reason=="ADAPTIVE":
+            suggested,throughput_reason=self._throughput.limit_with_reason(plan.workers)
+        else:
+            suggested,throughput_reason=plan.workers,"not_adaptive"
+        may_shrink=self.lane_experiment!="D"
+        applied_workers=suggested if may_shrink else plan.workers
+        throughput_applied=applied_workers<plan.workers
+        if suggested<plan.workers:
+            self._throughput_suggested_shrinks+=1
+        if throughput_applied:
+            self._throughput_applied_shrinks+=1
+            timing.mark("LANE_THROUGHPUT_LIMIT", workers=applied_workers, planner=plan.workers)
+        feedback=self._cpu_feedback if (self._cpu_feedback and plan.reason=="ADAPTIVE") else None
+        target=effective_lane_target(plan.workers,suggested,
+                                     throughput_may_shrink=may_shrink,
+                                     feedback=feedback,active=len(lanes),
+                                     now=monotonic(),sample=psutil.cpu_percent)
+        if feedback is not None:
+            fields.update(cpu_target=CPU_TARGET, logical=self._logical, effective_workers=target)
+            decision=feedback.last_decision
+            if decision.get("cpu_reason")=="trim":
+                self._cpu_trims+=1
+            elif decision.get("cpu_reason")=="restore":
+                self._cpu_restores+=1
+        else:
+            decision=dict(cpu_sample_percent=None,cpu_sample_interval_ms=None,
+                          cpu_sample_valid=False,cpu_reason="no_feedback",
+                          cpu_streak=0,cpu_cap_before=None,cpu_cap_after=None)
+        self._last_effective_target=target
+        if self.lane_telemetry:
+            self._plan_seq+=1
+            window=self._throughput.last_window or {}
+            fields.update(plan_seq=self._plan_seq,experiment=self.lane_experiment,
+                          planner_workers=plan.workers,
+                          throughput_suggested=suggested,
+                          throughput_applied=throughput_applied,
+                          throughput_applied_workers=applied_workers,
+                          throughput_reason=throughput_reason,
+                          throughput_windows=self._throughput.window_count,
+                          throughput_last_rate=window.get("rate"),
+                          effective_workers=target,actual_lanes=len(lanes),
+                          busy_lanes=busy,pending_count=len(assets),
+                          shrink_streak=self._shrink_streak,
+                          available_bytes=m.available,
+                          monotonic_s=round(monotonic(),3),**decision)
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
                     limit=plan.limit,reason=plan.reason,resource_mode=plan.resource_mode,
                     onnx_threads=plan.onnx_threads,decode_threads=plan.decode_threads,**fields)
-        target = self._throughput.limit(plan.workers) if plan.reason == "ADAPTIVE" else plan.workers
-        if target < plan.workers:
-            timing.mark("LANE_THROUGHPUT_LIMIT", workers=target, planner=plan.workers)
         return target,plan.reason
 
     def submit(self,asset):
@@ -426,11 +544,28 @@ class OrderedAnalysisPool:
         with self._cond:
             self._cond.notify_all()
         from ..diagnostics import timing
+        self._note_lane_state()
+        summary={}
+        if self.lane_telemetry:
+            summary=dict(experiment=self.lane_experiment,plan_events=self._plan_seq,
+                         spawn_count=self._spawn_count,
+                         spawn_cost_ms=round(self._spawn_cost_s*1000,1),
+                         spawn_reasons=dict(self._spawn_reasons),
+                         pop_count=self._pop_count,
+                         pop_cost_ms=round(self._pop_cost_s*1000,1),
+                         pop_reasons=dict(self._pop_reasons),
+                         throughput_suggested_shrinks=self._throughput_suggested_shrinks,
+                         throughput_applied_shrinks=self._throughput_applied_shrinks,
+                         cpu_trims=self._cpu_trims,cpu_restores=self._cpu_restores,
+                         target_durations_s={str(k):round(v,2) for k,v in sorted(self._target_durations.items())},
+                         actual_durations_s={str(k):round(v,2) for k,v in sorted(self._actual_durations.items())},
+                         busy_durations_s={str(k):round(v,2) for k,v in sorted(self._busy_durations.items())})
         timing.mark("PERF_LANE_SUMMARY",submitted=self._seq,
                     completed=self._completed_total,serial_retries=self._serial_retries,stale=self._abandoned_total,
                     max_inflight=self._max_outstanding,workers_io=self.io_workers,
                     lanes_target=lane_count,
-                    fallback_reason=type(self._dispatch_error).__name__ if self._dispatch_error else None)
+                    fallback_reason=type(self._dispatch_error).__name__ if self._dispatch_error else None,
+                    **summary)
         self._write_profile()
 
     def _seed_from_profile(self,assets):
@@ -550,6 +685,7 @@ class OrderedAnalysisPool:
                     self._throughput.observe(len(self.lanes), self._completed_total - self._serial_retries,
                                              monotonic(), busy=bool(pending) and not self._in_backpressure
                                              and current is not None)
+                self._note_lane_state()
                 if not pending and not sent and not collected:
                     try:pending.append(self._feed.get(timeout=0.02))
                     except Empty:pass
@@ -687,23 +823,24 @@ class OrderedAnalysisPool:
             count=len(self.lanes)
         if target>count:
             self._shrink_streak=0
-            self._spawn_many(target-count)
+            self._spawn_many(target-count,reason)
         elif target<count:
             if reason in ("SERIAL_MEMORY","MEMORY_PRESSURE"):
                 # Real memory pressure: release lanes at once (PD-03).
                 self._shrink_streak=0
-                self._pop_lanes(count-target)
+                self._pop_lanes(count-target,reason)
             else:
                 self._shrink_streak+=1
                 if self._shrink_streak>=self.SHRINK_STREAK_K:
                     self._shrink_streak=0
-                    self._pop_lanes(count-target)
+                    self._pop_lanes(count-target,reason)
         else:
             self._shrink_streak=0
 
-    def _spawn_many(self,count):
+    def _spawn_many(self,count,reason="ADAPTIVE"):
         if count<=0:
             return
+        started=monotonic()
         errors=[]
         def run():
             try:self._start()
@@ -711,16 +848,26 @@ class OrderedAnalysisPool:
         threads=[Thread(target=run,name="OTIS lane spawn",daemon=True) for _ in range(count)]
         for thread in threads:thread.start()
         for thread in threads:thread.join()
+        self._spawn_count+=count-len(errors)
+        self._spawn_cost_s+=monotonic()-started
+        self._spawn_reasons[reason]=self._spawn_reasons.get(reason,0)+count-len(errors)
+        self._note_lane_state()
         if errors:
             raise errors[0]
 
-    def _pop_lanes(self,count):
+    def _pop_lanes(self,count,reason="ADAPTIVE"):
         # Only idle lanes may be released: popping a busy lane would lose
         # its in-flight asset. Busy lanes are retried on a later evaluation.
         with self._lanes_lock:
             idle=[lane for lane in reversed(self.lanes) if lane.pending is None][:count]
             for lane in idle:
                 self.lanes.remove(lane)
+        started=monotonic()
         for lane in idle:
             try:lane.close()
             except Exception:pass
+        self._pop_count+=len(idle)
+        self._pop_cost_s+=monotonic()-started
+        if idle:
+            self._pop_reasons[reason]=self._pop_reasons.get(reason,0)+len(idle)
+        self._note_lane_state()

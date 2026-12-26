@@ -1,5 +1,6 @@
 """V10 direct, directional evidence. Unknown is not equivalent or different."""
 from collections import OrderedDict
+import os
 from math import atan2,degrees,hypot,isfinite
 import sqlite3
 from time import perf_counter
@@ -194,6 +195,24 @@ class LeanPairEvidence:
         self.connection=getattr(identity,"connection",None) if identity is not None else None
         self.previews=V10PreviewStore(self.connection,create=False) if self.cached and self.connection is not None else None
         self.stored={};self.pending={};self.preview_stats=dict(hits=0,misses=0)
+        # Round2 2A (default since owner gate-exception 2026-12-26):
+        # ORB feature cache byte budget, auto min(384MiB, 5% available RAM);
+        # low-RAM machines fall back to legacy 64 entries (0). Env overrides.
+        # 2C: SFace collect prefetch futures.
+        _orb_env=os.environ.get("OTIS_ORB_CACHE_BYTES")
+        if _orb_env is None:
+            try:
+                import psutil as _psutil
+                _avail=_psutil.virtual_memory().available
+                self.orb_cache_bytes=min(384*1024*1024,_avail//20) if _avail>=512*1024*1024 else 0
+            except Exception:
+                self.orb_cache_bytes=0
+        else:
+            try:self.orb_cache_bytes=max(0,int(_orb_env))
+            except ValueError:self.orb_cache_bytes=0
+        self._feature_bytes={};self._feature_bytes_total=0
+        self.orb_stats=dict(extracts=0,hits=0,evictions=0,peak_bytes=0,peak_entries=0)
+        self._collect_futures={}
 
     def source(self,row,*,refresh=False):
         k=row.asset.asset_id
@@ -218,9 +237,19 @@ class LeanPairEvidence:
     def replayable(self,row):
         return self.source(row) and self.stored_preview(row) is not None
 
+    @staticmethod
+    def _feature_size(feature):
+        if feature is None:return 64
+        total=1024+len(getattr(feature,"keypoints",()) or ())*64
+        for name in ("preview","mask","descriptors"):
+            array=getattr(feature,name,None)
+            total+=int(getattr(array,"nbytes",0) or 0)
+        return total
+
     def feature(self,row):
         k=row.asset.asset_id
         if k not in self.features:
+            self.orb_stats["extracts"]+=1
             if self.cached:
                 png=self.stored_preview(row)
                 self.features[k]=extract_background(row,png=png) if png is not None else None
@@ -228,7 +257,21 @@ class LeanPairEvidence:
                 self.features[k]=extract_background(row)
                 key=preview_key(row) if self.connection is not None and row.thumbnail_png else None
                 if key:self.pending[key]=row.thumbnail_png
-            if len(self.features)>64:self.features.popitem(last=False)
+            size=self._feature_size(self.features[k])
+            self._feature_bytes[k]=size;self._feature_bytes_total+=size
+            if self.orb_cache_bytes>0:
+                while self._feature_bytes_total>self.orb_cache_bytes and len(self.features)>1:
+                    old,_=self.features.popitem(last=False)
+                    self._feature_bytes_total-=self._feature_bytes.pop(old,0)
+                    self.orb_stats["evictions"]+=1
+            elif len(self.features)>64:
+                old,_=self.features.popitem(last=False)
+                self._feature_bytes_total-=self._feature_bytes.pop(old,0)
+                self.orb_stats["evictions"]+=1
+            self.orb_stats["peak_bytes"]=max(self.orb_stats["peak_bytes"],self._feature_bytes_total)
+            self.orb_stats["peak_entries"]=max(self.orb_stats["peak_entries"],len(self.features))
+        else:
+            self.orb_stats["hits"]+=1
         self.features.move_to_end(k)
         return self.features[k]
 
@@ -244,6 +287,11 @@ class LeanPairEvidence:
                 stats["errors"]=1
         self.pending={}
         stats["elapsed_ms"]=round((perf_counter()-start)*1000,2)
+        stats.update(orb_cache_bytes=self.orb_cache_bytes,
+                     orb_extracts=self.orb_stats["extracts"],orb_hits=self.orb_stats["hits"],
+                     orb_evictions=self.orb_stats["evictions"],
+                     orb_peak_bytes=self.orb_stats["peak_bytes"],
+                     orb_peak_entries=self.orb_stats["peak_entries"])
         return stats
 
     def background_pair(self,a,b):
@@ -273,12 +321,31 @@ class LeanPairEvidence:
         if k not in self.views:self.views[k]=observed_view(row)
         return self.views[k]
 
+    def prefetch_collect(self,row):
+        """Round2 đợt 2C: start SFace collect early (pair overlap); no-op
+        unless IdentityRun has workers>1. Coordinator still owns order,
+        source check and the vectors dict."""
+        k=row.asset.asset_id
+        if k in self.vectors or k in self._collect_futures:
+            return
+        prefetch=getattr(self.identity,"prefetch",None)
+        if prefetch is None or not self.source(row):
+            return
+        future=prefetch(row,requested_face_ids=self.subject_view(row).observed_faces,
+                        compatible_media=True)
+        if future is not None:
+            self._collect_futures[k]=future
+
     def collect(self,row):
         k=row.asset.asset_id
         if k not in self.vectors:
-            with timing.scoped_fields(asset_id=k):
-                self.vectors[k]=self.identity.collect(row,requested_face_ids=self.subject_view(row).observed_faces,
-                                                     compatible_media=True) if self.source(row) else {}
+            future=self._collect_futures.pop(k,None)
+            if future is not None:
+                self.vectors[k]=self.identity.resolve(future)
+            else:
+                with timing.scoped_fields(asset_id=k):
+                    self.vectors[k]=self.identity.collect(row,requested_face_ids=self.subject_view(row).observed_faces,
+                                                         compatible_media=True) if self.source(row) else {}
         return self.vectors[k]
 
     def subject_pair(self,a,b):
@@ -315,6 +382,7 @@ class LeanPairEvidence:
         key=(a.asset.asset_id,b.asset.asset_id)
         def result(reason,state="UNKNOWN",basis="UNKNOWN",measurements=None):
             return EditorialProof(state,reason,basis,key,measurements or {})
+        self.prefetch_collect(a);self.prefetch_collect(b)
         bg=self.background_pair(a,b)
         if bg.state!=SAME:return result(bg.reason)
         subject=self.subject_pair(a,b)

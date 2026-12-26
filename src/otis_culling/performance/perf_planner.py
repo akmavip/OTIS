@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import math
+import os
 GIB=1024**3
 
 @dataclass(frozen=True)
@@ -38,15 +39,115 @@ class LanePlan:
 MAX_LANES=16
 
 
-def thread_plan(cores, mode):
+def _env_int(name, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(os.environ.get(name, default))))
+    except ValueError:
+        return default
+
+
+# Owner 2026-12-26: boost may use up to 80% machine capacity (env override
+# for measurement; default stays 70 until integration gate passes).
+CPU_TARGET = _env_int("OTIS_CPU_TARGET", 70, 10, 95)
+
+
+class CpuFeedback:
+    """Trim or restore one lane after sustained machine load outside 65–75%.
+
+    Round2 đợt 1: decision logic unchanged; ``last_decision`` records the
+    exact sample/interval/streak/cap the dispatcher used so throughput
+    shrink and CPU trim can be told apart in the plan telemetry.
+    """
+
+    def __init__(self):
+        self.cap = MAX_LANES
+        self.last = None
+        self.streak = 0
+        self.last_decision = self._decision(None, None, False, "no_sample_yet",
+                                            self.cap, self.cap)
+
+    def _decision(self, load, interval_ms, valid, reason, cap_before, cap_after):
+        return dict(cpu_sample_percent=load,
+                    cpu_sample_interval_ms=interval_ms,
+                    cpu_sample_valid=valid, cpu_reason=reason,
+                    cpu_streak=self.streak, cpu_cap_before=cap_before,
+                    cpu_cap_after=cap_after)
+
+    def limit(self, target, active, now, sample):
+        cap_before = self.cap
+        if self.last is not None and now - self.last < 2:
+            self.last_decision = self._decision(
+                None, round((now - self.last) * 1000, 3), False,
+                "skipped_interval", cap_before, self.cap)
+            return min(target, self.cap)
+        try:
+            load = sample(interval=None)
+        except Exception:
+            self.last_decision = self._decision(
+                None, None, False, "sample_error", cap_before, self.cap)
+            return target
+        previous, self.last = self.last, now
+        interval_ms = None if previous is None else round((now - previous) * 1000, 3)
+        if previous is None or now - previous > 15:  # first sample or a long pause
+            self.streak = 0
+            self.last_decision = self._decision(
+                load, interval_ms, True,
+                "first_sample" if previous is None else "long_pause",
+                cap_before, self.cap)
+            return min(target, self.cap)
+        if load > CPU_TARGET + 5:
+            self.streak = max(0, self.streak) + 1
+        elif load < CPU_TARGET - 5:
+            self.streak = min(0, self.streak) - 1
+        else:
+            self.streak = 0
+        reason = "hold"
+        if self.streak >= 3 and active >= min(self.cap, target):
+            self.cap = max(1, min(target, self.cap) - 1)
+            self.streak = 0
+            reason = "trim"
+        elif self.streak <= -3:
+            self.cap = min(MAX_LANES, self.cap + 1)
+            self.streak = 0
+            reason = "restore"
+        self.last_decision = self._decision(load, interval_ms, True, reason,
+                                            cap_before, self.cap)
+        return min(target, self.cap)
+
+
+def effective_lane_target(safe_target, throughput_suggested, *,
+                          throughput_may_shrink, feedback=None, active=0,
+                          now=0.0, sample=None):
+    """Round2 đợt 1 single variable.
+
+    C (throughput_may_shrink=True): legacy path, throughput result feeds
+    CPU feedback. D (False): throughput only observes; CPU feedback sees
+    the planner safe target. No hard-coded lane count either way.
+    """
+    base = throughput_suggested if throughput_may_shrink else safe_target
+    if feedback is None:
+        return base
+    return feedback.limit(base, active, now, sample)
+
+
+def boost_layout(cores, logical):
+    """Budget concurrent compute threads. Decode and inference run in sequence."""
+    budget = max(1, logical * CPU_TARGET // 100)
+    lanes = min(lane_cap(cores, "max"), budget)
+    threads = min(3, budget // lanes)
+    return lanes, threads
+
+
+def thread_plan(cores, mode, logical=None):
     """(onnx, decode) threads per lane for a resource mode (v11.20 T6).
 
-    Calibrated on the owner machine (14 physical cores, half-res RAW):
-    decode gains flatten after 2 OpenMP threads, and many lanes with
-    1 ONNX thread beat fewer lanes with more threads. Balanced keeps
-    half the machine free; max uses up to cores-2 lanes.
+    Boost uses the logical CPU budget when known. Preserve the calibrated
+    defaults for older callers and when hardware detection fails.
     """
     if mode == "max":
+        if logical:
+            _, threads = boost_layout(cores, logical)
+            return threads, threads
         return (1, 2) if cores >= 10 else (2, 2)
     if mode == "balanced":
         return (2, 2)
@@ -54,6 +155,9 @@ def thread_plan(cores, mode):
 
 
 def lane_cap(cores, mode):
+    override = _env_int("OTIS_LANE_CAP", 0, 0, MAX_LANES)
+    if override:
+        return override
     if mode == "max":
         cap = max(2, cores - 2)
         if cores >= 10:
@@ -67,13 +171,13 @@ def lane_cap(cores, mode):
     return min(MAX_LANES, max(1, cores - 2))
 
 
-def plan_lanes(total,available,cores,typical,spike,k=2,mode=None):
+def plan_lanes(total,available,cores,typical,spike,k=2,mode=None,*,logical=None):
     """v11.9 PD-02: lanes from measured per-asset RSS.
 
     n lanes cost n*typical plus at most k concurrent transient spikes
     (spike-typical each). ``mode=None`` is the legacy plan, unchanged.
     v11.20 T6: ``balanced`` caps lanes at cores/2-1 with the legacy OS
-    reserve; ``max`` allows cores-2 lanes with a smaller reserve.
+    reserve. Boost also respects the measured lane cap and logical CPU budget.
     """
     if (not all(type(v) is int and v>0 for v in (total,available,cores,typical,spike,k))
             or available>total):
@@ -90,10 +194,12 @@ def plan_lanes(total,available,cores,typical,spike,k=2,mode=None):
     else:
         n_ram=k+(budget-k*spike)//typical
     cpu=lane_cap(cores,mode)
+    if mode == "max" and logical:
+        cpu, _ = boost_layout(cores, logical)
     workers=min(MAX_LANES,cpu,n_ram)
     raw_cap=max(2,cores-2) if mode=="max" else max(1,cores-2)
     limit="RAM" if n_ram<=min(MAX_LANES,cpu) else ("CAP" if workers>=MAX_LANES and raw_cap>MAX_LANES else "CPU")
-    onnx_threads,decode_threads=thread_plan(cores,mode)
+    onnx_threads,decode_threads=thread_plan(cores,mode,logical)
     if n_ram<1:
         return LanePlan(1,reserve,budget,"RAM","SERIAL_MEMORY",
                         onnx_threads,decode_threads,mode or "legacy")
@@ -138,6 +244,10 @@ class ThroughputWindows:
         self.start = None
         self.rates = {}
         self._probed = set()
+        # Round2 đợt 1 diagnostics: last completed window + total count.
+        self.last_window = None
+        self.window_count = 0
+        self.last_reason = "insufficient_data"
 
     def reset_media(self):
         self.rates.clear()
@@ -152,12 +262,20 @@ class ThroughputWindows:
             return
         _, previous, started = self.start
         if completed - previous >= 24 and now > started:
+            delta = completed - previous
+            duration = now - started
             rates = self.rates.setdefault(lanes, [])
-            rates.append((completed - previous) / (now - started))
+            rates.append(delta / duration)
             del rates[:-3]
+            self.window_count += 1
+            self.last_window = dict(lanes=lanes, completed=delta,
+                                    duration_s=round(duration, 3),
+                                    rate=round(delta / duration, 4),
+                                    windows_for_lanes=len(rates))
             self.start = lanes, completed, now
 
-    def limit(self, safe_target):
+    def limit_with_reason(self, safe_target):
+        """(suggested_workers, reason); logic identical to legacy limit()."""
         from statistics import median
         observed = {n: median(rates) for n, rates in self.rates.items()
                     if n <= safe_target and len(rates) == 3}
@@ -167,8 +285,15 @@ class ThroughputWindows:
                 if len(self.rates.get(probe, [])) >= 3:
                     self._probed.add(probe)
                 else:
-                    return probe
+                    self.last_reason = "probe_75"
+                    return probe, self.last_reason
         if safe_target not in observed or len(observed) < 2:
-            return safe_target
+            self.last_reason = "insufficient_data"
+            return safe_target, self.last_reason
         threshold = .95 * max(observed.values())
-        return min(n for n in observed if observed[n] >= threshold)
+        chosen = min(n for n in observed if observed[n] >= threshold)
+        self.last_reason = "median_95_shrink" if chosen < safe_target else "median_95_keep"
+        return chosen, self.last_reason
+
+    def limit(self, safe_target):
+        return self.limit_with_reason(safe_target)[0]
