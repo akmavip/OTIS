@@ -696,6 +696,9 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
 
     groups = []
     ordered = sorted(members, key=lambda r: c.position[id(r)])
+    if len(ordered) == 1:
+        # No pose comparison can consume a subject or layout vector.
+        return [ordered]
     # Round2 đợt 2B lookahead: bounded window, same request set/order.
     lookahead = 8 if getattr(encoder, "workers", 1) > 1 else 0
     for row in ordered[:lookahead]:

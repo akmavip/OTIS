@@ -79,3 +79,7 @@
 ## 2026-12-27 04:43 +07 — PE c5ca932
 
 - [Phase 2](PHASE-2.md), [diff PE]([private-table-removed]). So PC FINAL_VERIFY 53,876 → 19,866 giây, toàn lượt 546,125 → 513,813, 0 diff 576/576. So PA giảm quan sát 14,69%, không quy hết cho code. Duyệt 66/576 và bàn 17/26 còn mở. NO_BUILD, GUI_PENDING_OWNER. S4 thử D chỉ trong tiến trình QA.
+
+## 2026-12-27 04:54 +07 — PF và S5
+
+- [Phase 2](PHASE-2.md), [PF]([private-table-removed]). D chậm hơn PE 6,765 giây, thêm 358 MiB đỉnh, không đổi mặc định. 0 diff. S5 bỏ prefetch DINO trên chuỗi đơn, 160 chuỗi ở PE. Tái hiện trước sửa, 5 test qua sau sửa, fit 0 diff. NO_BUILD, GUI_PENDING_OWNER. PG dùng C như PE.

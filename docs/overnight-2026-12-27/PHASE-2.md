@@ -169,3 +169,17 @@ PC vẫn còn 26,070 giây giữa hai lượt score sau trừ thời gian ASSET_
 ### S4 — G1 điều phối
 
 PE có CPU trung vị mẫu 40,95%, 228/451 lần lên kế hoạch 6 worker, 11 spawn và 4 pop. Giả thuyết đổi độ phức tạp cảnh làm nhiễu so sánh cửa sổ throughput. Chỉ thử nghiệm có sẵn OTIS_LANE_EXPERIMENT=D riêng cây PF. D bỏ tác động gợi ý giảm theo throughput, giữ cap CPU, RAM và planner an toàn. READ_ONLY analysis_pool và perf_planner. Không tăng trần, không đổi mặc định nếu không có bằng chứng bền vững. Kiểm thời gian, RAM, worker, hash và diff PE/PF.
+
+### PF — không chọn D
+
+- Riêng QA `OTIS_LANE_EXPERIMENT=D`, paired_next.py pf tại c40e2ce, PID 24480 04:44:14–04:53:01 +07, clean_close exit 0, không còn PID con. Trace [private-id] generation 1, catalog [private-id]. 35.522 dòng sạch, không omitted/errors, 576 initial và final OK, 576 store, selection và snapshot, 0 retry/stale. 149 từ chối 403, 24 chưa tới hạn, 244 mẫu TCP không thấy peer. [[private-table-removed]]([private-table-removed]) và so 21 trường JSON chuẩn hóa trùng SHA với PE trên 576/576.
+- Như PE trừ biến D. CPU trước 4,6%, RAM trống 8,52 GiB, OTIS cũ nhàn rỗi. 463/463 plan 8 worker, 7 spawn, 0 pop. CPU mẫu 46,45%, peak 6.089.719.808 byte, tăng 358 MiB. Các mốc 94,962/197,798/304,571/420,688 giây. Tổng 520,578 giây, chậm hơn PE 6,765 giây (1,32%), trong đó trước verify 427,240, verify 22,225, finalize 66,302. Supervisor 526,906 giây. Chưa có bằng chứng D cải thiện, giữ mặc định C, không đổi cap.
+
+### S5 — G1 bỏ tính trước không có cặp
+
+- PE có 212 series trên 411 ảnh, 52 series nhiều ảnh, **160 series đơn**. keep_budget gọi keep_series.pose_groups cho từng series. Với workers >1 hiện lên lịch encoder.prefetch cho cả phần tử đầu tiên dù không có ai để so. Giá trị này không được tiêu thụ, chiếm tài nguyên và slot chờ. Không dùng subject_encoded để suy số lần prefetch, chỉ đếm vector đã dùng.
+- EDIT culling/keep_series.pose_groups và tests/unit/test_tail_parallel.py. Chỉ trả về nhóm hiển nhiên khi còn một phần tử sau sắp thứ tự. Không đổi caller, check hủy, model, cache, ngưỡng, scoring, quyền chọn. Kiểm 0/1/nhiều ảnh, decor, resolve/cancel, fitS5 và PE → PG (C). Đòi 0 diff.
+
+### S5 — số tác vụ DINO
+
+Test trước sửa bắt được một yêu cầu subject trên chuỗi đơn (S5before.json). Sau sửa test_singleton_pose_never_prefetches_dino, test_dino_prefetch_resolves_same_value_and_cancel, test_pose_split_by_subject, test_pose_split_by_zoom và test_decor_split_by_layout qua 5/5 trong 1,05 giây (S5after.json). fitS5.csv trùng byte T2, chưa chạy DINO trong replay. Tiếp theo PG C đối chiếu PE C.

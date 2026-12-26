@@ -64,6 +64,19 @@ def test_tail_defaults_auto_budget_and_workers():
     assert capped.workers == 4
 
 
+def test_singleton_pose_never_prefetches_dino():
+    from otis_culling.culling import keep_series as ks
+
+    row = _row("only")
+    cues = SimpleNamespace(position={id(row): 0})
+    requests = []
+    encoder = SimpleNamespace(workers=4, prefetch=lambda *args: requests.append(args))
+    for decor in (False, True):
+        assert ks.pose_groups(cues, [], encoder, True, decor) == []
+        assert ks.pose_groups(cues, [row], encoder, True, decor) == [[row]]
+        assert not requests
+
+
 def test_dino_prefetch_resolves_same_value_and_cancel():
     from otis_culling.culling import keep_series as ks
     from otis_culling.sources.fingerprints import FingerprintCancelled
