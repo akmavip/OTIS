@@ -59,3 +59,7 @@
 ## 2026-12-27 03:57 +07 — PA và S1
 
 - [Phase 2](PHASE-2.md) và [diff PA]([private-table-removed]). PA d5c08f0 fresh 602,296 giây, trace sạch 35.607 dòng, 0 peer ngoài loopback quan sát được. Khớp T2 576/576, Duyệt 66/576 và bàn 17/26 còn mở. S1 chỉ chạy song song SFace trên cặp cần so, sửa cache sai luồng. 6 test qua, replay 0 diff. Tiếp theo PB, chưa kết luận tốc độ. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 04:09 +07 — PB 7006f98
+
+- [Phase 2](PHASE-2.md), [diff PB]([private-table-removed]). So PA 0/576 đổi trên 21 trường. FINALIZE 81,370 → 66,486 giây. Toàn lượt 602,296 → 568,609 giây có nhiễu trước SFace. Verify còn 54,705 giây. ABBA ảnh đen cho thấy WinINet chờ khoảng 2 giây/lỗi 12029. Tiếp theo thử từ chối 403 cục bộ. CODE_COMPLETE S1, TARGETED_LOGIC_PASS, NO_BUILD, GUI_PENDING_OWNER, REAL_RUN_OBSERVED offscreen, PERFORMANCE_OBSERVED một cặp.

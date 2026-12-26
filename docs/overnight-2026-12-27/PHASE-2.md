@@ -100,3 +100,31 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. PA tại
 ### S1 — triển khai và kiểm tập trung
 
 Trước sửa test_coordinator_lookup_and_order tái hiện cache miss ở worker SQLite và thiếu close khi dọn. Sau sửa test_sface_overlap.py cùng test_sface_prefetch_workers_and_resolve_cancel và test_direct_pair_recovery_and_protection qua 6/6 trong 2,18 giây (S1after.json). Pool chỉ nhận ảnh thứ hai, tối đa một future đang chờ. Cả hai ảnh phải có mặt quan sát, SHA khác nhau, còn dư sức chứa 2 × MAX_FACES. Truyền context timing, giữ hai lần kiểm SHA, xử lý TimeoutError do worker ném, đóng pool trong finally. fitS1.csv khớp fitT2b từng byte, SHA như L1. Replay không thực thi SFace. Chờ PB để đo và xác nhận.
+
+### PB — cặp tốc độ S1
+
+`python -B build/overnight-20261227/paired.py pb`, 7006f98, PID 20156, 03:58:22–04:07:56 +07, exit 0, clean_close, không còn PID con. Trace [private-id] generation 1, catalog [private-id] tại overnight-576-pb/localappdata/OTIS_CULLING. 35.701 dòng hợp lệ, errors=0, omitted rỗng, 576/576 initial INFERENCE và final OK, 576 selection, store, worker result và snapshot. 130 lỗi kết nối 12029, 271 mẫu TCP thấy 140 peer loopback, 0 khác, 0 lỗi. Không khẳng định tuyệt đối bằng lấy mẫu.
+
+- PA/PB cùng cấu hình, profile, mode FRESH_POOL max, plan C CPU 70%, 2 luồng ONNX và 2 decode, I/O 6, CPU provider 576, submitted/completed 576, không retry hoặc stale, manifest và model khớp. OTIS cũ nhàn rỗi cả hai. PB bắt đầu CPU máy 4,8%, trống 8,39 GiB, RSS OTIS cũ 45.465.600 byte. Peak cây 5.970.993.152 byte. CPU mẫu ANALYSIS trung vị 41,2%. Plan 8/7/6 worker có 296/0/173 lần. Cả hai spawn 11, pop 6, chi phí spawn 20,077 → 13,219 giây.
+- [[private-table-removed]]([private-table-removed]) chỉ có 77 mẫu khóa vì **0/576 đổi**. Hai JSON chuẩn hóa giống SHA-256 pa-field.json, 21 trường gồm lý do, group, burst, anchor, series, pose, role, signal, delivery, issues, manual, merge và quyết định. Không chứng nhận byte toàn bộ DB hoặc vector. Kết quả và rủi ro chất lượng như PA.
+
+| Thời gian giây | PA | PB |
+|---|---:|---:|
+| Bấm đến DONE_SHOWN | 602,296 | 568,609 |
+| Supervisor | 608,641 | 574,219 |
+| ANALYSIS_START đến verify | 461,062 | 443,537 |
+| FINAL_VERIFY | 54,728 | 54,705 |
+| FINALIZE | 81,370 | 66,486 |
+| Trong đó delivery | 57,229 | 41,264 |
+| Trong đó budget | 21,472 | 21,897 |
+| Từ đầu trace tới worker result thứ 144/288/432/576 | 111,644 / 221,041 / 338,444 / 454,481 | 108,621 / 211,540 / 320,379 / 437,167 |
+
+PB 1,013 ảnh/s. **Giảm quan sát 33,687 giây (5,59%) toàn lượt, riêng FINALIZE 14,884 giây (18,29%)**. Trước SFace đã lệch 17,525 giây, tải máy và số lane thực tế khác, chỉ một cặp. Không gán toàn bộ cải thiện cho S1. 23 cặp thực sự chạy song song. Số lần từng stage SFace trên từng ID trùng nhau, tổng 104 kiểm SHA, 52 preview, 114 vector, 10 kiểm fallback. Hợp các khoảng [t − elapsed_ms/1000, t] của bốn stage xấp xỉ 40,320 → 24,324 giây, phù hợp delivery giảm 15,965 giây. Sai số do thời điểm log.
+
+FINAL_VERIFY có 23,398/21,389 giây ASSET_DONE và 3,592/3,894 giây coordinator. Chênh từ V11_COORDINATOR_ASSET trước tới ASSET_DONE kế trừ elapsed_ms kế cộng thành 27,330/29,120 giây. 77/80 khoảng >100 ms chiếm 23,412/24,960 giây. Thiếu thời gian callback, dọn object, ghi log nên chưa gán nguyên nhân.
+
+### S2 — G1 thời gian chờ WinINet
+
+Hai lần đóng ba Task trong mỗi process, ảnh đen 256², `python -B build/overnight-20261227/synthetic.py compare`, thư mục riêng từng lần, thứ tự ABBA. P1 19,688/17,406 giây với 6 lỗi 12029 mỗi lần. Trả 403 trên chính cổng loopback độc quyền mất 4,453/4,687 giây, mỗi lần 6 yêu cầu bị chặn, 6 PERMISSION_DENIED. 408 mẫu TCP không thấy peer ngoài loopback. Chỉ tính thời gian process thử, không ngoại suy cho 576 ảnh.
+
+EDIT models/local_inference.restrict_metrics và tests/test_local_inference.py. Thay chờ kết nối bằng từ chối 403 cố định, chỉ bind 127.0.0.1, giữ độc quyền suốt process, một luồng daemon, không chuyển tiếp, không lưu, không parse, đọc giới hạn với timeout. Rủi ro có cổng listen nội bộ, lỗi thiết lập, client chậm, thoát tiến trình. Kiểm giả trước fresh PC, giữ hạn chế WinINet, quan sát peer, diff 576. Không sửa máy. G1 tiếp theo chỉ đo chi phí giữa hai ảnh nếu còn cần.
