@@ -61,3 +61,16 @@ EDIT culling/table_coverage.apply_table_coverage → core._table_coverage_dispos
 - `table_sim.py fitT2b` dựng lại cả apply_table_coverage và finish_fit, giữ nhóm A1, không chạy identity. Tắt cờ khớp A1, bật cờ cho [diff T2]([private-table-removed]) với trường burst_rep bổ sung cuối chuỗi. 63 ID thay đổi kể cả lý do, 16 trong 77 mẫu. 54 ca sang Duyệt như B1, bốn đổi suất như C1, A562/564/575 chỉ đổi lý do Duyệt do dựng lại marker. A572 → Đạt, chỉ mờ góc dưới phải, hai mặt giữa nét 0,57 và 0,16. A238 → Dự phòng, giữ A239 bắt tay cùng hai người cách 6 giây, khác hướng nhìn. A565/569 giữ Duyệt. A558/560/561/575 chưa đủ chắc về mắt, A571 còn cảnh báo người ở mép. A562/564 thiếu suất đổi đủ tin cậy.
 - 172/240/66/98, 42 series trống, Duyệt 11,46%. **17/26 Đạt ở bàn (65,38%), thiếu 7 lượt so với 24/26**. Không lấy số member làm số lượt. Biên nhận fit mô phỏng bắt đầu summary rỗng nên table_kept trong đó chỉ phản ánh phần cộng thêm. Chưa đối chiếu fresh.
 - Chạy pytest trên tests/test_range_coverage.py, tests/test_keep_range_hard_logic.py và hai node test_apply_no_rescue_for_non_rescuable_combo, test_stale_marker_is_stripped của test_table_coverage_logic.py. Lần đầu NameError vì chèn nhầm đoạn test, đã đặt lại đúng hàm, giữ các assertion. 10 qua trong 1,50 giây, receipt table2b.json.
+
+### L1 và P1 — Tác động trước sửa
+
+03:42 +07, git status -sb -uall sạch, git log -5 và HEAD/upstream cùng 14d8342, chỉ OTIS cũ 22040, không có Python chạy dở. Tiếp tục từ probe đã ghi cục bộ, không chạy lại A1.
+
+- L1 EDIT diagnostics/timing.mark và diagnostics/shoot_trace_v3.RunTraceV3._append, tests/test_mixed_trace.py. Hai writer đang giữ hai lock khác nhau khi mở cùng JSONL. Dòng A1 9770 JSON V11_ANALYSIS_PLAN dài 1.003 byte CRLF, 9771 còn 10 byte cuối `initial"}\n`, 9772 ASSET_DONE. Kiểm tái hiện ghi lẫn rồi dùng một khóa trong tiến trình khi mở/ghi/đóng. Không khóa khi gọi observe_timing, không đổi trường, cap hoặc nuốt lỗi mới.
+- P1 EDIT face._ensure, models/variant_landmarks và models/local_inference.py, tests/test_local_inference.py. Trước tạo Task trên Windows buộc WinINet dùng địa chỉ loopback riêng được giữ độc quyền, không listen, chỉ trong tiến trình, thất bại cấu hình thì không tạo Task. Rủi ro ảnh hưởng mọi WinINet trong tiến trình, chậm do retry hoặc mất model, kiểm dữ liệu giả, quan sát TCP trên cây QA, đối chiếu model health, thời gian và diff fresh. Không dùng tùy chọn hệ thống hay sửa DLL, cache, model hoặc phiên cũ. Hai mốc kiểm AST, pytest non-Qt giới hạn 90 giây và replay từng ID như T2.
+
+### L1 — Ghi JSONL
+
+Hai luồng cùng file, timing.mark payload 1.000 ký tự và RunTraceV3.emit ASSET_STAGE_TIMING. 800 dòng chưa tái hiện, 8.000 dòng tái hiện JSONDecodeError trước sửa (mixed-before-long.txt). Hai đường nay dùng timing.append_jsonl giữ cùng lock khi mở binary append, ghi UTF-8 LF và đóng. Không giải quyết nhiều tiến trình trực tiếp ghi chung file. Không sửa trace A1, không suy diễn nguyên nhân duy nhất từ lỗi tái hiện.
+
+Pytest tests/test_mixed_trace.py, bản 8.000 dòng cục bộ test_mixed_long.py, test_timing_concurrent_marks_no_corrupt_lines và test_linked_trace_budget_and_nonfatal_errors qua 4/4 trong 6,04 giây. table_sim.py fitL1 và fitT2b giống từng byte cho 576 ID, SHA-256 `[private-digest]`. Cần kiểm số dòng và ID trên fresh.

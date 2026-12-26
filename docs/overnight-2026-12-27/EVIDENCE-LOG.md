@@ -47,3 +47,7 @@
 ## 2026-12-27 03:27 +07 — T2, giới hạn đổi suất bàn
 
 - Sau C1 `b2c0cc6`. [Kết quả](PHASE-2.md) và [diff]([private-table-removed]). Loại T1 21/26 vì mất năm khung quan trọng. T2 17/26, thiếu 7. Giữ A565/569 Duyệt, A572 lấy suất A238, A239 Đạt. 172/240/66/98, Duyệt 11,46%, 42 series trống. 10 test qua sau sửa lỗi bố trí test. Chưa fresh. Tiếp theo kiểm JSONL và Clearcut. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 03:44 +07 — L1, tiếp tục từ 14d8342 sạch
+
+- [Phase 2](PHASE-2.md) ghi tái hiện JSONL 8.000 dòng và sửa hai writer dùng chung khóa. 4 test qua, replay không đổi 576/576 so T2. Bàn 17/26, Duyệt 66/576 còn mở. NO_BUILD, GUI_PENDING_OWNER. Probe giả đã chặn CONNECT tại loopback, tiếp theo áp dụng cho Task.

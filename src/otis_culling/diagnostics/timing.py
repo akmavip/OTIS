@@ -12,7 +12,14 @@ _shoot_trace = ContextVar("otis_shoot_trace", default=None)
 _fields = ContextVar("otis_timing_fields", default=None)
 _capture = ContextVar("otis_timing_capture", default=None)
 _perf = ContextVar("otis_perf_counters", default=None)
-_write_lock = Lock()  # round2: concurrent marks must not interleave JSONL lines
+_write_lock = Lock()
+
+
+def append_jsonl(path, data):
+    """Serialize both run writers, including buffered flush on close."""
+    with _write_lock:
+        with open(path, "ab") as handle:
+            handle.write(data)
 
 
 class PerfCounters:
@@ -180,9 +187,7 @@ def mark(event, **values):
             trace.errors+=1
     try:
         line = json.dumps({"t": time.time(), "event": event, **values}, ensure_ascii=False) + "\n"
-        with _write_lock:
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.write(line)
+        append_jsonl(path, line.encode("utf-8"))
     except (OSError, TypeError, ValueError):
         # Diagnostics must never reverse a successfully committed result.
         pass
