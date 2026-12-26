@@ -24,7 +24,8 @@ def test_closure():
     blink = dict(smile=.83, squint=.8, yaw=4.6, eye_blink_left=.65, eye_blink_right=.69)
     side = dict(blink, yaw=14)
     assert ambiguous_defect("EYES_CLOSED", [side])
-    assert ambiguous_defect("EYES_CLOSED", [dict(blink, eye_blink_left=.43)])
+    assert ambiguous_defect("EYES_CLOSED", [dict(blink, eye_blink_left=.43, closed_votes=2)])
+    assert ambiguous_defect("EYES_CLOSED", [dict(blink, eye_blink_left=.44, eye_blink_right=.49, closed_votes=2)])
     assert ambiguous_defect("EYES_CLOSED", [dict(pitch=-25, eye_look_down=.6)])
     for face in (blink, dict(side, smile=.1), dict(side, squint=float("nan")), dict(pitch=-24)):
         assert not ambiguous_defect("EYES_CLOSED", [side, face])
@@ -44,3 +45,31 @@ def test_final_only():
     assert policy_disposition("OK", replace(decision, override=False), q) == ("reject", "MANUAL")
     p.pop("context_review_version")
     assert policy_disposition("OK", decision, q) == ("reject", eye)
+
+def test_focus():
+    from types import SimpleNamespace
+    soft = dict(face_id="a", face_region=[.2, .2, .2, .2], normalized_face_blur=.03)
+    clear = dict(face_id="b", face_region=[.4, .3, .18, .2], normalized_face_blur=.25,
+                 validity="VALID", face_width_px=120, significance="SUBJECT", visibility=dict(nose="CLEAR"))
+    roles = {"a": dict(role="PRIMARY"), "b": dict(role="PRIMARY")}
+    row = SimpleNamespace(quality_evidence=dict(subject_roles_v5=roles, subject_context=dict(face_ids=["a", "b"])),
+                          face_evidence=dict(face_observations=[soft, clear]))
+
+    def conflict():
+        return ambiguous_defect("BLUR", [soft], row, .0516)
+
+    assert conflict()
+    roles["b"] = dict(role="SECONDARY", supporting_signals=["COMPARABLE_SCALE"])
+    assert conflict()
+    clear["face_region"] = [.01, .2, .18, .2]
+    assert not conflict()
+    row.face_evidence["face_observations"] = [soft]
+    assert not conflict()
+    roles["a"]["supporting_signals"] = ["GEOMETRIC_PROMINENCE"]
+    soft["visibility"] = dict.fromkeys(["left_eye", "right_eye", "nose", "mouth"], "UNCERTAIN")
+    assert conflict()
+    soft["significance"] = "PINNED"
+    assert not conflict()
+    assert ambiguous_defect("EYES_CLOSED", [dict(yaw=32, pitch=-19, left_blink_score=-.7, right_blink_score=2)])
+    rules = [dict(enabled=True, applies=True, action="reject", code=c) for c in ("BLUR", "MOTION_BLUR")]
+    assert not reviewable_rejection(rules, {"BLUR"})

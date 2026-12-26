@@ -35,3 +35,7 @@
 ## 2026-12-27 03:15 +07 — E1, bảo vệ mắt
 
 - Muse chấp nhận A1. [Phase 2](PHASE-2.md) và [diff E1]([private-table-removed]). PLAN_CONTRACT_ACK=v1.1, D001–D016, NO_BUILD, GUI_PENDING_OWNER. Cờ phiên mới, không đổi đo lường. 4 test non-Qt qua. Replay khớp A1 576/576 trước bật, 29 chuyển Bỏ → Duyệt, 6/77 mẫu. 42 Duyệt vượt cảnh báo. Chưa fresh. Tiếp theo kiểm mờ và luật kép.
+
+## 2026-12-27 03:18 +07 — B1, nét và luật kép
+
+- Sau E1 `266664a`, [B1](PHASE-2.md) và [diff cộng dồn]([private-table-removed]). Đính chính A244 là BLUR + MOTION_BLUR, A273 mới là BLUR + EYES_CLOSED. 4 test qua, replay cả fit khớp 576 trước bật. A263 và năm ca kép Bỏ → Duyệt, A160/163 vẫn Bỏ. 172/239/67/98, cảnh báo 11,63% Duyệt. Chưa fresh. NO_BUILD, GUI_PENDING_OWNER.

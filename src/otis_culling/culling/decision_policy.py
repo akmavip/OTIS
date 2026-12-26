@@ -274,7 +274,7 @@ def evaluate(record, settings):
                 action = "keep" if new_less else "review"
             elif context_review:
                 from .context_review import ambiguous_defect
-                if ambiguous_defect(code, reject_affected):
+                if ambiguous_defect(code, reject_affected, record, blur_threshold(settings.blur_sensitivity)):
                     ambiguous.add(code)
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
