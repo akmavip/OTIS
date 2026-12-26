@@ -18,3 +18,10 @@
 
 - [PLAN-V2](PLAN-V2.md) · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. Mốc d826ec6 sạch. Chỉ sửa tài liệu và ghi QA cách ly. GUI_PENDING_OWNER. Ngoại lệ D004/D005/D011 chỉ cho runner Qt offscreen cách ly đêm nay, giữ nguyên contract. Kiểm PID cũ, CPU/RAM, đường dẫn và tải trước baseline. Không đóng phiên thật hay mở DB chủ.
 - Chốt bốn nhóm, replay phải khớp trước diễn giải, khóa mẫu cục bộ, cảnh báo Duyệt >5% không ép loại, tốc độ 0 diff và giải thích từng ảnh đổi vì chất lượng/quota. Hai vòng negligible chỉ dừng hướng đang thử, chuyển QC sớm. Bước tiếp theo là A1 rồi PHASE-1.md để Muse QC.
+
+## 2026-12-27 03:06 +07 — Phase 1, A1 và kiểm toán ảnh
+
+- PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. [Báo cáo A1](PHASE-1.md) và [phụ lục từng ảnh]([private-table-removed]). HEAD sạch `6b5014f` đã push trước khi chạy. Ngoại lệ D004/D005/D011 chỉ cho runner Qt offscreen cách ly đêm nay. PID 22040 cũ nhàn rỗi, 0% CPU, RSS 43,56 MiB, RAM trống 8,13 GiB trước A1. Không đóng GUI hoặc mở DB chủ.
+- 02:44:32–02:53:56 +07, `overnight-576-a1`, generation 1, run `[private-id]`, trace `[private-id]`. Exit 0, đóng sạch, 576 initial INFERENCE OK, RUN_COMMITTED, DONE_SHOWN sau 560,453 giây. Manifest nguồn trước/sau khớp. Dữ liệu riêng giữ cục bộ trong build.
+- 172 Đạt, 239 Dự phòng (194 RANGE, 27 MOMENT, 18 POSE), 13 Duyệt, 152 Bỏ thật. Replay cuối khớp 576/576 cả quyết định và lý do. Thận trọng mô phỏng có 124 Duyệt. Mẫu khóa 77 ảnh, quét 576 thumbnail, soi crop 92 ca mắt/mờ/rung. 16/26 lượt bàn có Đạt, 10 chỉ Duyệt. Kiểm lại cười/nhìn xuống, mặt ngoài điểm nét, đại diện sau quota và nhóm trộn cảnh.
+- Thiếu timing A260, vẫn đủ quyết định. 105 lỗi gửi Clearcut, chưa rõ nội dung hoặc có gửi được gì. Cần QC trước A/B. CODE_UNCHANGED, BUILD_NOT_RUN, GUI_PENDING_OWNER. Hiệu năng mới đo một lượt. Dừng chờ Muse QC tại Phase 1.
