@@ -450,6 +450,35 @@ class ProfileStore:
             alternative = dict(delivery_context_version=1, delivery_options=policy["delivery_options"])
         return deepcopy(alternative)
 
+    def upgrade_delivery(self, policy):
+        """Build an editable V10 draft only. Existing sessions keep their original selector."""
+        from .domain.settings import validate_decision_policy
+        if not (can_add_delivery(policy) or policy.get("custom_delivery_version")):
+            raise ValueError("Gu này không hỗ trợ nâng cấp cụm.")
+        result = deepcopy(policy)
+        previous = self.alternate_delivery(policy)
+        if previous and previous.get("delivery_selector_version") == 4:
+            result.update(previous)
+        else:
+            source = self.snapshot(FACTORY, "less_review", selector_version=4)
+            result.update({k: source[k] for k in DELIVERY_FIELDS if k in source})
+        result["custom_delivery_version"] = 1
+        old = policy.get("delivery_options")
+        if old and "shoot_options" not in policy:
+            shoot = result["shoot_options"]
+            shoot.update(enabled=old["enabled"], solo_cap=old["solo_cap"], duo_cap=old["duo_cap"],
+                         group_cap=old["group_scene_cap"], static_cap=old["group_scene_cap"],
+                         context_gap_s=old["context_gap_s"], context_max_span_s=old["context_max_span_s"],
+                         limit_context_time=True)
+            result["delivery_options"]["enabled"] = old["enabled"]
+            result["keep_budget"].update(target_min_percent=old["target_min_percent"],
+                                         target_max_percent=old["target_max_percent"])
+        elif "shoot_options" in policy:
+            result["shoot_options"].update(policy["shoot_options"], limit_context_time=True)
+            result["delivery_options"]["enabled"] = policy["shoot_options"]["enabled"]
+        validate_decision_policy(result)
+        return result
+
     def _factory_keep_budget(self):
         """New installations use v9. Older settings migrate only on explicit opt-in."""
         from .domain.settings import KEEP_BUDGET_DEFAULTS_V9, validate_keep_budget_options

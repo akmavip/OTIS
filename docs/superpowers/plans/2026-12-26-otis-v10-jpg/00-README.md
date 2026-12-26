@@ -1,0 +1,3 @@
+[Contract](../../../engineering-contract/00-START-HERE.md) v1.1 + 01-04,06,07. PLAN_CONTRACT_ACK=v1.1 D001-D016
+G0 clean v9/update 4820250 ahead 10 origin/v9/update. Owner approved V10-only editor for current Gu, per-Gu time and target, restore JPG modes, scoped local commit and DEV_CANDIDATE, no push. Shared models via installed.py/package_windows.py. No blocker.
+G1 impact and QA linked in this folder. G2 one agent. G3 scoped checks. G4 new build.cmd. G5 owner GUI and logs. G6 skip. Preserve saved history and older recipes, explicit upgrade for old profiles. No automatic model or cache changes.

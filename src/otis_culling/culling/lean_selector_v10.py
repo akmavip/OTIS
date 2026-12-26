@@ -170,7 +170,10 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
     by_id={_id(r):r for r in records}
     base={k:_base(r) for k,r in by_id.items()}
     baseline=sum(v[0]=="keep" for v in base.values())
-    retrieval=retrieve(records,identity,should_cancel)
+    if options.get("limit_context_time"):
+        retrieval = retrieve(records, identity, should_cancel, time_limits=options)
+    else:
+        retrieval = retrieve(records, identity, should_cancel)
     evidence=LeanPairEvidence(records,settings,identity,2*retrieval.eligible_count,
                               should_cancel,trace)
     sets=defaultdict(list)
@@ -291,9 +294,13 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
                        witness_ids=info.get("proof",{}).get("witness_ids",[]),
                        status="PUBLISHED" if info else "BASE")
     final=sum(disposition(r)=="keep" for r in records)
+    budget = settings.decision_policy.get("keep_budget", {})
     summary=dict(version=3,selector_version=4,selector_revision="V10",denominator=len(records),
                  baseline_keep=baseline,final_keep=final,automatic_drops=baseline-final,active_drops=baseline-final,
-                 target_min=25,target_max=30,selected_contexts=len({v["context_id"] for v in prepared.values() if v.get("reason")==REASON}),
+                 target_min=budget.get("target_min_percent", 25), target_max=budget.get("target_max_percent", 30),
+                 limit_context_time=options.get("limit_context_time", False),
+                 context_gap_s=options["context_gap_s"], context_max_span_s=options["context_max_span_s"],
+                 selected_contexts=len({v["context_id"] for v in prepared.values() if v.get("reason")==REASON}),
                  candidate_pairs=len(retrieval.pairs),score_ops=retrieval.score_ops,deep_attempts=evidence.attempts,
                  eligible_count=retrieval.eligible_count,dino_count=retrieval.dino_count,
                  stats=dict(stats),elapsed_ms=round((perf_counter()-start)*1000,2))

@@ -1,5 +1,5 @@
 """V10 bounded retrieval: temporal neighbors plus one visual candidate.
-No episode partition, model inference, persistent index or all-pairs matrix.
+Optional time limits restrict both candidate sources without an all-pairs matrix.
 """
 from bisect import bisect_left
 from collections import defaultdict
@@ -115,7 +115,26 @@ def bucket_keys(f):
     return keys[:MAX_BUCKET_PROBES]
 
 
-def retrieve(rows,identity=None,should_cancel=None):
+def _time_clusters(order, features_by_id, options, cancel):
+    """Split each ordered camera/folder stream at either limit, before pair scoring."""
+    groups, lanes = {}, {}
+    for key in order:
+        check(cancel)
+        f = features_by_id[key]
+        lane = (f.stream, f.folder)
+        t = f.seconds
+        if t is None or f.stream is None or not isfinite(t):
+            groups[key] = key
+            continue
+        first, start, previous = lanes.get(lane, (key, t, t))
+        if t - previous > options["context_gap_s"] or t - start > options["context_max_span_s"]:
+            first, start = key, t
+        lanes[lane] = first, start, t
+        groups[key] = first
+    return groups
+
+
+def retrieve(rows,identity=None,should_cancel=None,*,time_limits=None):
     """P0 S2 Top-1, selected on linked cached reference. Only cheap scores here."""
     check(should_cancel)
     vector=dino_cache_reader(identity)
@@ -126,6 +145,7 @@ def retrieve(rows,identity=None,should_cancel=None):
             f=features(r,vector)
             fs[f.asset_id]=f
     order=sorted(fs,key=lambda a:(fs[a].seconds is None,fs[a].seconds or 0,fs[a].name,a))
+    clusters = _time_clusters(order, fs, time_limits, should_cancel) if time_limits else None
     positions={a:i for i,a in enumerate(order)}
     streams=defaultdict(list)
     buckets=defaultdict(list)
@@ -155,12 +175,16 @@ def retrieve(rows,identity=None,should_cancel=None):
         lane=streams[(f.stream,f.folder)]
         j=bisect_left(lane,pos)
         loc={order[t] for t in lane[max(0,j-LOCAL_RADIUS):j+LOCAL_RADIUS+1]}-{a}
+        if clusters is not None:
+            loc = {b for b in loc if clusters[b] == clusters[a]}
         local.update(canonical(a,b) for b in loc)
         cand=set()
         for key in bucket_keys(f):
             lane=buckets[key];j=bisect_left(lane,pos)
             cand.update(order[t] for t in lane[max(0,j-MAX_BUCKET_RADIUS):j+MAX_BUCKET_RADIUS+1])
         cand-={a}|loc
+        if clusters is not None:
+            cand = {b for b in cand if clusters[b] == clusters[a]}
         # At most seven bounded buckets; max 56 scored neighbors per query.
         if cand:
             b=max(cand,key=lambda b:(score(a,b),b))

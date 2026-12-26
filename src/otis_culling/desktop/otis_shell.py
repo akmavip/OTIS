@@ -388,8 +388,7 @@ def make_sourcebar(window, layout):
     window.browse_button = action("Duyệt thư mục…", window._browse, glyph="folder", role="ghost")
     window.path_entry = QLineEdit()
     window.path_entry.setObjectName("otisSourcePath")
-    window.path_entry.setPlaceholderText("Chọn thư mục ảnh RAW…" if window.launch_workflow_version >= 3
-                                         else "Chọn thư mục JPG hoặc RAW…")
+    window.path_entry.setPlaceholderText("Chọn thư mục JPG hoặc RAW…")
     window.path_entry.setMinimumWidth(75)
     window.path_entry.returnPressed.connect(window._path_entered)
     pathbar.addWidget(window.back_button)
@@ -415,10 +414,6 @@ def make_sourcebar(window, layout):
     window.mode.setToolTip("Chế độ ảnh nguồn")
     window._refresh_raw_source_label()
     pathbar.addWidget(window.mode)
-    if window.launch_workflow_version >= 3:
-        # Keep the legacy indexes for older workflows. New scans only accept RAW.
-        window.mode.hide()
-        pathbar.addWidget(QLabel("Chỉ RAW"))
     layout.addWidget(frame)
     if window.launch_workflow_version >= 3:
         from .profile_editor import ProfileController
@@ -998,8 +993,7 @@ class ShellState(QObject):
         if w.model.analyses:
             title, hint = "Không có ảnh phù hợp", "Thay đổi bộ lọc để xem các ảnh khác."
         elif w.preview_complete:
-            title, hint = "Thư mục chưa có ảnh", ("Hãy chọn thư mục có ảnh RAW." if w.launch_workflow_version >= 3
-                                                 else "Chọn thư mục khác hoặc đổi chế độ JPG / RAW.")
+            title, hint = "Thư mục chưa có ảnh", "Chọn thư mục khác hoặc đổi chế độ JPG / RAW."
         elif w.launch_workflow_version >= 3 and w._has_selected_sources():
             title, hint = "Đã chọn thư mục", "Bấm Phân tích để quét và phân tích ảnh."
         elif w.launch_workflow_version >= 3 and w._selected_source_folder() is not None:

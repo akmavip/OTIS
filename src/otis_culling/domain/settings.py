@@ -161,9 +161,11 @@ SHOOT_DEFAULTS = {
 
 
 def validate_shoot_options(options: Mapping[str, Any]) -> None:
-    if not isinstance(options, Mapping) or set(options) != set(SHOOT_DEFAULTS):
+    if not isinstance(options, Mapping) or set(options) - {"limit_context_time"} != set(SHOOT_DEFAULTS):
         raise SettingsValidationError("INVALID_SETTING:shoot_options")
     _require_bool("shoot.enabled", options["enabled"])
+    if "limit_context_time" in options:
+        _require_bool("shoot.limit_context_time", options["limit_context_time"])
     for name in ("solo_cap", "duo_cap", "group_cap", "static_cap"):
         _require_integer("shoot." + name, options[name], 1, 10)
     _require_integer("shoot.context_gap_s", options["context_gap_s"], 5, 90)
@@ -228,9 +230,7 @@ def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
         if version in (8, 9):
             if type(options["fit_mode"]) is not str or options["fit_mode"] not in (FIT_MODES + ("range",) if version == 9 else FIT_MODES):
                 raise SettingsValidationError("INVALID_SETTING:keep_budget.fit_mode")
-            if options["fit_mode"] == "range" and (
-                    options["fit_absolute"] or options["target_min_percent"] != 25
-                    or options["target_max_percent"] != 30):
+            if options["fit_mode"] == "range" and options["fit_absolute"]:
                 raise SettingsValidationError("INVALID_SETTING:keep_budget.range")
             _require_integer("keep_budget.fit_percent", options["fit_percent"], 5, 100)
             _require_integer("keep_budget.fit_count", options["fit_count"], 1, 50000)
@@ -298,6 +298,8 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
                 or version != 1 or variant != 0 or recipe != 1 or policy["version"] < 1):
             raise SettingsValidationError("INVALID_SETTING:shoot_scope")
         validate_shoot_options(policy.get("shoot_options"))
+        if selector != 4 and "limit_context_time" in policy["shoot_options"]:
+            raise SettingsValidationError("INVALID_SETTING:shoot_time_scope")
         if policy["shoot_options"]["enabled"] is not policy["delivery_options"]["enabled"]:
             raise SettingsValidationError("INVALID_SETTING:shoot_enabled_mirror")
     elif "shoot_options" in policy:

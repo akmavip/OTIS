@@ -353,7 +353,7 @@ class GalleryActions(QObject):
                 has_sources=w._has_selected_sources(),
                 busy=w._history_loading or w._source_refresh_timer.isActive())
             w.analyze_button.setEnabled(available or queue)
-            w.rescan_button.setEnabled(idle and w.analysis_finished and w._selected_source_matches_run())
+            w.rescan_button.setEnabled(available and w.analysis_finished and w._selected_source_matches_run())
         else:
             w.rescan_button.setEnabled(self._has_preview() and idle)
         keep = w.settings.transfer_target == "KEEP"
@@ -463,10 +463,7 @@ class GalleryActions(QObject):
 
     def analyze(self):
         w = self.window
-        if w._saved_jpg_only() and self._idle():
-            if w.refilter_saved_run() is False:
-                w.status_label.setText("Phiên này thiếu dữ liệu để lọc lại. Hãy chọn thư mục RAW để phân tích mới.")
-        elif self.can_analyze():
+        if self.can_analyze():
             fast = (w.analysis_finished and w._active_catalog_run_id is not None and w.launch_workflow_version >= 3
                     and w._selected_source_matches_run() and len(w._preview_assets) == len(w.model.analyses))
             if not fast:
@@ -503,7 +500,7 @@ class GalleryActions(QObject):
             return
         dlg = QDialog(w)
         dlg.setObjectName("otis-source-chooser")
-        dlg.setWindowTitle("Thư mục RAW" if w.launch_workflow_version >= 3 else "Thư mục JPG / RAW")
+        dlg.setWindowTitle("Thư mục JPG / RAW")
         dlg.setMinimumWidth(360)
         dlg.setStyleSheet(
             "QDialog{background:#161a20;} QLabel{color:#dce1e9;}"

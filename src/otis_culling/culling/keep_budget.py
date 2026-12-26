@@ -1035,7 +1035,7 @@ def budget_status(records):
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
     if summary.get("fit_mode") == "range":
-        text += " · mục tiêu cứng 25–30%"
+        text += f" · mục tiêu cứng {summary.get('target_min', 25)}–{summary.get('target_max', 30)}%"
         if summary.get("range_removed"):
             text += f" · cắt {summary['range_removed']} vào Dự phòng"
         if summary.get("range_added"):

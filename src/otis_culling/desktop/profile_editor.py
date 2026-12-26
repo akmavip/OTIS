@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
-    factory_delivery_only, delivery_options, can_add_delivery, DELIVERY_FIELDS as RECIPE_KEYS,
+    factory_delivery_only, delivery_options, can_add_delivery,
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
@@ -78,7 +78,7 @@ BUDGET_TOOLTIP_V7 = BUDGET_TOOLTIP_V6.replace(
     " Ảnh giữ tay", " Ảnh decor không có người (nếu bật) tách theo bố cục toàn khung. Ảnh giữ tay")
 # v11.19 T1 (budget v8): hard fit of the Đạt count replaces the two warning marks.
 FIT_LABEL = "Số ảnh Đạt"
-FIT_CHOICES = (("Theo nội dung (không thêm/bớt)", "content"), ("Giữ trong khoảng 25–30%", "range"),
+FIT_CHOICES = (("Theo nội dung (không thêm/bớt)", "content"), ("Giữ theo khoảng tỷ lệ", "range"),
                ("Fit đúng % tổng ảnh", "percent"),
                ("Fit đúng số ảnh", "count"))
 FIT_PERCENT_LABEL = "Mục tiêu Đạt (% tổng ảnh)"
@@ -97,7 +97,7 @@ BUDGET_TOOLTIP_V5 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo
                      "Ảnh dư vào Dự phòng. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. "
                      "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.")
 # v11.14 PD-05: V10 has no hard time boundary; these legacy rows stay in the snapshot, hidden.
-V10_HIDDEN_SHOOT = frozenset({"context_gap_s", "context_max_span_s"})
+TIME_FIELDS = frozenset({"context_gap_s", "context_max_span_s"})
 
 
 def _focus_wheel(cls):
@@ -141,6 +141,8 @@ def keep_budget_lines(options):
         lines.append(f"{DECOR_LABEL}: " + ("Bật" if options["decor_layout"] else "Tắt"))
     if fit:
         lines.append(f"{FIT_LABEL}: " + {v: k for k, v in FIT_CHOICES}.get(options["fit_mode"], options["fit_mode"]))
+        if options["fit_mode"] == "range":
+            lines.append(f"Tỷ lệ Đạt: {options['target_min_percent']}–{options['target_max_percent']}%")
         if options["fit_mode"] == "percent":
             lines.append(f"{FIT_PERCENT_LABEL}: {options['fit_percent']}%")
         if options["fit_mode"] == "count":
@@ -155,7 +157,7 @@ def delivery_lines(options, shoot=None, *, budget=None, v10=False):
         # v11.14 PD-06: same name as the editor row; the keep budget lines carry the real target.
         return ["Thu gọn theo cụm nội dung: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
             f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()
-            if not (v10 and key in V10_HIDDEN_SHOOT)] + (
+            if not (v10 and key in TIME_FIELDS and not shoot.get("limit_context_time"))] + (
             [] if budget else ["Mục tiêu cứng 25–30% khi bật Ngân sách giữ ảnh (thừa vào Dự phòng, thiếu lấy thêm)."])
     if options is None:
         return []
@@ -512,12 +514,15 @@ class ProfileEditor(QDialog):
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
         self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
-        self.time_recipe = QCheckBox("Dùng cụm theo thời gian (V9)")
-        self.time_recipe.setToolTip("Thay bộ chọn hiện tại bằng V9 để chỉnh thời gian và tỷ lệ gợi ý. Bỏ chọn để dùng lại bộ chọn gốc.")
-        form.addRow("Cách thu gọn", self.time_recipe)
+        self.upgrade_button = button("Nâng cấp Gu lên V10", self.upgrade_profile)
+        self.upgrade_button.setToolTip("Giữ các quy tắc của Gu. Bấm Lưu gu để áp dụng bộ chọn mới.")
+        form.addRow("Bộ chọn ảnh", self.upgrade_button)
         self.delivery_enabled = QCheckBox("Bật")
-        self.delivery_enabled.setToolTip("Bật để chỉnh giới hạn cụm của Gu này. Với V9, tỷ lệ đầu ra là mục tiêu gợi ý.")
+        self.delivery_enabled.setToolTip("Bật để chỉnh giới hạn cụm của Gu này.")
         form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
+        self.limit_time = QCheckBox("Giới hạn theo thời gian chụp")
+        self.limit_time.setToolTip("V10 chỉ so sánh trong cùng cụm thời gian, cùng thư mục và nguồn thời gian. Ảnh thiếu giờ chụp được xét riêng.")
+        form.addRow("Thời gian cụm", self.limit_time)
         self.delivery_form = form
         self.delivery_inputs = {}
         self.shoot_inputs = {}
@@ -528,7 +533,7 @@ class ProfileEditor(QDialog):
                 spin.setSuffix(unit)
                 controls[key] = spin
                 form.addRow(label, spin)
-        self.shoot_reference = QLabel("25–30% · ép cứng khi bật mục tiêu")
+        self.shoot_reference = QLabel("Chỉnh tỷ lệ trong Ngân sách giữ ảnh")
         form.addRow("Mục tiêu đầu ra",self.shoot_reference)
         self.keep_budget_enabled = QCheckBox("Bật")
         self.keep_budget_enabled.setToolTip("Ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; phiên tạo dáng dài (từ 20 ảnh cùng người) giữ tối đa số ảnh đã đặt; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
@@ -540,7 +545,8 @@ class ProfileEditor(QDialog):
             spin.setRange(lo, hi)
             spin.setSuffix(unit)
             self.keep_budget_inputs[key] = spin
-            form.addRow(label, spin)
+            if key not in ("target_min_percent", "target_max_percent"):
+                form.addRow(label, spin)
         self.moment_scope = GuardedComboBox()
         for text, value in MOMENT_SCOPE_CHOICES:
             self.moment_scope.addItem(text, value)
@@ -554,7 +560,7 @@ class ProfileEditor(QDialog):
         self.decor_layout.setToolTip("Ảnh không có người (decor, chi tiết) trong cùng series được tách theo bố cục "
                                      "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
         form.addRow(DECOR_LABEL, self.decor_layout)
-        self.range_tip = "Giữ 25–30% ảnh Đạt. Ảnh giữ tay không bị cắt. Ảnh bàn được cắt sau cùng."
+        self.range_tip = "Giữ tỷ lệ ảnh Đạt trong khoảng đã chọn. Ảnh giữ tay không bị cắt. Ảnh bàn được cắt sau cùng."
         self.fit_mode = GuardedComboBox()
         for text, value in FIT_CHOICES:
             self.fit_mode.addItem(text, value)
@@ -562,6 +568,8 @@ class ProfileEditor(QDialog):
                                  "phòng cho đúng mục tiêu. Đổi mục tiêu chỉ cần Lọc lại.")
         self.fit_mode.setItemData(self.fit_mode.findData("range"), self.range_tip, Qt.ItemDataRole.ToolTipRole)
         form.addRow(FIT_LABEL, self.fit_mode)
+        for key in ("target_min_percent", "target_max_percent"):
+            form.addRow(KEEP_BUDGET_FIELDS[key][0], self.keep_budget_inputs[key])
         self.fit_percent = GuardedSpinBox()
         self.fit_percent.setRange(5, 100)
         self.fit_percent.setSuffix("%")
@@ -621,7 +629,7 @@ class ProfileEditor(QDialog):
         self.modes.currentIndexChanged.connect(self.change_selection)
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
-        self.time_recipe.toggled.connect(self.switch_recipe)
+        self.limit_time.toggled.connect(self.update_diff)
         self.delivery_enabled.toggled.connect(self.update_diff)
         for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values(),*self.keep_budget_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
@@ -665,30 +673,19 @@ class ProfileEditor(QDialog):
         if not self.loading:
             self.original = self.c.selection_snapshot(self.styles.currentData(), self.modes.currentData())
             self.saved_profile = self.original
-            self.other_recipe = self.store.alternate_delivery(self.original)
             if mode_key(self.original) != self.modes.currentData():
                 self.modes.blockSignals(True)
                 choose(self.modes, mode_key(self.original))
                 self.modes.blockSignals(False)
             self.fill(self.original)
 
-    def switch_recipe(self, checked):
-        if self.loading or not self.other_recipe:
-            return
-        draft = self.draft()
+    def upgrade_profile(self):
         try:
-            validate_decision_policy(draft)
+            self.original = self.store.upgrade_delivery(self.draft())
         except ValueError as exc:
-            self.time_recipe.blockSignals(True)
-            self.time_recipe.setChecked(not checked)
-            self.time_recipe.blockSignals(False)
-            QMessageBox.warning(self, "Kiểm tra cấu hình cụm", str(exc))
+            QMessageBox.warning(self, "Không thể nâng cấp Gu", str(exc))
             return
-        current = {k: draft.pop(k) for k in RECIPE_KEYS if k in draft}
-        draft.update(self.other_recipe)
-        self.other_recipe = current
-        self.original = draft
-        self.fill(draft)
+        self.fill(self.original)
 
     def fill(self, snapshot):
         template = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot),
@@ -705,9 +702,11 @@ class ProfileEditor(QDialog):
         self.delivery_form.setRowVisible(self.v9_compact, not v2)
         self.delivery_form.setRowVisible(self.v9_cap, not v2)
         shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
-        self.delivery_form.setRowVisible(self.time_recipe, bool(self.other_recipe))
-        self.time_recipe.setChecked(not v2)
-        allowed = delivery_options(self.original) is not None or can_add_delivery(self.original)
+        upgrade = not v10 and (can_add_delivery(self.original) or self.original.get("custom_delivery_version") == 1)
+        self.delivery_form.setRowVisible(self.upgrade_button, upgrade)
+        self.delivery_form.setRowVisible(self.limit_time, v10)
+        self.limit_time.setChecked(shoot.get("limit_context_time", False))
+        allowed = delivery_options(self.original) is not None
         self.delivery_enabled.setEnabled(allowed)
         self.delivery_enabled.setChecked(allowed and "delivery_options" in snapshot and (shoot if v2 else options)["enabled"])
         for key, spin in self.delivery_inputs.items():
@@ -715,7 +714,7 @@ class ProfileEditor(QDialog):
             self.delivery_form.setRowVisible(spin,not v2)
         for key, spin in self.shoot_inputs.items():
             spin.setValue(shoot[key])
-            self.delivery_form.setRowVisible(spin,v2 and not (v10 and key in V10_HIDDEN_SHOOT))
+            self.delivery_form.setRowVisible(spin, v2)
         self.delivery_form.setRowVisible(self.shoot_reference,v2)
         budget_scope = "keep_budget" in self.original
         budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
@@ -741,14 +740,14 @@ class ProfileEditor(QDialog):
         self.fit_absolute.setChecked(budget.get("fit_absolute", KEEP_BUDGET_DEFAULTS_V8["fit_absolute"]))
         self._fit_rows()
         ceiling = self.delivery_form.labelForField(self.keep_budget_inputs["target_max_percent"])
-        if ceiling is not None:
+        if ceiling is not None and not fit:
             ceiling.setText(WARNING_CEILING_LABEL if warn else KEEP_BUDGET_FIELDS["target_max_percent"][0])
         self.keep_budget_enabled.setToolTip({5: BUDGET_TOOLTIP_V5, 6: BUDGET_TOOLTIP_V6, 7: BUDGET_TOOLTIP_V7,
                                              8: BUDGET_TOOLTIP_V8, 9: self.range_tip}.get(
             budget.get("version"), self.budget_tooltip_v3))
         if budget_scope:
             self.shoot_reference.setText(
-                "Chọn mục tiêu 25–30% hoặc tắt để lọc theo nội dung." if budget.get("version") == 9 else
+                "Chọn Giữ theo khoảng tỷ lệ để chỉnh mức tối thiểu và tối đa." if budget.get("version") == 9 else
                 "Đặt ở Số ảnh Đạt bên dưới (Theo nội dung hoặc Fit đúng mục tiêu)" if fit else
                 "Áp dụng bằng Ngân sách giữ ảnh bên dưới (25–30% chỉ cảnh báo; ảnh trùng vào Dự phòng)" if warn else
                 "Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
@@ -795,11 +794,11 @@ class ProfileEditor(QDialog):
         snapshot = deepcopy(self.original)
         if self.delivery_enabled.isEnabled() and (
                 "delivery_options" in snapshot or self.delivery_enabled.isChecked()):
-            if can_add_delivery(snapshot):
-                snapshot.update(custom_delivery_version=1, delivery_context_version=1)
             if snapshot.get("delivery_selector_version") in (2,3,4):
                 snapshot["shoot_options"]=dict(enabled=self.delivery_enabled.isChecked(),
                                                **{k:w.value() for k,w in self.shoot_inputs.items()})
+                if snapshot.get("delivery_selector_version") == 4 and self.limit_time.isChecked():
+                    snapshot["shoot_options"]["limit_context_time"] = True
                 snapshot["delivery_options"]["enabled"]=snapshot["shoot_options"]["enabled"]
             else:
                 snapshot["delivery_options"] = dict(enabled=self.delivery_enabled.isChecked(),
@@ -822,8 +821,7 @@ class ProfileEditor(QDialog):
                                                fit_count=self.fit_count.value(),
                                                fit_absolute=self.fit_absolute.isChecked())
                 if self.fit_mode.currentData() == "range":
-                    snapshot["keep_budget"].update(version=9, fit_mode="range", fit_absolute=False,
-                                                   target_min_percent=25, target_max_percent=30)
+                    snapshot["keep_budget"].update(version=9, fit_mode="range", fit_absolute=False)
         if self.v9_compact.isEnabled():
             if self.v9_compact.isChecked():
                 snapshot["v9_recipe_version"] = 1
@@ -899,9 +897,10 @@ class ProfileEditor(QDialog):
         for spin in self.delivery_inputs.values():
             spin.setEnabled(phase2 and not v2)
         v10=self.original.get("delivery_selector_version")==4
-        for key,spin in self.shoot_inputs.items():
-            legacy_time=v10 and key in {"context_gap_s","context_max_span_s"}
-            spin.setEnabled(phase2 and v2 and not legacy_time)
+        self.limit_time.setEnabled(phase2 and v10)
+        for key, spin in self.shoot_inputs.items():
+            timed = not v10 or key not in TIME_FIELDS or self.limit_time.isChecked()
+            spin.setEnabled(phase2 and v2 and timed)
         snapshot = self.draft()
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
@@ -934,6 +933,13 @@ class ProfileEditor(QDialog):
         """v11.19 T1: show the fit rows that apply to the chosen mode."""
         scope, mode = getattr(self, "_fit_scope", False), self.fit_mode.currentData()
         self.fit_mode.setEnabled(self.keep_budget_enabled.isChecked())
+        for key, label in (("target_min_percent", "Tỷ lệ Đạt tối thiểu"),
+                           ("target_max_percent", "Tỷ lệ Đạt tối đa")):
+            spin = self.keep_budget_inputs[key]
+            if scope:
+                self.delivery_form.setRowVisible(spin, mode == "range")
+            spin.setEnabled(not scope or self.keep_budget_enabled.isChecked())
+            self.delivery_form.labelForField(spin).setText(label if scope else KEEP_BUDGET_FIELDS[key][0])
         self.delivery_form.setRowVisible(self.fit_mode, scope)
         self.delivery_form.setRowVisible(self.fit_percent, scope and mode == "percent")
         self.delivery_form.setRowVisible(self.fit_count, scope and mode == "count")
@@ -941,6 +947,12 @@ class ProfileEditor(QDialog):
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
         try:
+            shoot = snapshot.get("shoot_options", {})
+            if shoot and shoot["context_gap_s"] > shoot["context_max_span_s"]:
+                raise ValueError("Khoảng gián đoạn không được lớn hơn thời lượng tối đa của cụm.")
+            budget = snapshot.get("keep_budget", {})
+            if budget and budget["target_min_percent"] > budget["target_max_percent"]:
+                raise ValueError("Tỷ lệ Đạt tối thiểu không được lớn hơn tỷ lệ tối đa.")
             validate_decision_policy(snapshot)
             delivery_only = factory_delivery_only(self.original, snapshot)
         except ValueError as exc:
@@ -958,8 +970,7 @@ class ProfileEditor(QDialog):
                     identifier = (self.store.save_factory_delivery(snapshot, expected=self.original)
                                   if delivery_only and snapshot != self.original else FACTORY)
                 else:
-                    alternate = self.other_recipe if snapshot["id"] != FACTORY else None
-                    identifier = self.store.save(snapshot, name, copy=new, alternate=alternate)
+                    identifier = self.store.save(snapshot, name, copy=new)
                 if default:
                     self.store.set_default(identifier, mode_key(snapshot))
                 if learn_preferences is not None:
@@ -982,7 +993,15 @@ class ProfileEditor(QDialog):
         self.persist(self.store.snapshot(FACTORY, self.modes.currentData()), "Tạo từ mặc định", new=True)
 
     def duplicate(self):
-        self.persist(self.draft(), "Nhân bản gu", new=True)
+        draft = self.draft()
+        if draft.get("delivery_selector_version") != 4 and (
+                can_add_delivery(draft) or draft.get("custom_delivery_version") == 1):
+            try:
+                draft = self.store.upgrade_delivery(draft)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Không thể nhân bản Gu", str(exc))
+                return
+        self.persist(draft, "Nhân bản gu", new=True)
 
     def rename(self):
         if self.original["id"] != FACTORY:
