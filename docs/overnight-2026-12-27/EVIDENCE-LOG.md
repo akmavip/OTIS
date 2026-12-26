@@ -83,3 +83,7 @@
 ## 2026-12-27 04:54 +07 — PF và S5
 
 - [Phase 2](PHASE-2.md), [PF]([private-table-removed]). D chậm hơn PE 6,765 giây, thêm 358 MiB đỉnh, không đổi mặc định. 0 diff. S5 bỏ prefetch DINO trên chuỗi đơn, 160 chuỗi ở PE. Tái hiện trước sửa, 5 test qua sau sửa, fit 0 diff. NO_BUILD, GUI_PENDING_OWNER. PG dùng C như PE.
+
+## 2026-12-27 05:05 +07 — PG và S6
+
+- [Phase 2](PHASE-2.md), [PG]([private-table-removed]) tại 8815e40. Budget −5,084 giây, tổng 510,547 giây, −0,64% so PE, 0 diff. S6 tái hiện mất preview SQLite trong DINO, 5 test qua sau sửa, fit 0 diff. PH kiểm hồi quy fresh, riêng refilter còn cần QC. NO_BUILD, GUI_PENDING_OWNER.

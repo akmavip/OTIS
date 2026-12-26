@@ -183,3 +183,18 @@ PE có CPU trung vị mẫu 40,95%, 228/451 lần lên kế hoạch 6 worker, 11
 ### S5 — số tác vụ DINO
 
 Test trước sửa bắt được một yêu cầu subject trên chuỗi đơn (S5before.json). Sau sửa test_singleton_pose_never_prefetches_dino, test_dino_prefetch_resolves_same_value_and_cancel, test_pose_split_by_subject, test_pose_split_by_zoom và test_decor_split_by_layout qua 5/5 trong 1,05 giây (S5after.json). fitS5.csv trùng byte T2, chưa chạy DINO trong replay. Tiếp theo PG C đối chiếu PE C.
+
+### PG — cặp tốc độ S5
+
+- `paired_next.py pg`, 8815e40, PID 19084, 04:54:54–05:03:30 +07, exit 0, clean_close, không còn PID con. Trace [private-id] generation 1, catalog [private-id]. 35.759 dòng hợp lệ, 0 errors/omitted, đủ 576 ảnh cả hai pass, selection, store và snapshot. 132 phản hồi 403, 31 chưa tới hạn. 243 mẫu TCP không thấy peer. [[private-table-removed]]([private-table-removed]) gồm 77 mẫu khóa. So 21 trường trùng SHA PE, **0 diff 576/576**.
+- Lại dùng C như PE. Trước lượt CPU 3,9%, RAM trống 8,38 GiB, OTIS cũ CPU và I/O 0, RSS 29.212.672 byte. Plan 8/7/6 worker 248/0/226. Mẫu CPU trung vị 42,1%, peak cây 5.762.007.040 byte, 11 spawn, 4 pop, không retry/stale. Mốc 144/288/432/576 tại 96,164/202,876/303,756/420,749 giây.
+- Bấm đến DONE_SHOWN **510,547 giây** (1,128 ảnh/s). Supervisor 515,687 giây. Trước verify 426,855, verify 20,096, finalize 59,617, delivery 40,306. Budget từ 21,679 xuống 16,595 giây. Chênh toàn lượt PE → PG −3,266 giây (−0,64%), dưới 1%, chưa đủ kết luận tốc độ tổng. Giữ sửa vì bỏ công việc chắc chắn không có bên tiêu thụ. PA → PG giảm quan sát 91,749 giây (15,23%). Không ép Duyệt 66/576 hay bàn 17/26.
+
+### S6 — G1 kiểm DINO và SQLite
+
+READ_ONLY storage/v10_preview_store.V10PreviewStore.get, workflows/reclassify và storage/analysis_checkpoints. EDIT culling/keep_series.SubjectEncoder.prefetch và tests/unit/test_tail_parallel.py nếu tái hiện. Khi không có thumbnail, Pixels._fetch có thể gọi SQLite trên worker khác luồng tạo connection rồi coi exception là thiếu preview. Kiểm bằng PNG giả và DB RAM, so đường tuần tự, preview thiếu/hỏng, cancellation, ảnh đủ thumbnail. Chỉ để tra preview ở luồng sở hữu nếu có DB, giữ nguồn và cache cũ, không ghi lại lịch sử. PG có 411 thumbnail nên không đo được lỗi refilter này bằng fresh. Cần test riêng. Rủi ro giảm tốc đường cache-only, kết quả phân loại lại có thể khác nếu trước đó thiếu bằng chứng.
+
+### S6 — preview trên luồng sở hữu
+
+- S6before.json tái hiện vector None với PNG đặc màu (11,24,33) còn nguyên trong SQLite :memory: ở luồng gọi. V10PreviewStore.get bắt sqlite3.Error rồi trả None. Khóa tuần tự không chuyển quyền sở hữu connection. SubjectEncoder.prefetch nay bỏ qua enqueue nếu thiếu thumbnail và có connection, để vector/layout chạy đường đồng bộ hiện có. Không ghi DB mới vào phiên cũ.
+- S6after.json, 5 qua trong 1,26 giây. test_dino_prefetch_reads_stored_preview_on_connection_thread xác minh cả subject/layout, digest sai hoặc thiếu trả None, kèm test_singleton_pose_never_prefetches_dino, test_dino_prefetch_resolves_same_value_and_cancel, test_source_fallback_v6_only, test_source_missing_file_counts_missing. Dùng encoder giả cô lập đường pixel, chưa đo chất lượng refilter thật. fitS6 trùng từng byte fitT2b. PH chạy C kiểm đường fresh không hồi quy.
