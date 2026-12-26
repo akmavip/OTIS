@@ -39,3 +39,7 @@
 ## 2026-12-27 03:18 +07 — B1, nét và luật kép
 
 - Sau E1 `266664a`, [B1](PHASE-2.md) và [diff cộng dồn]([private-table-removed]). Đính chính A244 là BLUR + MOTION_BLUR, A273 mới là BLUR + EYES_CLOSED. 4 test qua, replay cả fit khớp 576 trước bật. A263 và năm ca kép Bỏ → Duyệt, A160/163 vẫn Bỏ. 172/239/67/98, cảnh báo 11,63% Duyệt. Chưa fresh. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 03:22 +07 — C1, đổi suất RANGE
+
+- B1 `7f29540`. [Mô phỏng C1]([private-table-removed]) phục hồi A084/518, A140/430 sang Dự phòng, giữ A142/431. 172 Đạt, 41 series trống (+1), 55/57 neo SAME_MOMENT còn Dự phòng. 7 test qua. Bàn 16/26 trước kiểm chi tiết. NO_BUILD, GUI_PENDING_OWNER.

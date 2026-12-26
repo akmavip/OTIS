@@ -836,7 +836,9 @@ def finish_fit(records, candidates, summary, settings, rank, touched, start, sho
     fit_start = perf_counter()
     range_fit = None
     if options.get("fit_mode") == "range":
-        range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel)
+        coverage = options["version"] == 9 and settings.decision_policy.get("context_review_version") == 1
+        range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel,
+                                coverage=coverage)
         stats.update(range_fit)
     fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode") in ("percent", "count") else None
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
@@ -967,7 +969,7 @@ RANGE_PROMOTABLE = frozenset({"SAME_MOMENT", "SHOOT_CONTEXT_REDUNDANT", "DUPLICA
                               "CONFIRMED_DUPLICATE", "COMPACT_SHOOT"})
 
 
-def _hard_range(candidates, records, total, options, ranked, mark, should_cancel):
+def _hard_range(candidates, records, total, options, ranked, mark, should_cancel, *, coverage=False):
     """Owner 2026-12-25: the 25-30% target is HARD when enabled.
 
     Excess keeps move to reserve down to floor(max% * total); a shortage is
@@ -1015,6 +1017,14 @@ def _hard_range(candidates, records, total, options, ranked, mark, should_cancel
                                               old.get("series_id"), old.get("pose_id"))
             keep -= 1
             delta["range_removed"] += 1
+        if coverage and delta["range_removed"]:
+            from .range_coverage import exchanges
+            for donor, restored in exchanges(candidates, records, order, should_cancel):
+                marker(donor).update(role="reserve", cause="RANGE", signal="OVER")
+                marker(restored).update(role="keep", cause=None, signal=None)
+                keeps[series_of(donor)] -= 1
+                keeps[series_of(restored)] += 1
+            series_lost = sum(n == 0 for n in keeps.values())
     elif keep < lo:
         for tier_name in (*FIT_ADD_TIERS, None):
             pools = {}
