@@ -1,0 +1,91 @@
+OTIS • PHIẾU ĐO 576 RAW
+Mở bằng Notepad và Lưu thành một bản riêng trong Documents.
+Chỉ cần A1 → B1 trước. Để trống phần chưa quan sát. Dùng ? nếu không rõ.
+Lượt thiếu nhật ký hoặc lỗi thì giữ lại giờ và thông báo, dừng trước lượt kế tiếp.
+
+Ngày, múi giờ =
+Tên gọi máy / CPU / nhân vật lý / luồng / RAM =
+Ổ ảnh (SSD, HDD, USB, mạng) / đường dẫn =
+Bản chạy (run_source.cmd, đường dẫn) =
+Gu / chế độ / thu gọn theo cụm / mục tiêu 25–30% =
+Nguồn điện / chương trình nền / thay đổi so với bình thường =
+Cài đặt ban đầu cần khôi phục =
+Ảnh chụp thiết lập (nếu có) =
+
+Trước mỗi lượt
+[ ] Mở lại run_source.cmd, chỉ một cửa sổ OTIS, máy đã ổn định.
+[ ] Tối ưu hiệu năng tự động bật. Đặt Tăng tốc theo mã lượt, Lưu và kiểm lại.
+[ ] Chỉ RAW, cùng thư mục 576 file, cùng gu.
+[ ] Cài đặt lọc → Phân tích mới · Không dùng cache/lựa chọn cũ.
+[ ] Chờ tới lúc hiện kết quả cuối. Ghi tệp mới rồi mới mở lượt tiếp theo.
+
+Điểm gõ thử ở 144 và 432 ảnh
+0 mượt   1 hơi trễ   2 trễ 1–3 giây   3 khựng nặng   N/A chưa thử
+Các dòng CPU / RAM / ổ đĩa chỉ điền khi tiện. Ghi RAM còn trống, đơn vị GB.
+Tệp chính ở %LOCALAPPDATA%\OTIS_CULLING\diagnostics
+Tên v9- rồi 32 ký tự rồi .jsonl. Bỏ qua .face.jsonl và v9-refilter-...
+
+—— A1 • TẮT tăng tốc ——
+Ngày / giờ bấm đến giây / giờ hiện kết quả / thời gian đồng hồ =
+Tên hoặc đường dẫn đầy đủ tệp v9-…jsonl =
+Hoàn tất, lỗi hay hủy / số ảnh thành công nếu thấy =
+Tổng và số đếm theo từng nhãn trên màn hình =
+Điểm gõ thử lần đầu / lần sau =
+Bất thường, thông báo, lúc xảy ra, tác vụ nền =
+Tùy chọn
+    Trước lượt  CPU % / RAM trống GB =
+    ~144 ảnh    CPU % / RAM trống GB / ổ % =
+    ~288 ảnh    CPU % / RAM trống GB / ổ % =
+    ~432 ảnh    CPU % / RAM trống GB / ổ % =
+    Giờ thấy 576/576 nếu có =
+    Ảnh chụp, mã phiên hoặc ghi chú khác =
+
+—— B1 • BẬT tăng tốc ——
+Ngày / giờ bấm đến giây / giờ hiện kết quả / thời gian đồng hồ =
+Tên hoặc đường dẫn đầy đủ tệp v9-…jsonl =
+Hoàn tất, lỗi hay hủy / số ảnh thành công nếu thấy =
+Tổng và số đếm theo từng nhãn trên màn hình =
+Điểm gõ thử lần đầu / lần sau =
+Bất thường, thông báo, lúc xảy ra, tác vụ nền =
+Tùy chọn
+    Trước lượt  CPU % / RAM trống GB =
+    ~144 ảnh    CPU % / RAM trống GB / ổ % =
+    ~288 ảnh    CPU % / RAM trống GB / ổ % =
+    ~432 ảnh    CPU % / RAM trống GB / ổ % =
+    Giờ thấy 576/576 nếu có =
+    Ảnh chụp, mã phiên hoặc ghi chú khác =
+
+DỪNG SAU B1 • Có thể gửi ngay hai lượt trên. B2 và A2 dùng để xác nhận khi cần.
+
+—— B2 • BẬT tăng tốc ——
+Ngày / giờ bấm đến giây / giờ hiện kết quả / thời gian đồng hồ =
+Tên hoặc đường dẫn đầy đủ tệp v9-…jsonl =
+Hoàn tất, lỗi hay hủy / số ảnh thành công nếu thấy =
+Tổng và số đếm theo từng nhãn trên màn hình =
+Điểm gõ thử lần đầu / lần sau =
+Bất thường, thông báo, lúc xảy ra, tác vụ nền =
+Tùy chọn
+    Trước lượt  CPU % / RAM trống GB =
+    ~144 ảnh    CPU % / RAM trống GB / ổ % =
+    ~288 ảnh    CPU % / RAM trống GB / ổ % =
+    ~432 ảnh    CPU % / RAM trống GB / ổ % =
+    Giờ thấy 576/576 nếu có =
+    Ảnh chụp, mã phiên hoặc ghi chú khác =
+
+—— A2 • TẮT tăng tốc ——
+Ngày / giờ bấm đến giây / giờ hiện kết quả / thời gian đồng hồ =
+Tên hoặc đường dẫn đầy đủ tệp v9-…jsonl =
+Hoàn tất, lỗi hay hủy / số ảnh thành công nếu thấy =
+Tổng và số đếm theo từng nhãn trên màn hình =
+Điểm gõ thử lần đầu / lần sau =
+Bất thường, thông báo, lúc xảy ra, tác vụ nền =
+Tùy chọn
+    Trước lượt  CPU % / RAM trống GB =
+    ~144 ảnh    CPU % / RAM trống GB / ổ % =
+    ~288 ảnh    CPU % / RAM trống GB / ổ % =
+    ~432 ảnh    CPU % / RAM trống GB / ổ % =
+    Giờ thấy 576/576 nếu có =
+    Ảnh chụp, mã phiên hoặc ghi chú khác =
+
+[ ] Đã ghi tên riêng cho từng tệp. Không xóa lịch sử hoặc tệp dở.
+[ ] Đã khôi phục cài đặt ban đầu khi kết thúc đợt.
