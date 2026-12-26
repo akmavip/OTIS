@@ -26,6 +26,35 @@ QPushButton:focus, QLineEdit:focus {border:2px solid #dcb76a;}
 """
 
 
+# Owner 2026-12-26: the two performance checkboxes became one
+# "Boost tốc độ lọc ảnh" toggle. Boost ON keeps the measured auto+max
+# configuration (8 lanes on the owner PC, CPU target ~70%); OFF keeps
+# auto balanced (6 lanes). Legacy keys stay written for downgrade safety.
+def resolve_boost(stored):
+    """stored: mapping of raw QSettings values by short key.
+
+    Migration: an explicit boost value wins; fresh settings (no legacy
+    keys either) default ON; otherwise only legacy auto+max both on
+    becomes Boost on, every other legacy combination becomes off.
+    """
+    def as_bool(value, default):
+        if type(value) is bool:
+            return value
+        if isinstance(value, str) and value in ("true", "false"):
+            return value == "true"
+        return default
+    if "boost" in stored:
+        return as_bool(stored["boost"], True)
+    if "auto" not in stored and "max_resources" not in stored:
+        return True
+    return as_bool(stored.get("auto"), True) and as_bool(stored.get("max_resources"), False)
+
+
+def boost_to_legacy(boost):
+    """Planner inputs for a Boost state: (auto, max_resources)."""
+    return True, bool(boost)
+
+
 class GeneralSettingsDialog(QDialog):
     report_ready = Signal(str)
 
@@ -53,18 +82,15 @@ class GeneralSettingsDialog(QDialog):
         label.setBuddy(self.destination)
         layout.addWidget(label)
         layout.addWidget(self.destination)
-        self.auto_performance = QCheckBox('Tối ưu hiệu năng tự động')
-        self.auto_performance.setObjectName('gsAutoPerformance')
-        self.auto_performance.setStyleSheet('color:#e8e7e2;')
-        self.auto_performance.setToolTip('Tự chọn số ảnh xử lý cùng lúc theo CPU, RAM và kích thước ảnh cho lượt lọc mới.')
-        layout.addWidget(self.auto_performance)
-        # v11.20 T6: max-resources opt-in, default off, only under auto.
-        self.max_resources = QCheckBox('Tăng tốc lọc ảnh (mục tiêu khoảng 70% CPU)')
-        self.max_resources.setObjectName('gsMaxResources')
-        self.max_resources.setStyleSheet('color:#e8e7e2;')
-        self.max_resources.setToolTip('Khi tự động tối ưu, OTIS điều chỉnh số ảnh xử lý cùng lúc theo CPU toàn máy, RAM trống và tốc độ thực tế. Mức 70% có thể dao động.')
-        layout.addWidget(self.max_resources)
-        self.auto_performance.toggled.connect(self.max_resources.setEnabled)
+        self.boost_performance = QCheckBox('Boost tốc độ lọc ảnh')
+        self.boost_performance.setObjectName('gsBoostPerformance')
+        self.boost_performance.setStyleSheet('color:#e8e7e2; font-weight:600;')
+        self.boost_performance.setToolTip('Bật: tự động tối ưu theo cấu hình máy ở mức cao nhất an toàn. Tắt: chế độ cân bằng, nhẹ máy hơn.')
+        layout.addWidget(self.boost_performance)
+        boost_hint = QLabel('Tự động tối ưu theo cấu hình máy, mục tiêu khoảng 70% CPU')
+        boost_hint.setObjectName('gsBoostHint')
+        boost_hint.setStyleSheet('color:#a9a69e; margin-left:22px;')
+        layout.addWidget(boost_hint)
         self.report_button = QPushButton("Tạo và mở nhật ký lọc ảnh…")
         self.report_button.setAutoDefault(False)
         self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
@@ -161,24 +187,24 @@ class GeneralSettingsDialog(QDialog):
             self.notice.setText("Không tạo được nhật ký. Kiểm tra dung lượng và quyền ghi ổ đĩa.")
         self.notice.show()
 
+    def performance_boost(self):
+        stored={}
+        for key in ("boost","auto","max_resources"):
+            full="performance/"+key
+            if self.store.contains(full):
+                stored[key]=self.store.value(full)
+        return resolve_boost(stored)
+
     def performance_auto(self):
-        value=self.store.value("performance/auto",True)
-        if type(value) is bool:
-            return value
-        return value!="false" if isinstance(value,str) and value in ("true","false") else True
+        # Boost on/off both keep automatic per-machine planning.
+        return boost_to_legacy(self.performance_boost())[0]
 
     def performance_max_resources(self):
-        # v11.20 T6: default off; only effective with auto performance.
-        value=self.store.value("performance/max_resources",False)
-        if type(value) is bool:
-            return value
-        return value=="true" if isinstance(value,str) and value in ("true","false") else False
+        return boost_to_legacy(self.performance_boost())[1]
 
     def show_settings(self):
         self.set_destination(self.review.session_store.load_settings().destination_root)
-        self.auto_performance.setChecked(self.performance_auto())
-        self.max_resources.setChecked(self.performance_max_resources())
-        self.max_resources.setEnabled(self.auto_performance.isChecked())
+        self.boost_performance.setChecked(self.performance_boost())
         self.open()
 
     def set_destination(self, path):
@@ -200,20 +226,21 @@ class GeneralSettingsDialog(QDialog):
             self.notice.setText(str(exc))
             self.notice.show()
             return
-        previous=self.performance_auto()
-        requested=self.auto_performance.isChecked()
-        previous_max=self.performance_max_resources()
-        requested_max=self.max_resources.isChecked()
-        changes={}
-        if requested!=previous:
-            changes['performance/auto']=requested
-        if requested_max!=previous_max:
-            changes['performance/max_resources']=requested_max
-        if changes and not self._store(changes):
+        previous=self.performance_boost()
+        requested=self.boost_performance.isChecked()
+        # Write the new key plus legacy keys so an older build reads the
+        # same effective configuration (auto always on, max = boost).
+        auto, max_resources = boost_to_legacy(requested)
+        changes={'performance/boost':requested,
+                 'performance/auto':auto,
+                 'performance/max_resources':max_resources}
+        if not self._store(changes):
             # Export destination is already saved by its own transaction.
             # Do not report success for the preference when its write failed.
-            self.store.setValue('performance/auto',previous)
-            self.store.setValue('performance/max_resources',previous_max)
+            prev_auto, prev_max = boost_to_legacy(previous)
+            self.store.setValue('performance/boost',previous)
+            self.store.setValue('performance/auto',prev_auto)
+            self.store.setValue('performance/max_resources',prev_max)
             self.store.sync()
             self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu tùy chọn hiệu năng.')
             self.notice.show()

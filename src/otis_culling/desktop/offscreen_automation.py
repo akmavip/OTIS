@@ -545,13 +545,13 @@ def run_scenario(scenario, root, data_dir):
                 dialog = w.general_settings_dialog
                 dialog.show_settings()
                 try:
-                    self.set_widget(dialog.auto_performance, step["enabled"])
+                    self.set_widget(dialog.boost_performance, step["enabled"])
                     dialog.save_destination()
-                    require(dialog.performance_auto() == step["enabled"] and not dialog.isVisible(),
+                    require(dialog.performance_boost() == step["enabled"] and not dialog.isVisible(),
                             "PERFORMANCE_SETTING_NOT_SAVED")
                 finally:
                     dialog.reject()
-                return dict(enabled=dialog.performance_auto())
+                return dict(enabled=dialog.performance_boost())
             if action == "analyze":
                 before = w._live_generation
                 if step["fresh"]:
