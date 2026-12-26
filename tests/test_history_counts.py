@@ -20,3 +20,11 @@ def test_history_card_counts_are_unmasked_and_split_only_when_known():
 def test_notification_names_the_combined_count():
     event = dict(kind="analysis", status="COMMITTED", result=dict(total=576, kept=172, review=66, rejected=338))
     assert "Bỏ + dự phòng 338" in snapshot_lines(event)[1]
+
+
+def test_transfer_names_both_groups_only_when_included():
+    from otis_culling.desktop.review_filters import transfer_group_name
+
+    assert transfer_group_name(True, True) == transfer_group_name(True, False) == "ảnh đạt"
+    assert transfer_group_name(False, False) == "ảnh bỏ"
+    assert transfer_group_name(False, True) == "ảnh bỏ và dự phòng"

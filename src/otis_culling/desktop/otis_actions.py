@@ -352,7 +352,10 @@ class GalleryActions(QObject):
             w.rescan_button.setEnabled(self._has_preview() and idle)
         keep = w.settings.transfer_target == "KEEP"
         count = self.counts[0 if keep else 1]
-        label = f"Chuyển ảnh {'đạt' if keep else 'bỏ'} · {count}"
+        from .review_filters import transfer_group_name
+        index = w.model.filter_index
+        has_reserves = index is not None and index.counts["RESERVE"]["ANY"] > 0
+        label = f"Chuyển {transfer_group_name(keep, has_reserves)} · {count}"
         if w.transfer_button.text() != label:
             w.transfer_button.setText(label)
             w.transfer_button.setAccessibleName(label)

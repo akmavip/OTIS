@@ -317,7 +317,10 @@ class TransferPlanDialog(QDialog):
         self.selection_box = QComboBox()
         self.selection_box.setAccessibleName("Nhóm ảnh cần chuyển")
         self.selection_box.addItem("Ảnh đạt (KEEP)", True)
-        self.selection_box.addItem("Ảnh bỏ (REJECT)", False)
+        from .review_filters import primary_reason, transfer_group_name
+        has_reserves = any(primary_reason(row) == "KEEP_BUDGET_RESERVE" for row in self.records)
+        self.reject_label = transfer_group_name(False, has_reserves)
+        self.selection_box.addItem(f"{self.reject_label.capitalize()} (REJECT)", False)
         if settings is not None and getattr(settings, "transfer_target", "KEEP") == "REJECT":
             self.selection_box.setCurrentIndex(1)
         form.addWidget(QLabel("Ảnh cần chuyển"), 1, 0)
@@ -440,7 +443,7 @@ class TransferPlanDialog(QDialog):
 
     def _target_changed(self, *_args):
         keep = self.selection_box.currentData()
-        self.target_label = "ảnh đạt" if keep else "ảnh bỏ"
+        self.target_label = "ảnh đạt" if keep else self.reject_label
         selection_error = None
         try:
             if keep is True and self.keep_excluded_keys:

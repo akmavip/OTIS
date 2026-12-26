@@ -103,3 +103,7 @@
 ## 2026-12-27 05:40 +07 — Q3
 
 - Sau Q2 51a1367. [Phase 2](PHASE-2.md) tách Dự phòng trên thẻ phiên đang mở, nhãn gộp rõ khi chỉ có metadata, không đổi DB. 4 test qua, replay 0 diff. Q4 sẽ sửa nhãn chuyển REJECT gồm cả Dự phòng. GUI_PENDING_OWNER, NO_BUILD.
+
+## 2026-12-27 05:42 +07 — Q4
+
+- Sau Q3 b7b34b9. [Phase 2](PHASE-2.md) ghi nhãn chuyển Bỏ và Dự phòng, đối chiếu đủ 338 ID và 172 Đạt, không chuyển file. 2 test qua, fit 0 diff. GUI_PENDING_OWNER, NO_BUILD.

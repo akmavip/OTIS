@@ -242,3 +242,9 @@ Q2 sửa riêng phép so và thêm pending_profile vào snapshot QA. test_picker
 - Q4 CONDITIONAL nhãn chuyển. Đọc PJ mode=ro qua select_export_records, keep=False cho 338 gồm 98 REJECT và 240 RESERVE, keep=True đúng 172 KEEP. Không COPY, không thay đổi tập chọn hoặc journal.
 
 Q3 thẻ active lấy từ index, gỡ biến đếm review thừa không còn caller, footer thêm dự phòng. Thẻ chưa mở, danh sách lịch sử và thông báo chỉ có metadata gộp ghi “Bỏ + dự phòng”. history_dialog.py chuyển mixed sang LF. Q3after.json qua 4 test trong 1,17 giây gồm tests/test_history_counts.py, test_snapshot_optional_elapsed_and_folder_pd08 và test_notification_snapshot_migration_and_same_run_history. fitQ3 trùng byte T2, chưa nghiệm thu GUI.
+
+### Q4 — G1 nhãn phạm vi chuyển ảnh
+
+- EDIT desktop/transfer_dialog.TransferPlanDialog.__init__ và _target_changed, otis_actions._refresh_gates, review_filters và tests/test_history_counts.py. REJECT gộp cả Dự phòng theo select_export_records đã xác minh trên PJ. Ghi đúng nhóm trong lựa chọn, tiêu đề, xem trước và xác nhận khi có Dự phòng. Không thay đổi bool, thứ tự, đường dẫn, đích, giữ nguyên tập file và guard. READ_ONLY COPY/journal và model. Kiểm nhãn âm/dương, test giữ nguyên tập chọn và chạy lại đối chiếu PJ không chuyển ảnh. Nếu chỉ có nhãn legacy, vẫn dùng nhãn cũ khi không có dự phòng.
+
+Q4after.json, 2 test qua trong 1,03 giây với test_transfer_names_both_groups_only_when_included và test_tag_exclusion_export_exact_ids_and_revalidation. Đọc PJ mode=ro sau sửa đối chiếu từng ID, nhãn “ảnh đạt” với đúng 172 và “ảnh bỏ và dự phòng” với đúng 338. fitQ4 trùng byte T2. transfer_dialog.py chuyển mixed sang LF, diff bỏ qua EOL chỉ 5 dòng thêm và 2 dòng gỡ. Không chạm thao tác COPY. Cần chủ xem hộp thoại thật.

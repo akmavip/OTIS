@@ -305,6 +305,12 @@ def eligible_keep_ids(index, excluded_keys):
                      if entry.category == "KEEP" and not keep_excluded(entry, asset_id, excluded))
 
 
+def transfer_group_name(keep, has_reserves):
+    if keep:
+        return "ảnh đạt"
+    return "ảnh bỏ và dự phòng" if has_reserves else "ảnh bỏ"
+
+
 def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=None):
     """Never use gallery visibility or modify a persisted decision."""
     selected = [r for r in records if record_outcome(r) is keep]
