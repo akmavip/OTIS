@@ -838,12 +838,15 @@ def finish_fit(records, candidates, summary, settings, rank, touched, start, sho
     if options.get("fit_mode") == "range":
         coverage = options["version"] == 9 and settings.decision_policy.get("context_review_version") == 1
         range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel,
-                                coverage=coverage)
+                                coverage=settings if coverage else None)
+        if range_fit["range_table_restored"]:
+            summary["table_kept"] = summary.get("table_kept", 0) + range_fit["range_table_restored"]
+            summary["range_table_restored"] = range_fit["range_table_restored"]
         stats.update(range_fit)
     fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode") in ("percent", "count") else None
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
     if range_fit:
-        keep_after += range_fit["range_added_reject"]
+        keep_after += range_fit["range_added_reject"] + range_fit["range_table_restored"]
     limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
     summary.update(fit_ms=round((perf_counter() - fit_start) * 1000, 2),
                    keep_after=keep_after, limit=limit, over_ceiling=keep_after > limit,
@@ -969,7 +972,7 @@ RANGE_PROMOTABLE = frozenset({"SAME_MOMENT", "SHOOT_CONTEXT_REDUNDANT", "DUPLICA
                               "CONFIRMED_DUPLICATE", "COMPACT_SHOOT"})
 
 
-def _hard_range(candidates, records, total, options, ranked, mark, should_cancel, *, coverage=False):
+def _hard_range(candidates, records, total, options, ranked, mark, should_cancel, *, coverage=None):
     """Owner 2026-12-25: the 25-30% target is HARD when enabled.
 
     Excess keeps move to reserve down to floor(max% * total); a shortage is
@@ -1017,13 +1020,20 @@ def _hard_range(candidates, records, total, options, ranked, mark, should_cancel
                                               old.get("series_id"), old.get("pose_id"))
             keep -= 1
             delta["range_removed"] += 1
-        if coverage and delta["range_removed"]:
+        if coverage is not None and delta["range_removed"]:
+            from ..analysis import blur_threshold
             from .range_coverage import exchanges
-            for donor, restored in exchanges(candidates, records, order, should_cancel):
+            limit = blur_threshold(coverage.blur_sensitivity)
+            for donor, restored in exchanges(candidates, records, order, should_cancel, limit):
                 marker(donor).update(role="reserve", cause="RANGE", signal="OVER")
-                marker(restored).update(role="keep", cause=None, signal=None)
                 keeps[series_of(donor)] -= 1
-                keeps[series_of(restored)] += 1
+                if KEY6 in restored.quality_evidence:
+                    marker(restored).update(role="keep", cause=None, signal=None)
+                    keeps[series_of(restored)] += 1
+                else:
+                    restored.quality_evidence[KEY6] = mark("table", "RANGE", "CLEAR_GROUP")
+                    delta["range_table_restored"] += 1
+                    delta["range_removed"] += 1
             series_lost = sum(n == 0 for n in keeps.values())
     elif keep < lo:
         for tier_name in (*FIT_ADD_TIERS, None):
@@ -1070,6 +1080,7 @@ def _hard_range(candidates, records, total, options, ranked, mark, should_cancel
                 delta["range_added"] += 1
                 delta["range_added_reject"] += 1
     return dict(range_added=delta["range_added"], range_removed=delta["range_removed"],
+                range_table_restored=delta["range_table_restored"],
                 range_added_reject=delta["range_added_reject"],
                 range_series_lost=series_lost, range_table_lost=table_lost,
                 range_lo=lo, range_hi=hi,

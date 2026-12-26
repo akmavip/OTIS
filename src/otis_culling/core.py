@@ -311,6 +311,11 @@ def _table_coverage_disposition(action, reason, decision, quality):
     marker = quality.get("table_coverage")
     if isinstance(marker, dict) and marker.get("version") == 1:
         role = marker.get("role")
+        fit = quality.get("keep_budget_v6") or {}
+        if (role == "member" and profile.get("context_review_version") == 1 and reason == "BLUR"
+                and fit.get("version") == 9 and fit.get("role") == "table" and fit.get("signal") == "CLEAR_GROUP"
+                and quality["policy_result"].get("context_review") == ["BLUR"]):
+            return "keep", "TABLE_COVERAGE_CLEAR_GROUP"
         if role == "rescued" and reason in {"EYES_CLOSED", "BLUR", "EDGE_INTRUDER"}:
             return "review", "TABLE_COVERAGE_REVIEW"
         if role == "guest_edge" and reason == "EDGE_INTRUDER":

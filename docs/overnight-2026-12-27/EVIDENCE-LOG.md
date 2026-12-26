@@ -43,3 +43,7 @@
 ## 2026-12-27 03:22 +07 — C1, đổi suất RANGE
 
 - B1 `7f29540`. [Mô phỏng C1]([private-table-removed]) phục hồi A084/518, A140/430 sang Dự phòng, giữ A142/431. 172 Đạt, 41 series trống (+1), 55/57 neo SAME_MOMENT còn Dự phòng. 7 test qua. Bàn 16/26 trước kiểm chi tiết. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 03:27 +07 — T2, giới hạn đổi suất bàn
+
+- Sau C1 `b2c0cc6`. [Kết quả](PHASE-2.md) và [diff]([private-table-removed]). Loại T1 21/26 vì mất năm khung quan trọng. T2 17/26, thiếu 7. Giữ A565/569 Duyệt, A572 lấy suất A238, A239 Đạt. 172/240/66/98, Duyệt 11,46%, 42 series trống. 10 test qua sau sửa lỗi bố trí test. Chưa fresh. Tiếp theo kiểm JSONL và Clearcut. NO_BUILD, GUI_PENDING_OWNER.
