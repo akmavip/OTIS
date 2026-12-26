@@ -5,10 +5,10 @@ import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 
@@ -27,6 +27,8 @@ QPushButton:focus, QLineEdit:focus {border:2px solid #dcb76a;}
 
 
 class GeneralSettingsDialog(QDialog):
+    report_ready = Signal(str)
+
     def __init__(self, window):
         super().__init__(window)
         self.review = window
@@ -54,15 +56,21 @@ class GeneralSettingsDialog(QDialog):
         self.auto_performance = QCheckBox('Tối ưu hiệu năng tự động')
         self.auto_performance.setObjectName('gsAutoPerformance')
         self.auto_performance.setStyleSheet('color:#e8e7e2;')
-        self.auto_performance.setToolTip('Tự chọn số worker theo CPU, RAM và kích thước ảnh; áp dụng cho lần lọc mới R3.')
+        self.auto_performance.setToolTip('Tự chọn số ảnh xử lý cùng lúc theo CPU, RAM và kích thước ảnh cho lượt lọc mới.')
         layout.addWidget(self.auto_performance)
         # v11.20 T6: max-resources opt-in, default off, only under auto.
-        self.max_resources = QCheckBox('Dùng tối đa tài nguyên (máy sẽ chậm khi làm việc khác)')
+        self.max_resources = QCheckBox('Tăng tốc lọc ảnh (mục tiêu khoảng 70% CPU)')
         self.max_resources.setObjectName('gsMaxResources')
         self.max_resources.setStyleSheet('color:#e8e7e2;')
-        self.max_resources.setToolTip('Dùng gần hết CPU/RAM cho lần lọc để nhanh nhất; chỉ có tác dụng khi bật tối ưu hiệu năng tự động.')
+        self.max_resources.setToolTip('Khi tự động tối ưu, OTIS điều chỉnh số ảnh xử lý cùng lúc theo CPU toàn máy, RAM trống và tốc độ thực tế. Mức 70% có thể dao động.')
         layout.addWidget(self.max_resources)
         self.auto_performance.toggled.connect(self.max_resources.setEnabled)
+        self.report_button = QPushButton("Tạo và mở nhật ký lọc ảnh…")
+        self.report_button.setAutoDefault(False)
+        self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
+        self.report_button.clicked.connect(self._choose_report)
+        self.report_ready.connect(self._show_report)
+        layout.addWidget(self.report_button)
         row = QHBoxLayout()
         layout.addLayout(row)
         for caption, name, slot in (
@@ -94,6 +102,64 @@ class GeneralSettingsDialog(QDialog):
         window.grid.displayModeChanged.connect(self._gallery_mode_changed)
         window.thumb_slider.valueChanged.connect(self._gallery_width_changed)
         window.thumb_slider.sliderReleased.connect(lambda: self._gallery_width_changed(window.thumb_slider.value()))
+
+    def _choose_report(self):
+        from datetime import datetime
+        from ..diagnostics.readable_log import export_report
+
+        if self.review._active_workers():
+            self.notice.setText("Hãy đợi tác vụ hoàn tất hoặc dừng lọc trước khi tạo nhật ký.")
+            self.notice.show()
+            return
+        folder = self.review.session_store.root / "diagnostics"
+        try:
+            traces = sorted(((p.stat().st_mtime, p) for p in folder.glob("v9-*.jsonl")
+                             if p.is_file() and not p.is_symlink()), reverse=True)
+        except OSError:
+            self.notice.setText("Không đọc được thư mục nhật ký. Hãy kiểm tra quyền truy cập.")
+            self.notice.show()
+            return
+        if not traces:
+            self.notice.setText("Chưa có nhật ký lọc ảnh trên máy này.")
+            self.notice.show()
+            return
+        choices = {}
+        for modified, path in traces:
+            kind = "Lọc lại" if path.name.startswith("v9-refilter-") else "Phân tích"
+            when = datetime.fromtimestamp(modified).strftime("%d/%m/%Y %H:%M:%S")
+            choices[f"{when} · {kind} · {path.stem[-10:]}"] = path
+        selected, ok = QInputDialog.getItem(self, "Nhật ký lọc ảnh", "Chọn lượt theo giờ cập nhật gần nhất",
+                                             list(choices), 0, False)
+        if not ok:
+            return
+        path = choices[selected]
+        # Names come only from the loaded gallery, keyed by exact source-scoped asset ID.
+        names = {r.asset.asset_id: r.asset.path.name for r in self.review.model.analyses}
+        self.report_button.setEnabled(False)
+        self.notice.setText("Đang tạo bản tiếng Việt từ nhật ký đã có…")
+        self.notice.show()
+
+        def convert():
+            try:
+                result = str(export_report(path, names))
+            except (OSError, ValueError):
+                result = ""
+            try:
+                self.report_ready.emit(result)
+            except RuntimeError:
+                pass  # Window already closed.
+
+        QThreadPool.globalInstance().start(convert)
+
+    def _show_report(self, path):
+        self.report_button.setEnabled(True)
+        if path:
+            self.notice.setText("Đã lưu nhật ký tại " + path)
+            if self.isVisible():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        else:
+            self.notice.setText("Không tạo được nhật ký. Kiểm tra dung lượng và quyền ghi ổ đĩa.")
+        self.notice.show()
 
     def performance_auto(self):
         value=self.store.value("performance/auto",True)

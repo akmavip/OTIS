@@ -221,11 +221,15 @@ class PhotoListModel(QAbstractListModel):
                 rel.get("peer_id"), rel.get("representative_id"), plan.get("base"),
                 tuple(p.get("donor") for p in plan.get("assignments", ())))
 
-    def _category_rows(self):
+    def album_order(self):
+        """Gallery order before masks, including temporarily hidden variants."""
         if self._album_order is None:
             ordered, _ = review_order(self.analyses)
             self._album_order = [self._by_asset_id[r.asset.asset_id] for r in ordered]
-        return [i for i in self._album_order if self._accept(self.analyses[i])]
+        return self._album_order
+
+    def _category_rows(self):
+        return [i for i in self.album_order() if self._accept(self.analyses[i])]
 
     def _set_order(self):
         self._order_signatures = {r.asset.asset_id: self._signature(r) for r in self.analyses}

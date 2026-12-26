@@ -6,6 +6,27 @@ from ..core import disposition, policy_disposition, record_outcome
 from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 
 VARIANT_KEY = "tag/VARIANT"
+_VARIANT_PREFIX = "variant:"  # Session-only, never a public filter row.
+
+
+def variant_mask(current, variants, selected, *, included):
+    """Apply an inclusive album range without changing unrelated filters."""
+    variants = set(variants)
+    affected = variants.intersection(selected)
+    if not affected:
+        return frozenset(current)
+    hidden = variants if VARIANT_KEY in current else {
+        key.removeprefix(_VARIANT_PREFIX) for key in current if key.startswith(_VARIANT_PREFIX)
+    }
+    hidden = hidden - affected if included else hidden | affected
+    base = updated_filter_exclusions(current, VARIANT_KEY, True)
+    return base.union(_VARIANT_PREFIX + aid for aid in hidden)
+
+
+def variant_hidden(current, asset_id):
+    return VARIANT_KEY in current or _VARIANT_PREFIX + asset_id in current
+
+
 # v11.18 PD-02: variants are shown by default again (v11.2 had hidden them).
 DEFAULT_KEEP_EXCLUSIONS = frozenset()
 
@@ -16,7 +37,7 @@ def reset_keep_exclusions(current, *, preserve_variant=False):
     ``preserve_variant`` keeps the photographer's own variant choice.
     """
     if preserve_variant:
-        return frozenset({VARIANT_KEY}).intersection(current)
+        return frozenset(k for k in current if k == VARIANT_KEY or k.startswith(_VARIANT_PREFIX))
     return DEFAULT_KEEP_EXCLUSIONS
 
 
@@ -194,6 +215,8 @@ def indexed_photo(record):
     # Only membership changes: signs are used by the actual photo/card badges.
     if record.quality_evidence.get("burst_v3", {}).get("state") == "REVIEW":
         keys.add("tag/VARIANT")
+    if VARIANT_KEY in keys and category == "KEEP":
+        keys.add(_VARIANT_PREFIX + record.asset.asset_id)
     keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))
     return IndexedPhoto(category, frozenset(keys), frozenset(signs))
 
@@ -308,6 +331,8 @@ def unified_filter_choices(index, category, excluded_keys=(), selected_key="ANY"
 def updated_filter_exclusions(excluded_keys, key, included):
     """An explicit checkbox assignment, not a toggle inferred from stale state."""
     keys = set(excluded_keys) - {"ANY"}
+    if key == VARIANT_KEY:
+        keys = {k for k in keys if not k.startswith(_VARIANT_PREFIX)}
     if key != "ANY":
         if included:
             keys.discard(key)

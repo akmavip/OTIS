@@ -501,9 +501,14 @@ class AnalysisWorker(QThread):
                     self._completed_results = None
                     self._failure_message = f"ANALYSIS_WORKER_FAILED:{type(exc).__name__}:{exc}"
                 finally:
+                    # Do not persist raw exception messages, which may contain private paths.
+                    problem = (self._failure_message or "").partition(":")[0]
+                    if problem not in {"MODEL_HEALTH_BLOCKED", "MODEL_RUNTIME_FAILED", "MODEL_CLOSE_FAILED",
+                                       "ANALYSIS_WORKER_FAILED", "SOURCE_CHANGED_DURING_ANALYSIS"}:
+                        problem = "OTHER" if problem else None
                     timing.mark("ANALYSIS_END", trace_id=self.trace_id,
-                                generation=self.run_generation,
-                                success=self._completed_results is not None)
+                                generation=self.run_generation, problem=problem,
+                                cancelled=self._cancel_requested(), success=self._completed_results is not None)
                     if trace is not None:
                         trace.resource_sample("END")
                         trace.summary()
@@ -1215,7 +1220,15 @@ class MainWindow(QMainWindow):
             return self.mode.currentIndex() == 1
         return self.settings.source_mode == "RAW_ONLY"
 
+    def _saved_jpg_only(self):
+        """Permit a saved-session refilter, never a new JPG scan."""
+        return (self.launch_workflow_version >= 3 and self._history_active and self.analysis_finished
+                and self._active_catalog_run_id is not None and self.settings.source_mode == "JPG_PLUS_RAW"
+                and self._selected_source_roots() == (None, None))
+
     def _selected_source_matches_run(self):
+        if self._saved_jpg_only():
+            return True
         if self._picking_raw_only():
             return (self.settings.source_mode == "RAW_ONLY"
                     and self._selected_raw == self._active_source_folder())
@@ -1235,6 +1248,9 @@ class MainWindow(QMainWindow):
         return raw is not None if self._picking_raw_only() else jpg is not None
 
     def _select_active_source(self, path):
+        # Temporarily bypass v11.18 folder inference, even in mixed JPG/RAW folders.
+        if self.launch_workflow_version >= 3:
+            return self.set_raw_folder(path)
         note = self._match_mode_to_folder(path)
         if self._picking_raw_only():
             self.set_raw_folder(path)
@@ -1372,7 +1388,7 @@ class MainWindow(QMainWindow):
 
     def set_source_folder(self, folder: Path):
         if self.launch_workflow_version >= 3:
-            return self._confirm_source(folder, "JPG")
+            return self._confirm_source(folder, "RAW")
         if self._analysis_worker is not None and self._analysis_worker.isRunning():
             self.status_label.setText("Không thể thay nguồn khi đang phân tích ảnh.")
             return
@@ -2024,7 +2040,8 @@ class MainWindow(QMainWindow):
             scan_failed = {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(self._scan_diagnostics)
             self.status_label.setText(
                 "Không đọc được ảnh nguồn. Hãy kiểm tra quyền truy cập và thử lại."
-                if scan_failed else "Không tìm thấy ảnh trong nguồn đã chọn. Có thể thử lại."
+                if scan_failed else "Không tìm thấy ảnh RAW. Hãy chọn thư mục có ảnh RAW."
+                if self.settings.source_mode == "RAW_ONLY" else "Không tìm thấy ảnh trong nguồn đã chọn. Có thể thử lại."
             )
             return
         from .culling.scenes import resolve_manual_choices
@@ -2068,6 +2085,7 @@ class MainWindow(QMainWindow):
             self.live_progress.phase(RunPhase.FAILED)
             self._show_progress()
             self.live_lanes.hide()
+            timing.ui_checkpoint(self._analysis_worker, "SESSION_SAVE_FAILED", error=type(exc).__name__)
             self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
             if hasattr(self, "profiles"):
                 self.profiles.finish_running_policy()
@@ -2933,7 +2951,8 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(progress_value(0.))
         self.phase_label.setText("Chọn ảnh nguồn")
         self.live_lanes.setVisible(False)
-        self.status_label.setText("Chọn thư mục JPG/RAW hoặc mở lịch sử để tiếp tục.")
+        self.status_label.setText("Chọn thư mục RAW hoặc mở lịch sử để tiếp tục." if self.launch_workflow_version >= 3
+                                  else "Chọn thư mục JPG/RAW hoặc mở lịch sử để tiếp tục.")
         self._refresh_counters()
         return True
 
@@ -3008,15 +3027,13 @@ class MainWindow(QMainWindow):
         self.settings = saved_settings or replace(self.settings, source_mode=entry.source_mode, workflow_version=2,
                                                    decision_policy=None)
         if self.launch_workflow_version >= 3:
-            if entry.source_mode == "RAW_ONLY":
-                self._selected_jpg = None
-                self._selected_raw = entry.raw_root or entry.source_root
-            else:
-                self._selected_jpg, self._selected_raw = entry.source_root, entry.raw_root
+            # Preserve the open catalog roots for review, refilter and transfer.
+            # Do not arm a new scan from an old JPG session.
+            self._selected_jpg = None
+            self._selected_raw = (entry.raw_root or entry.source_root) if entry.source_mode == "RAW_ONLY" else None
         blocked = self.mode.blockSignals(True)
         try:
-            separate = self.launch_workflow_version >= 3 and entry.raw_root and entry.source_root
-            self.mode.setCurrentIndex(1 if entry.source_mode == "RAW_ONLY" else 2 if separate else 0)
+            self.mode.setCurrentIndex(1 if self.launch_workflow_version >= 3 or entry.source_mode == "RAW_ONLY" else 0)
         finally:
             self.mode.blockSignals(blocked)
         self._refresh_raw_source_label()
@@ -3038,7 +3055,7 @@ class MainWindow(QMainWindow):
                 self.progress_bar.setValue(progress_value(0.))
                 self.phase_label.setText("Chọn ảnh nguồn")
                 self._selection_changed()
-                self.status_label.setText("Phiên cũ chưa lưu ảnh. Bấm Phân tích để quét lại nguồn.")
+                self.status_label.setText("Phiên cũ chưa lưu ảnh. Chọn thư mục RAW để phân tích.")
                 return
             # Legacy catalog records predate durable per-photo snapshots.
             self.settings = replace(self.settings, workflow_version=2)
