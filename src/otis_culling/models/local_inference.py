@@ -1,7 +1,7 @@
 """Keep MediaPipe's WinINet metrics uploader local to this Windows process."""
 import socket
 import sys
-from threading import Lock
+from threading import Lock, Thread
 
 _lock = Lock()
 _endpoint = None
@@ -42,8 +42,29 @@ def _wininet_process_proxy(endpoint):
         api.InternetCloseHandle(handle)
 
 
+def _deny_requests(endpoint):
+    """Give WinINet a terminal response without a tunnel, logging or forwarding."""
+    response = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    while True:
+        try:
+            peer, _ = endpoint.accept()
+        except ConnectionAbortedError:
+            continue
+        except OSError:
+            return
+        with peer:
+            try:
+                peer.settimeout(.25)
+                # Drain at most one short chunk so Windows can deliver the
+                # refusal before closing. Never interpret client input.
+                peer.recv(512)
+                peer.sendall(response)
+            except OSError:
+                continue
+
+
 def restrict_metrics():
-    """Reserve an exclusive non-listening loopback port for the life of the process.
+    """Reserve an exclusive loopback endpoint for the life of the process.
 
     Applies to WinINet users in this process, not a general network sandbox.
     Let the model loader handle failures before constructing any Tasks.
@@ -58,6 +79,8 @@ def restrict_metrics():
         try:
             endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             endpoint.bind(("127.0.0.1", 0))
+            endpoint.listen(8)
+            Thread(target=_deny_requests, args=(endpoint,), name="otis-local-deny", daemon=True).start()
             _wininet_process_proxy("127.0.0.1:" + str(endpoint.getsockname()[1]))
         except BaseException:
             endpoint.close()

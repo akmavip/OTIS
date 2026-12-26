@@ -63,3 +63,7 @@
 ## 2026-12-27 04:09 +07 — PB 7006f98
 
 - [Phase 2](PHASE-2.md), [diff PB]([private-table-removed]). So PA 0/576 đổi trên 21 trường. FINALIZE 81,370 → 66,486 giây. Toàn lượt 602,296 → 568,609 giây có nhiễu trước SFace. Verify còn 54,705 giây. ABBA ảnh đen cho thấy WinINet chờ khoảng 2 giây/lỗi 12029. Tiếp theo thử từ chối 403 cục bộ. CODE_COMPLETE S1, TARGETED_LOGIC_PASS, NO_BUILD, GUI_PENDING_OWNER, REAL_RUN_OBSERVED offscreen, PERFORMANCE_OBSERVED một cặp.
+
+## 2026-12-27 04:11 +07 — S2
+
+- Sau 116fe9f. [Phase 2](PHASE-2.md) ghi 3 test qua và hai lượt dữ liệu giả có tổng 12 HttpResponse[403], 0 lỗi 12029. Chỉ listen tại loopback độc quyền, từ chối cố định, không chuyển tiếp. Replay 0 diff. NO_BUILD, GUI_PENDING_OWNER. PC đối chiếu PB.

@@ -1,4 +1,4 @@
-"""No network or real WinINet settings used here."""
+"""Loopback only. Never apply real WinINet settings."""
 import sys
 
 import pytest
@@ -24,9 +24,30 @@ def test_once_and_failure(monkeypatch):
         local.restrict_metrics()
         host, port = local._endpoint.getsockname()
         assert host == "127.0.0.1" and addresses == [f"{host}:{port}"]
-        assert not local._endpoint.getsockopt(local.socket.SOL_SOCKET, local.socket.SO_ACCEPTCONN)
+        assert local._endpoint.getsockopt(local.socket.SOL_SOCKET, local.socket.SO_EXCLUSIVEADDRUSE)
     finally:
         local._endpoint.close()
+
+
+def test_loopback_refuses_tunnels_and_survives_idle_client():
+    from socket import socket
+    from threading import Thread
+
+    with socket() as endpoint:
+        endpoint.bind(("127.0.0.1", 0))
+        endpoint.listen(8)
+        worker = Thread(target=local._deny_requests, args=(endpoint,), daemon=True)
+        worker.start()
+        with socket() as idle:
+            idle.connect(endpoint.getsockname())
+            for request in (b"CONNECT example.invalid:443 HTTP/1.1\r\n\r\n", b"garbage"):
+                with socket() as client:
+                    client.settimeout(2)
+                    client.connect(endpoint.getsockname())
+                    client.sendall(request)
+                    with client.makefile("rb") as stream:
+                        assert stream.read() == (b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n"
+                                                 b"Connection: close\r\n\r\n")
 
 
 def test_null_handle_never_changes_global_options(monkeypatch):
