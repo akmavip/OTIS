@@ -131,3 +131,9 @@
 ## 2026-12-27 06:26 +07 — Q8
 
 - Sau e7b6c8c, [Phase 2](PHASE-2.md), [đối chiếu Q8]([private-table-removed]). 9 test qua, v1 trùng T2, v2 chỉ đưa A332/A359 từ Bỏ sang Duyệt, dự kiến 68 Duyệt, bàn 17/26. PLAN_CONTRACT_ACK=v1.1 D001–D016, DEV_CANDIDATE mới sau commit này, GUI_PENDING_OWNER. Bản 42e6c9f giữ nguyên. Kiểm frozen PO trước báo cáo.
+
+## 2026-12-27 06:41 +07 — PO và checkpoint gửi Muse
+
+- [Phase 2, mục PO](PHASE-2.md) · [576 ảnh]([private-table-removed]). DEV_CANDIDATE 036014f, dist/dev-candidate-036014ff9895-31388-12160, SHA EXE [private-id]…[private-id]. BUILD_PASS DEV, không ký, không handoff. GUI_PENDING_OWNER. EXE gốc, model và nguồn ảnh giữ nguyên.
+- EXE 22/22 bước, 508,172 giây tới DONE_SHOWN, 35.666 dòng JSONL hợp lệ. 172 Đạt, 240 Dự phòng, 68 Duyệt, 96 Bỏ. So PN chỉ A332/A359 từ Bỏ sang Duyệt. So A1 có 62 ảnh đổi nhóm, 17 trong 77 mẫu. Bàn 17/26, thiếu 7, Duyệt 11,81%. 0/68 có đại diện trực tiếp Đạt, không có pose lặp trong Đạt để đổi thêm suất. Chưa đạt chất lượng toàn bộ.
+- PA→PG cùng cấu hình đo, −15,23% quan sát, 0 diff 576 × 21 trường. Thử spin và trả mặc định đều dưới 1%. Không tuyên bố chặn mọi egress. Dừng các hướng đã hết bằng chứng cải thiện an toàn, còn các điểm QC nêu tại PO. 08:00 là checkpoint báo cáo, tiếp nhận ngay evidence mới từ Muse trong phạm vi brief.
