@@ -1,0 +1,1 @@
+[Contract](../../../engineering-contract/00-START-HERE.md) PLAN_CONTRACT_ACK=v1.1 D001-D016 NO_BUILD. Owner approved KEEP highlight and tab-specific multi-selection actions, selected variants only. G0 v9/update fcc89a8 clean ahead 11. G1 impact and QA adjacent. G2 scoped edits. G3 focused checks. G4 skip. G5 owner. G6 no handoff.

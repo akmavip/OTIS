@@ -6,6 +6,48 @@ from ..core import disposition, policy_disposition, record_outcome
 from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
 
 VARIANT_KEY = "tag/VARIANT"
+
+BATCH_ACTIONS = {
+    "KEEP": ("reject", "variants"),
+    "REVIEW": ("keep", "reject"),
+    "REJECT": ("keep",),
+    "RESERVE": ("keep",),
+}
+
+
+class MaskHistory:
+    """Interleave temporary filter edits with catalog reviews without persisting filters."""
+
+    def __init__(self):
+        self.past = []
+        self.future = []
+
+    def record(self, before, after):
+        if before != after:
+            self.past.append((before, after))
+            self.future.clear()
+
+    def pending(self, undo):
+        stack = self.past if undo else self.future
+        return bool(stack and stack[-1] is not None)
+
+    def step(self, undo):
+        source, dest = (self.past, self.future) if undo else (self.future, self.past)
+        change = source.pop() if source else None
+        dest.append(change)
+        if change is not None:
+            return change[0 if undo else 1]
+
+    def review_committed(self, undo, redo):
+        if undo or redo:
+            if self.past or self.future:
+                self.step(undo)
+        else:
+            self.future.clear()
+            if self.past:
+                self.past.append(None)
+
+
 _VARIANT_PREFIX = "variant:"  # Session-only, never a public filter row.
 
 

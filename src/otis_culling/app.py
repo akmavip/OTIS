@@ -2299,8 +2299,10 @@ class MainWindow(QMainWindow):
         asset_ids = self._legacy_review_asset_ids()
         from .diagnostics.delivery_patch import fresh_run_active
         review_allowed=not fresh_run_active(self)
-        self.undo_button.setEnabled(review_allowed and self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids))
-        self.redo_button.setEnabled(review_allowed and self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids))
+        self.undo_button.setEnabled(review_allowed and (self.model.mask_history.pending(True) or
+            self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids)))
+        self.redo_button.setEnabled(review_allowed and (self.model.mask_history.pending(False) or
+            self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids)))
         self._shell_state.counts(total, kept, rejected, review)
         self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
 
@@ -2528,6 +2530,21 @@ class MainWindow(QMainWindow):
             if record is not None and record.asset.asset_id in selected_asset_ids:
                 selection.select(index, QItemSelectionModel.SelectionFlag.Select)
 
+    def apply_gallery_batch(self, category, action, ids):
+        from .desktop.review_filters import BATCH_ACTIONS, VARIANT_KEY
+        if (self.model.active_filter != category or action not in BATCH_ACTIONS.get(category, ())
+                or self._history_loading or self._close_pending or len(ids) < 2):
+            return
+        current = frozenset(r.asset.asset_id for i in self.grid.selectedIndexes()
+                            if (r := self.model.get(i)) is not None)
+        if current != ids:
+            return
+        if action == "variants":
+            if self.model.filter_index is not None and self.filter_controls._editable():
+                self.filter_controls.apply_exclusion(VARIANT_KEY, False, ids)
+        else:
+            self.bulk_set_selected(action == "keep")
+
     def bulk_set_selected(self, keep: bool) -> int:
         """One user action and one undo operation for all selected photos."""
         records = [self.model.get(index) for index in self.grid.selectedIndexes()]
@@ -2621,7 +2638,7 @@ class MainWindow(QMainWindow):
             return [(asset_id, after) for asset_id, before, after in changes]
         return self._commit_review(record_changes)
 
-    def _commit_review(self, operation, *, undo=False) -> int:
+    def _commit_review(self, operation, *, undo=False, redo=False) -> int:
         if self._history_loading or self._close_pending:
             return 0
         from .diagnostics.delivery_patch import fresh_run_active
@@ -2693,17 +2710,30 @@ class MainWindow(QMainWindow):
             if plans_changed:
                 current.face_evidence = snapshot.face_evidence
             self.grid.card_delegate.invalidate(asset_id)
+        self.model.mask_history.review_committed(undo, redo)
         self._refilter_preserving_selection(selected, changed=staged)
         self._refresh_counters()
         self.grid.viewport().update()
         return len(changes)
 
+    def _step_mask(self, undo):
+        from .diagnostics.delivery_patch import fresh_run_active
+        if not self.model.mask_history.pending(undo):
+            return False
+        if not (self._history_loading or self._close_pending or fresh_run_active(self)):
+            self.filter_controls._set_exclusions(self.model.mask_history.step(undo), replay=True)
+        return True
+
     def undo_review(self):
+        if self._step_mask(True):
+            return 1
         return self._commit_review(lambda: self.review_history.undo(
             run_id=self._active_catalog_run_id or "", legacy_asset_ids=self._legacy_review_asset_ids(),
         ), undo=True)
 
     def redo_review(self):
+        if self._step_mask(False):
+            return 1
         if self._history_loading or self._close_pending:
             return 0
         scope = dict(run_id=self._active_catalog_run_id or "", legacy_asset_ids=self._legacy_review_asset_ids())
@@ -2723,7 +2753,7 @@ class MainWindow(QMainWindow):
                 self._check_merge_pair_scope([self.model.find(key) for key in ids], expected)
             return self.review_history.redo(**scope)
 
-        return self._commit_review(operation)
+        return self._commit_review(operation, redo=True)
 
     def open_issue_evidence(self, asset_id: str, issue: str):
         record = self.model.find(asset_id)

@@ -362,6 +362,8 @@ def make_heading(window, layout):
         control.setToolTip(f"{control.accessibleName()} ({QKeySequence(sequence).toString()})")
         QShortcut(sequence, window, activated=control.click)
         heading.addWidget(control)
+    if QKeySequence("Ctrl+Y") not in QKeySequence.keyBindings(QKeySequence.StandardKey.Redo):
+        QShortcut(QKeySequence("Ctrl+Y"), window, activated=window.redo_button.click)
     from .merge_review import open_active_merge_review
     window.merge_button = action("Nhóm cần ghép (0)", lambda: open_active_merge_review(window), role="ghost")
     window.group_button = action("Nhóm trùng", window.open_group_review, glyph="layers", role="ghost")
@@ -645,24 +647,31 @@ class GalleryFilterControls(QObject):
         self.search.clear()
         self._set_exclusions(frozenset(), reset_view=True)
 
-    def _set_exclusions(self, keys, *, reset_view=False):
+    def _set_exclusions(self, keys, *, reset_view=False, replay=False):
         w = self.window
-        if not self._editable():
+        if not replay and not self._editable():
             w._refresh_issue_counts()
             return
         changed = keys != w.model.excluded_keep_keys
+        if changed and not replay:
+            w.model.mask_history.record(w.model.excluded_keep_keys, keys)
         w.model.set_excluded_keep_keys(keys)
         # A mask action returns to the full eligible set, not a hidden positive view.
-        if (changed or reset_view) and w.model.issue_filter != "ANY":
+        if w.model.active_filter == "KEEP" and (changed or reset_view) and w.model.issue_filter != "ANY":
             w.set_issue_filter("ANY")
         w._refresh_issue_counts()
         w.otis_actions._refresh_outcomes()
         w.otis_actions._refresh_gates()
 
+        if changed:
+            w._refresh_counters()
+
     def _toggle_exclusion(self, key, included):
+        self.apply_exclusion(key, included, self.scope.currentData())
+
+    def apply_exclusion(self, key, included, scope):
         from .review_filters import scoped_mask, updated_filter_exclusions
         model = self.window.model
-        scope = self.scope.currentData()
         if scope is None:
             keys = updated_filter_exclusions(model.excluded_keep_keys, key, included)
         else:
@@ -848,6 +857,7 @@ def make_gallery(window, layout):
     window.grid = PhotoGrid(window.model)
     window.grid.set_show_results(False)
     window.grid.keepRequested.connect(window.toggle_keep)
+    window.grid.batchRequested.connect(window.apply_gallery_batch)
     window.grid.keep_only_keyboard = window.launch_workflow_version >= 3
     window.grid.keepOnlyRequested.connect(lambda key: window.set_manual_choice(key, True, single=True))
     window.grid.rejectOnlyRequested.connect(lambda key: window.set_manual_choice(key, False, single=True))

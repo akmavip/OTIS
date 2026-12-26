@@ -19,7 +19,7 @@ from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
 from .desktop.review_filters import (
-    DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, keep_excluded, matches, reset_keep_exclusions,
+    BATCH_ACTIONS, MaskHistory, VARIANT_KEY, DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, keep_excluded, matches, reset_keep_exclusions,
 )
 from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
@@ -82,6 +82,7 @@ class PhotoListModel(QAbstractListModel):
         self._by_asset_id: dict[str, int] = {}
         self.active_filter = "ALL"
         self.issue_filter = "ANY"
+        self.mask_history = MaskHistory()
         self.excluded_keep_keys = DEFAULT_KEEP_EXCLUSIONS if strict_categories else frozenset()
         self.context_ids = set()
         self._has_links = False
@@ -137,6 +138,7 @@ class PhotoListModel(QAbstractListModel):
                 preserve_variant=False):
         self.beginResetModel()
         if self.filter_index is not None and (reset_exclusions or (reset_filters and not records)):
+            self.mask_history = MaskHistory()
             self.excluded_keep_keys = reset_keep_exclusions(
                 self.excluded_keep_keys, preserve_variant=preserve_variant,
             )
@@ -613,6 +615,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                            and owner._hover_row == index.row()))
             focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
             selected = bool(option.state & QStyle.StateFlag.State_Selected)
+            marked = selected and not list_mode and index.model().active_filter == "KEEP"
+            if marked and target is not None:
+                painter.fillRect(target, QColor(0, 0, 0, 38))
             # Source-fidelity: outer border describes decision/review state,
             # not the first issue badge color. All issues keep their own badges.
             outcome = displayed_outcome(item)
@@ -645,7 +650,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QPen(QColor(colors.get(border_type,"#3c414c")), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
             if selected:
-                painter.setPen(QPen(QColor("#f0d79d"), 2))
+                painter.setPen(QPen(QColor("#ffcf59" if marked else "#f0d79d"), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(3, 3, -3, -3), 7, 7)
             if focused:
                 focus_color = "#FFD740" if high_contrast else "#55C5FF"
@@ -705,11 +710,19 @@ class PhotoCardDelegate(QStyledItemDelegate):
             if list_mode:
                 self._paint_list_labels(painter, option.rect, item, selected, hovered or focused, high_contrast)
 
+            if marked:
+                painter.save()
+                painter.setBrush(QColor("#ffcf59"))
+                painter.setPen(QColor("#191710"))
+                painter.drawEllipse(QRectF(controls["select"]))
+                painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+                painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
+                painter.restore()
             if hovered or focused:
                 painter.setBrush(QColor("#13161b"))
                 painter.setPen(QColor("#dce3ea"))
                 chooser = controls["select"]
-                if not list_mode:
+                if not list_mode and not marked:
                     painter.drawEllipse(QRectF(chooser))
                     if selected:
                         painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
@@ -814,10 +827,21 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
 
 
+class PhotoMenu(QMenu):
+    def initStyleOption(self, option, action):
+        super().initStyleOption(option, action)
+        color = {"keep": "#83e4b1", "reject": "#ff9999", "variants": "#ffffff"}.get(action.data())
+        if color and action.isEnabled():
+            from PySide6.QtGui import QPalette
+            for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.HighlightedText):
+                option.palette.setColor(role, QColor(color))
+
+
 class PhotoGrid(QListView):
     thumbnailNeeded = Signal(object)
     historyViewportPainted = Signal(int, object)
     displayModeChanged = Signal(str)
+    batchRequested = Signal(str, str, object)
     keepRequested = Signal(str)
     keepOnlyRequested = Signal(str)
     rejectOnlyRequested = Signal(str)
@@ -1087,11 +1111,46 @@ class PhotoGrid(QListView):
                 return
         super().keyPressEvent(event)
 
+    def _context_target(self, target):
+        selection = self.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
+        if not selection.isSelected(target):
+            self.clearSelection()
+            selection.setCurrentIndex(target, flags.ClearAndSelect)
+        else:
+            selection.setCurrentIndex(target, flags.NoUpdate)
+
+    def _batch_menu(self, menu, index):
+        category = self.model().active_filter
+        if category not in BATCH_ACTIONS or not self.selectionModel().isSelected(index):
+            return False
+        ids = frozenset(self.model().get(i).asset.asset_id for i in self.selectedIndexes())
+        if len(ids) < 2:
+            return False
+        menu.setStyleSheet("QMenu::item:disabled {color:#ffcf59;}")
+        header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
+        header.setEnabled(False)
+        menu.addSeparator()
+        labels = {"keep": "Giữ ảnh", "reject": "Bỏ ảnh", "variants": "Tắt biến thể khác"}
+        for key in BATCH_ACTIONS[category]:
+            if key == "variants" and self.model().filter_index is None:
+                continue
+            action = menu.addAction(labels[key])
+            action.setData(key)
+            if key == "variants":
+                photos = self.model().filter_index.photos
+                action.setEnabled(any(aid in photos and VARIANT_KEY in photos[aid].keys for aid in ids))
+            action.triggered.connect(
+                lambda checked=False, value=key: self.batchRequested.emit(category, value, ids))
+        return True
+
     def contextMenuEvent(self, event):
         if event.reason() == QContextMenuEvent.Reason.Mouse:
             target = self.indexAt(event.pos())
             if target.isValid():
-                self.selectionModel().setCurrentIndex(target, QItemSelectionModel.SelectionFlag.NoUpdate)
+                self._context_target(target)
+            else:
+                return
         if self._show_card_keyboard_menu():
             event.accept()
             return
@@ -1104,7 +1163,7 @@ class PhotoGrid(QListView):
             return False
         menu = self.findChild(QMenu, "photoKeyboardMenu")
         if menu is None:
-            menu = QMenu("Thao tác với ảnh", self)
+            menu = PhotoMenu("Thao tác với ảnh", self)
             menu.setObjectName("photoKeyboardMenu")
         elif menu.isVisible():
             return True
@@ -1112,6 +1171,10 @@ class PhotoGrid(QListView):
             menu.clear()
 
         asset_id = record.asset.asset_id
+        menu.setStyleSheet("")
+        if self._batch_menu(menu, index):
+            menu.popup(self.viewport().mapToGlobal(self.visualRect(index).center()))
+            return True
         menu.addAction("Mở ảnh").triggered.connect(lambda: self.openRequested.emit(asset_id))
         pending = record.status == "PENDING" and record.decision.override is None
         keep_label = "Bỏ ảnh" if displayed_outcome(record) is True else "Giữ ảnh"
@@ -1205,6 +1268,12 @@ class PhotoGrid(QListView):
 
     def mousePressEvent(self, event):
         self._pressed_action = None
+        if event.button() == Qt.MouseButton.RightButton:
+            target = self.indexAt(event.position().toPoint())
+            if target.isValid():
+                self._context_target(target)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             index = self.indexAt(event.position().toPoint())
             action = self._hit_card_action(index, event.position().toPoint())
@@ -1242,7 +1311,8 @@ class PhotoGrid(QListView):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
-            self._pending_context_menu(event.position().toPoint())
+            if len(self.selectedIndexes()) <= 1:
+                self._pending_context_menu(event.position().toPoint())
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._pressed_action:

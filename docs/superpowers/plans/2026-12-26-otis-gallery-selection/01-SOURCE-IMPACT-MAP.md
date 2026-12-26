@@ -1,0 +1,1 @@
+src/otis_culling/photo_grid.py selection painting, mouse and menu -> desktop/otis_shell.py GalleryFilterControls -> desktop/review_filters.py scoped_mask, session undo -> app.py bulk_set_selected and review navigation. Preserve single menu, export scope, catalog, sources, cache, logs, models and decisions. tests/unit/test_gallery_selection.py deterministic checks.
