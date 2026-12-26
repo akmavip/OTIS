@@ -51,3 +51,7 @@
 ## 2026-12-27 03:44 +07 — L1, tiếp tục từ 14d8342 sạch
 
 - [Phase 2](PHASE-2.md) ghi tái hiện JSONL 8.000 dòng và sửa hai writer dùng chung khóa. 4 test qua, replay không đổi 576/576 so T2. Bàn 17/26, Duyệt 66/576 còn mở. NO_BUILD, GUI_PENDING_OWNER. Probe giả đã chặn CONNECT tại loopback, tiếp theo áp dụng cho Task.
+
+## 2026-12-27 03:45 +07 — P1, hạn chế Clearcut
+
+- Sau L1 `88e8de4`. [Phase 2](PHASE-2.md) ghi probe ảnh đen bắt CONNECT ở loopback, phiên bản sản phẩm có 3 lỗi kết nối 12029, không thấy peer TCP. Giới hạn WinINet theo tiến trình Windows, không chứng nhận offline tuyệt đối. 2 test qua, replay khớp T2 từng byte. NO_BUILD, GUI_PENDING_OWNER. A/B mới chỉ khác thay đổi hiệu năng, không dùng A1 để kết luận tốc độ.

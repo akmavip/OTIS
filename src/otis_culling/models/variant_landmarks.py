@@ -84,6 +84,8 @@ class VariantAnalyzer:
                     return
                 weights.append(data)
             pose, hand = weights
+            from .local_inference import restrict_metrics
+            restrict_metrics()
             import mediapipe as mp
             self.mp = mp
             vision = mp.tasks.vision
