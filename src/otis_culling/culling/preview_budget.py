@@ -215,8 +215,8 @@ class PreviewBudget:
         indices = tuple(i for i, r in enumerate(rows) if id(r) in ids)
         self.base = (fit_settings(settings), tuple(map(detached, rows)), indices, summary.copy(), rank)
 
-    def bind(self, rows, generation):
-        if self.binding is not None:
+    def bind(self, rows, generation, *, preserve_quantity=False):
+        if self.binding is not None and not (preserve_quantity and self.binding[0] == generation):
             # A committed model was just published. Its input revision has
             # changed, so discard the pre-commit checkpoint and prior drafts.
             self.quantity = self.quantity.published()

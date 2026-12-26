@@ -1111,6 +1111,34 @@ class ProfileEditor(QDialog):
         dialog.resize(680, 620)
         dialog.exec()
 
+    def _verified_draft(self, settings, updated, proof, cache, metrics):
+        from .reclassification_worker import ReclassificationWorker
+        from ..diagnostics.delivery_patch import fresh_cache_path, saved_fresh_token
+        from ..culling.preview_budget import evidence_stamp
+        win = self.win
+        def identity():
+            return (win._active_catalog_run_id, win._live_generation, win.source_folder, win.raw_folder,
+                    replace(win.settings), {r.asset.asset_id: r.decision.revision for r in win.model.analyses})
+
+        expected = identity()
+        if (win._history_loading or win._active_workers()
+                or win.task_manager.conflicts_read((win.source_folder, win.raw_folder))
+                or cache is not win._budget_preview or cache.run_id != expected[0]):
+            raise ValueError("Phiên đang thay đổi. Hãy bấm Thử lại.")
+        path = fresh_cache_path(win.session_store.root, saved_fresh_token(win.model.analyses))
+        worker = ReclassificationWorker(win.model.analyses, settings=settings, parent=win,
+                                        require_current_evidence=True, identity_cache_path=path,
+                                        source_scope=win._source_family_scope())
+        worker.preview_generation = win._live_generation
+        worker.preview_metrics = metrics
+        worker.apply_request = (cache, proof, updated)
+        _, checked = win._run_evidence_validation(worker)
+        if (identity() != expected or cache is not win._budget_preview
+                or win.task_manager.conflicts_read((win.source_folder, win.raw_folder))
+                or (checked is not None and evidence_stamp(path) != cache.evidence_stamp)):
+            raise ValueError("Phiên hoặc dữ liệu phân tích đã thay đổi. Hãy bấm Thử lại.")
+        return checked
+
     def preview(self):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
@@ -1177,19 +1205,54 @@ class ProfileEditor(QDialog):
         row.addWidget(button("Áp dụng cho phiên này", dialog.accept))
         dialog.resize(720, 520)
         fast = trace.data["hit"]
+        cache = getattr(self.win, "_budget_preview", None)
+        proof = None
         if fast:
-            layout.insertWidget(1, QLabel("Xem nhanh · Khi áp dụng, OTIS sẽ xác minh nguồn và đối chiếu từng ảnh."))
-        trace.data.update(kept=counts["keep"], changed=len(changes))
+            from ..workflows.verified_apply import start_proof
+            from PySide6.QtCore import QTimer
+            proof = start_proof(cache, settings, self.win.model.analyses)
+            status = QLabel("Khi áp dụng, OTIS sẽ kiểm tra lại từng ảnh.")
+            layout.insertWidget(1, status)
+            if proof is not None:
+                messages = {"pending": "Đang kiểm tra ảnh nguồn · Các tệp đang kiểm tra tạm thời chỉ đọc.",
+                            "ready": "Đã kiểm tra nguồn · Tệp tạm thời chỉ đọc tối đa 30 giây khi chờ áp dụng.",
+                            "expired": "Đã hết thời gian chờ. OTIS sẽ kiểm tra lại khi áp dụng.",
+                            "closed": "OTIS sẽ kiểm tra lại đầy đủ khi áp dụng."}
+                timer = QTimer(dialog)
+                def refresh():
+                    status.setText(messages[proof.state])
+                timer.timeout.connect(refresh)
+                refresh()
+                timer.start(250)
+        trace.data.update(kept=counts["keep"], changed=len(changes), background=proof is not None)
         trace.write("ready")
-        if not dialog.exec():
+        try:
+            accepted = dialog.exec()
+        finally:
+            if proof is not None:
+                timer.stop()
+                if not dialog.result():
+                    proof.close()
+        if not accepted:
             return
         trace.start("apply")
         try:
             if run_id != self.win._active_catalog_run_id:
                 raise ValueError("Phiên đang mở đã thay đổi.")
+            reused = False
             if fast:
-                verified = self.win._verified_reclassification(
-                    settings, require_current_evidence=True, preview_metrics=trace.data)
+                verified = None
+                if proof is not None and proof.state == "expired":
+                    trace.data["proof_restarted"] = True
+                    proof = start_proof(cache, settings, self.win.model.analyses)
+                if proof is not None:
+                    verified = self._verified_draft(settings, updated, proof, cache, trace.data)
+                    reused = verified is not None
+                if not reused:
+                    if proof is not None:
+                        proof.close()
+                    verified = self.win._verified_reclassification(
+                        settings, require_current_evidence=True, preview_metrics=trace.data)
                 if choices(verified) != choices(updated):
                     self.win._budget_preview = None
                     trace.write("selection_mismatch")
@@ -1197,6 +1260,8 @@ class ProfileEditor(QDialog):
                                         "Chưa áp dụng. Hãy bấm Thử lại để xem kết quả tính đầy đủ.")
                     return
                 updated = verified
+            from time import perf_counter
+            writing = perf_counter()
             with atomic_write(self.store.db):
                 entry = self.win.session_catalog._entry(run_id)
                 if (entry.source_root, entry.raw_root, entry.source_mode) != (
@@ -1206,17 +1271,24 @@ class ProfileEditor(QDialog):
                     record.decision.revision = revisions[record.asset.asset_id] + 1
                 self.win.session_catalog.update_decisions(run_id, updated, expected_revisions=revisions, persist_analysis=True)
                 self.win.session_catalog.update_run_settings(run_id, settings)
+            trace.data["write_ms"] = round((perf_counter() - writing) * 1000, 2)
         except (ValueError, OSError, sqlite3.Error) as exc:
+            if proof is not None:
+                proof.close()
             trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể áp dụng", str(exc))
             return
+        finally:
+            if proof is not None:
+                proof.close()
         self.win.settings = settings
         self.win.model.replace(updated, reset_exclusions=True)
         cache = getattr(self.win, "_budget_preview", None)
         if cache is not None:
             from .reclassification_worker import _snapshot_record
-            cache.bind(map(_snapshot_record, self.win.model.analyses), self.win._live_generation)
-        trace.write("verified_match" if fast else "applied")
+            cache.bind(map(_snapshot_record, self.win.model.analyses), self.win._live_generation,
+                       preserve_quantity=reused and trace.data.get("retain_measurements", False))
+        trace.write("verified_preview_applied" if reused else "verified_match" if fast else "applied")
         self.win._refresh_counters()
         self.c.show_history(settings)
         self.changes.setPlainText("Đã áp dụng cho phiên này.")

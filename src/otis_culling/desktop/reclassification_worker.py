@@ -44,6 +44,7 @@ class ReclassificationWorker(QThread):
         self.budget_preview = None
         self.preview_metrics = None
         self.preview_generation = None
+        self.apply_request = None
         self._settings = deepcopy(settings)
         self._model_paths = tuple(model_paths) if model_paths is not None else None
         self._require_current_evidence = require_current_evidence
@@ -67,9 +68,55 @@ class ReclassificationWorker(QThread):
     def is_cancelled(self):
         return self.cancel_token.is_cancelled() or self.isInterruptionRequested()
 
+    def _verify_apply(self):
+        """Validate a fast draft independently of its cached measurements."""
+        from time import perf_counter
+        from ..culling.preview_budget import session_key, evidence_stamp, quantity_settings
+        from ..culling.quantity_preview import config_key
+        from ..face import default_model_paths
+        cache, proof, result = self.apply_request
+        metrics = self.preview_metrics
+        self.contexts = {}  # An unprovable hit requests the original full path.
+        started = perf_counter()
+        key = config_key(self._settings)
+        saved = cache.quantity.recent.get(key)
+        stamp = evidence_stamp(self._identity_cache_path)
+        if (stamp is None or stamp != cache.evidence_stamp
+                or cache.binding != (self.preview_generation, session_key(self._records))
+                or not cache.quantity.matches(self._records)):
+            raise ValueError("Dữ liệu đã thay đổi. Hãy bấm Thử lại.")
+        if (not saved or not cache.validated_contexts
+                or cache.quantity_config != quantity_settings(self._settings)
+                or len(result) != len(self._records)
+                or session_key(saved[0]) != session_key(result)):
+            metrics["fallback"] = "draft_or_inputs_changed"
+            return
+        if not proof.claim(self.is_cancelled, metrics):
+            metrics["fallback"] = "source_proof_unavailable"
+            return
+        face_path, blink_path = default_model_paths()
+        self.contexts = build_reclassification_contexts(
+            self._records, face_path=face_path, blink_path=blink_path,
+            should_cancel=self.is_cancelled, source_proof=proof)
+        if self.is_cancelled():
+            return
+        self._check_current_evidence()
+        if self._source_scope is None or not self._source_scope.matches(self._records, cancel=self):
+            raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi.")
+        if stamp != evidence_stamp(self._identity_cache_path):
+            raise ValueError("Dữ liệu phân tích đã thay đổi. Hãy bấm Thử lại.")
+        from ..workflows.verified_apply import unchanged_measurements
+        metrics.update(reason="verified_preview", hit=True,
+                       retain_measurements=unchanged_measurements(self._records, result),
+                       validation_ms=round((perf_counter() - started) * 1000, 2))
+        self.updated_records = result
+
     def run(self):
         try:
             if self.is_cancelled():
+                return
+            if self.apply_request is not None:
+                self._verify_apply()
                 return
             from time import perf_counter
             metrics = self.preview_metrics
@@ -169,6 +216,7 @@ class ReclassificationWorker(QThread):
             # Some Qt callers can invoke the base method directly.
             if self.isInterruptionRequested():
                 self.cancel_token.cancel()
+            self.apply_request = None
             self._records = ()
             self._settings = None
 

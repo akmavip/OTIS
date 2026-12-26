@@ -133,6 +133,7 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
 
 def build_reclassification_contexts(
     records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
+    source_proof=None,
 ) -> dict[str, EvidenceContext]:
     """Hash complete source families and verify manifests without decoding images.
 
@@ -178,7 +179,8 @@ def build_reclassification_contexts(
                                          and mask["version"] == BODY_EDGE_MASK_VERSION
                                          and mask.get("model_sha256") == parser_digest))
         contexts[record.asset.asset_id] = EvidenceContext(
-            source_valid=source_matches_saved(record, should_cancel=should_cancel),
+            source_valid=(source_proof.covers(record) if source_proof is not None
+                          else source_matches_saved(record, should_cancel=should_cancel)),
             measurement_valid=(SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence
                                or measurement_signature is not None and
                                measurement_signature == record.quality_evidence[SAVED_MEASUREMENT_SIGNATURE]),
