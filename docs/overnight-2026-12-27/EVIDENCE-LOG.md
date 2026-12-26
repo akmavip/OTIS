@@ -119,3 +119,7 @@
 ## 2026-12-27 06:06 +07 — PL
 
 - Sau gián đoạn HEAD e71436a khớp upstream, chỉ có [CSV PL]([private-table-removed]) do audit vừa tạo. [Phase 2](PHASE-2.md) ghi PL 22/22, pause/resume đúng, đổi Gu và mở lại đúng, 0 diff/576 so PA. Duyệt 66 và bàn 17/26 còn mở. PM tiếp theo kiểm hủy cách ly. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 06:10 +07 — PM và G4
+
+- [Phase 2](PHASE-2.md) ghi PM tại 90abd85 hủy giữa chừng, exit 1 CONTROL_CANCEL, đóng sạch, 0 phiên, 0 snapshot, 3 test lỗi và cách ly qua. PLAN_CONTRACT_ACK=v1.1, D001–D016. Chuyển DEV_CANDIDATE trong dist mới sau G3, chỉ QA nội bộ. Chưa có BUILD_PASS, GUI_PENDING_OWNER. Ngoại lệ D004/D005/D011 chỉ Qt offscreen trong brief, PN kiểm EXE sau cổng artifact. Giữ cảnh báo 66 Duyệt và 17/26 bàn. Báo cáo 08:00 không phải lệnh dừng.
