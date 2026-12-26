@@ -75,3 +75,7 @@
 ## 2026-12-27 04:33 +07 — PD và S3
 
 - [Phase 2](PHASE-2.md). PD tại 4f11381, 0 diff, 30,389 giây trong 576 callback tiến độ. Gộp signal streaming theo chu kỳ hiển thị, giữ callback và xác minh từng ảnh, 8 test qua, replay 0 diff. NO_BUILD, GUI_PENDING_OWNER. Đo PE so PC, không dùng PD gắn bộ đo làm đối chứng.
+
+## 2026-12-27 04:43 +07 — PE c5ca932
+
+- [Phase 2](PHASE-2.md), [diff PE]([private-table-removed]). So PC FINAL_VERIFY 53,876 → 19,866 giây, toàn lượt 546,125 → 513,813, 0 diff 576/576. So PA giảm quan sát 14,69%, không quy hết cho code. Duyệt 66/576 và bàn 17/26 còn mở. NO_BUILD, GUI_PENDING_OWNER. S4 thử D chỉ trong tiến trình QA.
