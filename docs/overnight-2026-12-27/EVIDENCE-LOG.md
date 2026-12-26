@@ -13,3 +13,8 @@
 - Biên nhận cục bộ trong `build/overnight-20261227/` gồm `g0-preflight.md`, `g0-tests.json` và `a1.json`. Đã validate kịch bản, chưa chạy. Rủi ro cần theo dõi gồm RAM trống 7,05 GiB, OTIS của chủ đang chạy, quota chưa xác minh và cách ly runtime chưa kiểm chứng.
 - Đề xuất tách Dự phòng khỏi Bỏ thật, đối chứng Ít duyệt, soi ảnh theo nguyên nhân, đo coverage cùng quota, A/B từng ảnh và điều chỉnh lịch/cổng dừng. 194/391 ảnh Bỏ do RANGE là số cũ ngày 25/12. Chưa có baseline mới.
 - `GUI_PENDING_OWNER` · `EFFECTIVENESS_NOT_TESTED` · `PERFORMANCE_NOT_TESTED`. Dừng để Muse phản biện và chốt v2 trước Phase 1. Khi chạy cần ghép trace, run ID và 576 snapshot, kiểm cache, timing và log thư mục cách ly.
+
+## 2026-12-27 02:43 +07 — Muse chốt v2, trước A1
+
+- [PLAN-V2](PLAN-V2.md) · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. Mốc d826ec6 sạch. Chỉ sửa tài liệu và ghi QA cách ly. GUI_PENDING_OWNER. Ngoại lệ D004/D005/D011 chỉ cho runner Qt offscreen cách ly đêm nay, giữ nguyên contract. Kiểm PID cũ, CPU/RAM, đường dẫn và tải trước baseline. Không đóng phiên thật hay mở DB chủ.
+- Chốt bốn nhóm, replay phải khớp trước diễn giải, khóa mẫu cục bộ, cảnh báo Duyệt >5% không ép loại, tốc độ 0 diff và giải thích từng ảnh đổi vì chất lượng/quota. Hai vòng negligible chỉ dừng hướng đang thử, chuyển QC sớm. Bước tiếp theo là A1 rồi PHASE-1.md để Muse QC.
