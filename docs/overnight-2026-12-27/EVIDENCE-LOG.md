@@ -55,3 +55,7 @@
 ## 2026-12-27 03:45 +07 — P1, hạn chế Clearcut
 
 - Sau L1 `88e8de4`. [Phase 2](PHASE-2.md) ghi probe ảnh đen bắt CONNECT ở loopback, phiên bản sản phẩm có 3 lỗi kết nối 12029, không thấy peer TCP. Giới hạn WinINet theo tiến trình Windows, không chứng nhận offline tuyệt đối. 2 test qua, replay khớp T2 từng byte. NO_BUILD, GUI_PENDING_OWNER. A/B mới chỉ khác thay đổi hiệu năng, không dùng A1 để kết luận tốc độ.
+
+## 2026-12-27 03:57 +07 — PA và S1
+
+- [Phase 2](PHASE-2.md) và [diff PA]([private-table-removed]). PA d5c08f0 fresh 602,296 giây, trace sạch 35.607 dòng, 0 peer ngoài loopback quan sát được. Khớp T2 576/576, Duyệt 66/576 và bàn 17/26 còn mở. S1 chỉ chạy song song SFace trên cặp cần so, sửa cache sai luồng. 6 test qua, replay 0 diff. Tiếp theo PB, chưa kết luận tốc độ. NO_BUILD, GUI_PENDING_OWNER.

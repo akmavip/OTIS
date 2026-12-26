@@ -549,8 +549,17 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
     if delivery_enabled(opts):
         from .models.face_identity import IdentityRun
         identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
-    DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
-                     identity_run=identity, **({"strategy":strategy} if strategy is not None else {})).apply_groups(results, opts, streamed_scenes=streamed_scenes)
+        if (force_cold and strategy and strategy.auto and strategy.parallel_analysis
+                and opts.source_mode == "RAW_ONLY"
+                and (opts.decision_policy or {}).get("delivery_selector_version") == 4):
+            identity.enable_pair_overlap()
+    try:
+        service = DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
+                                   identity_run=identity, **({"strategy": strategy} if strategy is not None else {}))
+        service.apply_groups(results, opts, streamed_scenes=streamed_scenes)
+    finally:
+        if identity is not None:
+            identity.close()
 
 
 def analyze_folder(
