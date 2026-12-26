@@ -121,13 +121,17 @@ def icon(name, color="#b5becb"):
     return QIcon(pixmap)
 
 
+def style_shell_button(control):
+    control.setCursor(Qt.CursorShape.PointingHandCursor)
+    control.setMinimumHeight(30)
+    control.setStyleSheet(BUTTON_STYLE)
+
+
 def button(text, on_click=None, secondary=False):
     control = QPushButton(text)
     control.setProperty("otisRole", "default" if secondary else "primary")
     control.setAccessibleName(text)
-    control.setCursor(Qt.CursorShape.PointingHandCursor)
-    control.setMinimumHeight(30)
-    control.setStyleSheet(BUTTON_STYLE)
+    style_shell_button(control)
     if on_click is not None:
         control.clicked.connect(on_click)
     return control
@@ -421,6 +425,7 @@ def make_sourcebar(window, layout):
         from .profile_editor import ProfileController
         controls, profile_layout = row(spacing=6)
         window.profiles = ProfileController(window, profile_layout)
+        style_shell_button(window.profiles.history)
         profile_layout.addStretch(1)
         layout.addWidget(controls)
 

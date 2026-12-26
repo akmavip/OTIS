@@ -228,9 +228,11 @@ class GalleryActions(QObject):
         side.addWidget(self.history_card)
         self.table_toast = None
         if window.launch_workflow_version >= 3:
+            from .otis_shell import style_shell_button
             from .table_toast_dialog import TableToastController
 
             self.table_toast = TableToastController(window, side)
+            style_shell_button(self.table_toast.button)
         self.thumb_key = None
         self.counts = (0, 0)
         self.watched_workers = WeakSet()

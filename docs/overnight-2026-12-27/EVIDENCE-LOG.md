@@ -107,3 +107,7 @@
 ## 2026-12-27 05:42 +07 — Q4
 
 - Sau Q3 b7b34b9. [Phase 2](PHASE-2.md) ghi nhãn chuyển Bỏ và Dự phòng, đối chiếu đủ 338 ID và 172 Đạt, không chuyển file. 2 test qua, fit 0 diff. GUI_PENDING_OWNER, NO_BUILD.
+
+## 2026-12-27 05:44 +07 — Q5
+
+- Sau Q4 db8ab69. [Phase 2](PHASE-2.md) ghi hai nút trắng trong shell tối, dùng lại style có sẵn, fit 0 diff. Tiếp theo PK kiểm 4 tab, cờ đổi Gu, lịch sử và chi tiết ảnh. NO_BUILD, GUI_PENDING_OWNER.
