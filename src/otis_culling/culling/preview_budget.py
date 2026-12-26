@@ -94,7 +94,9 @@ def evidence_stamp(path):
         if path:
             paths.extend(Path(str(path) + suffix) for suffix in ("", "-wal"))
         return tuple((str(p), stat.st_size, stat.st_mtime_ns)
-                     for p in sorted(paths) if p.is_file() for stat in [p.stat()])
+                     for p in sorted(paths) if p.is_file() for stat in [p.stat()]
+                     # SQLite may create an empty WAL on the first read-only open.
+                     if not (p.name.endswith("-wal") and stat.st_size == 0))
     except OSError:
         return None
 
@@ -115,6 +117,47 @@ def ranking_key(records, validated):
         data = dict(vars(row), quality_evidence=quality, decision=decision)
         digest.update(sha256(dumps((data, row.asset.asset_id in validated), protocol=5)).digest())
     return digest.digest()
+
+
+def preview_scenes(records, settings, service, compute):
+    """Cache only the pre-quota scene output in a verified quantity preview."""
+    cache = active_preview.get()
+    if cache is None or not cache.quantity_config or cache.quantity_config != quantity_settings(settings):
+        return compute()
+    start = perf_counter()
+    try:
+        # Include hydrated thumbnail content, manual edits, order and all analysis inputs.
+        digest = sha256()
+        for row in records:
+            digest.update(sha256(dumps(row, protocol=5)).digest())
+        key = (digest.digest(), service.verify_ambiguous is not None)
+    except (TypeError, ValueError, PickleError, AttributeError, RecursionError):
+        cache.scenes = None
+        return compute()
+    if cache.scenes is not None and cache.scenes[0] == key:
+        _, saved, groups = cache.scenes
+        restored = deepcopy(saved)
+        policy = settings.decision_policy
+        for row, old in zip(records, restored, strict=True):
+            # Keep the caller's objects and current thumbnail buffers. The policy
+            # report embeds the draft name and caps even though scenes ignore them.
+            old.thumbnail_png = row.thumbnail_png
+            profile = old.quality_evidence.get("policy_result", {}).get("profile")
+            if profile and "shoot_options" in profile:
+                profile.update(name=policy.get("name"), shoot_options=deepcopy(policy["shoot_options"]))
+            vars(row).update(vars(old))
+        cache.scene_hit = True
+        result = deepcopy(groups)
+    else:
+        cache.scenes = None
+        result = compute()
+        saved = [copy(row) for row in records]
+        for row in saved:
+            row.thumbnail_png = b""
+        cache.scenes = (key, deepcopy(saved), deepcopy(result))
+        cache.scene_hit = False
+    cache.scene_ms = round((perf_counter() - start) * 1000, 2)
+    return result
 
 
 def session_key(records):
@@ -157,6 +200,9 @@ class PreviewBudget:
         self.unavailable = "cold"
         self.validated_contexts = None
         self.quantity_config = None
+        self.scenes = None
+        self.scene_hit = False
+        self.scene_ms = 0
         self.ranking = None
         self.evidence_stamp = None
         self.ranking_hit = False

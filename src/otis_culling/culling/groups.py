@@ -152,8 +152,14 @@ class DuplicateService:
                 clear_delivery(record)
                 clear_keep_budget(record)
                 record.quality_evidence.pop("delivery_summary_v9", None)
-            groups = apply_scenes(records, settings, self, provisional=provisional, compact=False,
-                                  streamed_scenes=streamed_scenes)
+            from .preview_budget import preview_scenes
+
+            def compute_scenes():
+                return apply_scenes(records, settings, self, provisional=provisional, compact=False,
+                                    streamed_scenes=streamed_scenes)
+
+            groups = (compute_scenes() if provisional or streamed_scenes is not None
+                      else preview_scenes(records, settings, self, compute_scenes))
             if streamed_scenes is not None and not provisional:
                 # Streamed phase 2 used provisional display names (only the
                 # records seen so far); fix them from the full record set.

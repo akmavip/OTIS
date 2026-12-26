@@ -93,8 +93,11 @@ class ReclassificationWorker(QThread):
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
                 if self.contexts is None:
+                    cache.scenes = None
                     cache.ranking = None
                     cache.validated_contexts = None
+                cache.scene_hit = False
+                cache.scene_ms = 0
                 cache.ranking_hit = False
                 cache.vector_hits = 0
                 self.budget_preview.base = None
@@ -139,7 +142,8 @@ class ReclassificationWorker(QThread):
                         cache.validated_contexts = self.contexts if cache.quantity_config else None
                         cache.evidence_stamp = stamp
                         cache.bind(self._records, self.preview_generation)
-                        metrics.update(v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
+                        metrics.update(scene_hit=cache.scene_hit, scene_ms=cache.scene_ms,
+                                       v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
                                        quantity_ready=bool(cache.binding and cache.validated_contexts))
                         metrics["baseline_ready"] = bool(cache.binding and cache.base)
         except FingerprintCancelled:

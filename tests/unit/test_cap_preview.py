@@ -97,3 +97,56 @@ def test_quantity_guards(monkeypatch):
     rows[0].decision.override = None
     monkeypatch.setattr(ev, "source_stat_matches_saved", lambda r: False)
     assert hit() is None
+
+
+def test_empty_wal_is_not_a_new_revision(tmp_path, monkeypatch):
+    from otis_culling.models import installed
+    monkeypatch.setattr(installed, "model_directory", lambda: tmp_path)
+    db = tmp_path / "test.db"
+    db.write_bytes(b"db")
+    stamp = pb.evidence_stamp(db)
+    wal = tmp_path / "test.db-wal"
+    wal.touch()
+    assert pb.evidence_stamp(db) == stamp
+    wal.write_bytes(b"frame")
+    assert pb.evidence_stamp(db) != stamp
+    wal.write_bytes(b"")
+    db.write_bytes(b"changed")
+    assert pb.evidence_stamp(db) != stamp
+
+
+def test_scene_cache_detaches_and_guards_inputs():
+    cfg = config()
+    cache = pb.PreviewBudget("one")
+    cache.quantity_config = pb.quantity_settings(cfg)
+    source = rec("a", 0)
+    service = NS(verify_ambiguous=None)
+    calls = []
+
+    def run():
+        row = deepcopy(source)
+
+        def compute():
+            calls.append(True)
+            row.quality_evidence["policy_result"]["profile"] = deepcopy(cfg.decision_policy)
+            row.decision.group_id = "scene"
+            return ("scene",)
+
+        with pb.preview_scope(cache):
+            assert pb.preview_scenes([row], cfg, service, compute) == ("scene",)
+        return row
+
+    first = run()
+    assert not cache.scenes[1][0].thumbnail_png
+    first.decision.group_id = "changed"
+    cfg.decision_policy["shoot_options"]["solo_cap"] = 4
+    second = run()
+    assert cache.scene_hit and len(calls) == 1
+    assert second.decision.group_id == "scene"
+    assert second.quality_evidence["policy_result"]["profile"]["shoot_options"]["solo_cap"] == 4
+    assert second.thumbnail_png == source.thumbnail_png
+    source.decision.override = True
+    run()
+    source.thumbnail_png = b"changed"
+    run()
+    assert len(calls) == 3

@@ -1,2 +1,4 @@
 src/otis_culling culling/preview_budget.py context guards, culling/lean_selector_v10.py ranking inputs, desktop/reclassification_worker.py dispatch, desktop/profile_editor.py apply and log, tests/unit/test_cap_preview.py. Preserve metadata guards, full source verification before publication, recompute direct proof, downstream table and budget, manual and merge protections. No persistent data changes.
 Also app.py _verified_reclassification and _commit_settings: prime only from an empty cache in the verified refilter and Apply paths, publish only after successful validation.
+
+culling/groups.py apply_groups calls culling/preview_budget.py scene wrapper before quotas and delivery. desktop/reclassification_worker.py run clears stale snapshots and logs hit. Ignore zero-length WAL only. Preserve source guards, manual/merge inputs, recompute selector and verify independently at Apply. tests/unit/test_cap_preview.py.
