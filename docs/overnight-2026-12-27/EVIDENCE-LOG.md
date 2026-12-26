@@ -87,3 +87,7 @@
 ## 2026-12-27 05:05 +07 — PG và S6
 
 - [Phase 2](PHASE-2.md), [PG]([private-table-removed]) tại 8815e40. Budget −5,084 giây, tổng 510,547 giây, −0,64% so PE, 0 diff. S6 tái hiện mất preview SQLite trong DINO, 5 test qua sau sửa, fit 0 diff. PH kiểm hồi quy fresh, riêng refilter còn cần QC. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 05:15 +07 — PH 6286912
+
+- [Phase 2](PHASE-2.md), [PH]([private-table-removed]). 515,719 giây, 0 diff. S6 kiểm trên 3 preview thật từ PH read-only, 6/6 vector DINO khớp, 0 ghi. Bàn 17/26, Duyệt 66/576 còn mở. NO_BUILD, GUI_PENDING_OWNER. Thử cờ ONNX chờ có sẵn riêng trong runner.
