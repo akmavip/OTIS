@@ -19,7 +19,7 @@ from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
 from .desktop.review_filters import (
-    DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, matches, reset_keep_exclusions,
+    DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, keep_excluded, matches, reset_keep_exclusions,
 )
 from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
@@ -283,7 +283,7 @@ class PhotoListModel(QAbstractListModel):
         if not self.excluded_keep_keys or self.filter_index is None:
             return False
         entry = self.filter_index.photos[item.asset.asset_id]
-        return entry.category == "KEEP" and not entry.keys.isdisjoint(self.excluded_keep_keys)
+        return keep_excluded(entry, item.asset.asset_id, self.excluded_keep_keys)
 
     def set_excluded_keep_keys(self, keys):
         if self.filter_index is None:

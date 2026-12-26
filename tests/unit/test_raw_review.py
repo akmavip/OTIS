@@ -45,6 +45,18 @@ def test_range_only_affects_variants_and_export(tmp_path):
                             quality_evidence={"policy_result": policy, "burst_v3": {"state": state}})
         rows.append(row)
         index.update(row)
+    from otis_culling.desktop.review_filters import filter_counts, scoped_mask
+    reason = next(k for k in index.photos["a"].keys if k.startswith("why/"))
+    local = scoped_mask((), reason, set("abcde"), "ac", included=False)
+    both = variant_mask(local, set("abde"), "ab", included=False)
+    assert eligible_keep_ids(index, both) == set("de")
+    assert [r.asset.asset_id for r in select_export_records(
+        rows, keep=True, excluded_keys=both)] == list("de")
+    totals, hidden = filter_counts(index, both, "abc")
+    assert totals[reason] == 3 and hidden[reason] == 2
+    assert eligible_keep_ids(index, updated_filter_exclusions(both, reason, True)) == set("cde")
+    restored = scoped_mask({reason}, reason, set("abcde"), "ac", included=True)
+    assert eligible_keep_ids(index, restored) == set("ac")
     variants = set("abde")
     mask = variant_mask((), variants, "bcd", included=False)
     assert eligible_keep_ids(index, mask) == set("ace")

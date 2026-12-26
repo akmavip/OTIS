@@ -44,13 +44,13 @@ def test_editor_soft_range_and_fit_are_exclusive(qtbot, tmp_path):
     qtbot.addWidget(win)
     editor = ProfileEditor(win.profiles, 1)
     qtbot.addWidget(editor)
-    assert editor.soft_range.isChecked()
+    assert editor.fit_mode.currentData() == "range"
     assert editor.draft()["keep_budget"] == V9
-    editor.soft_range.setChecked(False)
+    editor.fit_mode.setCurrentIndex(editor.fit_mode.findData("content"))
     assert editor.draft()["keep_budget"]["fit_mode"] == "content"
     editor.fit_mode.setCurrentIndex(editor.fit_mode.findData("count"))
     editor.fit_absolute.setChecked(True)
-    editor.soft_range.setChecked(True)
+    editor.fit_mode.setCurrentIndex(editor.fit_mode.findData("range"))
     assert editor.draft()["keep_budget"] == V9
     editor.keep_budget_enabled.setChecked(False)
-    assert not editor.soft_range.isEnabled()
+    assert not editor.fit_mode.isEnabled()

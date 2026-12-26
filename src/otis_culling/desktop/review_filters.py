@@ -9,18 +9,41 @@ VARIANT_KEY = "tag/VARIANT"
 _VARIANT_PREFIX = "variant:"  # Session-only, never a public filter row.
 
 
-def variant_mask(current, variants, selected, *, included):
-    """Apply an inclusive album range without changing unrelated filters."""
-    variants = set(variants)
-    affected = variants.intersection(selected)
-    if not affected:
+def _prefix(key):
+    return _VARIANT_PREFIX if key == VARIANT_KEY else f"local:{key}:"
+
+
+def scoped_mask(current, key, members, selected, *, included):
+    """Assign one filter within a frozen selection, preserving all other filters."""
+    affected = members.intersection(selected)
+    if not affected or (key in current and not included):
         return frozenset(current)
-    hidden = variants if VARIANT_KEY in current else {
-        key.removeprefix(_VARIANT_PREFIX) for key in current if key.startswith(_VARIANT_PREFIX)
-    }
-    hidden = hidden - affected if included else hidden | affected
-    base = updated_filter_exclusions(current, VARIANT_KEY, True)
-    return base.union(_VARIANT_PREFIX + aid for aid in hidden)
+    prefix = _prefix(key)
+    if key in current:
+        return (frozenset(current) - {key}).union(prefix + aid for aid in members - affected)
+    tokens = {prefix + aid for aid in affected}
+    return frozenset(current).difference(tokens) if included else frozenset(current).union(tokens)
+
+
+def variant_mask(current, variants, selected, *, included):
+    return scoped_mask(current, VARIANT_KEY, set(variants), selected, included=included)
+
+
+def keep_excluded(entry, aid, mask):
+    return entry.category == "KEEP" and (
+        not entry.keys.isdisjoint(mask) or any(_prefix(k) + aid in mask for k in entry.keys)
+    )
+
+
+def filter_counts(index, mask, scope=None):
+    """Per-filter state is independent of overlapping exclusions."""
+    totals, hidden = Counter(), Counter()
+    for aid in index.photos if scope is None else scope:
+        entry = index.photos.get(aid)
+        if entry and entry.category == "KEEP":
+            totals.update(entry.keys)
+            hidden.update(k for k in entry.keys if k in mask or _prefix(k) + aid in mask)
+    return totals, hidden
 
 
 def variant_hidden(current, asset_id):
@@ -224,7 +247,7 @@ def indexed_photo(record):
 def eligible_keep_ids(index, excluded_keys):
     excluded = frozenset(excluded_keys) - {"ANY"}
     return frozenset(asset_id for asset_id, entry in index.photos.items()
-                     if entry.category == "KEEP" and entry.keys.isdisjoint(excluded))
+                     if entry.category == "KEEP" and not keep_excluded(entry, asset_id, excluded))
 
 
 def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=None):
@@ -239,7 +262,7 @@ def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=
     kept = {}
     for row in selected:
         entry = indexed_photo(row)
-        if entry.category == "KEEP" and entry.keys.isdisjoint(excluded):
+        if entry.category == "KEEP" and not keep_excluded(entry, row.asset.asset_id, excluded):
             kept.setdefault(row.asset.asset_id, row)
     if expected_keep_ids is not None and frozenset(kept) != frozenset(expected_keep_ids):
         raise ValueError("Tập ảnh Đạt đã thay đổi. Hãy đóng và mở lại kế hoạch sao chép.")
@@ -331,8 +354,8 @@ def unified_filter_choices(index, category, excluded_keys=(), selected_key="ANY"
 def updated_filter_exclusions(excluded_keys, key, included):
     """An explicit checkbox assignment, not a toggle inferred from stale state."""
     keys = set(excluded_keys) - {"ANY"}
-    if key == VARIANT_KEY:
-        keys = {k for k in keys if not k.startswith(_VARIANT_PREFIX)}
+    prefix = _prefix(key)
+    keys = {k for k in keys if not k.startswith(prefix)}
     if key != "ANY":
         if included:
             keys.discard(key)
