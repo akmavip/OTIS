@@ -67,3 +67,7 @@
 ## 2026-12-27 04:11 +07 — S2
 
 - Sau 116fe9f. [Phase 2](PHASE-2.md) ghi 3 test qua và hai lượt dữ liệu giả có tổng 12 HttpResponse[403], 0 lỗi 12029. Chỉ listen tại loopback độc quyền, từ chối cố định, không chuyển tiếp. Replay 0 diff. NO_BUILD, GUI_PENDING_OWNER. PC đối chiếu PB.
+
+## 2026-12-27 04:21 +07 — PC 57edfc2
+
+- [Phase 2](PHASE-2.md) và [diff PC]([private-table-removed]). So PB 0/576 đổi, 568,609 → 546,125 giây, 131 phản hồi cục bộ 403, không thấy lỗi 12029. Duyệt 66/576, bàn 17/26 còn mở. NO_BUILD, GUI_PENDING_OWNER, REAL_RUN_OBSERVED offscreen, PERFORMANCE_OBSERVED một cặp S2. PD chỉ đo FINAL_VERIFY có overhead.
