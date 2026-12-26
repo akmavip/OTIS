@@ -4,3 +4,7 @@ Owner requested combined DEV_CANDIDATE and isolated background tests on [dataset
 
 PLAN_CONTRACT_ACK=v1.1 D001-D016 G0/G1 clean f1a5e546fb28. Prior [dataset] scene 100.625s. Read-only SQLite reproduced new empty WAL. Owner approves isolated background test, DEV_CANDIDATE. No change to thresholds, model, storage or user files.
 G2 CODE_COMPLETE G3 focused 15 passed. G4 DEV_CANDIDATE G5 offscreen QA in isolated QA-scenes, GUI_PENDING_OWNER. G6 no push.
+
+PLAN_CONTRACT_ACK=v1.1 D001-D016 G0/G1 baseline 944c531954bc. See impact and QA above. D004/D005 exception approved for isolated offscreen testing. GUI_PENDING_OWNER. G4 DEV_CANDIDATE G6 skip.
+
+A-D G2 CODE_COMPLETE G3 TARGETED_LOGIC_PASS. Pre-cap resume requires the exact validated contexts, current session and source. Apply always has its own empty cache and republishes only verified results. Rebind discards pre-commit decisions, retaining only SHA-bound thumbnails in the new quantity cache. Owner GUI pending. G4 local commit for DEV_CANDIDATE provenance. G5 authorized isolated run underway.

@@ -3,3 +3,7 @@ AST diff and isolated synthetic pytest test_cap_preview, test_fast_fit, test_bud
 
 Focused preview pytest 60s plus AST and diff. Owner authorized Qt offscreen [dataset] isolated history. Compare by ID fit roundtrip and four caps vs independent Apply. build.cmd 900s shared models. QA 2400s. GUI owner pending.
 G3 f1a5e546fb28 + scene patch. pytest --noconftest test_fast_fit, test_budget_preview, test_cap_preview, test_v10_gu_jpg::test_v10_summary_uses_profile_limits. Initial temp permission error. Workspace basetemp with plugin autoload disabled, 15 passed in 3.21s.
+
+AST/diff + focused 60s pytest tests/unit/test_{quantity_preview,fast_fit,budget_preview,cap_preview}.py and test_v10_gu_jpg.py::test_v10_summary_uses_profile_limits. Owner-approved QA-abcd compare.py old 4200s (original modules loaded before edits), new 2400s. Isolated saved session [private-id], 1689 JPG, 6111 at 300/350, isolated caps, combined 3222 at 300/320, repeat + Apply verification. Prior QA-scenes logs. DEV build.cmd 900s, frozen smoke 200s. No owner data writes. D014 applies.
+
+G3 .venv-build python -B -m pytest --noconftest -p no:cacheprovider with isolated basetemp and plugin autoload off. Above selectors exit 0, initial 20 passed (4.41s), recent Fit base 21 (4.47s), fingerprint-bound refill after Apply 22 (3.98s). 9 Python AST and git diff --check clean. Album receipts in QA-abcd.

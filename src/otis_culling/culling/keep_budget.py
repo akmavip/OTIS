@@ -720,13 +720,17 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     connection = getattr(identity, "connection", None)
     pixels = ks.Pixels(connection, source_fallback=True)
     from .preview_budget import active_preview, grouping_key
-    faces, face_stats = ks.collect_faces(pool, connection, should_cancel)
-    ranked = lambda rows: _ranked(rows, settings, rank)
     preview = active_preview.get() if "fit_mode" in options else None
+    # Only a validated checkpoint owns these features. Roster and input pixels
+    # are fixed before delivery. Rebuild the series on the new ordered pool.
+    memo = preview.quantity if preview and preview.quantity.before_caps is not None else None
+    extra = {"memo": memo} if memo is not None else {}
+    faces, face_stats = ks.collect_faces(pool, connection, should_cancel, **extra)
+    ranked = lambda rows: _ranked(rows, settings, rank)
     key = grouping_key(records, pool, faces, settings, rank) if preview is not None else None
     summary = preview.restore(key, candidates, KEY6) if key is not None else None
     if summary is None:
-        looks, look_stats = ks.collect_looks(pool, connection, should_cancel, pixels=pixels)
+        looks, look_stats = ks.collect_looks(pool, connection, should_cancel, pixels=pixels, **extra)
         series_start = perf_counter()
         cues = ks.Cues(records, looks, faces)
         cues.protect_framing = options["version"] == 9
@@ -734,6 +738,15 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         mapping = None
         if key is not None and not look_stats["look_missing"] and not look_stats["look_source"]:
             mapping = preview.seed_vectors(encoder, pool)
+            if memo is not None:
+                cues.preview_memo = memo
+                # Cached face evidence may be partial. Include actual vectors
+                # in the input key so an identity miss cannot reuse an old link.
+                from hashlib import sha256
+                cues.preview_keys = {
+                    id(r): (r.asset.asset_id, sha256(faces[id(r)].tobytes()).digest() if id(r) in faces else None)
+                    for r in pool
+                }
         series = ks.build_series(cues, pool, should_cancel)
         group_of, kept_rows, pose_total = {}, [], 0
         for number, members in enumerate(series, 1):

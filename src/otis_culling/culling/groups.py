@@ -142,6 +142,20 @@ class DuplicateService:
             ))
         return tuple(sorted(groups,key=lambda g:g.member_ids))
 
+    def apply_delivery_and_budget(self, records, settings):
+        # Full evaluation and verified previews use the same publication order.
+        from .delivery_context import apply_delivery_contexts
+        apply_delivery_contexts(records, settings, self.identity_run, self.should_cancel,
+                                **({"strategy": self.strategy} if self.strategy is not None else {}))
+        self._apply_budget(records, settings)
+
+    def _apply_budget(self, records, settings):
+        from .table_coverage import apply_table_coverage
+        from .keep_budget import apply_keep_budget
+        apply_table_coverage(records, settings, self.identity_run)
+        # v11.8 PD-01: keep budget runs last, on final dispositions.
+        apply_keep_budget(records, settings, self.should_cancel, identity=self.identity_run)
+
     def apply_groups(self, records: list[PhotoAnalysis],
                      settings: CullingSettings, *, provisional=False, streamed_scenes=None) -> tuple[DuplicateGroup,...]:
         if getattr(settings, "workflow_version", 2) >= 3:
@@ -175,19 +189,19 @@ class DuplicateService:
                     apply_review_quota(records, settings)
                     from ..otis_profiles import delivery_enabled
                     if delivery_enabled(settings):
-                        from .delivery_context import apply_delivery_contexts
-                        apply_delivery_contexts(records, settings, self.identity_run, self.should_cancel,
-                                                **({"strategy":self.strategy} if self.strategy is not None else {}))
+                        from .preview_budget import active_preview
+                        preview = active_preview.get()
+                        if (preview is not None and preview.quantity_config and streamed_scenes is None
+                                and getattr(self.identity_run, "cached_only", False)):
+                            preview.quantity.capture(records, self.should_cancel)
+                        self.apply_delivery_and_budget(records, settings)
+                        return groups
                     else:
                         # V9_PHASE2: retain Phase 1 selector only for old/OFF snapshots.
                         from .compact_shoot import apply_compact_shoots
                         apply_compact_shoots(records,settings,self.should_cancel)
             if not provisional:
-                from .table_coverage import apply_table_coverage
-                apply_table_coverage(records, settings, self.identity_run)
-                # v11.8 PD-01: keep budget runs last, on final dispositions.
-                from .keep_budget import apply_keep_budget
-                apply_keep_budget(records, settings, self.should_cancel, identity=self.identity_run)
+                self._apply_budget(records, settings)
             return groups
         groups=self.build_groups(records,settings)
         by_id={x.asset.asset_id:x for x in records}

@@ -133,8 +133,29 @@ class CachedReclassifier:
     def reclassify(self,cached:Sequence[PhotoAnalysis],settings:CullingSettings,
                    *,contexts:Mapping[str,EvidenceContext]|None=None, should_cancel=None,
                    identity_cache_path=None)->list[PhotoAnalysis]:
-        updated=deepcopy(list(cached))
+        from ..culling.preview_budget import active_preview, quantity_settings
         from ..otis_profiles import delivery_enabled
+        preview = active_preview.get()
+        if (preview is not None and preview.quantity.resume and contexts is preview.validated_contexts
+                and preview.quantity_config and preview.quantity_config == quantity_settings(settings)
+                and delivery_enabled(settings)):
+            rows = preview.quantity.restore(cached, settings, self._hydrate_analysis_thumbnails,
+                                            contexts, should_cancel)
+            if rows is not None:
+                preview.scene_hit = True
+                self._apply_groups(rows, settings, contexts, should_cancel, identity_cache_path,
+                                   None, resume_delivery=True)
+                for row, original in zip(rows, cached, strict=True):
+                    row.thumbnail_png = original.thumbnail_png
+                return rows
+            # A disk refill failed or differed. Discard derived measurements
+            # before following the ordinary fingerprint-verified path.
+            if preview.quantity.before_caps is not None:
+                from ..culling.quantity_preview import QuantityPreview
+                preview.quantity = QuantityPreview()
+                preview.key = preview.scenes = preview.ranking = None
+                preview.vectors.clear()
+        updated=deepcopy(list(cached))
         for record in updated:
             if should_cancel and should_cancel():
                 raise FingerprintCancelled()
@@ -273,9 +294,12 @@ class CachedReclassifier:
         from ..models.embeddings import CandidateVerifier
         verifier = (CandidateVerifier.configured(cached_only=True)
                     if any(r.quality_evidence.get("group_embedding") for r in updated) else None)
-        from ..otis_profiles import delivery_enabled
-        hydrated = (self._hydrate_analysis_thumbnails(updated, contexts, should_cancel)
-                    if getattr(settings, "workflow_version", 2) >= 3 else set())
+        hydrated = set()
+        if getattr(settings, "workflow_version", 2) >= 3:
+            if (preview is not None and preview.quantity.resume and preview.quantity.published_images
+                    and contexts is preview.validated_contexts):
+                hydrated = preview.quantity.refill(updated, contexts, should_cancel)
+            hydrated.update(self._hydrate_analysis_thumbnails(updated, contexts, should_cancel))
         try:
             return self._apply_groups(updated, settings, contexts, should_cancel,
                                       identity_cache_path, verifier)
@@ -285,7 +309,7 @@ class CachedReclassifier:
                     record.thumbnail_png = b""
 
     def _apply_groups(self, updated, settings, contexts, should_cancel,
-                      identity_cache_path, verifier):
+                      identity_cache_path, verifier, *, resume_delivery=False):
         from ..otis_profiles import delivery_enabled
         if delivery_enabled(settings):
             import sqlite3
@@ -304,7 +328,11 @@ class CachedReclassifier:
                 identity = IdentityRun(SimpleNamespace(connection=db), cached_only=True, should_cancel=should_cancel)
                 identity.validated_ids = {r.asset.asset_id for r in updated
                     if (context := (contexts or {}).get(r.asset.asset_id)) is not None and context.matches(r)}
-                DuplicateService(verifier, should_cancel=should_cancel, identity_run=identity).apply_groups(updated, settings)
+                service = DuplicateService(verifier, should_cancel=should_cancel, identity_run=identity)
+                if resume_delivery:
+                    service.apply_delivery_and_budget(updated, settings)
+                else:
+                    service.apply_groups(updated, settings)
             finally:
                 if db is not None:
                     db.close()

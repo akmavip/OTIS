@@ -194,7 +194,7 @@ class Pixels:
         return self.fetch(row)[0]
 
 
-def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False, pixels=None):
+def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False, pixels=None, memo=None):
     """{id(row): Look} from Pixels; v5 calls it without the source fallback (unchanged behaviour)."""
     from .lean_retrieval_v10 import check
     pixels = pixels or Pixels(connection, source_fallback)
@@ -202,12 +202,20 @@ def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False
     start = perf_counter()
     for row in rows:
         check(should_cancel)
+        aid = row.asset.asset_id
+        if memo is not None and aid in memo.looks:
+            looks[id(row)] = memo.looks[aid]
+            stats["look_thumbnail"] += 1
+            memo.stats["look_hits"] += 1
+            continue
         rgb, source = pixels.fetch(row)
         if rgb is None:
             stats["look_missing"] += 1
             continue
         try:
             looks[id(row)] = look_from_rgb(row, rgb)
+            if memo is not None and source == "look_thumbnail":
+                memo.looks[aid] = looks[id(row)]
             stats[source] += 1
         except Exception:
             stats["look_missing"] += 1
@@ -215,13 +223,13 @@ def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False
     return looks, stats
 
 
-def collect_faces(rows, connection, should_cancel=None):
+def collect_faces(rows, connection, should_cancel=None, *, memo=None):
     """PD-05: cached SFace vectors for 1-2 face frames; IdentityRun cached_only, never inference."""
     from .lean_retrieval_v10 import check
     faces, stats = {}, Counter()
     if connection is None:
         return faces, stats
-    from ..models.face_identity import IdentityRun
+    from ..models.face_identity import IdentityRun, MAX_RUN_VECTORS
     identity = IdentityRun(SimpleNamespace(connection=connection), cached_only=True, should_cancel=should_cancel)
     for row in rows:
         check(should_cancel)
@@ -229,6 +237,15 @@ def collect_faces(rows, connection, should_cancel=None):
         if not 1 <= len(ids) <= 2:
             continue
         stats["identity_frames"] += 1
+        # Preserve IdentityRun's album-wide capacity and count even on a hit.
+        key = (row.asset.asset_id, tuple(ids))
+        if (memo is not None and identity.cache is not None and key in memo.faces
+                and identity.count + len(row.face_evidence.get("face_observations", ())) <= MAX_RUN_VECTORS):
+            faces[id(row)] = memo.faces[key]
+            identity.count += len(ids)
+            stats["identity_cache_hits"] += 1
+            memo.stats["face_hits"] += 1
+            continue
         try:
             got = identity.collect(row, requested_face_ids=ids) or {}
         except Exception:
@@ -243,6 +260,8 @@ def collect_faces(rows, connection, should_cancel=None):
                     vectors.append(v / n)
         if vectors:
             faces[id(row)] = np.asarray(vectors)
+            if memo is not None and len(vectors) == len(ids) == len(got):
+                memo.faces[key] = faces[id(row)]
             stats["identity_cache_hits"] += 1
         else:
             stats["identity_missing"] += 1
@@ -383,10 +402,18 @@ def build_series(c, rows, should_cancel=None):
     """Bounded single pass in file order: a photo joins one of the OPEN_SERIES recent series."""
     from .lean_retrieval_v10 import check
     series = []
+    memo = getattr(c, "preview_memo", None)
+
+    def linked(a, b):
+        if memo is None:
+            return same_series(c, a, b)
+        key = ("series", c.preview_keys[id(a)], c.preview_keys[id(b)])
+        return memo.compare(key, lambda: same_series(c, a, b))
+
     for row in sorted(rows, key=lambda r: c.position[id(r)]):
         check(should_cancel)
         for members in reversed(series[-OPEN_SERIES:]):
-            if not any(same_series(c, m, row) for m in members[-LOOKBACK:]):
+            if not any(linked(m, row) for m in members[-LOOKBACK:]):
                 continue
             bg = c.background(members[0], row)
             if bg is not None and c.trusted(members[0], row) and bg < BG_ANCHOR_MIN:
@@ -636,9 +663,16 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
         return decor_layout and subject_box(row) is None
 
     def sim(a, b):
-        get = encoder.layout if decor(a) else encoder.vector
+        layout = decor(a)
+        get = encoder.layout if layout else encoder.vector
         x, y = get(a), get(b)
-        return None if x is None or y is None else float(x @ y)
+        if x is None or y is None:
+            return None
+        memo = getattr(c, "preview_memo", None)
+        if memo is None:
+            return float(x @ y)
+        key = ("pose", layout, c.preview_keys[id(a)], c.preview_keys[id(b)])
+        return memo.compare(key, lambda: float(x @ y))
 
     def framing(a, b):
         (oa, fa), (ob, fb) = frame(a), frame(b)

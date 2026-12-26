@@ -176,7 +176,7 @@ def detached(row):
     out.thumbnail_png = b''
     out.decision = deepcopy(row.decision)
     out.quality_evidence = row.quality_evidence.copy()
-    for key in ("policy_result", "keep_budget_v6", "delivery_summary_v9"):
+    for key in ("policy_result", "keep_budget_v6", "delivery_summary_v9", "keep_budget_summary_v6"):
         if key in out.quality_evidence:
             out.quality_evidence[key] = out.quality_evidence[key].copy()
     return out
@@ -190,6 +190,8 @@ def choices(rows):
 
 class PreviewBudget:
     def __init__(self, run_id):
+        from .quantity_preview import QuantityPreview
+        self.quantity = QuantityPreview()
         self.run_id = run_id
         self.key = None
         self.vectors = {}
@@ -214,6 +216,10 @@ class PreviewBudget:
         self.base = (fit_settings(settings), tuple(map(detached, rows)), indices, summary.copy(), rank)
 
     def bind(self, rows, generation):
+        if self.binding is not None:
+            # A committed model was just published. Its input revision has
+            # changed, so discard the pre-commit checkpoint and prior drafts.
+            self.quantity = self.quantity.published()
         self.binding = None
         if self.base or self.validated_contexts is not None:
             try:
@@ -245,12 +251,19 @@ class PreviewBudget:
         from ..workflows.reclassification_evidence import source_stat_matches_saved
         from .keep_budget import finish_fit
         metrics["reason"] = self.unavailable
-        if not self.base or not self.binding:
+        if not self.binding:
             return None
-        config, original, indices, summary, rank = self.base
-        if not config or fit_settings(settings) != config:
-            metrics["reason"] = "settings_changed"
-            return None
+        from .quantity_preview import config_key
+        recent = bool(self.quantity.recent) and config_key(settings) in self.quantity.recent
+        base = self.base
+        if not recent:
+            config = fit_settings(settings)
+            if not config or not base or config != base[0]:
+                base = self.quantity.fit_base(config)
+            if not base:
+                if self.base:
+                    metrics["reason"] = "settings_changed"
+                return None
         if self.binding != (generation, session_key(records)):
             metrics["reason"] = "session_changed"
             return None
@@ -264,6 +277,12 @@ class PreviewBudget:
         if not valid:
             metrics["reason"] = "source_changed"
             return None
+        if recent:
+            rows = self.quantity.recall(settings, cancel.is_cancelled)
+            metrics.update(reason="recent_config", hit=True, source_sha_ms=0, v10_ms=0,
+                           dino_ms=0, fit_ms=0, budget_ms=0, pre_cap_hit=False)
+            return rows
+        _, original, indices, summary, rank = base
         start = perf_counter()
         rows = list(map(detached, original))
         options = settings.decision_policy["keep_budget"]
@@ -273,6 +292,7 @@ class PreviewBudget:
                 report.update(target_min=options["target_min_percent"], target_max=options["target_max_percent"])
         fresh = dict(summary, preview_reused=True, look_ms=0, series_ms=0, subject_ms=0, rep_ms=0)
         finish_fit(rows, [rows[i] for i in indices], fresh, settings, rank, set(), start, cancel.is_cancelled)
+        self.quantity.remember(settings, rows, base)
         metrics.update(reason="fit_only", hit=True, source_sha_ms=0, v10_ms=0, dino_ms=0,
                        fit_ms=fresh["fit_ms"], budget_ms=fresh["elapsed_ms"])
         return rows
@@ -309,6 +329,13 @@ class PreviewBudget:
 
     def save_vectors(self, encoder, mapping):
         # Keep vectors for photos temporarily removed by a lower cap too.
+        # Lookahead sometimes finishes a crop that no current pose needs.
+        # Reuse only completed successful work, without waiting or scheduling.
+        for k, future in getattr(encoder, "_futures", {}).items():
+            if k in mapping and future.done() and not future.cancelled() and future.exception() is None:
+                value = future.result()
+                if value is not None:
+                    self.vectors[mapping[k]] = value
         self.vectors.update({mapping[k]: value for k, value in encoder.cache.items()
                              if k in mapping and value is not None})
         if len(self.vectors) > 12000:

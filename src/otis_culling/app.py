@@ -1439,6 +1439,7 @@ class MainWindow(QMainWindow):
             self.analyze_button.setEnabled(False)
             self._source_refresh_timer.start()
             return
+        self._budget_preview = None
         self._source_refresh_timer.stop()
         self._active_catalog_run_id = None
         self.transfer_button.setEnabled(False)
@@ -1564,6 +1565,7 @@ class MainWindow(QMainWindow):
         # Native QThread interruption resets after finish; the token and
         # generation remain valid while its final Qt signals are queued.
         self._cancel_source_card()
+        self._budget_preview = None
         self._live_generation += 1
         self._reset_live_render()
         self._cancel_live_preview()
@@ -1681,6 +1683,7 @@ class MainWindow(QMainWindow):
         self.analyze_button.setEnabled(False)
         self._cancel_live_preview()
         self._cancel_source_card()
+        self._budget_preview = None
         self._live_generation += 1
         self._reset_live_render()
         self._live_run_id = f"ui-run-{self._live_generation}"

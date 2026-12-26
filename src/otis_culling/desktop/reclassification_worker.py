@@ -76,6 +76,9 @@ class ReclassificationWorker(QThread):
             if metrics is not None and self.budget_preview is not None:
                 from ..culling.preview_budget import evidence_stamp
                 stamp = evidence_stamp(self._identity_cache_path)
+                if not self.budget_preview.quantity.matches(self._records):
+                    self.budget_preview.unavailable = "thumbnail_changed"
+                    self.budget_preview.binding = None
                 if stamp is None or stamp != self.budget_preview.evidence_stamp:
                     if self.budget_preview.binding:
                         self.budget_preview.unavailable = "evidence_changed"
@@ -93,9 +96,15 @@ class ReclassificationWorker(QThread):
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
                 if self.contexts is None:
+                    from ..culling.quantity_preview import QuantityPreview
+                    cache.quantity = QuantityPreview()
+                    cache.key = None
+                    cache.vectors.clear()
                     cache.scenes = None
                     cache.ranking = None
                     cache.validated_contexts = None
+                cache.quantity.resume = self.contexts is not None
+                cache.quantity.stats.clear()
                 cache.scene_hit = False
                 cache.scene_ms = 0
                 cache.ranking_hit = False
@@ -145,6 +154,12 @@ class ReclassificationWorker(QThread):
                         metrics.update(scene_hit=cache.scene_hit, scene_ms=cache.scene_ms,
                                        v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
                                        quantity_ready=bool(cache.binding and cache.validated_contexts))
+                        if cache.binding and (cache.base or not (
+                                self._settings.decision_policy or {}).get("keep_budget", {}).get("enabled")):
+                            cache.quantity.remember(self._settings, self.updated_records, cache.base)
+                        metrics.update(cache.quantity.stats)
+                        metrics.update(thumbnail_bytes=cache.quantity.bytes,
+                                       recent_configs=len(cache.quantity.recent))
                         metrics["baseline_ready"] = bool(cache.binding and cache.base)
         except FingerprintCancelled:
             self.cancel_token.cancel()
