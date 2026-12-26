@@ -142,7 +142,10 @@ def enable_raw_quality_revision(settings):
     """Freeze the quality revision only at the new-analysis entry point."""
     if not _raw_quality_profile(settings):
         return settings
-    return replace(settings, decision_policy=dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION))
+    policy = dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION)
+    if policy["id"] == FACTORY and mode_key(policy) == "less_review":
+        policy["context_review_version"] = 1
+    return replace(settings, decision_policy=policy)
 
 
 def raw_quality_revision_enabled(settings):
@@ -262,6 +265,9 @@ def snapshot_settings(settings, snapshot):
             and current.get("mode") == policy.get("mode")
             and delivery_selector_version(current) == delivery_selector_version(policy)):
         policy["raw_quality_version"] = version
+        if (current.get("context_review_version") == 1 and policy["id"] == FACTORY
+                and mode_key(current) == mode_key(policy) == "less_review"):
+            policy["context_review_version"] = 1
     return replace(settings, **mapped, decision_policy=policy)
 
 

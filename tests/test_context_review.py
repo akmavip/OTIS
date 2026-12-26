@@ -1,0 +1,46 @@
+"""Focused, non-Qt witnesses for final decision routing."""
+from dataclasses import replace
+
+from otis_culling.core import PhotoDecision, policy_disposition
+from otis_culling.culling.context_review import ambiguous_defect, reviewable_rejection
+from otis_culling.domain.settings import CullingSettings
+from otis_culling.otis_profiles import FACTORY, enable_raw_quality_revision, snapshot_settings
+from tests.test_keep_pose_logic import _store
+
+
+def test_freeze():
+    _, store = _store()
+    policy = store.snapshot(FACTORY, "less_review")
+    old = replace(CullingSettings(), workflow_version=3, decision_policy=policy)
+    new = enable_raw_quality_revision(old)
+    key = "context_review_version"
+    assert key not in snapshot_settings(old, policy).decision_policy
+    assert snapshot_settings(new, policy).decision_policy[key] == 1
+    cautious = snapshot_settings(new, store.snapshot(FACTORY, "cautious"))
+    assert key not in enable_raw_quality_revision(cautious).decision_policy
+
+
+def test_closure():
+    blink = dict(smile=.83, squint=.8, yaw=4.6, eye_blink_left=.65, eye_blink_right=.69)
+    side = dict(blink, yaw=14)
+    assert ambiguous_defect("EYES_CLOSED", [side])
+    assert ambiguous_defect("EYES_CLOSED", [dict(blink, eye_blink_left=.43)])
+    assert ambiguous_defect("EYES_CLOSED", [dict(pitch=-25, eye_look_down=.6)])
+    for face in (blink, dict(side, smile=.1), dict(side, squint=float("nan")), dict(pitch=-24)):
+        assert not ambiguous_defect("EYES_CLOSED", [side, face])
+    assert not ambiguous_defect("EYES_CLOSED", [])
+
+
+def test_final_only():
+    eye = "EYES_CLOSED"
+    rules = [dict(enabled=True, applies=True, action="reject", code=c) for c in (eye, "BLUR")]
+    assert not reviewable_rejection(rules, {eye})
+    assert reviewable_rejection(rules, {eye, "BLUR"})
+    p = dict(version=1, policy_version=1, context_review_version=1)
+    q = dict(policy_result=dict(profile=p, action="reject", winning=eye, context_review=[eye]))
+    decision = PhotoDecision(asset_id="a", auto_keep=False)
+    assert policy_disposition("OK", decision, q) == ("review", eye)
+    assert policy_disposition("OK", decision, dict(q, merge_protected=True)) == ("review", "MERGE_SOURCE")
+    assert policy_disposition("OK", replace(decision, override=False), q) == ("reject", "MANUAL")
+    p.pop("context_review_version")
+    assert policy_disposition("OK", decision, q) == ("reject", eye)

@@ -31,3 +31,7 @@
 - Khung 07:30–08:00 +07 trong [PLAN-V2](PLAN-V2.md) dành cho tổng hợp và báo cáo tiến độ lúc 08:00. Sau báo cáo, tiếp tục tối ưu và QC trong phạm vi đã duyệt. Muse kiểm tra tiến độ mỗi 10 phút.
 - Chỉ kết thúc phiên khi chủ yêu cầu dừng, mọi tài khoản đều hết token hoặc có bằng chứng các hướng tối ưu đã bão hòa và không còn lỗi QC cần xử lý trong phạm vi. Hai vòng cải thiện không đáng kể chỉ khép lại hướng đang thử. Ghi số liệu và lỗi còn tồn trước khi kết luận.
 - Giữ gpt-6.3-astra / high / full-access. Các cổng QC và phạm vi ngoại lệ D004/D005/D011 giữ nguyên.
+
+## 2026-12-27 03:15 +07 — E1, bảo vệ mắt
+
+- Muse chấp nhận A1. [Phase 2](PHASE-2.md) và [diff E1]([private-table-removed]). PLAN_CONTRACT_ACK=v1.1, D001–D016, NO_BUILD, GUI_PENDING_OWNER. Cờ phiên mới, không đổi đo lường. 4 test non-Qt qua. Replay khớp A1 576/576 trước bật, 29 chuyển Bỏ → Duyệt, 6/77 mẫu. 42 Duyệt vượt cảnh báo. Chưa fresh. Tiếp theo kiểm mờ và luật kép.

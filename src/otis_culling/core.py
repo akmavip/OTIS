@@ -258,6 +258,11 @@ CAUTIOUS_POSE_REVIEW = "CAUTIOUS_POSE_REVIEW"
 
 def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_budgeted(status, decision, quality)
+    if action == "reject" and reason in {"EYES_CLOSED", "BLUR"} and decision.override is None:
+        result = quality.get("policy_result", {})
+        if (not quality.get("merge_protected") and result.get("profile", {}).get("context_review_version") == 1
+                and reason in result.get("context_review", ())):
+            return "review", reason
     if (action == "reject" and decision.override is None and not quality.get("merge_protected")
             and quality.get("policy_result", {}).get("profile", {}).get("cautious_review_version") == 1):
         if reason in CAUTIOUS_DEFECTS:

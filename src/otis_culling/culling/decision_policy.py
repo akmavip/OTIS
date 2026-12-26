@@ -233,6 +233,8 @@ def evaluate(record, settings):
         "GROUP" if params.get("scene_intent") == "group_camera" else "NATURAL")
     entries = []
     regions = []
+    ambiguous = set()
+    context_review = policy.get("context_review_version") == 1
     for code in sorted(triggered):
         rule = rules.get(code, {"action":"reject"} if code == "CONFIRMED_DUPLICATE" else {})
         sufficient = code not in missing and _context_supports(code, record, settings, intent)
@@ -270,6 +272,10 @@ def evaluate(record, settings):
                     reject_affected = [f for f in affected if roles.get(f["face_id"], {}).get("role") == "PRIMARY"]
             if not reject_affected or not _corroborated_for_rejection(code, record, reject_affected, settings):
                 action = "keep" if new_less else "review"
+            elif context_review:
+                from .context_review import ambiguous_defect
+                if ambiguous_defect(code, reject_affected):
+                    ambiguous.add(code)
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
                 "left_ear", "right_ear", "left_blink_score", "right_blink_score", "normalized_face_blur")
@@ -358,6 +364,11 @@ def evaluate(record, settings):
         action=action, winning=winning, raw_action=raw_action, raw_winning=raw_winning, rules=entries, needs_reanalysis=sorted(missing), subject_regions=regions,
         moment_action=spare_action("SAME_MOMENT", "keep"), duplicate_action=spare_action("CONFIRMED_DUPLICATE", "reject"),
         profile=profile)
+    if context_review:
+        from .context_review import reviewable_rejection
+        profile["context_review_version"] = 1
+        if action == "reject" and winning in ambiguous and reviewable_rejection(entries, ambiguous):
+            quality["policy_result"]["context_review"] = sorted(ambiguous)
     from ..core import policy_disposition
     final, reason = policy_disposition(record.status, record.decision, quality)
     quality["policy_result"].update(final_action=final, final_reason=reason)
