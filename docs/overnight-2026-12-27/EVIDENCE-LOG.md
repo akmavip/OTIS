@@ -137,3 +137,7 @@
 - [Phase 2, mục PO](PHASE-2.md) · [576 ảnh]([private-table-removed]). DEV_CANDIDATE 036014f, dist/dev-candidate-036014ff9895-31388-12160, SHA EXE [private-id]…[private-id]. BUILD_PASS DEV, không ký, không handoff. GUI_PENDING_OWNER. EXE gốc, model và nguồn ảnh giữ nguyên.
 - EXE 22/22 bước, 508,172 giây tới DONE_SHOWN, 35.666 dòng JSONL hợp lệ. 172 Đạt, 240 Dự phòng, 68 Duyệt, 96 Bỏ. So PN chỉ A332/A359 từ Bỏ sang Duyệt. So A1 có 62 ảnh đổi nhóm, 17 trong 77 mẫu. Bàn 17/26, thiếu 7, Duyệt 11,81%. 0/68 có đại diện trực tiếp Đạt, không có pose lặp trong Đạt để đổi thêm suất. Chưa đạt chất lượng toàn bộ.
 - PA→PG cùng cấu hình đo, −15,23% quan sát, 0 diff 576 × 21 trường. Thử spin và trả mặc định đều dưới 1%. Không tuyên bố chặn mọi egress. Dừng các hướng đã hết bằng chứng cải thiện an toàn, còn các điểm QC nêu tại PO. 08:00 là checkpoint báo cáo, tiếp nhận ngay evidence mới từ Muse trong phạm vi brief.
+
+## 2026-12-27 06:49 +07 — PP đo thời gian bàn
+
+- [G1](PHASE-2.md) tại 265f4d1, NO_BUILD. PO không ghi elapsed riêng của TABLE_COVERAGE. Dùng instrumentation riêng trong RAM và replay 0 diff trước một lượt fresh PP cách ly. Không thay mã sản phẩm hay EXE.

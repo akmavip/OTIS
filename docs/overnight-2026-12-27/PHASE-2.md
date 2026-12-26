@@ -347,3 +347,9 @@ Q7errors.json exit 0, 3/3 trong 0,58 giây. test_isolation, test_telemetry_io_fa
 | PERFORMANCE_EVIDENCE | PERFORMANCE_OBSERVED, các cặp Python và thời gian EXE ghi riêng. Chưa đo phiên tương tác của chủ. |
 
 Khi nghiệm thu, mở EXE 036014f tại checkout. Kiểm logo và hai nút ở DPI thật, đổi Gu rồi quay lại, mở lại lịch sử, xem đủ bốn nhóm, kiểm phạm vi chuyển ảnh trước xác nhận. Đối chiếu A332/A359, A244/A333, cặp A531–A532 và chín lượt bàn trong danh sách trên. Nếu chạy mới, giữ nguyên phiên cũ, ghi giờ bắt đầu, mode và nguồn. Dùng run_id, generation, trace, profile thực tế và catalog cùng phiên để kiểm tiếp.
+
+## PP — G1 thời gian coverage bàn
+
+- Yêu cầu bổ sung Muse 06:48 +07. PLAN_CONTRACT_ACK=v1.1, D001–D016, NO_BUILD, GUI_PENDING_OWNER. Git 265f4d1 trùng upstream, cây sạch. PO trace [private-id], thời gian từ DELIVERY_SELECTION_SUMMARY đến TABLE_COVERAGE 53,00 ms gồm cả chi phí khác. TABLE_COVERAGE chỉ ghi số lượng, không có elapsed_ms. KEEP_BUDGET_SUMMARY 16.358,98 ms, fit_ms 305,19 ms gồm cả RANGE. Không gán toàn bộ cho bàn.
+- READ_ONLY src, tests, ảnh, model, EXE và phiên đã lưu. EDIT docs Phase 2, checkpoint, số liệu đã lọc và runner cục bộ trong build/overnight-20261227. Đo perf_counter_ns trong RAM tại apply_table_coverage, _clusters, _apply_v6, _hard_range và range_coverage.exchanges, kể cả phần generator chạy khi đổi suất. Tách đoạn dùng chung khỏi nhánh cuối riêng cho bàn. Không đổi điều kiện, thứ tự, cache hay snapshot. Kiểm replay table_sim 576 và mẫu khóa, so byte fitQ8 trước fresh.
+- PP một lượt fresh offscreen theo ngoại lệ D004/D005/D011 của brief, cùng kịch bản PO, chạy Python có đo, 1.800/1.920 giây. Tách chi phí chung và phần lồng nhau, không lấy số PP gán cho EXE PO. Dừng nhận kết quả nếu khác quyết định, nhóm, anchor, profile, nguồn hoặc model. Không suy diễn mức tăng tốc nếu tắt bàn.
