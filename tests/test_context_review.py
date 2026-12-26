@@ -20,6 +20,21 @@ def test_freeze():
     assert key not in enable_raw_quality_revision(cautious).decision_policy
 
 
+def test_picker_compares_user_settings_without_run_stamps():
+    from otis_culling.otis_profiles import same_profile_selection
+
+    _, store = _store()
+    selected = store.snapshot(FACTORY, "less_review")
+    settings = replace(CullingSettings(), workflow_version=3, decision_policy=selected)
+    active = enable_raw_quality_revision(settings).decision_policy
+    assert same_profile_selection(selected, active)
+    assert active["context_review_version"] == 1 and "context_review_version" not in selected
+    assert not same_profile_selection(selected, None)
+    for change in (dict(mode="cautious"), dict(id="custom"), dict(version=0),
+                   dict(params={}), dict(rules={}), dict(context_review_version=2)):
+        assert not same_profile_selection(dict(selected, **change), active)
+
+
 def test_closure():
     blink = dict(smile=.83, squint=.8, yaw=4.6, eye_blink_left=.65, eye_blink_right=.69)
     side = dict(blink, yaw=14)

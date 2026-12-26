@@ -95,3 +95,7 @@
 ## 2026-12-27 05:26 +07 — PI và Q1
 
 - [Phase 2](PHASE-2.md), [PI]([private-table-removed]). Tắt spin ONNX giảm 0,076% so PH, 0 diff, không đổi mặc định. Q1 sửa runner bỏ sót 240 Dự phòng, thêm nhãn bốn nhóm, 2 test qua, fit 0 diff. PJ kiểm sau mở lại, không thao tác chuyển ảnh. GUI_PENDING_OWNER, NO_BUILD.
+
+## 2026-12-27 05:38 +07 — PJ và Q2
+
+- [Phase 2](PHASE-2.md), [PJ]([private-table-removed]). 17 bước, bốn tab đúng từng ID cả sau reopen, export Đạt khớp sau lọc. 510,625 giây, 0 diff. Hai lỗi thấy trên ảnh chụp. Q2 sửa cảnh báo đổi Gu giả do hai cờ phiên, 2 test qua, fit 0 diff. Còn Q3 thẻ lịch sử gộp 240 Dự phòng vào 98 Bỏ. GUI_PENDING_OWNER, NO_BUILD.

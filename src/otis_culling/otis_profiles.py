@@ -138,6 +138,17 @@ def _raw_quality_profile(settings):
             and delivery_selector_version(profile) == 4)
 
 
+def same_profile_selection(selected, active):
+    """Compare the Gu shown by the picker, without run-only revision stamps."""
+    if not selected or not active:
+        return selected == active
+    displayed = dict(active)
+    for key in ("raw_quality_version", "context_review_version"):
+        if key not in selected:
+            displayed.pop(key, None)
+    return selected == displayed
+
+
 def enable_raw_quality_revision(settings):
     """Freeze the quality revision only at the new-analysis entry point."""
     if not _raw_quality_profile(settings):

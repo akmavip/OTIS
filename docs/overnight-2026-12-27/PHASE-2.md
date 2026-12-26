@@ -220,3 +220,16 @@ READ_ONLY performance/session_factory.make_session. Thử OTIS_ONNX_SPIN_OFF=1 c
 - PJ dùng C mặc định sau khi bỏ biến ONNX, kịch bản PH cộng bốn tab, kiểm bộ lọc, mở lịch sử, kiểm lại bốn tab và chụp cục bộ. So tổng, tập ID từng tab, nhãn và số chuyển với catalog. Thêm test non-Qt allowlist, AST, diff và fit. Rủi ro runner phụ thuộc đủ ba khóa, điểm kiểm có thể bộc lộ lỗi UI độc lập. Chưa thay đổi giao diện thật.
 
 Q1 thêm RESERVE trong danh sách cố định, category_labels, từ chối nút ẩn/vô hiệu và mọi khóa lạ. test_scenario_allowlist, test_unique_run_scope qua 2/2 trong 0,81 giây (Q1after.json). fitQ1.csv trùng byte fitT2b. Kịch bản thực tế PJ sau push.
+
+### PJ — kiểm Q1
+
+- `qa_categories.py pj`, C như PH, b5eb42c. PID 9844 05:26:52–05:35:39 +07, exit 0, clean_close, không còn PID con. Trace [private-id] generation 1, catalog [private-id]. 35.790 dòng sạch, errors=0, omitted rỗng, initial/final, store, selection, snapshot đều đủ 576 ID, không stale/retry. 136 từ chối 403, 31 chưa tới hạn, 249 mẫu TCP không thấy peer. [[private-table-removed]]([private-table-removed]), 21 trường 576 ID khớp PH, SHA như PA.
+- CPU trước 5,6%, trống 8,59 GiB, OTIS cũ CPU 0,2%, I/O 0. Mẫu CPU trung vị 41,0%, peak cây 5.901.975.552 byte. Plan 8/7/6 worker 235/0/248. Mốc 99,799/199,368/306,264/419,195 giây. DONE_SHOWN 510,625 giây, verify 20,444, finalize 60,492. Supervisor 527,406 giây gồm kiểm giao diện. Không gán chênh thời gian cho thay đổi ở runner sau DONE_SHOWN.
+- 17 bước. So trực tiếp visible_ids với catalog trước và sau reopen đúng cả 8 lần click. Đạt 172, Duyệt 66, Bỏ 98, Dự phòng 240. Nhãn và nút chuyển Đạt 172 khớp. Thử bỏ hai bộ lọc giao nhau EYES_CLOSED và tag/AWAY_FROM_CAMERA rồi bật lại và reset, số ảnh thấy và số đề nghị chuyển trùng 90/85/90/172/90/172. Không chuyển file thật. 82 ảnh Đạt có nhãn mắt là chỉ dấu cần kiểm ý nghĩa bộ lọc, không tự suy 82 lỗi.
+- Logo ICO SHA-256 `[private-digest]`, 26.822 byte, PIL đọc đủ 10 cỡ RGB 16–256. Shell lấy 34 px, app, automation và spec cùng nguồn. ui-005.png và ui-016.png cục bộ có logo, thấy nhãn bốn nhóm và hai lỗi Q2/Q3. Chưa kiểm độ nét màn hình Windows hay nghiệm thu GUI.
+
+### Q2 — G1 trạng thái Gu
+
+PJ sau fresh và reopen báo Chờ lọc lại dù không thao tác Gu. So analysis[0].profile với actions[4/11].result.profile chỉ lệch raw_quality_version=4 và context_review_version=1, hai cờ đóng dấu khi chạy trong enable_raw_quality_revision. EDIT otis_profiles và desktop/profile_editor.ProfileController.update_status chỉ ở phép so nhãn, test non-Qt và Runner.snapshot thêm trạng thái hiển thị để QC. Bỏ qua đúng hai cờ chỉ có ở bản chạy, bảo toàn khác biệt Gu, mode, rule, version và tham số. Không sửa snapshot lưu, logic phân tích hoặc cache. Kiểm ca âm và chạy cùng Q3.
+
+Q2 sửa riêng phép so và thêm pending_profile vào snapshot QA. test_picker_compares_user_settings_without_run_stamps và test_freeze qua 2/2 trong 0,85 giây, fitQ2 khớp T2 từng byte. Chờ kiểm màn hình lại sau Q3.

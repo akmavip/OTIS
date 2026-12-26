@@ -443,6 +443,7 @@ def run_scenario(scenario, root, data_dir):
             return dict(total=len(model.analyses),
                         counts={k: model.filter_index.counts[k]["ANY"] for k in _CATEGORIES},
                         category_labels={k: button.text() for k, button in self.category_buttons().items()},
+                        pending_profile=w.profiles.pending_status.isVisible(),
                         visible_count=len(visible), visible_ids=visible, category=model.active_filter,
                         issue=model.issue_filter, excluded=sorted(model.excluded_keep_keys),
                         all_label=w.filter_controls.any_button.text(), keep_label=w.keep_btn.text(),

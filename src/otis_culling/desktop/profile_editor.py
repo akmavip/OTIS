@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
-    factory_delivery_only, delivery_options, can_add_delivery,
+    factory_delivery_only, delivery_options, can_add_delivery, same_profile_selection,
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
@@ -316,7 +316,7 @@ class ProfileController:
             self.pending_status.hide()
             return
         self.status.setText(prefix + " · " + self._policy_label(active))
-        different = selected != active
+        different = not same_profile_selection(selected, active)
         pending = "Chờ lọc lại · " + self._policy_label(selected)
         if different and self._policy_label(selected) == self._policy_label(active):
             pending += " · Thông số khác"
