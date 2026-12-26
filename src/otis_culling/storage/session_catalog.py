@@ -530,7 +530,7 @@ class SessionCatalog:
             return len(records)
 
     def list_runs(self)->tuple[SessionEntry,...]:
-        query = "SELECT * FROM session_catalog ORDER BY created_at_utc DESC,run_id DESC"
+        query = "SELECT * FROM session_catalog WHERE source_mode!='LEARNING_ONLY' ORDER BY created_at_utc DESC,run_id DESC"
         rows = self.connection.execute(query).fetchall()
         if any(row["review_dirty"] for row in rows):
             with atomic_write(self.connection):
@@ -564,7 +564,7 @@ class SessionCatalog:
             if should_cancel is not None:
                 db.set_progress_handler(lambda: int(should_cancel()), 1000)
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM session_catalog WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM session_catalog WHERE run_id=? AND source_mode!='LEARNING_ONLY'", (run_id,)).fetchone()
             if row is None:
                 raise ValueError("RUN_NOT_FOUND")
             entry = SessionEntry(

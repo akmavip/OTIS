@@ -93,6 +93,10 @@ class GeneralSettingsDialog(QDialog):
         self.report_button.clicked.connect(self._choose_report)
         self.report_ready.connect(self._show_report)
         layout.addWidget(self.report_button)
+        storage = QPushButton("Quản lý bộ nhớ…")
+        storage.setAutoDefault(False)
+        storage.clicked.connect(self._show_storage)
+        layout.addWidget(storage)
         row = QHBoxLayout()
         layout.addLayout(row)
         for caption, name, slot in (
@@ -124,6 +128,16 @@ class GeneralSettingsDialog(QDialog):
         window.grid.displayModeChanged.connect(self._gallery_mode_changed)
         window.thumb_slider.valueChanged.connect(self._gallery_width_changed)
         window.thumb_slider.sliderReleased.connect(lambda: self._gallery_width_changed(window.thumb_slider.value()))
+
+    def _show_storage(self):
+        from .storage_dialog import StorageDialog
+        if not self.report_button.isEnabled() or self.review._active_workers(include_source_card=True):
+            self.notice.setText("Hãy đợi tác vụ hoàn tất trước khi quản lý bộ nhớ.")
+            self.notice.show()
+            return
+        dialog = StorageDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _choose_report(self):
         from datetime import datetime

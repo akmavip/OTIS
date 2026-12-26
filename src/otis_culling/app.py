@@ -3799,7 +3799,14 @@ def main():
     app.setStyle("Fusion")
     window = MainWindow(workflow_version=3)
     window.show()
-    return app.exec()
+    result = app.exec()
+    if result == 0 and window._review_history_closed:
+        from .storage.maintenance import maintain
+        try:
+            maintain(window.session_store.root)
+        except (OSError, sqlite3.Error):
+            pass  # Maintenance is optional on unavailable or read-only drives.
+    return result
 
 
 if __name__ == "__main__":

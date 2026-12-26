@@ -68,6 +68,9 @@ class StudioPreferences:
                             SELECT NEW.run_id,lower(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.sha256'))
                             WHERE length(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.sha256'))=64;
                        END""")
+            db.execute("""CREATE TABLE IF NOT EXISTS studio_learning_flags (
+                       run_id TEXT NOT NULL, asset_id TEXT NOT NULL, protected INTEGER NOT NULL,
+                       PRIMARY KEY(run_id,asset_id))""")
             db.execute("""CREATE TABLE IF NOT EXISTS studio_genres (
                        run_id TEXT NOT NULL REFERENCES session_catalog ON DELETE CASCADE,
                        scene TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY(run_id,scene))""")
@@ -214,14 +217,18 @@ class StudioPreferences:
         with atomic_write(self.db):
             if genre:
                 rows = self.db.execute("""SELECT p.left_key,p.right_key,s.shoot,p.features,p.choice,p.baseline,
-                        CASE WHEN json_extract(l.payload_json,'$.quality_evidence.merge_protected')
-                        OR json_extract(h.payload_json,'$.quality_evidence.merge_protected') THEN 'donor' ELSE p.reason END
+                        CASE WHEN COALESCE(fl.protected,json_extract(l.payload_json,'$.quality_evidence.merge_protected'))
+                        OR COALESCE(fh.protected,json_extract(h.payload_json,'$.quality_evidence.merge_protected')) THEN 'donor' ELSE p.reason END
                         FROM studio_pairs p JOIN session_catalog r USING(run_id)
                         JOIN studio_shoots s USING(project_id)
-                        JOIN run_photo_snapshots l ON l.run_id=p.run_id AND l.asset_id=p.left_id
-                        JOIN run_photo_snapshots h ON h.run_id=p.run_id AND h.asset_id=p.right_id
+                        LEFT JOIN run_photo_snapshots l ON l.run_id=p.run_id AND l.asset_id=p.left_id
+                        LEFT JOIN studio_learning_flags fl ON fl.run_id=p.run_id AND fl.asset_id=p.left_id
+                        LEFT JOIN run_photo_snapshots h ON h.run_id=p.run_id AND h.asset_id=p.right_id
+                        LEFT JOIN studio_learning_flags fh ON fh.run_id=p.run_id AND fh.asset_id=p.right_id
                         LEFT JOIN studio_genres g ON g.run_id=p.run_id AND p.scene=g.scene
-                        WHERE COALESCE(g.genre,'formal')=? AND p.version=? ORDER BY p.seq""", (genre, VERSION))
+                        WHERE (l.asset_id IS NOT NULL OR fl.asset_id IS NOT NULL)
+                        AND (h.asset_id IS NOT NULL OR fh.asset_id IS NOT NULL)
+                        AND COALESCE(g.genre,'formal')=? AND p.version=? ORDER BY p.seq""", (genre, VERSION))
                 # A later 'donor only' choice supersedes an earlier preference
                 # for the same pair. Undo restores the prior explicit event.
                 history = list(rows)
@@ -233,8 +240,10 @@ class StudioPreferences:
                 rows = self.db.execute("""SELECT p.digest,s.shoot,p.features,p.choice,p.baseline
                         FROM studio_reviews p JOIN session_catalog r USING(run_id)
                         JOIN studio_shoots s USING(project_id)
-                        JOIN run_photo_snapshots a ON a.run_id=p.run_id AND a.asset_id=p.asset_id
-                        WHERE p.version=? AND NOT COALESCE(json_extract(a.payload_json,
+                        LEFT JOIN run_photo_snapshots a ON a.run_id=p.run_id AND a.asset_id=p.asset_id
+                        LEFT JOIN studio_learning_flags fa ON fa.run_id=p.run_id AND fa.asset_id=p.asset_id
+                        WHERE (a.asset_id IS NOT NULL OR fa.asset_id IS NOT NULL)
+                        AND p.version=? AND NOT COALESCE(fa.protected,json_extract(a.payload_json,
                            '$.quality_evidence.merge_protected'),0) ORDER BY p.seq""", (VERSION,))
                 votes = [Vote((a,), shoot, json.loads(x), bool(c), bool(base)) for a,shoot,x,c,base in rows]
             old = self.db.execute("SELECT active FROM studio_gates WHERE kind=?", (kind,)).fetchone()
@@ -339,5 +348,5 @@ class StudioPreferences:
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='ui_review_history'").fetchone():
                 self.db.execute("""INSERT OR REPLACE INTO studio_reset_cursor
                                    SELECT 1,COALESCE(max(id),0) FROM ui_review_history""")
-            for table in ("studio_reviews", "studio_pairs", "studio_shoots", "studio_members", "studio_genres", "studio_gates", "studio_eye_corrections", "studio_ignored_events"):
+            for table in ("studio_learning_flags", "studio_reviews", "studio_pairs", "studio_shoots", "studio_members", "studio_genres", "studio_gates", "studio_eye_corrections", "studio_ignored_events"):
                 self.db.execute("DELETE FROM " + table)
