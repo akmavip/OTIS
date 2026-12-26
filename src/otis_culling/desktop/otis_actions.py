@@ -483,9 +483,10 @@ class GalleryActions(QObject):
         self._refresh_gates()
 
     def transfer(self):
-        if self.can_transfer():
+        try:
             self.window.open_transfer()
-        self.refresh()
+        finally:
+            self.refresh()
 
     def recover(self):
         if self._idle() and self.window._active_source_folder() is not None:

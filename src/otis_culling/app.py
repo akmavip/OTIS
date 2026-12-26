@@ -3517,6 +3517,19 @@ class MainWindow(QMainWindow):
                 raise OSError("Không thể lưu thư mục xuất ảnh. Hãy kiểm tra quyền ghi cài đặt.")
 
     def open_transfer(self):
+        from .desktop.transfer_dialog import TransferBusyDialog
+        busy = TransferBusyDialog(self, "Đang chuẩn bị chuyển ảnh…")
+        busy.show()
+        busy.repaint()
+        try:
+            dialog = self._prepare_transfer_dialog()
+        finally:
+            busy.hide()
+            busy.deleteLater()
+        if dialog is not None:
+            self._exec_transfer_dialog(dialog)
+
+    def _prepare_transfer_dialog(self):
         if self._history_loading:
             return
         if not self.analysis_finished or (self.source_folder is None and self.raw_folder is None):
@@ -3550,7 +3563,7 @@ class MainWindow(QMainWindow):
             parent=self,
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,
         )
-        self._exec_transfer_dialog(dialog)
+        return dialog
 
     def _exec_transfer_dialog(self, dialog):
         self._transfer_dialog = dialog
@@ -3747,6 +3760,9 @@ class MainWindow(QMainWindow):
             self.notification_toast.reposition()
 
     def closeEvent(self, event):
+        if getattr(self._transfer_dialog, "_preview_busy", False):
+            event.ignore()
+            return
         self._close_pending = True
         self.otis_actions.folders.shutdown()
         self._shell_state.shutdown()

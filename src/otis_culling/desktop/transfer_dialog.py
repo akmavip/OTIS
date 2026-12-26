@@ -15,7 +15,7 @@ from PySide6.QtCore import Qt, QThread, Signal, Slot, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
+    QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
 )
 
 from ..core import record_outcome
@@ -210,6 +210,54 @@ class RecoveryWorker(_ResultWorker):
         except Exception as exc:
             self.outcome = MoveOutcome("CONFLICT_NEEDS_USER",
                                        type(exc).__name__ + ":" + str(exc), self.plan.tx_id)
+
+
+class TransferBusyDialog(QDialog):
+    def __init__(self, parent, title):
+        super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setWindowTitle(title)
+        self.setObjectName("transferBusy")
+        self.setStyleSheet("""
+            QDialog#transferBusy { background:#161a20; border:1px solid #596270; }
+            QLabel { color:#f4f5fa; font-size:15px; font-weight:600; }
+            QProgressBar { background:#343a44; border:0; border-radius:3px; }
+            QProgressBar::chunk { background:#edbe62; border-radius:3px; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 26)
+        layout.setSpacing(18)
+        label = QLabel(title)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(label)
+        bar = QProgressBar()
+        bar.setAccessibleName(title)
+        bar.setRange(0, 0)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(6)
+        layout.addWidget(bar)
+        self.setMinimumWidth(340)
+        self.adjustSize()
+        self.move(parent.mapToGlobal(parent.rect().center()) - self.rect().center())
+
+    def reject(self):
+        # Escape must not dismiss the modal while the worker owns the preview.
+        pass
+
+    def closeEvent(self, event):
+        event.ignore()
+
+
+class PreviewWorker(_ResultWorker):
+    def __init__(self, parent, *args, **kwargs):
+        super().__init__(parent)
+        self.args, self.kwargs = args, kwargs
+
+    def run(self):
+        try:
+            self.outcome = prepare_transfer_plan_for_new_job(*self.args, **self.kwargs)
+        except Exception as exc:
+            self.outcome = exc
 
 
 class TransferPlanDialog(QDialog):
@@ -662,19 +710,33 @@ class TransferPlanDialog(QDialog):
         self.invalidate_plan()
         if self.source_root is None:
             return False
+        busy = TransferBusyDialog(self, f"Đang kiểm tra {len(self._listed_records)} {self.target_label}…")
+        self._preview_busy = True
+        busy.show()
+        busy.repaint()
         try:
             selected = self._selection()
             if not selected:
                 self.summary_label.setText(f"Không có ảnh thuộc nhóm {self.selection_box.currentText()}.")
                 return False
-            plan = prepare_transfer_plan_for_new_job(
+            worker = PreviewWorker(busy,
                 self.source_root, self.raw_root, self._destination(), selected,
                 stored_mode=getattr(self.output_settings, "transfer_mode", "COPY"),
                 expected_keep=self.selection_box.currentData(), run_id=self.run_id,
             )
-        except (OSError, ValueError, sqlite3.Error) as exc:
+            worker.completed.connect(busy.accept)
+            worker.start()
+            busy.exec()
+            plan = worker.outcome
+            if isinstance(plan, Exception):
+                raise plan
+        except Exception as exc:
             self.summary_label.setText("Không thể lập kế hoạch: "+str(exc))
             return False
+        finally:
+            self._preview_busy = False
+            busy.hide()
+            busy.deleteLater()
         self.plan=plan
         self._show_step(True)
         self._populate_plan_table(plan)
@@ -769,6 +831,9 @@ class TransferPlanDialog(QDialog):
         self.open_folder_button.setVisible(self.open_folder_button.isEnabled())
 
     def closeEvent(self,event):
+        if getattr(self, "_preview_busy", False):
+            event.ignore()
+            return
         if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
             event.ignore()
             self.summary_label.setText(
@@ -778,6 +843,8 @@ class TransferPlanDialog(QDialog):
         super().closeEvent(event)
 
     def reject(self):
+        if getattr(self, "_preview_busy", False):
+            return
         if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
             return
         self.plan=None
