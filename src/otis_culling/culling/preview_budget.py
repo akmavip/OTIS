@@ -1,5 +1,7 @@
 """One verified preview per window. Never persist images, vectors or decisions."""
 from contextlib import contextmanager
+from copy import copy, deepcopy
+from time import perf_counter
 from contextvars import ContextVar
 from hashlib import sha256
 from pickle import dumps, PickleError
@@ -48,6 +50,47 @@ def grouping_key(records, pool, faces, settings, rank):
         return None
 
 
+def fit_settings(settings):
+    values = deepcopy(vars(settings))
+    policy = values.get("decision_policy") or {}
+    policy.pop("name", None)  # Editor adds a draft suffix when the target changes.
+    options = policy.get("keep_budget") or {}
+    if not options.get("enabled") or options.get("version") not in (8, 9):
+        return None
+    for field in ("fit_mode", "fit_percent", "fit_absolute", "fit_count",
+                  "target_min_percent", "target_max_percent"):
+        options.pop(field, None)
+    return values
+
+
+def session_key(records):
+    # History scrolling hydrates/evicts thumbnails independently of decisions.
+    digest = sha256()
+    for row in records:
+        decision = dict(vars(row.decision), issues=sorted(row.decision.issues))
+        inputs = dict(vars(row), thumbnail_png=None, decision=decision)
+        digest.update(sha256(dumps(inputs, protocol=5)).digest())
+    return digest.digest()
+
+
+def detached(row):
+    # Only the budget marker, summary and policy result are written by finish_fit.
+    out = copy(row)
+    out.thumbnail_png = b''
+    out.decision = deepcopy(row.decision)
+    out.quality_evidence = row.quality_evidence.copy()
+    for key in ("policy_result", "keep_budget_v6", "delivery_summary_v9"):
+        if key in out.quality_evidence:
+            out.quality_evidence[key] = out.quality_evidence[key].copy()
+    return out
+
+
+def choices(rows):
+    from ..core import disposition
+    return {r.asset.asset_id: (disposition(r), r.quality_evidence.get("keep_budget_v6"))
+            for r in rows}
+
+
 class PreviewBudget:
     def __init__(self, run_id):
         self.run_id = run_id
@@ -55,6 +98,59 @@ class PreviewBudget:
         self.vectors = {}
         self.markers = ()
         self.summary = {}
+        self.base = None
+        self.binding = None
+        self.unavailable = "cold"
+
+    def capture(self, rows, candidates, summary, settings, rank):
+        ids = {id(r) for r in candidates}
+        indices = tuple(i for i, r in enumerate(rows) if id(r) in ids)
+        self.base = (fit_settings(settings), tuple(map(detached, rows)), indices, summary.copy(), rank)
+
+    def bind(self, rows, generation):
+        self.binding = None
+        if self.base:
+            try:
+                self.binding = (generation, session_key(rows))
+            except (TypeError, ValueError, PickleError, AttributeError, RecursionError):
+                self.unavailable = "unsupported_session"
+                self.base = None
+
+    def try_fit(self, records, generation, settings, scope, cancel, metrics):
+        from ..workflows.reclassification_evidence import source_stat_matches_saved
+        from .keep_budget import finish_fit
+        metrics["reason"] = self.unavailable
+        if not self.base or not self.binding:
+            return None
+        config, original, indices, summary, rank = self.base
+        if not config or fit_settings(settings) != config:
+            metrics["reason"] = "settings_changed"
+            return None
+        if self.binding != (generation, session_key(records)):
+            metrics["reason"] = "session_changed"
+            return None
+        if not _model_ready():
+            metrics['reason'] = 'model_unavailable'
+            return None
+        start = perf_counter()
+        valid = scope.matches(records, cancel=cancel) and all(
+            not cancel.is_cancelled() and source_stat_matches_saved(r) for r in records)
+        metrics["metadata_ms"] = round((perf_counter() - start) * 1000, 2)
+        if not valid:
+            metrics["reason"] = "source_changed"
+            return None
+        start = perf_counter()
+        rows = list(map(detached, original))
+        options = settings.decision_policy["keep_budget"]
+        for r in rows:
+            report = r.quality_evidence.get("delivery_summary_v9")
+            if report and report.get("selector_version") == 4:
+                report.update(target_min=options["target_min_percent"], target_max=options["target_max_percent"])
+        fresh = dict(summary, preview_reused=True, look_ms=0, series_ms=0, subject_ms=0, rep_ms=0)
+        finish_fit(rows, [rows[i] for i in indices], fresh, settings, rank, set(), start, cancel.is_cancelled)
+        metrics.update(reason="fit_only", hit=True, source_sha_ms=0, v10_ms=0, dino_ms=0,
+                       fit_ms=fresh["fit_ms"], budget_ms=fresh["elapsed_ms"])
+        return rows
 
     def restore(self, key, candidates, marker):
         if key is None or self.key != key or len(candidates) != len(self.markers):

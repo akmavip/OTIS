@@ -802,6 +802,25 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
             preview.save_vectors(encoder, mapping)
             preview.remember(key, candidates, KEY6, summary)
     check(should_cancel)
+    if preview is not None and key is not None and not any(
+            summary.get(k) for k in ("look_source", "look_missing", "subject_missing", "layout_missing")):
+        preview.capture(records, candidates, summary, settings, rank)
+    elif preview is not None:
+        preview.unavailable = "missing_inputs" if key is None else "incomplete_features"
+    return finish_fit(records, candidates, summary, settings, rank, touched, start, should_cancel)
+
+
+def finish_fit(records, candidates, summary, settings, rank, touched, start, should_cancel):
+    """Shared allocation for full processing and detached previews."""
+    options = budget_options(settings.decision_policy)
+    ranked = lambda rows: _ranked(rows, settings, rank)
+    total = len(records)
+    stats = Counter()
+    def mark(role, cause=None, signal=None, anchor=None, series_id=None, pose_id=None):
+        marker = _marker2(role, cause, signal, anchor, version=options["version"])
+        marker.update(series_id=series_id, pose_id=pose_id)
+        return marker
+    fit_start = perf_counter()
     range_fit = None
     if options.get("fit_mode") == "range":
         range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel)
@@ -811,7 +830,8 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     if range_fit:
         keep_after += range_fit["range_added_reject"]
     limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
-    summary.update(keep_after=keep_after, limit=limit, over_ceiling=keep_after > limit,
+    summary.update(fit_ms=round((perf_counter() - fit_start) * 1000, 2),
+                   keep_after=keep_after, limit=limit, over_ceiling=keep_after > limit,
                    below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
                    target_min=options["target_min_percent"], target_max=options["target_max_percent"],
                    elapsed_ms=round((perf_counter() - start) * 1000, 2))

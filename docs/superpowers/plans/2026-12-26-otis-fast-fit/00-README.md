@@ -1,0 +1,1 @@
+[Contract](../../../engineering-contract/00-START-HERE.md) PLAN_CONTRACT_ACK=v1.1 D001-D016 DEV_CANDIDATE. Owner approved early Fit preview, each-click timing and EXE. G0 v9/update a09eba6 clean. G1 impact/QA adjacent. G2 scope only. G3 non-Qt parity G4 build.cmd G5 owner G6 skip.

@@ -1116,14 +1116,22 @@ class ProfileEditor(QDialog):
 
     def preview(self):
         from ..core import disposition
+        from ..diagnostics.fit_preview import PreviewLog
+        from ..culling.preview_budget import choices
+        trace = PreviewLog(self.win.session_store.root, len(self.win.model.analyses))
         draft = self.draft()
         if draft != self.saved_profile:
             draft["name"] += " (bản nháp)"
         try:
             settings = snapshot_settings(self.win.settings, draft)
+            budget = settings.decision_policy.get("keep_budget") or {}
+            trace.data.update(mode=budget.get("fit_mode"), count=budget.get("fit_count"),
+                              percent=budget.get("fit_percent"), absolute=budget.get("fit_absolute"),
+                              minimum=budget.get("target_min_percent"), maximum=budget.get("target_max_percent"))
             updated = self.win._verified_reclassification(
-                settings, require_current_evidence=True, budget_preview=True)
+                settings, require_current_evidence=True, budget_preview=True, preview_metrics=trace.data)
         except (OSError, ValueError, sqlite3.Error) as exc:
+            trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể thử", str(exc))
             return
         run_id = self.win._active_catalog_run_id
@@ -1162,11 +1170,27 @@ class ProfileEditor(QDialog):
         row.addWidget(button("Hủy", dialog.reject))
         row.addWidget(button("Áp dụng cho phiên này", dialog.accept))
         dialog.resize(720, 520)
+        fast = trace.data["hit"]
+        if fast:
+            layout.insertWidget(1, QLabel("Xem nhanh · Khi áp dụng, OTIS sẽ xác minh nguồn và đối chiếu từng ảnh."))
+        trace.data.update(kept=counts["keep"], changed=len(changes))
+        trace.write("ready")
         if not dialog.exec():
             return
+        trace.start("apply")
         try:
             if run_id != self.win._active_catalog_run_id:
                 raise ValueError("Phiên đang mở đã thay đổi.")
+            if fast:
+                verified = self.win._verified_reclassification(
+                    settings, require_current_evidence=True, preview_metrics=trace.data)
+                if choices(verified) != choices(updated):
+                    self.win._budget_preview = None
+                    trace.write("selection_mismatch")
+                    QMessageBox.warning(self, "Kết quả đã thay đổi",
+                                        "Chưa áp dụng. Hãy bấm Thử lại để xem kết quả tính đầy đủ.")
+                    return
+                updated = verified
             with atomic_write(self.store.db):
                 entry = self.win.session_catalog._entry(run_id)
                 if (entry.source_root, entry.raw_root, entry.source_mode) != (
@@ -1177,10 +1201,16 @@ class ProfileEditor(QDialog):
                 self.win.session_catalog.update_decisions(run_id, updated, expected_revisions=revisions, persist_analysis=True)
                 self.win.session_catalog.update_run_settings(run_id, settings)
         except (ValueError, OSError, sqlite3.Error) as exc:
+            trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể áp dụng", str(exc))
             return
         self.win.settings = settings
         self.win.model.replace(updated, reset_exclusions=True)
+        cache = getattr(self.win, "_budget_preview", None)
+        if cache is not None:
+            from .reclassification_worker import _snapshot_record
+            cache.bind(map(_snapshot_record, self.win.model.analyses), self.win._live_generation)
+        trace.write("verified_match" if fast else "applied")
         self.win._refresh_counters()
         self.c.show_history(settings)
         self.changes.setPlainText("Đã áp dụng cho phiên này.")

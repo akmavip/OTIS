@@ -1,0 +1,2 @@
+AST diff and isolated synthetic pytest test_fast_fit, test_budget_preview and test_keep_fit_logic. Compare by ID, guard invalidations and trace. 60s two retries. Build.cmd 900s. Owner real GUI and log acceptance. No push.
+a09eba6 + scoped changes. .venv-build python -B -m pytest -q -p no:cacheprovider --noconftest tests/unit/test_fast_fit.py tests/unit/test_budget_preview.py tests/test_keep_fit_logic.py. Synthetic non-Qt. 19 passed 3.41s. After moving binding to worker final 19 passed 3.30s exit 0. Owner check fit-preview daily logs and verified_match.
