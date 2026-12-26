@@ -5,3 +5,11 @@
   within BRIEF.md boundaries; Muse = coordinator + strict QC/QA, Codex =
   implementer; report due 08:00 +07.
 - Pre-setup check: branch v9/update, clean tree, HEAD f220b97, ahead 18.
+
+## 2026-12-27 02:41 +07 — Phase 0 và đề xuất v2 (Codex)
+
+- `PLAN_CONTRACT_ACK=v1.1` · D001–D016 · `NO_BUILD`. [Báo cáo G0 và sáu đề xuất](CODEX-PROPOSAL.md) ghi các lệnh, kết quả và giới hạn. Milestone chỉ thêm báo cáo và nối checkpoint này. BRIEF và mã nguồn giữ nguyên.
+- G0 tại `2ac045e`, nhánh overnight sạch, upstream trùng HEAD, private `project-owner/OTIS`, push dry-run exit 0. Đủ 576 ARW và 1.689 JPG. Ba test non-Qt qua trong 0,87 giây. `build.cmd --check`, kiểm pins/model và hai HEAD HTTP 200 thành công.
+- Biên nhận cục bộ trong `build/overnight-20261227/` gồm `g0-preflight.md`, `g0-tests.json` và `a1.json`. Đã validate kịch bản, chưa chạy. Rủi ro cần theo dõi gồm RAM trống 7,05 GiB, OTIS của chủ đang chạy, quota chưa xác minh và cách ly runtime chưa kiểm chứng.
+- Đề xuất tách Dự phòng khỏi Bỏ thật, đối chứng Ít duyệt, soi ảnh theo nguyên nhân, đo coverage cùng quota, A/B từng ảnh và điều chỉnh lịch/cổng dừng. 194/391 ảnh Bỏ do RANGE là số cũ ngày 25/12. Chưa có baseline mới.
+- `GUI_PENDING_OWNER` · `EFFECTIVENESS_NOT_TESTED` · `PERFORMANCE_NOT_TESTED`. Dừng để Muse phản biện và chốt v2 trước Phase 1. Khi chạy cần ghép trace, run ID và 576 snapshot, kiểm cache, timing và log thư mục cách ly.
