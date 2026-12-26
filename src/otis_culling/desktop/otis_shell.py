@@ -8,7 +8,7 @@ from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPoint, QSort
 from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedLayout, QTreeView,
     QVBoxLayout, QWidget,
 )
@@ -388,7 +388,8 @@ def make_sourcebar(window, layout):
     window.browse_button = action("Duyệt thư mục…", window._browse, glyph="folder", role="ghost")
     window.path_entry = QLineEdit()
     window.path_entry.setObjectName("otisSourcePath")
-    window.path_entry.setPlaceholderText("Chọn thư mục JPG hoặc RAW…")
+    window.path_entry.setPlaceholderText("Chọn thư mục ảnh RAW…" if window.launch_workflow_version >= 3
+                                         else "Chọn thư mục JPG hoặc RAW…")
     window.path_entry.setMinimumWidth(75)
     window.path_entry.returnPressed.connect(window._path_entered)
     pathbar.addWidget(window.back_button)
@@ -408,11 +409,16 @@ def make_sourcebar(window, layout):
     window.mode.addItems(["JPG + RAW", "Chỉ RAW"])
     if window.launch_workflow_version >= 3:
         window.mode.addItem("JPG + RAW · Hai thư mục")
-    window.mode.setCurrentIndex(1 if window.settings.source_mode == "RAW_ONLY" else 0)
+    window.mode.setCurrentIndex(1 if window.launch_workflow_version >= 3
+                                or window.settings.source_mode == "RAW_ONLY" else 0)
     window.mode.currentIndexChanged.connect(window._source_mode_changed)
     window.mode.setToolTip("Chế độ ảnh nguồn")
     window._refresh_raw_source_label()
     pathbar.addWidget(window.mode)
+    if window.launch_workflow_version >= 3:
+        # Keep the legacy indexes for older workflows. New scans only accept RAW.
+        window.mode.hide()
+        pathbar.addWidget(QLabel("Chỉ RAW"))
     layout.addWidget(frame)
     if window.launch_workflow_version >= 3:
         from .profile_editor import ProfileController
@@ -489,7 +495,78 @@ class GalleryFilterControls(QObject):
         self.reset_button = action("Đặt lại", self._reset, role="ghost")
         self.reset_button.setAccessibleName("Đặt lại bộ lọc ảnh Đạt")
         self.reset_button.hide()
+        self.range_button = action("Biến thể theo vùng…", self._choose_range, role="ghost")
+        self.range_button.setToolTip("Chọn ảnh đầu và cuối để bật hoặc tắt Biến thể khác khi xem và chuyển ảnh Đạt.")
+        self.range_button.hide()
+        window.issue_strip.layout().addWidget(self.range_button)
         window.issue_strip.layout().addWidget(self.reset_button)
+
+    def _choose_range(self):
+        from .review_filters import VARIANT_KEY, variant_hidden, variant_mask
+        if not self._editable():
+            return
+        w = self.window
+        model = w.model
+        index = model.filter_index
+        assets = [model.analyses[i].asset for i in model.album_order()
+                  if index.photos[model.analyses[i].asset.asset_id].category == "KEEP"]
+        variants = {a.asset_id for a in assets if VARIANT_KEY in index.photos[a.asset_id].keys}
+        if not variants:
+            return
+        selected = {r.asset.asset_id for i in w.grid.selectedIndexes() if (r := model.get(i)) is not None}
+        positions = [i for i, a in enumerate(assets) if a.asset_id in selected]
+        mask = model.excluded_keep_keys
+        dialog = QDialog(w)
+        dialog.setWindowTitle("Biến thể khác trong vùng ảnh Đạt")
+        dialog.setStyleSheet("QDialog {background:#16191f;}" + ROOT_STYLE)
+        dialog.setMinimumWidth(440)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Chọn hai đầu vùng theo thứ tự thư viện, kể cả ảnh đang ẩn."))
+        first, last = QComboBox(), QComboBox()
+        labels = [f"{i}. {a.relative_path}" for i, a in enumerate(assets, 1)]
+        for title, box, pos in (("Từ ảnh", first, positions[0] if positions else 0),
+                                ("Đến ảnh", last, positions[-1] if positions else len(assets) - 1)):
+            layout.addWidget(QLabel(title))
+            box.setAccessibleName(title)
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(24)
+            box.addItems(labels)
+            box.setCurrentIndex(pos)
+            layout.addWidget(box)
+        summary = QLabel()
+        layout.addWidget(summary)
+        layout.addWidget(QLabel("Tắt sẽ ẩn biến thể và bỏ qua khi chuyển ảnh Đạt. Các bộ lọc khác vẫn áp dụng."))
+        buttons = QHBoxLayout()
+        layout.addLayout(buttons)
+        cancel = action("Hủy", dialog.reject, role="ghost")
+        hide = action("Tắt trong vùng")
+        show = action("Bật trong vùng")
+        for button in (cancel, hide, show):
+            buttons.addWidget(button)
+
+        def region():
+            start, end = sorted((first.currentIndex(), last.currentIndex()))
+            return variants.intersection(a.asset_id for a in assets[start:end + 1])
+
+        def refresh():
+            ids = region()
+            off = sum(variant_hidden(mask, aid) for aid in ids)
+            summary.setText(f"{len(ids)} biến thể trong vùng · {off} đang tắt")
+            hide.setEnabled(off < len(ids))
+            show.setEnabled(off > 0)
+
+        def apply(included):
+            if self._editable() and model.filter_index is index and mask == model.excluded_keep_keys:
+                self._set_exclusions(variant_mask(mask, variants, region(), included=included))
+            dialog.accept()
+
+        first.currentIndexChanged.connect(refresh)
+        last.currentIndexChanged.connect(refresh)
+        hide.clicked.connect(lambda: apply(False))
+        show.clicked.connect(lambda: apply(True))
+        refresh()
+        dialog.exec()
+        dialog.deleteLater()
 
     def _editable(self):
         w = self.window
@@ -587,7 +664,15 @@ class GalleryFilterControls(QObject):
             check.setVisible(category == "KEEP")
             check.setEnabled(editable)
             was = check.blockSignals(True)
-            check.setChecked(choice.included)
+            check.setTristate(False)
+            if choice.key == "tag/VARIANT" and category == "KEEP":
+                off = self._hidden_variants(index)
+                check.setChecked(choice.included and off == 0)
+                if 0 < off < choice.count:
+                    check.setCheckState(Qt.CheckState.PartiallyChecked)
+                count.setText(f"{choice.count - off}/{choice.count}")
+            else:
+                check.setChecked(choice.included)
             check.blockSignals(was)
         active = "Mọi ảnh" if selected == "ANY" else selected
         if selected != "ANY":
@@ -629,8 +714,20 @@ class GalleryFilterControls(QObject):
         if self.popup.isVisible():
             self._render_popup()
 
+    def _hidden_variants(self, index):
+        from .review_filters import VARIANT_KEY, variant_hidden
+        mask = self.window.model.excluded_keep_keys
+        return sum(variant_hidden(mask, aid) for aid, row in index.photos.items()
+                   if row.category == "KEEP" and VARIANT_KEY in row.keys) if mask else 0
+
     def refresh(self, category, index):
-        from .review_filters import eligible_keep_ids
+        from .review_filters import VARIANT_KEY, eligible_keep_ids
+        has_variants = category == "KEEP" and index.counts["KEEP"][VARIANT_KEY] > 0
+        self.range_button.setVisible(has_variants)
+        self.range_button.setEnabled(self._editable())
+        if has_variants:
+            hidden = self._hidden_variants(index)
+            self.range_button.setText(f"Biến thể theo vùng · {hidden} tắt…" if hidden else "Biến thể theo vùng…")
         self.category = category
         excluded = self.window.model.excluded_keep_keys
         any_count = index.counts[category]["ANY"]
@@ -941,7 +1038,8 @@ class ShellState(QObject):
         if w.model.analyses:
             title, hint = "Không có ảnh phù hợp", "Thay đổi bộ lọc để xem các ảnh khác."
         elif w.preview_complete:
-            title, hint = "Thư mục chưa có ảnh", "Chọn thư mục khác hoặc đổi chế độ JPG / RAW."
+            title, hint = "Thư mục chưa có ảnh", ("Hãy chọn thư mục có ảnh RAW." if w.launch_workflow_version >= 3
+                                                 else "Chọn thư mục khác hoặc đổi chế độ JPG / RAW.")
         elif w.launch_workflow_version >= 3 and w._has_selected_sources():
             title, hint = "Đã chọn thư mục", "Bấm Phân tích để quét và phân tích ảnh."
         elif w.launch_workflow_version >= 3 and w._selected_source_folder() is not None:

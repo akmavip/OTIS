@@ -22,6 +22,8 @@ photo, and a read-only source decode when neither thumbnail nor preview exists. 
 from __future__ import annotations
 
 from collections import Counter
+import os
+import threading
 from dataclasses import dataclass
 from math import isfinite
 from time import perf_counter
@@ -151,8 +153,15 @@ class Pixels:
         self.connection = connection
         self.source_fallback = source_fallback
         self.store = None
+        self._lock = threading.Lock()
 
     def fetch(self, row):
+        # Round2 đợt 2B: DINO workers fetch pixels concurrently; the
+        # preview store/SQLite connection stays serialized here.
+        with self._lock:
+            return self._fetch(row)
+
+    def _fetch(self, row):
         from .shoot_evidence_v2 import _thumbnail
         png = getattr(row, "thumbnail_png", None)
         source = "look_thumbnail"
@@ -438,14 +447,20 @@ def subject_box(row):
     return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
 
 
-def _open_dino():
+def _open_dino(threads=None):
     """The pinned shared DINOv2 model (D002/D009); raises when it is missing or its hash differs."""
     from ..models.pilot_assets import pilot_path, verified_pilot_file
     from ..performance.session_factory import make_session
     path = pilot_path("dino")
     if not verified_pilot_file(path, "dino"):
         raise RuntimeError("MODEL_UNAVAILABLE:dino")
-    return make_session(str(path), "dino")
+    options = None
+    if threads:
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = int(threads)
+        options.inter_op_num_threads = 1
+    return make_session(str(path), "dino", options)
 
 
 def _subject_cls(session, rgb, box):
@@ -473,6 +488,83 @@ class SubjectEncoder:
         self.unavailable = False
         self.cache = {}
         self.stats = Counter()
+        # Round2 2B (default since owner gate-exception 2026-12-26):
+        # parallel DINO lookahead, at most 4 workers auto by CPU/RAM;
+        # weak machines stay serial. Env overrides (still capped at 4).
+        # Each worker owns its ONNX session; coordinator owns cache/order.
+        _dino_env = os.environ.get("OTIS_DINO_WORKERS")
+        if _dino_env is None:
+            try:
+                import psutil as _psutil
+                _logical = _psutil.cpu_count(logical=True) or 1
+                _avail = _psutil.virtual_memory().available
+                if _logical >= 16 and _avail >= 4 * 1024 ** 3:
+                    self.workers = 4
+                elif _logical >= 8 and _avail >= 2 * 1024 ** 3:
+                    self.workers = 2
+                else:
+                    self.workers = 1
+            except Exception:
+                self.workers = 1
+        else:
+            try:
+                self.workers = max(1, min(4, int(_dino_env)))
+            except ValueError:
+                self.workers = 1
+        self._pool = None
+        self._local = threading.local()
+        self._futures = {}
+        self._lock = threading.Lock()
+
+    def _worker_session(self):
+        session = getattr(self._local, "session", None)
+        if session is None and not getattr(self._local, "unavailable", False):
+            try:
+                threads = max(1, min(4, (os.cpu_count() or 4) // (2 * self.workers)))
+                session = _open_dino(threads)
+            except Exception:
+                self._local.unavailable = True
+            self._local.session = session
+        return session
+
+    def _compute(self, row, kind):
+        box = subject_box(row) if kind == "subject" else (0.0, 0.0, 1.0, 1.0)
+        if kind == "subject" and box is None:
+            return None
+        session = self._worker_session()
+        if session is None:
+            return None
+        try:
+            rgb = self.pixels.rgb(row)
+            return None if rgb is None else _subject_cls(session, rgb, box)
+        except Exception:
+            return None
+
+    def prefetch(self, row, kind="subject"):
+        if self.workers <= 1:
+            return
+        key = id(row) if kind == "subject" else ("layout", id(row))
+        with self._lock:
+            if key in self.cache or key in self._futures:
+                return
+            if self._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._pool = ThreadPoolExecutor(max_workers=self.workers,
+                                                thread_name_prefix="otis-dino")
+            self._futures[key] = self._pool.submit(self._compute, row, kind)
+
+    def _resolve(self, key, kind):
+        with self._lock:
+            future = self._futures.pop(key, None)
+        if future is None:
+            return None, False
+        from .lean_retrieval_v10 import check
+        while True:
+            check(self.should_cancel)
+            try:
+                return future.result(timeout=0.05), True
+            except TimeoutError:
+                continue
 
     def vector(self, row):
         from .lean_retrieval_v10 import check
@@ -480,6 +572,12 @@ class SubjectEncoder:
             return self.cache[id(row)]
         check(self.should_cancel)
         start = perf_counter()
+        value, resolved = self._resolve(id(row), "subject")
+        if resolved:
+            self.stats["subject_encoded" if value is not None else "subject_missing"] += 1
+            self.stats["subject_ms"] += (perf_counter() - start) * 1000
+            self.cache[id(row)] = value
+            return value
         value, box = None, subject_box(row)
         if box is not None and not self.unavailable:
             if self.session is None:
@@ -506,6 +604,12 @@ class SubjectEncoder:
             return self.cache[key]
         check(self.should_cancel)
         start = perf_counter()
+        value, resolved = self._resolve(key, "layout")
+        if resolved:
+            self.stats["layout_encoded" if value is not None else "layout_missing"] += 1
+            self.stats["subject_ms"] += (perf_counter() - start) * 1000
+            self.cache[key] = value
+            return value
         value = None
         if not self.unavailable:
             if self.session is None:
@@ -557,7 +661,15 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
         return max(sims)
 
     groups = []
-    for row in sorted(members, key=lambda r: c.position[id(r)]):
+    ordered = sorted(members, key=lambda r: c.position[id(r)])
+    # Round2 đợt 2B lookahead: bounded window, same request set/order.
+    lookahead = 8 if getattr(encoder, "workers", 1) > 1 else 0
+    for row in ordered[:lookahead]:
+        encoder.prefetch(row, "layout" if decor(row) else "subject")
+    for index, row in enumerate(ordered):
+        if lookahead and index + lookahead < len(ordered):
+            nxt = ordered[index + lookahead]
+            encoder.prefetch(nxt, "layout" if decor(nxt) else "subject")
         scored = [(f, g) for g in groups[-POSE_OPEN:] for f in (fits(g, row),) if f is not None]
         if scored:
             max(scored, key=lambda t: t[0])[1].append(row)
