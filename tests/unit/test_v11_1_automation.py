@@ -33,6 +33,18 @@ def test_scenario_allowlist():
         validate_scenario(scenario({"action": "snapshot"}, run_id="../escape"))
 
 
+def test_profile_selection_uses_effective_mode():
+    less = dict(id="otis", mode="less_review")
+    cautious = dict(id="otis", mode="cautious")
+    marked = dict(less, cautious_review_version=1)
+    automation.require_profile_selection(marked, cautious)
+    automation.require_profile_selection(cautious, cautious)
+    automation.require_profile_selection(less, less)
+    for selected, step in ((less, cautious), (marked, less), (dict(marked, id="other"), cautious)):
+        with pytest.raises(ValueError, match="PROFILE_SELECTION_MISMATCH"):
+            automation.require_profile_selection(selected, step)
+
+
 def test_unique_run_scope(tmp_path):
     source = tmp_path / "album"
     source.mkdir()

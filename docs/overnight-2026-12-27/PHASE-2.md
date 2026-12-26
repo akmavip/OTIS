@@ -254,3 +254,14 @@ Q4after.json, 2 test qua trong 1,03 giây với test_transfer_names_both_groups_
 Ở ui-005 và ui-016 của PJ, “Chi tiết” và “Gợi ý ảnh mời bàn…” nền trắng kiểu hệ thống trong shell tối. EDIT desktop/otis_shell.button và make_heading, desktop/otis_actions.GalleryActions khởi tạo TableToastController. Dùng chung BUTTON_STYLE, cursor và chiều cao tối thiểu shell cho đúng hai nút khi gắn vào cửa sổ. Giữ callback, quyền hiện/ẩn, tiêu đề trợ năng, vị trí, model, icon và “This PC” đã chốt ở V6. Không đổi style toàn app. Rủi ro giảm chiều cao cây hoặc cắt thẻ lịch sử. Kiểm AST, diff, replay và xem ảnh chụp PK kết hợp Q2–Q5. GUI cuối do chủ nghiệm thu.
 
 Q5 là style thuần, kiểm AST và diff khi commit, fitQ5 trùng byte T2. PK dự kiến 22 bước như PJ cộng đổi sang Thận trọng, kiểm cờ Chờ lọc lại, trả lại Ít duyệt, kiểm lần nữa và mở chi tiết A084. Không lưu thay đổi Gu.
+
+### PK — kịch bản FAIL tại bước 18/22
+
+- qa_profile.py pk tại 901b603, 05:44:32–05:53:13 +07. PID 2412, exit 1, clean_close, 0 PID còn lại, PROFILE_SELECTION_MISMATCH khi đổi sang Thận trọng. Không coi toàn kịch bản đã qua. Giữ receipt gốc. Trace [private-id] generation 1, catalog [private-id] đã commit trước lỗi. audit_pk_failed.py yêu cầu đúng lỗi và exit 1, kiểm hai pass 576/576, JSONL hợp lệ và [diff PK]([private-table-removed]) 0/576 so PJ, cùng SHA 21 trường. DONE_SHOWN 506,031 giây, verify 20,218 và finalize 59,895. Không lấy lượt lỗi làm mốc kết luận tốc độ.
+- 17 bước đầu gồm mở lại, filter và bốn tab. pending_profile=False sau fresh và reopen, thẻ 576 ảnh · Đạt 172 · Duyệt 66 / Bỏ 98 · Dự phòng 240. ui-016.png 1440×900 có hai nút cùng nền tối shell, thẻ đọc đủ, không còn cảnh báo “Chờ lọc lại” giả. Chưa thử đổi Gu thành công hoặc detail.
+
+### Q6 — G1 nhận diện chế độ của runner
+
+- EDIT desktop/offscreen_automation.Runner.begin kiểm profile bằng otis_profiles.mode_key, tests/unit/test_v11_1_automation.py. Với selector 4, ProfileStore.snapshot lưu Thận trọng là mode=less_review cùng cautious_review_version=1. Combo đã đi qua kiểm currentData, phép so raw mode sai. Giữ nguyên id, snapshot và trường hợp legacy. Không bỏ qua mismatch. Kiểm cờ thiếu, mode khác và sai ID. PL sẽ thử lại đúng 22 bước có thêm pause và resume qua control riêng nên không so tốc độ.
+
+Q6after.json, 3 test qua trong 1,03 giây gồm test_profile_selection_uses_effective_mode, test_factory_cautious_is_less_review_pipeline_plus_marker và test_picker_compares_user_settings_without_run_stamps. fitQ6 trùng byte T2. Chưa xác nhận PL.

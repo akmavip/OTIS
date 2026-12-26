@@ -111,3 +111,7 @@
 ## 2026-12-27 05:44 +07 — Q5
 
 - Sau Q4 db8ab69. [Phase 2](PHASE-2.md) ghi hai nút trắng trong shell tối, dùng lại style có sẵn, fit 0 diff. Tiếp theo PK kiểm 4 tab, cờ đổi Gu, lịch sử và chi tiết ảnh. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 05:54 +07 — PK FAIL và Q6
+
+- [Phase 2](PHASE-2.md), [PK]([private-table-removed]). PK 901b603 exit 1, 17/22 bước hoàn thành, catalog đã commit đủ 576, không đổi ID. Đúng số thẻ và không còn báo đổi Gu giả. Runner so sai mode lưu khi chuyển Thận trọng. Q6 dùng mode_key, 3 test qua, fit 0 diff. PL kiểm lại kèm pause/resume. GUI_PENDING_OWNER, NO_BUILD.

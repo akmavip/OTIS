@@ -46,6 +46,12 @@ def _scalar(value):
             and (type(value) is not str or _text(value)))
 
 
+def require_profile_selection(selected, step):
+    from ..otis_profiles import mode_key
+    require((selected["id"], mode_key(selected)) == (step["id"], step["mode"]),
+            "PROFILE_SELECTION_MISMATCH")
+
+
 def validate_scenario(value):
     require(isinstance(value, dict) and set(value) == {"run_id", "timeout_seconds", "steps"},
             "SCENARIO_FIELDS")
@@ -536,8 +542,7 @@ def run_scenario(scenario, root, data_dir):
                 self.choose(w.profiles.profile_box, step["id"])
                 self.choose(w.profiles.mode_box, step["mode"])
                 selected = w.profiles.snapshot()
-                require((selected["id"], selected["mode"]) == (step["id"], step["mode"]),
-                        "PROFILE_SELECTION_MISMATCH")
+                require_profile_selection(selected, step)
                 return selected
             if action == "edit_profile":
                 return self.edit_profile(step)
