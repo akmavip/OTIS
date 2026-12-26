@@ -208,3 +208,15 @@ READ_ONLY storage/v10_preview_store.V10PreviewStore.get, workflows/reclassify v�
 ### S7 — G1 thử chế độ chờ ONNX
 
 READ_ONLY performance/session_factory.make_session. Thử OTIS_ONNX_SPIN_OFF=1 cục bộ riêng PI bằng đúng runner như PH, C, không đổi CPU target, số luồng hay model. Nhiều session cùng chờ có thể tốn CPU hoặc tắt spin có thể làm chậm. Đánh giá CPU, RAM, worker, thời gian và từng ID. Chỉ xem xét mặc định nếu cải thiện lặp lại được và không đổi kết quả. Sau thử chuyển sang kiểm QC nếu không có lợi rõ.
+
+### PI — không đổi mặc định ONNX
+
+- `OTIS_ONNX_SPIN_OFF=1` trong process chạy paired_late.py pi, C như PH, 97f3928, PID 18232 05:16:15–05:24:56 +07, exit 0, clean_close, không còn PID con. Trace [private-id] generation 1, catalog [private-id]. 35.789 dòng, errors=0, omitted rỗng, 576 initial và final OK, store, selection, snapshot. 134 phản hồi 403, 27 chưa tới hạn, 246 mẫu TCP không thấy peer. [[private-table-removed]]([private-table-removed]), 21 trường trùng SHA PH trên 576 ảnh.
+- CPU trước 3,9%, trống 8,55 GiB, PID cũ nhàn rỗi. CPU mẫu trung vị 40,55%, peak cây 5.602.574.336 byte. Plan 8/7/6 worker 236/0/247, spawn 11, pop 4, 0 stale/retry. Mốc 98,238/198,263/302,809/422,317 giây. Bấm đến DONE_SHOWN 515,328 giây, supervisor 521,219 giây, trước verify 428,451, verify 22,339, finalize 60,490. So PH giảm 0,391 giây (0,076%). Chưa chứng minh tác động riêng lên CPU/RAM khi lịch worker khác. Không đổi mặc định, chuyển sang QC theo PLAN-V2.
+
+### Q1 — G1 kiểm bốn nhóm khi mở lại
+
+- Đã tái hiện report-final.json → actions[-1].result ở PA/PE/PH chỉ có KEEP 172, REVIEW 66, REJECT 98. Tổng 336 dù total 576, thiếu đúng RESERVE 240. validate_scenario từ chối RESERVE với CATEGORY. Đây là lỗi runner QA, catalog đủ. EDIT desktop/offscreen_automation.validate_scenario, Runner.snapshot và Runner.begin, tests/unit/test_v11_1_automation.py. READ_ONLY app và desktop/otis_shell, review_filters, filter index và transfer. Chỉ thêm khóa nhóm và nhãn vào kết quả QA, cho phép click đúng nút có sẵn. Không cho phép chọn thuộc tính tùy ý, không chuyển file, không đổi số rejected cấp catalog.
+- PJ dùng C mặc định sau khi bỏ biến ONNX, kịch bản PH cộng bốn tab, kiểm bộ lọc, mở lịch sử, kiểm lại bốn tab và chụp cục bộ. So tổng, tập ID từng tab, nhãn và số chuyển với catalog. Thêm test non-Qt allowlist, AST, diff và fit. Rủi ro runner phụ thuộc đủ ba khóa, điểm kiểm có thể bộc lộ lỗi UI độc lập. Chưa thay đổi giao diện thật.
+
+Q1 thêm RESERVE trong danh sách cố định, category_labels, từ chối nút ẩn/vô hiệu và mọi khóa lạ. test_scenario_allowlist, test_unique_run_scope qua 2/2 trong 0,81 giây (Q1after.json). fitQ1.csv trùng byte fitT2b. Kịch bản thực tế PJ sau push.

@@ -16,9 +16,11 @@ def scenario(*steps, run_id="qa"):
 
 def test_scenario_allowlist():
     value = scenario({"action": "profile", "id": "otis", "mode": "less_review"},
-                     {"action": "analyze", "fresh": True, "expected_count": 844})
+                     {"action": "analyze", "fresh": True, "expected_count": 844},
+                     {"action": "category", "category": "RESERVE"})
     assert validate_scenario(value) == value
     for step in ({"action": "exec", "code": "pass"},
+                 {"action": "category", "category": "transfer_button"},
                  {"action": "snapshot", "path": "outside"},
                  {"action": "source", "mode": "jpg", "path": "relative"},
                  {"action": "filter", "key": "ANY", "included": True},

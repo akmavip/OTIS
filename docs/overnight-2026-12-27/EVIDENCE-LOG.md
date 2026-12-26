@@ -91,3 +91,7 @@
 ## 2026-12-27 05:15 +07 — PH 6286912
 
 - [Phase 2](PHASE-2.md), [PH]([private-table-removed]). 515,719 giây, 0 diff. S6 kiểm trên 3 preview thật từ PH read-only, 6/6 vector DINO khớp, 0 ghi. Bàn 17/26, Duyệt 66/576 còn mở. NO_BUILD, GUI_PENDING_OWNER. Thử cờ ONNX chờ có sẵn riêng trong runner.
+
+## 2026-12-27 05:26 +07 — PI và Q1
+
+- [Phase 2](PHASE-2.md), [PI]([private-table-removed]). Tắt spin ONNX giảm 0,076% so PH, 0 diff, không đổi mặc định. Q1 sửa runner bỏ sót 240 Dự phòng, thêm nhãn bốn nhóm, 2 test qua, fit 0 diff. PJ kiểm sau mở lại, không thao tác chuyển ảnh. GUI_PENDING_OWNER, NO_BUILD.

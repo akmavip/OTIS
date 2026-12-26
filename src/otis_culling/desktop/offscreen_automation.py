@@ -10,6 +10,7 @@ import sys
 from time import monotonic, sleep, time
 
 # Explicit semantic vocabulary; no arbitrary code, attribute access, shell, COPY or deletion.
+_CATEGORIES = ("KEEP", "REVIEW", "REJECT", "RESERVE")
 _FIELDS = {
     "source": ({"mode", "path"}, {"raw_path"}),
     "profile": ({"id", "mode"}, set()),
@@ -100,7 +101,7 @@ def validate_scenario(value):
             if action == "filter":
                 require(_text(step["key"]) and step["key"] != "ANY", "FILTER_KEY")
         elif action == "category":
-            require(step["category"] in ("KEEP", "REVIEW", "REJECT"), "CATEGORY")
+            require(step["category"] in _CATEGORIES, "CATEGORY")
         elif action == "filter_view":
             require(_text(step["key"]), "FILTER_KEY")
         elif action == "filter_search":
@@ -432,11 +433,16 @@ def run_scenario(scenario, root, data_dir):
                 editor.reject()
                 editor.deleteLater()
 
+        def category_buttons(self):
+            return {"KEEP": w.keep_btn, "REVIEW": w.review_btn, "REJECT": w.rej_btn,
+                    "RESERVE": w.reserve_btn}
+
         def snapshot(self):
             model = w.model
             visible = [model.get(model.index(i, 0)).asset.asset_id for i in range(model.rowCount())]
             return dict(total=len(model.analyses),
-                        counts={k: model.filter_index.counts[k]["ANY"] for k in ("KEEP", "REVIEW", "REJECT")},
+                        counts={k: model.filter_index.counts[k]["ANY"] for k in _CATEGORIES},
+                        category_labels={k: button.text() for k, button in self.category_buttons().items()},
                         visible_count=len(visible), visible_ids=visible, category=model.active_filter,
                         issue=model.issue_filter, excluded=sorted(model.excluded_keep_keys),
                         all_label=w.filter_controls.any_button.text(), keep_label=w.keep_btn.text(),
@@ -557,7 +563,9 @@ def run_scenario(scenario, root, data_dir):
                 self.pending = ("analyze", step.get("expected_count"))
                 return None
             if action == "category":
-                {"KEEP": w.keep_btn, "REVIEW": w.review_btn, "REJECT": w.rej_btn}[step["category"]].click()
+                button = self.category_buttons()[step["category"]]
+                require(button.isVisible() and button.isEnabled(), "CATEGORY_UNAVAILABLE")
+                button.click()
                 require(w.model.active_filter == step["category"], "CATEGORY_NOT_SELECTED")
                 return self.snapshot()
             if action == "filter":
