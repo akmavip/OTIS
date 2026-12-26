@@ -265,3 +265,9 @@ Q5 là style thuần, kiểm AST và diff khi commit, fitQ5 trùng byte T2. PK d
 - EDIT desktop/offscreen_automation.Runner.begin kiểm profile bằng otis_profiles.mode_key, tests/unit/test_v11_1_automation.py. Với selector 4, ProfileStore.snapshot lưu Thận trọng là mode=less_review cùng cautious_review_version=1. Combo đã đi qua kiểm currentData, phép so raw mode sai. Giữ nguyên id, snapshot và trường hợp legacy. Không bỏ qua mismatch. Kiểm cờ thiếu, mode khác và sai ID. PL sẽ thử lại đúng 22 bước có thêm pause và resume qua control riêng nên không so tốc độ.
 
 Q6after.json, 3 test qua trong 1,03 giây gồm test_profile_selection_uses_effective_mode, test_factory_cautious_is_less_review_pipeline_plus_marker và test_picker_compares_user_settings_without_run_stamps. fitQ6 trùng byte T2. Chưa xác nhận PL.
+
+### PL — kiểm lại Q6 và tạm dừng
+
+- e71436a, qa_profile.py pl, 05:55:12–06:04:09 +07. PID 16560 exit 0, 22/22 bước, clean_close, 0 PID còn lại. Trace [private-id] generation 1, catalog [private-id], fresh 576 snapshot. Pause tại ảnh 16, ở 37,031 và 42,344 giây cùng paused=True và 16 ảnh. Sau resume ở 47,359 giây đã tới ảnh 35. Không dùng PL đo tốc độ.
+- Từng tập ID và nhãn 4 tab đúng hai lượt, số Đạt có thể xuất 172, filter_regression PASS. Cờ Chờ lọc lại trước và sau reopen đều tắt, bật đúng khi chuyển sang Thận trọng rồi tắt khi về Ít duyệt, lịch sử vẫn 172/240/66/98, mở chi tiết đúng A084. [PL]([private-table-removed]) đối chiếu 21 trường với PA trùng byte trên 576 ảnh, gồm 77 đã khóa, SHA256 [private-digest]. 254 mẫu TCP, một quan sát loopback, 0 ngoài, 0 lỗi đọc. Lấy mẫu không loại trừ kết nối ngắn.
+- G1 PM chỉ ghi sandbox mới overnight-576-pm và supervisor-pm. Đưa lệnh cancel khi đang chạy, kiểm lý do kết thúc, tiến trình, catalog mode=ro và manifest. Kỳ vọng exit khác 0 có CONTROL_CANCEL, không có phiên hoàn tất. Không tính lượt hủy là benchmark hay PASS trọn kịch bản.

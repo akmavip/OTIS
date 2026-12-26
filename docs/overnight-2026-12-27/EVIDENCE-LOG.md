@@ -115,3 +115,7 @@
 ## 2026-12-27 05:54 +07 — PK FAIL và Q6
 
 - [Phase 2](PHASE-2.md), [PK]([private-table-removed]). PK 901b603 exit 1, 17/22 bước hoàn thành, catalog đã commit đủ 576, không đổi ID. Đúng số thẻ và không còn báo đổi Gu giả. Runner so sai mode lưu khi chuyển Thận trọng. Q6 dùng mode_key, 3 test qua, fit 0 diff. PL kiểm lại kèm pause/resume. GUI_PENDING_OWNER, NO_BUILD.
+
+## 2026-12-27 06:06 +07 — PL
+
+- Sau gián đoạn HEAD e71436a khớp upstream, chỉ có [CSV PL]([private-table-removed]) do audit vừa tạo. [Phase 2](PHASE-2.md) ghi PL 22/22, pause/resume đúng, đổi Gu và mở lại đúng, 0 diff/576 so PA. Duyệt 66 và bàn 17/26 còn mở. PM tiếp theo kiểm hủy cách ly. NO_BUILD, GUI_PENDING_OWNER.
