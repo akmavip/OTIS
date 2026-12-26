@@ -25,3 +25,9 @@
 - 02:44:32–02:53:56 +07, `overnight-576-a1`, generation 1, run `[private-id]`, trace `[private-id]`. Exit 0, đóng sạch, 576 initial INFERENCE OK, RUN_COMMITTED, DONE_SHOWN sau 560,453 giây. Manifest nguồn trước/sau khớp. Dữ liệu riêng giữ cục bộ trong build.
 - 172 Đạt, 239 Dự phòng (194 RANGE, 27 MOMENT, 18 POSE), 13 Duyệt, 152 Bỏ thật. Replay cuối khớp 576/576 cả quyết định và lý do. Thận trọng mô phỏng có 124 Duyệt. Mẫu khóa 77 ảnh, quét 576 thumbnail, soi crop 92 ca mắt/mờ/rung. 16/26 lượt bàn có Đạt, 10 chỉ Duyệt. Kiểm lại cười/nhìn xuống, mặt ngoài điểm nét, đại diện sau quota và nhóm trộn cảnh.
 - Thiếu timing A260, vẫn đủ quyết định. 105 lỗi gửi Clearcut, chưa rõ nội dung hoặc có gửi được gì. Cần QC trước A/B. CODE_UNCHANGED, BUILD_NOT_RUN, GUI_PENDING_OWNER. Hiệu năng mới đo một lượt. Dừng chờ Muse QC tại Phase 1.
+
+## 2026-12-27 03:07 +07 — Chủ cập nhật lịch qua Muse
+
+- Khung 07:30–08:00 +07 trong [PLAN-V2](PLAN-V2.md) dành cho tổng hợp và báo cáo tiến độ lúc 08:00. Sau báo cáo, tiếp tục tối ưu và QC trong phạm vi đã duyệt. Muse kiểm tra tiến độ mỗi 10 phút.
+- Chỉ kết thúc phiên khi chủ yêu cầu dừng, mọi tài khoản đều hết token hoặc có bằng chứng các hướng tối ưu đã bão hòa và không còn lỗi QC cần xử lý trong phạm vi. Hai vòng cải thiện không đáng kể chỉ khép lại hướng đang thử. Ghi số liệu và lỗi còn tồn trước khi kết luận.
+- Giữ gpt-6.3-astra / high / full-access. Các cổng QC và phạm vi ngoại lệ D004/D005/D011 giữ nguyên.
