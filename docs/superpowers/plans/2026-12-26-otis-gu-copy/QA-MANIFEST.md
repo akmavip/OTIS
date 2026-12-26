@@ -1,0 +1,1 @@
+G3 AST, git diff --check, pytest only selectors in impact (90s, D014), synthetic in-memory store. Negative: no activation for unmarked history, no factory writes. G4 build.cmd 1200s, verify PE/report/hash/shared lookup. G5 owner copy/edit/reopen and compare source and sibling, verify old TEST1 opt-in. Inspect linked logs if supplied. No Qt/album.

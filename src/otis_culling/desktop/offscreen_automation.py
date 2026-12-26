@@ -418,19 +418,11 @@ def run_scenario(scenario, root, data_dir):
                 saved = w.profiles.snapshot()
                 for key in ("params", "rules"):
                     require(saved.get(key) == draft[key], "PROFILE_SAVE_MISMATCH:" + key)
-                # Factory delivery belongs to the protected factory profile.
-                # The existing GUI creates custom profiles without that policy;
-                # never pretend a requested shoot edit survived such a conversion.
-                custom_from_factory = draft["id"] == "otis" and saved["id"] != "otis"
-                if custom_from_factory:
-                    require(not step.get("shoot"), "FACTORY_SHOOT_NOT_IN_CUSTOM_PROFILE")
+                if draft["id"] == "otis" and saved["id"] != "otis":
                     require(saved["name"] == step.get("name"), "PROFILE_NAME_MISMATCH")
-                    self.report.setdefault("notes", []).append(
-                        "CUSTOM_PROFILE_DOES_NOT_INHERIT_FACTORY_DELIVERY")
-                else:
-                    for key in ("shoot_options", "delivery_options"):
-                        if key in draft:
-                            require(saved.get(key) == draft[key], "PROFILE_SAVE_MISMATCH:" + key)
+                for key in ("shoot_options", "delivery_options", "delivery_selector_version", "keep_budget"):
+                    if key in draft:
+                        require(saved.get(key) == draft[key], "PROFILE_SAVE_MISMATCH:" + key)
                 if step.get("default", False):
                     require(w.profiles.store.default() == (saved["id"], saved["mode"]),
                             "PROFILE_DEFAULT_NOT_PERSISTED")

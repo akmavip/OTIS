@@ -73,9 +73,25 @@ def compact_cap(policy):
     return value
 
 
+DELIVERY_FIELDS = ("delivery_context_version", "delivery_options", "delivery_selector_version",
+                   "shoot_options", "keep_budget")
+
+
+def delivery_owner(policy):
+    """Existing unmarked custom snapshots must keep their historical behavior."""
+    return policy.get("id") == FACTORY or (
+        bool(policy.get("id")) and type(policy.get("custom_delivery_version")) is int
+        and policy["custom_delivery_version"] == 1 and policy.get("delivery_context_version") == 1)
+
+
+def can_add_delivery(policy):
+    return (policy.get("id") != FACTORY and less_review_v7(policy)
+            and not policy.get("variant_policy_version") and "delivery_context_version" not in policy)
+
+
 def delivery_options(policy):
     """Historical snapshots without an explicit recipe never acquire Phase 2."""
-    if (policy and policy.get("id") == FACTORY and policy.get("mode") == "less_review"
+    if (policy and delivery_owner(policy) and policy.get("mode") == "less_review"
             and policy.get("delivery_context_version") == 1 and less_review_v7(policy)
             and policy.get("variant_policy_version", 0) == 0):
         from .domain.settings import validate_delivery_options
@@ -118,7 +134,7 @@ RAW_QUALITY_VERSION = 4
 def _raw_quality_profile(settings):
     profile = settings.decision_policy or {}
     return (settings.workflow_version == 3
-            and profile.get("id") == FACTORY and profile.get("mode") == "less_review"
+            and delivery_owner(profile) and profile.get("mode") == "less_review"
             and delivery_selector_version(profile) == 4)
 
 
@@ -398,17 +414,41 @@ class ProfileStore:
         if row is None:
             raise ValueError("Gu đã bị xóa. Hãy chọn lại.")
         overrides = json.loads(row[2])
+        delivery = overrides.get("delivery", {})
+        cautious = mode == "cautious" and delivery.get("delivery_selector_version") == 4
+        if cautious:
+            mode = "less_review"
         snapshot = factory_snapshot(mode, policy_version=overrides.get("policy_version", 0),
                                     variant_policy_version=overrides.get("variant_policy_version", 0),
                                     less_review_policy_version=overrides.get("less_review_policy_version", 0),
                                     v9_recipe_version=overrides.get("v9_recipe_version", 0),
                                     compact_shoot_cap=compact_cap(overrides), include_delivery=False)
         snapshot.update(id=identifier, name=row[0], version=row[1])
+        if delivery and mode == "less_review":
+            snapshot.update({k: delivery[k] for k in DELIVERY_FIELDS if k in delivery})
+            snapshot["custom_delivery_version"] = 1
+            if cautious:
+                snapshot["cautious_review_version"] = CAUTIOUS_REVIEW_VERSION
         snapshot["params"].update(overrides["params"])
         for rule, values in overrides["rules"].items():
             if rule in snapshot["rules"]:
                 snapshot["rules"][rule].update(values)
+        if delivery and mode == "less_review":
+            from .domain.settings import validate_decision_policy
+            validate_decision_policy(snapshot)
         return snapshot
+
+    def alternate_delivery(self, policy):
+        """Return the other recipe without altering this profile or its factory."""
+        if not policy.get("custom_delivery_version") or mode_key(policy) != "less_review":
+            return None
+        row = self.db.execute("SELECT payload FROM decision_profiles WHERE id=?", (policy["id"],)).fetchone()
+        if not row:
+            return None
+        alternative = json.loads(row[0]).get("alternate_delivery")
+        if not alternative and "shoot_options" in policy:
+            alternative = dict(delivery_context_version=1, delivery_options=policy["delivery_options"])
+        return deepcopy(alternative)
 
     def _factory_keep_budget(self):
         """New installations use v9. Older settings migrate only on explicit opt-in."""
@@ -476,7 +516,7 @@ class ProfileStore:
         if expected is not None:
             expected = {k: v for k, v in expected.items() if k != "cautious_review_version"}
         options = delivery_options(draft)
-        if options is None:
+        if draft["id"] != FACTORY or options is None:
             raise ValueError("INVALID_SETTING:delivery_scope")
         with atomic_write(self.db):
             version = delivery_selector_version(draft)
@@ -506,7 +546,7 @@ class ProfileStore:
                                 (json.dumps(options, sort_keys=True),))
         return FACTORY
 
-    def save(self, draft, name, *, copy=False):
+    def save(self, draft, name, *, copy=False, alternate=None):
         from .domain.settings import validate_decision_policy
 
         validate_decision_policy(draft)
@@ -531,6 +571,16 @@ class ProfileStore:
             changes["v9_recipe_version"] = draft["v9_recipe_version"]
         if compact_cap(draft) != 2:
             changes["compact_shoot_cap"] = compact_cap(draft)
+        if delivery_options(draft) is not None:
+            changes["delivery"] = {k: draft[k] for k in DELIVERY_FIELDS if k in draft}
+        if alternate is not None:
+            if (not draft.get("custom_delivery_version") or mode_key(draft) != "less_review"
+                    or not set(alternate).issubset(DELIVERY_FIELDS)
+                    or ("shoot_options" in alternate) == ("shoot_options" in draft)):
+                raise ValueError("INVALID_SETTING:alternate_delivery")
+            other = {k: v for k, v in draft.items() if k not in DELIVERY_FIELDS}
+            validate_decision_policy(dict(other, **alternate))
+            changes["alternate_delivery"] = alternate
         identifier = draft["id"]
         with atomic_write(self.db):
             # Keep overrides matching this mode's defaults if inherited from a different mode.
@@ -539,7 +589,14 @@ class ProfileStore:
                 if source["version"] != draft["version"]:
                     raise ValueError("Gu đã thay đổi. Hãy mở lại.")
                 payload = self.db.execute("SELECT payload FROM decision_profiles WHERE id=?", (identifier,)).fetchone()[0]
-                for key, values in json.loads(payload)["rules"].items():
+                prior = json.loads(payload)
+                for field in ("delivery", "alternate_delivery"):
+                    if field in prior:
+                        changes.setdefault(field, prior[field])
+                if alternate is None and "delivery" in prior and ("shoot_options" in prior["delivery"]) != (
+                        "shoot_options" in changes["delivery"]):
+                    changes["alternate_delivery"] = prior["delivery"]
+                for key, values in prior["rules"].items():
                     if key not in draft["rules"]:
                         changes["rules"][key] = values
                         continue

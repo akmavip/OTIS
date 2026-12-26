@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from .otis_profiles import delivery_owner
+
 if TYPE_CHECKING:
     from .engine import PhotoAnalysis
 
@@ -194,7 +196,7 @@ def valid_delivery_proof_v3(asset_id, delivery, base_reason):
 def _r3_delivery_profile(profile):
     return (isinstance(profile,dict) and type(profile.get("delivery_selector_version")) is int
             and profile["delivery_selector_version"] == 3
-            and profile.get("id") == "otis" and profile.get("mode") == "less_review"
+            and delivery_owner(profile) and profile.get("mode") == "less_review"
             and profile.get("policy_version") == 1 and type(profile.get("version")) is int
             and profile["version"] >= 1 and profile.get("variant_policy_version") == 0
             and profile.get("less_review_policy_version") == 1
@@ -353,7 +355,7 @@ def _policy_disposition_base(status, decision, quality):
         target = delivery.get("replacement_asset_id")
         if (action == "keep" and decision.override is None and not quality.get("merge_protected")
                 and type(profile.get("delivery_selector_version")) is int
-                and profile.get("id") == "otis" and profile.get("mode") == "less_review"
+                and delivery_owner(profile) and profile.get("mode") == "less_review"
                 and profile.get("policy_version") == 1 and profile.get("version", 0) >= 1
                 and profile.get("variant_policy_version") == 0
                 and profile.get("less_review_policy_version") == 1
@@ -377,7 +379,7 @@ def _policy_disposition_base(status, decision, quality):
     if (action == "keep" and reason != "LESS_REVIEW_BEST_AVAILABLE"
             and "delivery_selector_version" not in profile and "selector_version" not in delivery
             and decision.override is None and not quality.get("merge_protected")
-            and profile.get("id") == "otis" and profile.get("mode") == "less_review"
+            and delivery_owner(profile) and profile.get("mode") == "less_review"
             and profile.get("delivery_context_version") == 1
             and profile.get("delivery_options", {}).get("enabled") is True
             and delivery.get("version") == 1 and delivery.get("context_id")

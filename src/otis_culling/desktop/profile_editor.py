@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
-    factory_delivery_only, delivery_options,
+    factory_delivery_only, delivery_options, can_add_delivery, DELIVERY_FIELDS as RECIPE_KEYS,
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
@@ -381,7 +381,7 @@ class ProfileController:
     def select(self):
         old = self.snapshot()
         new = self.selection_snapshot(self.profile_box.currentData(), self.mode_box.currentData())
-        self.identifier, self.mode = new["id"], new["mode"]
+        self.identifier, self.mode = new["id"], mode_key(new)
         if self.mode != self.mode_box.currentData():
             self.mode_box.blockSignals(True)
             choose(self.mode_box, self.mode)
@@ -512,8 +512,11 @@ class ProfileEditor(QDialog):
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
         self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
+        self.time_recipe = QCheckBox("Dùng cụm theo thời gian (V9)")
+        self.time_recipe.setToolTip("Thay bộ chọn hiện tại bằng V9 để chỉnh thời gian và tỷ lệ gợi ý. Bỏ chọn để dùng lại bộ chọn gốc.")
+        form.addRow("Cách thu gọn", self.time_recipe)
         self.delivery_enabled = QCheckBox("Bật")
-        self.delivery_enabled.setToolTip("V9 Phase 2: chỉ áp dụng OTIS mặc định – Ít duyệt. Mục tiêu đầu ra là định hướng, không ép bỏ nội dung độc nhất.")
+        self.delivery_enabled.setToolTip("Bật để chỉnh giới hạn cụm của Gu này. Với V9, tỷ lệ đầu ra là mục tiêu gợi ý.")
         form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
         self.delivery_form = form
         self.delivery_inputs = {}
@@ -618,6 +621,7 @@ class ProfileEditor(QDialog):
         self.modes.currentIndexChanged.connect(self.change_selection)
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
+        self.time_recipe.toggled.connect(self.switch_recipe)
         self.delivery_enabled.toggled.connect(self.update_diff)
         for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values(),*self.keep_budget_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
@@ -660,11 +664,31 @@ class ProfileEditor(QDialog):
     def change_selection(self):
         if not self.loading:
             self.original = self.c.selection_snapshot(self.styles.currentData(), self.modes.currentData())
-            if self.original["mode"] != self.modes.currentData():
+            self.saved_profile = self.original
+            self.other_recipe = self.store.alternate_delivery(self.original)
+            if mode_key(self.original) != self.modes.currentData():
                 self.modes.blockSignals(True)
-                choose(self.modes, self.original["mode"])
+                choose(self.modes, mode_key(self.original))
                 self.modes.blockSignals(False)
             self.fill(self.original)
+
+    def switch_recipe(self, checked):
+        if self.loading or not self.other_recipe:
+            return
+        draft = self.draft()
+        try:
+            validate_decision_policy(draft)
+        except ValueError as exc:
+            self.time_recipe.blockSignals(True)
+            self.time_recipe.setChecked(not checked)
+            self.time_recipe.blockSignals(False)
+            QMessageBox.warning(self, "Kiểm tra cấu hình cụm", str(exc))
+            return
+        current = {k: draft.pop(k) for k in RECIPE_KEYS if k in draft}
+        draft.update(self.other_recipe)
+        self.other_recipe = current
+        self.original = draft
+        self.fill(draft)
 
     def fill(self, snapshot):
         template = factory_snapshot(snapshot["mode"], policy_version=policy_schema(snapshot),
@@ -681,9 +705,11 @@ class ProfileEditor(QDialog):
         self.delivery_form.setRowVisible(self.v9_compact, not v2)
         self.delivery_form.setRowVisible(self.v9_cap, not v2)
         shoot = snapshot.get("shoot_options",SHOOT_DEFAULTS)
-        allowed = delivery_options(self.original) is not None
+        self.delivery_form.setRowVisible(self.time_recipe, bool(self.other_recipe))
+        self.time_recipe.setChecked(not v2)
+        allowed = delivery_options(self.original) is not None or can_add_delivery(self.original)
         self.delivery_enabled.setEnabled(allowed)
-        self.delivery_enabled.setChecked(allowed and (shoot if v2 else options)["enabled"])
+        self.delivery_enabled.setChecked(allowed and "delivery_options" in snapshot and (shoot if v2 else options)["enabled"])
         for key, spin in self.delivery_inputs.items():
             spin.setValue(options[key])
             self.delivery_form.setRowVisible(spin,not v2)
@@ -767,7 +793,10 @@ class ProfileEditor(QDialog):
 
     def draft(self):
         snapshot = deepcopy(self.original)
-        if self.delivery_enabled.isEnabled():
+        if self.delivery_enabled.isEnabled() and (
+                "delivery_options" in snapshot or self.delivery_enabled.isChecked()):
+            if can_add_delivery(snapshot):
+                snapshot.update(custom_delivery_version=1, delivery_context_version=1)
             if snapshot.get("delivery_selector_version") in (2,3,4):
                 snapshot["shoot_options"]=dict(enabled=self.delivery_enabled.isChecked(),
                                                **{k:w.value() for k,w in self.shoot_inputs.items()})
@@ -877,7 +906,7 @@ class ProfileEditor(QDialog):
         self._mark_inactive_controls(snapshot)
         tau = _tau(snapshot["params"]["eye_sensitivity"])
         self.tau.setText("Tắt" if tau is None else f"{tau:.2f} · điểm thô cho từng mắt")
-        text = describe_diff(self.original, snapshot)
+        text = describe_diff(self.saved_profile, snapshot)
         if any(r["enabled"] and "review" in (r["action"], r["fallback"]) for r in snapshot["rules"].values()):
             text.append("Gu này có thể tạo hàng chờ Cần duyệt.")
         self.changes.setPlainText("\n".join(text) or "Đang dùng thông số đã lưu.")
@@ -886,7 +915,7 @@ class ProfileEditor(QDialog):
             self.impact.setText("Thử trên phiên đang xem để tính số ảnh đổi nhóm.")
 
     def reset(self):
-        snapshot=factory_snapshot(self.modes.currentData(), policy_version=policy_schema(self.original),
+        snapshot=factory_snapshot(self.original["mode"], policy_version=policy_schema(self.original),
                                   variant_policy_version=self.original.get("variant_policy_version", 0),
                                   less_review_policy_version=self.original.get("less_review_policy_version", 0))
         if self.original.get("delivery_selector_version") in (2,3,4):
@@ -918,11 +947,6 @@ class ProfileEditor(QDialog):
             QMessageBox.warning(self,"Không thể lưu gu",str(exc))
             return
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
-        if custom_factory and (snapshot.get("delivery_options") != self.original.get("delivery_options")
-                               or snapshot.get("shoot_options") != self.original.get("shoot_options")
-                               or snapshot.get("keep_budget") != self.original.get("keep_budget")):
-            QMessageBox.warning(self, "Không thể lưu gu", "Hãy lưu riêng cấu hình cụm nội dung trên OTIS mặc định – Ít duyệt trước khi thay đổi các quy tắc khác.")
-            return
         needs_name = new or custom_factory or title == "Đổi tên"
         name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new or custom_factory else snapshot["name"])
                     if needs_name else (snapshot["name"], True))
@@ -934,9 +958,10 @@ class ProfileEditor(QDialog):
                     identifier = (self.store.save_factory_delivery(snapshot, expected=self.original)
                                   if delivery_only and snapshot != self.original else FACTORY)
                 else:
-                    identifier = self.store.save(snapshot, name, copy=new)
+                    alternate = self.other_recipe if snapshot["id"] != FACTORY else None
+                    identifier = self.store.save(snapshot, name, copy=new, alternate=alternate)
                 if default:
-                    self.store.set_default(identifier, snapshot["mode"])
+                    self.store.set_default(identifier, mode_key(snapshot))
                 if learn_preferences is not None:
                     prior = self.win.session_store.load_settings()
                     if prior.learn_preferences != self.saved_learning:
@@ -948,13 +973,13 @@ class ProfileEditor(QDialog):
             return
         if learn_preferences is not None:
             self.saved_learning = learn_preferences
-        self.c.identifier, self.c.mode = identifier, snapshot["mode"]
+        self.c.identifier, self.c.mode = identifier, mode_key(snapshot)
         self.c.refresh()
-        self.select_profile(identifier, snapshot["mode"])
+        self.select_profile(identifier, mode_key(snapshot))
         self.changes.setPlainText("Đã lưu cho lần quét sau." if default else "Đã lưu gu.")
 
     def create(self):
-        self.persist(factory_snapshot(self.modes.currentData()), "Tạo từ mặc định", new=True)
+        self.persist(self.store.snapshot(FACTORY, self.modes.currentData()), "Tạo từ mặc định", new=True)
 
     def duplicate(self):
         self.persist(self.draft(), "Nhân bản gu", new=True)
@@ -1063,7 +1088,7 @@ class ProfileEditor(QDialog):
     def preview(self):
         from ..core import disposition
         draft = self.draft()
-        if draft != self.original:
+        if draft != self.saved_profile:
             draft["name"] += " (bản nháp)"
         try:
             settings = snapshot_settings(self.win.settings, draft)

@@ -38,7 +38,7 @@ class G1Contracts(unittest.TestCase):
             self.assertFalse(delivery_enabled(CullingSettings(workflow_version=3,decision_policy=fresh)))
             self.assertEqual(factory_snapshot("less_review")["delivery_options"], DELIVERY_DEFAULTS)
             custom=store.save(fresh,"custom",copy=True)
-            self.assertIsNone(delivery_options(store.snapshot(custom,"less_review")))
+            self.assertEqual(delivery_options(store.snapshot(custom,"less_review")), fresh["delivery_options"])
 
     def test_clock(self):
         data={36867:"2026:01:01 10:00:00",37521:"123",42033:"camera1"}

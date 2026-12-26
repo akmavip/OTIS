@@ -346,6 +346,8 @@ def evaluate(record, settings):
         profile["compact_shoot_cap"] = compact_cap(policy)
     if policy.get("delivery_context_version") == 1:
         from copy import deepcopy
+        if "custom_delivery_version" in policy:
+            profile["custom_delivery_version"] = policy["custom_delivery_version"]
         profile["delivery_context_version"] = 1
         profile["delivery_options"] = deepcopy(policy["delivery_options"])
         if policy.get("delivery_selector_version") in (2, 3, 4):

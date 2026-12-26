@@ -6,6 +6,8 @@ from statistics import median
 
 from ..sources.capture_timeline import chronological_runs
 
+from ..otis_profiles import delivery_owner
+
 TABLE_TOAST = "table_toast"
 TABLE_TOAST_KEEP = "TABLE_TOAST_KEEP"
 TABLE_TOAST_UNCERTAIN = "TABLE_TOAST_UNCERTAIN"
@@ -18,7 +20,7 @@ _LEAD_STATES = {"clear", "uncertain", "defect"}
 
 
 def enabled_for_profile(profile):
-    return (profile.get("id") == "otis" and profile.get("mode") == "less_review"
+    return (delivery_owner(profile) and profile.get("mode") == "less_review"
             and profile.get("delivery_selector_version") == 4)
 
 

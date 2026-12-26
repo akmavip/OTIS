@@ -260,7 +260,7 @@ def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
 
 
 def validate_decision_policy(policy: Mapping[str, Any]) -> None:
-    from ..otis_profiles import ALL_MODES, RULES, rule_actions
+    from ..otis_profiles import ALL_MODES, RULES, delivery_owner, rule_actions
 
     if (not isinstance(policy, Mapping) or policy.get("mode") not in ALL_MODES
             or not all(isinstance(policy.get(k), str) and policy[k] for k in ("name", "id"))
@@ -282,9 +282,11 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     delivery_version = policy.get("delivery_context_version", 0)
     if type(delivery_version) is not int or delivery_version not in (0, 1):
         raise SettingsValidationError("INVALID_SETTING:delivery_context_version")
+    if "custom_delivery_version" in policy and (policy["id"] == "otis" or not delivery_owner(policy)):
+        raise SettingsValidationError("INVALID_SETTING:custom_delivery_version")
     if delivery_version:
         if (version != 1 or variant != 0 or recipe != 1
-                or policy["id"] != "otis" or policy["mode"] != "less_review"):
+                or not delivery_owner(policy) or policy["mode"] != "less_review"):
             raise SettingsValidationError("INVALID_SETTING:delivery_scope")
         validate_delivery_options(policy.get("delivery_options"))
     elif "delivery_options" in policy:
@@ -292,7 +294,7 @@ def validate_decision_policy(policy: Mapping[str, Any]) -> None:
     if "delivery_selector_version" in policy:
         selector = policy["delivery_selector_version"]
         if (type(selector) is not int or selector not in (2, 3, 4) or delivery_version != 1
-                or policy["id"] != "otis" or policy["mode"] != "less_review"
+                or not delivery_owner(policy) or policy["mode"] != "less_review"
                 or version != 1 or variant != 0 or recipe != 1 or policy["version"] < 1):
             raise SettingsValidationError("INVALID_SETTING:shoot_scope")
         validate_shoot_options(policy.get("shoot_options"))

@@ -136,11 +136,11 @@ def clean_portrait_preferences(members, settings):
 
 
 def _prefer_open_eyes(members, settings):
-    from ..otis_profiles import FACTORY, less_review_v7
+    from ..otis_profiles import delivery_owner, less_review_v7
 
     policy = settings.decision_policy or {}
     if (len(members) != 2 or settings.workflow_version != 3 or not settings.eye_sensitivity
-            or policy.get("id") != FACTORY or not less_review_v7(policy)
+            or not delivery_owner(policy) or not less_review_v7(policy)
             or policy.get("params", {}).get("representative", "quality") != "quality"):
         return False
     return all(r.decision.override is None and has_deliverable_source(r)

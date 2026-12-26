@@ -1,0 +1,2 @@
+PLAN_CONTRACT_ACK=v1.1 D001-D016 DEV_CANDIDATE. G0/G1 done per master/impact/QA. GUI_PENDING_OWNER. No blockers.
+G2 CODE_COMPLETE. G3 AST 12 files and diff check exit 0. Pytest initial temp permission denied before tests. Isolated pytest per QA 6 passed, final 6 passed 1.32s after retaining edits across recipe switches. Reviewed factory protection and mode scope. G4 build receipt dist/dev-candidate-<commit12>-*/build-report.json. GUI_PENDING_OWNER EFFECTIVENESS_NOT_TESTED PERFORMANCE_NOT_TESTED. No push.

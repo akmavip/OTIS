@@ -119,7 +119,7 @@ def test_versioned_options_and_time_episodes(tmp_path,monkeypatch):
     assert store.snapshot(FACTORY,"less_review")==v1
     assert v2["shoot_options"]["enabled"] is False
     custom=v2store.save(new,"fixture clone",copy=True)
-    assert "delivery_selector_version" not in v2store.snapshot(custom,"less_review")
+    assert v2store.snapshot(custom,"less_review")["delivery_selector_version"] == 2
     for mode in ("automatic","cautious","standard"):
         assert v2store.snapshot(FACTORY,mode)==before[mode]
     for field,val in (("solo_cap",0),("duo_cap",11),("group_cap",True),("context_gap_s",4),
