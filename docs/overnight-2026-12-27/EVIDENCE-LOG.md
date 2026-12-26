@@ -123,3 +123,7 @@
 ## 2026-12-27 06:10 +07 — PM và G4
 
 - [Phase 2](PHASE-2.md) ghi PM tại 90abd85 hủy giữa chừng, exit 1 CONTROL_CANCEL, đóng sạch, 0 phiên, 0 snapshot, 3 test lỗi và cách ly qua. PLAN_CONTRACT_ACK=v1.1, D001–D016. Chuyển DEV_CANDIDATE trong dist mới sau G3, chỉ QA nội bộ. Chưa có BUILD_PASS, GUI_PENDING_OWNER. Ngoại lệ D004/D005/D011 chỉ Qt offscreen trong brief, PN kiểm EXE sau cổng artifact. Giữ cảnh báo 66 Duyệt và 17/26 bàn. Báo cáo 08:00 không phải lệnh dừng.
+
+## 2026-12-27 06:24 +07 — G4 và PN
+
+- [Phase 2](PHASE-2.md), [PN]([private-table-removed]). Bản DEV 42e6c9f qua kiểm artifact sau lỗi gọi tên ngắn. PN fresh bằng chính EXE, 516,047 giây, 22/22, 0 diff với PA, 66 Duyệt, bàn 17/26. BUILD_PASS DEV, GUI_PENDING_OWNER. Đã phát hiện hai trường hợp cúi vẫn bị Bỏ ở A332 và A359. Q8 kiểm bảo vệ có phiên bản, sau đó mới kiểm EXE tiếp nếu có sửa. Không thay đổi PN.
