@@ -71,3 +71,7 @@
 ## 2026-12-27 04:21 +07 — PC 57edfc2
 
 - [Phase 2](PHASE-2.md) và [diff PC]([private-table-removed]). So PB 0/576 đổi, 568,609 → 546,125 giây, 131 phản hồi cục bộ 403, không thấy lỗi 12029. Duyệt 66/576, bàn 17/26 còn mở. NO_BUILD, GUI_PENDING_OWNER, REAL_RUN_OBSERVED offscreen, PERFORMANCE_OBSERVED một cặp S2. PD chỉ đo FINAL_VERIFY có overhead.
+
+## 2026-12-27 04:33 +07 — PD và S3
+
+- [Phase 2](PHASE-2.md). PD tại 4f11381, 0 diff, 30,389 giây trong 576 callback tiến độ. Gộp signal streaming theo chu kỳ hiển thị, giữ callback và xác minh từng ảnh, 8 test qua, replay 0 diff. NO_BUILD, GUI_PENDING_OWNER. Đo PE so PC, không dùng PD gắn bộ đo làm đối chứng.

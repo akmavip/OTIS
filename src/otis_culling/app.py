@@ -597,7 +597,10 @@ class AnalysisWorker(QThread):
             )
             if self.settings.workflow_version >= 3 and self.assets_override is None:
                 from .workflows.stream_analysis import analyze_stream, source_roots
+                from .desktop.progress_page import verification_progress
                 roots = source_roots(*self.source_roots, self.settings.source_mode)
+                # Live counts come from samples. Final verification only refreshes the total.
+                callbacks["on_progress"] = verification_progress(self.progress.emit)
                 callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
                 callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
                 callbacks["on_sample"] = lambda sample: self._deliver(self.sample, sample)

@@ -144,3 +144,17 @@ EDIT models/local_inference.restrict_metrics và tests/test_local_inference.py. 
 ### G1 — Đo chi phí FINAL_VERIFY
 
 PC vẫn còn 26,070 giây giữa hai lượt score sau trừ thời gian ASSET_DONE, 71 khoảng >100 ms chiếm 22,104 giây. Chưa đủ bằng chứng sửa. Chỉ EDIT cục bộ script QA trong build/overnight-20261227, READ_ONLY sản phẩm. PD dùng sys.monitoring Python 3.12 giới hạn theo code object điều phối, thời gian dòng và GC tổng hợp, không ghi biến hoặc dữ liệu ảnh. Cùng điều kiện fresh và kiểm 576, có overhead đo nên không lấy PD để kết luận cải thiện. Tuyệt đối giữ xác minh nguồn, callback tiến độ, thứ tự, khả năng hủy và cache. Nếu không tách được thì lưu giới hạn đo.
+
+### PD — đo riêng đường signal
+
+- 4f11381, `diagnose.py pd` dùng pdmon.py gọi cùng main offscreen, giám sát cục bộ từ dòng 337 đến 350 của workflows/stream_analysis.py. PID 24340 04:22:58–04:32:08 +07, clean_close exit 0. Trace [private-id] generation 1, run [private-id]. JSONL hợp lệ, đủ hai pass và 576 snapshot. 21 trường trên 576 ID trùng PA, SHA như trên. Bấm tới DONE_SHOWN 545,265 giây, có phí đo.
+- supervisor-pd/lines.json ghi 56,522 trong 56,525 giây verify. Dòng 349 gọi on_progress 576 lần mất 30,389 giây, 88 lần >100 ms chiếm 27,496 giây, max 493 ms. Tổng thời gian dòng mở/đóng JSONL 1,655 giây, GC ba thế hệ 0,366 giây lồng trong các dòng. Chứng cứ định vị chờ tại callback, chưa tách scheduler, GIL hay Qt. AnalysisWorker truyền self.progress.emit, slot _analysis_progress không dùng i khi tín hiệu đến từ worker đang chạy, chỉ đặt tổng còn thiếu và lên lịch hiển thị 2 giây/lần.
+
+### S3 — G1 giới hạn tín hiệu lặp
+
+- EDIT app.AnalysisWorker, desktop/progress_page.py, tests/unit/test_v6_progress.py. Giữ nguyên mọi callback thư viện, kiểm nguồn, sample, photo, manifest, pause/cancel và phân tích legacy. Chỉ gộp tín hiệu Qt gửi từ đường streaming mỗi 2 giây trong final verify, giữ lần đầu, đổi tổng và lần cuối. Không chia sẻ state giữa run. Rủi ro chậm nhận tổng ban đầu, mất tín hiệu cuối, thay đổi thời điểm hủy. Kiểm đồng hồ giả, trường hợp 1/576 ảnh, đổi tổng, luồng mẫu, render cadence, stat fallback, replay và fresh PE so PC không gắn monitor.
+
+### S3 — tín hiệu giao diện
+
+- Mỗi lượt streaming tạo callback riêng, phát lần đầu, lần cuối, đổi tổng hoặc khi đủ 2 giây theo monotonic, dùng cùng chu kỳ ProgressCadence. Legacy giữ nguyên. Không can thiệp stream_analysis, không gộp kiểm tra, dữ liệu hoặc sample. File progress_page.py cũ CRLF đã chuyển LF theo brief, git diff --ignore-space-at-eol cho 20 dòng thêm và 1 thay thế tại file đó.
+- S3after.json, pytest 8 qua trong 1,39 giây với test_verification_progress_preserves_boundaries_and_total_changes, test_render_cadence_consumes_only_dirty_events_and_forces_transitions, test_stream_publishes_early_and_counts_canonical_manifest_once, test_pause_excludes_only_wall_time_when_all_workers_wait, test_single_decimal_and_durable_save_gate và test_tail_stat_verify_logic.py. fitS3.csv khớp fitT2b 576/576 từng byte, SHA như L1. Chưa nghiệm thu giao diện.

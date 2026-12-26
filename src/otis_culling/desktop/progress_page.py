@@ -32,12 +32,31 @@ def measurement_text(rate, eta, origin, *, approximate_eta=False):
     return f"Tốc độ {speed} · Phân tích còn {remaining}"
 
 
+PROGRESS_INTERVAL = 2.
+
+
+def verification_progress(emit, clock=monotonic):
+    """Coalesce streaming verification signals at the UI's render cadence."""
+    last_total = None
+    next_update = 0.
+
+    def update(index, total):
+        nonlocal last_total, next_update
+        now = clock()
+        if index == 1 or index == total or total != last_total or now >= next_update:
+            emit(index, total)
+            last_total = total
+            next_update = now + PROGRESS_INTERVAL
+
+    return update
+
+
 class ProgressCadence:
     """Coalesce progress and statistics independently, without a polling scan."""
 
     def __init__(self, clock=monotonic):
         self.clock = clock
-        self.intervals = (2., 5.)
+        self.intervals = (PROGRESS_INTERVAL, 5.)
         self.reset()
 
     def reset(self):
