@@ -545,21 +545,7 @@ class ProfileEditor(QDialog):
             spin.setRange(lo, hi)
             spin.setSuffix(unit)
             self.keep_budget_inputs[key] = spin
-            if key not in ("target_min_percent", "target_max_percent"):
-                form.addRow(label, spin)
-        self.moment_scope = GuardedComboBox()
-        for text, value in MOMENT_SCOPE_CHOICES:
-            self.moment_scope.addItem(text, value)
-        self.moment_scope.setToolTip("Cả series: ảnh cùng khoảnh khắc với bất kỳ ảnh đã giữ nào trong series vào "
-                                     "Dự phòng (lọc trùng mạnh). Trong cùng tư thế: chỉ so trong cùng tư thế "
-                                     "(giữ nhiều tư thế hơn, loạt chụp nhanh dễ lọt trùng).")
-        form.addRow(MOMENT_SCOPE_LABEL, self.moment_scope)
-        self.keep_orientations = QCheckBox("Bật")
-        form.addRow(ORIENTATION_LABEL, self.keep_orientations)
-        self.decor_layout = QCheckBox("Bật")
-        self.decor_layout.setToolTip("Ảnh không có người (decor, chi tiết) trong cùng series được tách theo bố cục "
-                                     "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
-        form.addRow(DECOR_LABEL, self.decor_layout)
+
         self.range_tip = "Giữ tỷ lệ ảnh Đạt trong khoảng đã chọn. Ảnh giữ tay không bị cắt. Ảnh bàn được cắt sau cùng."
         self.fit_mode = GuardedComboBox()
         for text, value in FIT_CHOICES:
@@ -582,6 +568,24 @@ class ProfileEditor(QDialog):
         self.fit_absolute.setToolTip("Tắt: khi bớt ảnh, mỗi khoảnh khắc luôn còn ít nhất 1 tấm Đạt; nếu vẫn thừa "
                                      "sẽ báo thừa bao nhiêu. Bật: bớt cả khoảnh khắc chỉ còn 1 tấm để ra đúng số.")
         form.addRow(FIT_ABSOLUTE_LABEL, self.fit_absolute)
+        self.budget_rules = QLabel("<b>Quy tắc giữ ảnh</b>")
+        form.addRow(self.budget_rules)
+        for key, spin in self.keep_budget_inputs.items():
+            if key not in ("target_min_percent", "target_max_percent"):
+                form.addRow(KEEP_BUDGET_FIELDS[key][0], spin)
+        self.moment_scope = GuardedComboBox()
+        for text, value in MOMENT_SCOPE_CHOICES:
+            self.moment_scope.addItem(text, value)
+        self.moment_scope.setToolTip("Cả series: ảnh cùng khoảnh khắc với bất kỳ ảnh đã giữ nào trong series vào "
+                                     "Dự phòng (lọc trùng mạnh). Trong cùng tư thế: chỉ so trong cùng tư thế "
+                                     "(giữ nhiều tư thế hơn, loạt chụp nhanh dễ lọt trùng).")
+        form.addRow(MOMENT_SCOPE_LABEL, self.moment_scope)
+        self.keep_orientations = QCheckBox("Bật")
+        form.addRow(ORIENTATION_LABEL, self.keep_orientations)
+        self.decor_layout = QCheckBox("Bật")
+        self.decor_layout.setToolTip("Ảnh không có người (decor, chi tiết) trong cùng series được tách theo bố cục "
+                                     "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
+        form.addRow(DECOR_LABEL, self.decor_layout)
         self.tau = QLabel()
         form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
@@ -715,9 +719,11 @@ class ProfileEditor(QDialog):
         for key, spin in self.shoot_inputs.items():
             spin.setValue(shoot[key])
             self.delivery_form.setRowVisible(spin, v2)
-        self.delivery_form.setRowVisible(self.shoot_reference,v2)
+
         budget_scope = "keep_budget" in self.original
         budget = snapshot.get("keep_budget", KEEP_BUDGET_DEFAULTS_V3)
+        self._budget_keys = set(budget) if budget_scope else set()
+        self.delivery_form.setRowVisible(self.shoot_reference, v2 and not budget_scope)
         self.keep_budget_enabled.setChecked(budget["enabled"])
         self.delivery_form.setRowVisible(self.keep_budget_enabled, budget_scope)
         warn = budget.get("version") in (5, 6, 7)
@@ -745,12 +751,6 @@ class ProfileEditor(QDialog):
         self.keep_budget_enabled.setToolTip({5: BUDGET_TOOLTIP_V5, 6: BUDGET_TOOLTIP_V6, 7: BUDGET_TOOLTIP_V7,
                                              8: BUDGET_TOOLTIP_V8, 9: self.range_tip}.get(
             budget.get("version"), self.budget_tooltip_v3))
-        if budget_scope:
-            self.shoot_reference.setText(
-                "Chọn Giữ theo khoảng tỷ lệ để chỉnh mức tối thiểu và tối đa." if budget.get("version") == 9 else
-                "Đặt ở Số ảnh Đạt bên dưới (Theo nội dung hoặc Fit đúng mục tiêu)" if fit else
-                "Áp dụng bằng Ngân sách giữ ảnh bên dưới (25–30% chỉ cảnh báo; ảnh trùng vào Dự phòng)" if warn else
-                "Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
         for key, w in self.inputs.items():
             if key not in snapshot["params"] and key == "edge_reject_min_area":
                 w.setValue(PARAMS[key])
@@ -931,19 +931,29 @@ class ProfileEditor(QDialog):
 
     def _fit_rows(self):
         """v11.19 T1: show the fit rows that apply to the chosen mode."""
-        scope, mode = getattr(self, "_fit_scope", False), self.fit_mode.currentData()
-        self.fit_mode.setEnabled(self.keep_budget_enabled.isChecked())
-        for key, label in (("target_min_percent", "Tỷ lệ Đạt tối thiểu"),
-                           ("target_max_percent", "Tỷ lệ Đạt tối đa")):
-            spin = self.keep_budget_inputs[key]
-            if scope:
-                self.delivery_form.setRowVisible(spin, mode == "range")
-            spin.setEnabled(not scope or self.keep_budget_enabled.isChecked())
-            self.delivery_form.labelForField(spin).setText(label if scope else KEEP_BUDGET_FIELDS[key][0])
-        self.delivery_form.setRowVisible(self.fit_mode, scope)
-        self.delivery_form.setRowVisible(self.fit_percent, scope and mode == "percent")
-        self.delivery_form.setRowVisible(self.fit_count, scope and mode == "count")
-        self.delivery_form.setRowVisible(self.fit_absolute, scope and mode in ("percent", "count"))
+        keys = getattr(self, "_budget_keys", set())
+        enabled = bool(keys and self.keep_budget_enabled.isChecked())
+        scope = enabled and getattr(self, "_fit_scope", False)
+        mode = self.fit_mode.currentData()
+        form = self.delivery_form
+        self.fit_mode.setEnabled(scope)
+        form.setRowVisible(self.fit_mode, scope)
+        form.setRowVisible(self.fit_percent, scope and mode == "percent")
+        form.setRowVisible(self.fit_count, scope and mode == "count")
+        form.setRowVisible(self.fit_absolute, scope and mode in ("percent", "count"))
+        bounds = {"target_min_percent": "Tỷ lệ Đạt tối thiểu", "target_max_percent": "Tỷ lệ Đạt tối đa"}
+        for key, spin in self.keep_budget_inputs.items():
+            visible = enabled and key in keys
+            if key in bounds:
+                visible = visible and (not scope or mode == "range")
+                if "fit_mode" in keys:
+                    form.labelForField(spin).setText(bounds[key])
+                elif key == "target_min_percent":
+                    form.labelForField(spin).setText(KEEP_BUDGET_FIELDS[key][0])
+            form.setRowVisible(spin, visible)
+        form.setRowVisible(self.budget_rules, enabled)
+        for key in ("moment_scope", "keep_orientations", "decor_layout"):
+            form.setRowVisible(getattr(self, key), enabled and key in keys)
 
     def persist(self, snapshot, title, *, new=False, default=False, learn_preferences=None):
         try:
@@ -1111,7 +1121,8 @@ class ProfileEditor(QDialog):
             draft["name"] += " (bản nháp)"
         try:
             settings = snapshot_settings(self.win.settings, draft)
-            updated = self.win._verified_reclassification(settings, require_current_evidence=True)
+            updated = self.win._verified_reclassification(
+                settings, require_current_evidence=True, budget_preview=True)
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể thử", str(exc))
             return

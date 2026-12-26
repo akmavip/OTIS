@@ -719,56 +719,89 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     pool = free + fixed
     connection = getattr(identity, "connection", None)
     pixels = ks.Pixels(connection, source_fallback=True)
-    looks, look_stats = ks.collect_looks(pool, connection, should_cancel, pixels=pixels)
+    from .preview_budget import active_preview, grouping_key
     faces, face_stats = ks.collect_faces(pool, connection, should_cancel)
-    series_start = perf_counter()
-    cues = ks.Cues(records, looks, faces)
-    cues.protect_framing = options["version"] == 9
-    encoder = ks.SubjectEncoder(pixels, should_cancel)
     ranked = lambda rows: _ranked(rows, settings, rank)
-    series = ks.build_series(cues, pool, should_cancel)
-    group_of, kept_rows, pose_total = {}, [], 0
-    for number, members in enumerate(series, 1):
-        check(should_cancel)
-        sid = f"ks-{number:04d}"
-        groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"],
-                                options.get("decor_layout", False))
-        pose_total += len(groups)
-        for gi, group in enumerate(groups):
-            for row in group:
-                group_of[id(row)] = (group, sid, f"{sid}-p{gi + 1}")
-                if id(row) in fixed_ids:
-                    row.quality_evidence[KEY6].update(series_id=sid, pose_id=f"{sid}-p{gi + 1}")
+    preview = active_preview.get() if "fit_mode" in options else None
+    key = grouping_key(records, pool, faces, settings, rank) if preview is not None else None
+    summary = preview.restore(key, candidates, KEY6) if key is not None else None
+    if summary is None:
+        looks, look_stats = ks.collect_looks(pool, connection, should_cancel, pixels=pixels)
+        series_start = perf_counter()
+        cues = ks.Cues(records, looks, faces)
+        cues.protect_framing = options["version"] == 9
+        encoder = ks.SubjectEncoder(pixels, should_cancel)
+        mapping = None
+        if key is not None and not look_stats["look_missing"] and not look_stats["look_source"]:
+            mapping = preview.seed_vectors(encoder, pool)
+        series = ks.build_series(cues, pool, should_cancel)
+        group_of, kept_rows, pose_total = {}, [], 0
+        for number, members in enumerate(series, 1):
+            check(should_cancel)
+            sid = f"ks-{number:04d}"
+            groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"],
+                                    options.get("decor_layout", False))
+            pose_total += len(groups)
+            for gi, group in enumerate(groups):
+                for row in group:
+                    group_of[id(row)] = (group, sid, f"{sid}-p{gi + 1}")
+                    if id(row) in fixed_ids:
+                        row.quality_evidence[KEY6].update(series_id=sid, pose_id=f"{sid}-p{gi + 1}")
+                        kept_rows.append(row)
+            for row, role, cause, anchor, gi in ks.select_pose(cues, members, groups, fixed_ids, ranked,
+                                                              options["pose_cap"], options["moment_scope"]):
+                row.quality_evidence[KEY6] = mark(role, cause, None, anchor, sid, f"{sid}-p{gi + 1}")
+                if role == "reserve":
+                    stats["reserved_" + cause.lower()] += 1
+                else:
                     kept_rows.append(row)
-        for row, role, cause, anchor, gi in ks.select_pose(cues, members, groups, fixed_ids, ranked,
-                                                          options["pose_cap"], options["moment_scope"]):
-            row.quality_evidence[KEY6] = mark(role, cause, None, anchor, sid, f"{sid}-p{gi + 1}")
-            if role == "reserve":
-                stats["reserved_" + cause.lower()] += 1
-            else:
-                kept_rows.append(row)
-    rep_start = perf_counter()
-    dependents = {}
-    if options["version"] == 9:
-        for row in candidates:
-            anchor = row.quality_evidence[KEY6].get("anchor_id")
-            if anchor:
-                dependents.setdefault(anchor, []).append(row)
-        swaps = ks.verified_representatives(cues, kept_rows, fixed_ids, ranked, dependents, should_cancel)
-    else:
-        swaps = ks.representative_check(cues, kept_rows, fixed_ids, lambda r: group_of[id(r)][0], ranked)
-    for lose, replacement, win in swaps:
-        for row in dependents.get(_id(lose), ()):
-            row.quality_evidence[KEY6].update(anchor_id=_id(win), anchor_name=win.asset.path.name)
-        _, sid, pid = group_of[id(lose)]
-        lose.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE", win, sid, pid)
-        if replacement is not None:
-            _, rsid, rpid = group_of[id(replacement)]
-            replacement.quality_evidence[KEY6] = mark("keep", None, None, None, rsid, rpid)
-            stats["rep_swapped"] += 1
+        rep_start = perf_counter()
+        dependents = {}
+        if options["version"] == 9:
+            for row in candidates:
+                anchor = row.quality_evidence[KEY6].get("anchor_id")
+                if anchor:
+                    dependents.setdefault(anchor, []).append(row)
+            swaps = ks.verified_representatives(cues, kept_rows, fixed_ids, ranked, dependents, should_cancel)
         else:
-            stats["rep_reserved"] += 1
-    rep_ms = round((perf_counter() - rep_start) * 1000, 2)
+            swaps = ks.representative_check(cues, kept_rows, fixed_ids, lambda r: group_of[id(r)][0], ranked)
+        for lose, replacement, win in swaps:
+            for row in dependents.get(_id(lose), ()):
+                row.quality_evidence[KEY6].update(anchor_id=_id(win), anchor_name=win.asset.path.name)
+            _, sid, pid = group_of[id(lose)]
+            lose.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE", win, sid, pid)
+            if replacement is not None:
+                _, rsid, rpid = group_of[id(replacement)]
+                replacement.quality_evidence[KEY6] = mark("keep", None, None, None, rsid, rpid)
+                stats["rep_swapped"] += 1
+            else:
+                stats["rep_reserved"] += 1
+        rep_ms = round((perf_counter() - rep_start) * 1000, 2)
+        subject = encoder.stats
+        summary = dict(version=options["version"], candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
+                       reserved_table=stats["reserved_table"], series=len(series),
+                       multi_series=sum(len(s) > 1 for s in series),
+                       largest_series=max((len(s) for s in series), default=0), pose_groups=pose_total,
+                       reserved_moment=stats["reserved_moment"], reserved_pose=stats["reserved_pose"],
+                       rep_swapped=stats["rep_swapped"], rep_reserved=stats["rep_reserved"],
+                       look_thumbnail=look_stats["look_thumbnail"], look_preview=look_stats["look_preview"],
+                       look_source=look_stats["look_source"], look_missing=look_stats["look_missing"],
+                       subject_encoded=subject["subject_encoded"], subject_missing=subject["subject_missing"],
+                       identity_frames=face_stats["identity_frames"],
+                       identity_cache_hits=face_stats["identity_cache_hits"],
+                       identity_missing=face_stats["identity_missing"], pose_cap=options["pose_cap"],
+                       moment_scope=options["moment_scope"], keep_orientations=options["keep_orientations"],
+                       keep_before=len(candidates), denominator=total,
+                       target_min=options["target_min_percent"], target_max=options["target_max_percent"],
+                       look_ms=look_stats["look_ms"], subject_ms=round(subject["subject_ms"], 2),
+                       series_ms=round((rep_start - series_start) * 1000, 2), rep_ms=rep_ms)
+        if "decor_layout" in options:
+            summary.update(decor_layout=options["decor_layout"], layout_encoded=subject["layout_encoded"],
+                           layout_missing=subject["layout_missing"])
+        if mapping is not None and not subject["subject_missing"] and not subject["layout_missing"]:
+            preview.save_vectors(encoder, mapping)
+            preview.remember(key, candidates, KEY6, summary)
+    check(should_cancel)
     range_fit = None
     if options.get("fit_mode") == "range":
         range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel)
@@ -778,30 +811,10 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     if range_fit:
         keep_after += range_fit["range_added_reject"]
     limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
-    subject = encoder.stats
-    summary = dict(version=options["version"], candidates=len(candidates), protected=len(hard), table_kept=len(table_kept),
-                   reserved_table=stats["reserved_table"], series=len(series),
-                   multi_series=sum(len(s) > 1 for s in series),
-                   largest_series=max((len(s) for s in series), default=0), pose_groups=pose_total,
-                   reserved_moment=stats["reserved_moment"], reserved_pose=stats["reserved_pose"],
-                   rep_swapped=stats["rep_swapped"], rep_reserved=stats["rep_reserved"],
-                   look_thumbnail=look_stats["look_thumbnail"], look_preview=look_stats["look_preview"],
-                   look_source=look_stats["look_source"], look_missing=look_stats["look_missing"],
-                   subject_encoded=subject["subject_encoded"], subject_missing=subject["subject_missing"],
-                   identity_frames=face_stats["identity_frames"],
-                   identity_cache_hits=face_stats["identity_cache_hits"],
-                   identity_missing=face_stats["identity_missing"], pose_cap=options["pose_cap"],
-                   moment_scope=options["moment_scope"], keep_orientations=options["keep_orientations"],
-                   keep_before=len(candidates), keep_after=keep_after, denominator=total, limit=limit,
-                   target_min=options["target_min_percent"], target_max=options["target_max_percent"],
-                   over_ceiling=keep_after > limit,
+    summary.update(keep_after=keep_after, limit=limit, over_ceiling=keep_after > limit,
                    below_min=total > 0 and keep_after * 100 < options["target_min_percent"] * total,
-                   look_ms=look_stats["look_ms"], subject_ms=round(subject["subject_ms"], 2),
-                   series_ms=round((rep_start - series_start) * 1000, 2), rep_ms=rep_ms,
+                   target_min=options["target_min_percent"], target_max=options["target_max_percent"],
                    elapsed_ms=round((perf_counter() - start) * 1000, 2))
-    if "decor_layout" in options:
-        summary.update(decor_layout=options["decor_layout"], layout_encoded=subject["layout_encoded"],
-                       layout_missing=subject["layout_missing"])
     if "fit_mode" in options:
         # v11.19 PD-F2: in v8 the old marks are hidden; only a fit target can warn.
         summary.update(fit_mode=options["fit_mode"])

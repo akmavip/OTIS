@@ -3307,7 +3307,7 @@ class MainWindow(QMainWindow):
             "Bấm Phân tích để cập nhật kết quả."
         )
 
-    def _verified_reclassification(self, draft, *, require_current_evidence=False):
+    def _verified_reclassification(self, draft, *, require_current_evidence=False, budget_preview=False):
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
@@ -3331,6 +3331,12 @@ class MainWindow(QMainWindow):
             require_current_evidence=require_current_evidence,
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )
+        if budget_preview and require_current_evidence:
+            from .culling.preview_budget import PreviewBudget
+            cache = getattr(self, "_budget_preview", None)
+            if cache is None or cache.run_id != self._active_catalog_run_id:
+                self._budget_preview = cache = PreviewBudget(self._active_catalog_run_id)
+            worker.budget_preview = cache
         _, updated = self._run_evidence_validation(worker)
         if updated is None:
             raise ValueError("Không thể kiểm tra dữ liệu: Không có kết quả.")
