@@ -1725,7 +1725,7 @@ class MainWindow(QMainWindow):
         self._analysis_worker.clicked_at = clicked_at
         self._analysis_worker.start()
         if fresh_token:
-            self.status_label.setText("Phân tích mới độc lập · Không dùng cache hoặc lựa chọn cũ.")
+            self.status_label.setText("Phân tích mới độc lập · Không dùng lại dữ liệu phân tích hay lựa chọn trước đó.")
         self.pause_button.setEnabled(True)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -2119,7 +2119,7 @@ class MainWindow(QMainWindow):
         from .storage.analysis_checkpoints import retryable_analysis
         items=[record for record in self.model.analyses if retryable_analysis(record)]
         details={
-            "error":self.last_error or "Không có lỗi worker mới",
+            "error":self.last_error or "Không có lỗi xử lý mới",
             "affected_assets":[record.asset.asset_id for record in items],
             "diagnostics":self._scan_diagnostics + [
                 msg for record in items for msg in record.diagnostics
@@ -3332,18 +3332,27 @@ class MainWindow(QMainWindow):
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )
         worker.preview_metrics = preview_metrics
-        if budget_preview and require_current_evidence:
+        if require_current_evidence and (budget_preview or
+                (draft.decision_policy or {}).get("delivery_selector_version") == 4):
             from .culling.preview_budget import PreviewBudget
-            cache = getattr(self, "_budget_preview", None)
+            # A refilter or Apply must always start empty. It may seed the next
+            # preview, but cannot read the preview it is meant to verify.
+            cache = getattr(self, "_budget_preview", None) if budget_preview else None
             if cache is None or cache.run_id != self._active_catalog_run_id:
-                self._budget_preview = cache = PreviewBudget(self._active_catalog_run_id)
+                cache = PreviewBudget(self._active_catalog_run_id)
             worker.budget_preview = cache
             worker.preview_generation = self._live_generation
+            if worker.preview_metrics is None:
+                worker.preview_metrics = {}
+        else:
+            cache = None
         _, updated = self._run_evidence_validation(worker)
         if updated is None:
             raise ValueError("Không thể kiểm tra dữ liệu: Không có kết quả.")
         if identity() != expected:
             raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy mở lại cài đặt.")
+        if cache is not None:
+            self._budget_preview = cache
         return updated
 
     def _run_evidence_validation(self, worker):
@@ -3492,6 +3501,12 @@ class MainWindow(QMainWindow):
             return
         if updated is not None:
             self.model.replace(updated, reset_exclusions=True, preserve_variant=True)
+            cache = getattr(self, "_budget_preview", None)
+            if require_current_evidence and cache is not None and cache.run_id == self._active_catalog_run_id:
+                from .desktop.reclassification_worker import _snapshot_record
+                cache.bind(map(_snapshot_record, self.model.analyses), self._live_generation)
+            else:
+                self._budget_preview = None
             if hasattr(self, "profiles") and self._active_catalog_run_id is not None:
                 self.profiles.set_active_policy(draft)
             self._refilter_preserving_selection(selected)

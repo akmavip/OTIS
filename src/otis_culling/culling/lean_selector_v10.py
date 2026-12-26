@@ -170,78 +170,102 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
     by_id={_id(r):r for r in records}
     base={k:_base(r) for k,r in by_id.items()}
     baseline=sum(v[0]=="keep" for v in base.values())
-    if options.get("limit_context_time"):
-        retrieval = retrieve(records, identity, should_cancel, time_limits=options)
-    else:
-        retrieval = retrieve(records, identity, should_cancel)
-    evidence=LeanPairEvidence(records,settings,identity,2*retrieval.eligible_count,
-                              should_cancel,trace)
     sets=defaultdict(list)
     for row in records:
         sid,_=_legacy(row)
         if sid:sets[sid].append(row)
-    deep=set(retrieval.deep_pairs)
-    priority = set()
-    if raw_quality_revision_enabled(settings):
-        if settings.decision_policy.get("raw_quality_version") in (2, 3, 4):   # v11.19 T4, v11.20 inherits
-            deep, priority = _prioritize_nearby_groups(retrieval, by_id, evidence, should_cancel)
+    from .preview_budget import active_preview, ranking_key
+    cache = active_preview.get() if getattr(identity, "cached_only", False) else None
+    key = None
+    if cache is not None and cache.quantity_config:
+        from pickle import PickleError
+        try:
+            key = ranking_key(records, getattr(identity, "validated_ids", ()))
+        except (TypeError, ValueError, PickleError, AttributeError, RecursionError):
+            # Optional preview indexing must not block full selection.
+            key = None
+    if key is not None and cache.ranking and cache.ranking[0] == key:
+        _, retrieval, incoming, ranked, stats, proofs = cache.ranking
+        evidence = LeanPairEvidence(records, settings, identity, 2 * retrieval.eligible_count,
+                                    should_cancel, trace)
+        # Reattach only immutable pair results. Never reuse SQLite handles, workers,
+        # image buffers, or the previous selection. Rebuild proof signatures below.
+        for field, entries in proofs.items():
+            getattr(evidence, field).update(entries)
+        cache.ranking_hit = True
+    else:
+        if options.get("limit_context_time"):
+            retrieval = retrieve(records, identity, should_cancel, time_limits=options)
         else:
-            priority = _portrait_replacements(retrieval, by_id, evidence, should_cancel)
-    # Positive directional edges only. No component/transitive substitution.
-    incoming=defaultdict(set)
-    neighbors=defaultdict(set)
-    stats=Counter()
-    for a,b in retrieval.pairs:
-        check(should_cancel)
-        pair = (a, b)
-        source=("LOCAL_GLOBAL" if pair in retrieval.local_pairs and pair in retrieval.global_pairs
-                else "LOCAL" if pair in retrieval.local_pairs else "GLOBAL")
-        admitted = pair in deep or pair in priority
-        if trace:
-            trace.emit("V10_RETRIEVAL",pair,source=source,state="QUEUED" if admitted else "HOLD",
-                       reason="CANDIDATE" if admitted else "ORB_BUDGET")
-        if not admitted:
-            stats["BUDGET_HOLD"]+=1
-            continue
-        if not independent(by_id[a]) or not independent(by_id[b]):
-            stats["PROTECTED_BASE"]+=1
-            continue
-        for x,y in ((a,b),(b,a)):
-            proof=evidence.editorial_pair(by_id[x],by_id[y])
-            stats[proof.reason]+=1
-            if proof.state=="ALTERNATIVE":
-                if pair in priority and not _improves_focus(proof.measurements):
-                    stats["REPLACEMENT_QUALITY_HOLD"] += 1
-                    continue
-                # Spend the same bounded budget on direct legacy dependencies
-                # immediately after a positive candidate, before later ORB pairs.
-                # No extra refill and no transitive witness substitution.
-                sid,_=_legacy(by_id[x])
-                if sid and any(_id(r)!=x and _legacy(r)[1]==x for r in sets[sid]):
-                    if _proof(by_id[x],by_id[y],evidence,sets,by_id) is None:
-                        stats["DEPENDENCY_HOLD"]+=1
-                        continue
-                incoming[y].add(x)
-                neighbors[x].add(y);neighbors[y].add(x)
-    ranked=[]
-    seen=set()
-    # Components are only a bounded ranking input; every drop must use its
-    # own direct edge to an independent final target.
-    for root in sorted(neighbors):
-        if root in seen:continue
-        stack=[root];seen.add(root);component=[]
-        while stack:
+            retrieval = retrieve(records, identity, should_cancel)
+        evidence=LeanPairEvidence(records,settings,identity,2*retrieval.eligible_count,
+                                  should_cancel,trace)
+        deep=set(retrieval.deep_pairs)
+        priority = set()
+        if raw_quality_revision_enabled(settings):
+            if settings.decision_policy.get("raw_quality_version") in (2, 3, 4):   # v11.19 T4, v11.20 inherits
+                deep, priority = _prioritize_nearby_groups(retrieval, by_id, evidence, should_cancel)
+            else:
+                priority = _portrait_replacements(retrieval, by_id, evidence, should_cancel)
+        # Positive directional edges only. No component/transitive substitution.
+        incoming=defaultdict(set)
+        neighbors=defaultdict(set)
+        stats=Counter()
+        for a,b in retrieval.pairs:
             check(should_cancel)
-            k=stack.pop();component.append(k)
-            for n in sorted(neighbors[k]-seen):
-                seen.add(n);stack.append(n)
-        rows=[by_id[k] for k in component]
-        order=list(rank_editorial(rows,evidence))
-        # Static observations have no face focus; use measured sharpness.
-        static=[r for r in rows if evidence.subject_view(r).static and
-                type(r.sharpness) in (int,float) and isfinite(r.sharpness)]
-        order.extend(_id(r) for r in sorted(static,key=lambda r:(-r.sharpness,_id(r))))
-        ranked.extend(order)
+            pair = (a, b)
+            source=("LOCAL_GLOBAL" if pair in retrieval.local_pairs and pair in retrieval.global_pairs
+                    else "LOCAL" if pair in retrieval.local_pairs else "GLOBAL")
+            admitted = pair in deep or pair in priority
+            if trace:
+                trace.emit("V10_RETRIEVAL",pair,source=source,state="QUEUED" if admitted else "HOLD",
+                           reason="CANDIDATE" if admitted else "ORB_BUDGET")
+            if not admitted:
+                stats["BUDGET_HOLD"]+=1
+                continue
+            if not independent(by_id[a]) or not independent(by_id[b]):
+                stats["PROTECTED_BASE"]+=1
+                continue
+            for x,y in ((a,b),(b,a)):
+                proof=evidence.editorial_pair(by_id[x],by_id[y])
+                stats[proof.reason]+=1
+                if proof.state=="ALTERNATIVE":
+                    if pair in priority and not _improves_focus(proof.measurements):
+                        stats["REPLACEMENT_QUALITY_HOLD"] += 1
+                        continue
+                    # Spend the same bounded budget on direct legacy dependencies
+                    # immediately after a positive candidate, before later ORB pairs.
+                    # No extra refill and no transitive witness substitution.
+                    sid,_=_legacy(by_id[x])
+                    if sid and any(_id(r)!=x and _legacy(r)[1]==x for r in sets[sid]):
+                        if _proof(by_id[x],by_id[y],evidence,sets,by_id) is None:
+                            stats["DEPENDENCY_HOLD"]+=1
+                            continue
+                    incoming[y].add(x)
+                    neighbors[x].add(y);neighbors[y].add(x)
+        ranked=[]
+        seen=set()
+        # Components are only a bounded ranking input; every drop must use its
+        # own direct edge to an independent final target.
+        for root in sorted(neighbors):
+            if root in seen:continue
+            stack=[root];seen.add(root);component=[]
+            while stack:
+                check(should_cancel)
+                k=stack.pop();component.append(k)
+                for n in sorted(neighbors[k]-seen):
+                    seen.add(n);stack.append(n)
+            rows=[by_id[k] for k in component]
+            order=list(rank_editorial(rows,evidence))
+            # Static observations have no face focus; use measured sharpness.
+            static=[r for r in rows if evidence.subject_view(r).static and
+                    type(r.sharpness) in (int,float) and isfinite(r.sharpness)]
+            order.extend(_id(r) for r in sorted(static,key=lambda r:(-r.sharpness,_id(r))))
+            ranked.extend(order)
+        if key is not None:
+            proofs = {field: getattr(evidence, field).copy()
+                      for field in ("editorial", "geometry", "rosters")}
+            cache.ranking = (key, retrieval, incoming, ranked, stats, proofs)
     prepared={};selected=set();dropped=set();reserved=set()
     index={k:i for i,k in enumerate(ranked)}
     for target_id in ranked:

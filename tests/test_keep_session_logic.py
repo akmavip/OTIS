@@ -461,7 +461,7 @@ def test_editor_text_matches_budget():
     from otis_culling.desktop.profile_editor import delivery_lines, keep_budget_lines
     lines = delivery_lines({}, dict(SHOOT), budget=V4, v10=True)
     assert lines[0] == "Thu gọn theo cụm nội dung: Bật"
-    assert "Tối đa ảnh đơn / cụm (V10): 1 ảnh" in lines
+    assert "Tối đa ảnh đơn / cụm: 1 ảnh" in lines
     assert not any("tham khảo" in x or "không ép" in x for x in lines)
     assert not any("gián đoạn" in x or "Thời lượng" in x for x in lines)        # V10 has no time boundary
     assert "Tối đa Đạt mỗi phiên tạo dáng: 6 ảnh" in keep_budget_lines(V4)

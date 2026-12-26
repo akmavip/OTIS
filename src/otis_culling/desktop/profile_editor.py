@@ -2,7 +2,6 @@
 from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
-import json
 import sqlite3
 
 from PySide6.QtCore import Qt, QRectF
@@ -37,10 +36,10 @@ DELIVERY_FIELDS = {
 
 
 SHOOT_FIELDS = {
-    "solo_cap": ("Tối đa ảnh đơn / cụm (V10)", 1, 10, " ảnh"),
-    "duo_cap": ("Tối đa ảnh đôi / cụm (V10)", 1, 10, " ảnh"),
-    "group_cap": ("Tối đa ảnh nhóm / cụm (V10)", 1, 10, " ảnh"),
-    "static_cap": ("Tối đa ảnh tĩnh / cụm (V10)", 1, 10, " ảnh"),
+    "solo_cap": ("Tối đa ảnh đơn / cụm", 1, 10, " ảnh"),
+    "duo_cap": ("Tối đa ảnh đôi / cụm", 1, 10, " ảnh"),
+    "group_cap": ("Tối đa ảnh nhóm / cụm", 1, 10, " ảnh"),
+    "static_cap": ("Tối đa ảnh tĩnh / cụm", 1, 10, " ảnh"),
     "context_gap_s": ("Khoảng gián đoạn cụm", 5, 90, " giây"),
     "context_max_span_s": ("Thời lượng tối đa cụm", 30, 600, " giây"),
 }
@@ -57,7 +56,7 @@ KEEP_BUDGET_FIELDS = {
     # v11.14 PD-01: posed-session cap (budget v4 only).
     "session_cap": ("Tối đa Đạt mỗi phiên tạo dáng", 1, 20, " ảnh"),
     # v11.15 PD-09: series cap (budget v5 only).
-    "series_cap": ("Tối đa Đạt mỗi series", 1, 5, " ảnh"),
+    "series_cap": ("Số ảnh Đạt tối đa mỗi loạt", 1, 5, " ảnh"),
     # v11.16 PD-10: pose cap (budget v6 only).
     "pose_cap": ("Số ảnh giữ mỗi tư thế", 1, 3, " ảnh"),
 }
@@ -65,37 +64,30 @@ BUDGET_FIELD_DEFAULTS = {**KEEP_BUDGET_DEFAULTS, **KEEP_BUDGET_DEFAULTS_V4, **KE
                          **KEEP_BUDGET_DEFAULTS_V6}
 # v11.16 PD-10: the two non-numeric v6 options.
 MOMENT_SCOPE_LABEL = "Phạm vi cùng khoảnh khắc"
-MOMENT_SCOPE_CHOICES = (("Cả series", "series"), ("Trong cùng tư thế", "pose"))
+MOMENT_SCOPE_CHOICES = (("Cả loạt ảnh", "series"), ("Trong cùng tư thế", "pose"))
 ORIENTATION_LABEL = "Giữ cả ảnh ngang và dọc"
 # v11.17 PD-06: decor photos (no people) split by layout (budget v7).
-DECOR_LABEL = "Tách ảnh decor theo bố cục"
-BUDGET_TOOLTIP_V6 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo thời gian và tên ảnh được gom thành series. "
-                     "Trong mỗi series, mỗi tư thế/khung hình khác hẳn (cỡ cảnh đổi từ 1,5 lần, dáng người/tay "
-                     "đổi rõ, ảnh ngang/dọc nếu bật) giữ số ảnh đã đặt; ảnh cùng khoảnh khắc giữ 1. Ảnh Đạt gần "
-                     "như giống hệt ảnh Đạt ngay trước nó cũng vào Dự phòng. Ảnh giữ tay được bảo vệ. "
-                     "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.")
-BUDGET_TOOLTIP_V7 = BUDGET_TOOLTIP_V6.replace(
-    " Ảnh giữ tay", " Ảnh decor không có người (nếu bật) tách theo bố cục toàn khung. Ảnh giữ tay")
+DECOR_LABEL = "Tách ảnh không có người theo bố cục"
+BUDGET_TOOLTIP_V6 = ("OTIS nhóm các ảnh cùng người, cùng cảnh thành từng loạt. "
+                     "Mỗi tư thế giữ tối đa số ảnh bạn đặt. Ảnh dư vào Dự phòng. "
+                     "Ảnh bạn đã chọn giữ không bị loại. Các mốc tỷ lệ chỉ dùng để cảnh báo.")
+BUDGET_TOOLTIP_V7 = BUDGET_TOOLTIP_V6 + " Bạn có thể tách ảnh không có người theo bố cục."
 # v11.19 T1 (budget v8): hard fit of the Đạt count replaces the two warning marks.
 FIT_LABEL = "Số ảnh Đạt"
 FIT_CHOICES = (("Theo nội dung (không thêm/bớt)", "content"), ("Giữ theo khoảng tỷ lệ", "range"),
-               ("Fit đúng % tổng ảnh", "percent"),
-               ("Fit đúng số ảnh", "count"))
+               ("Theo tỷ lệ tổng số ảnh", "percent"),
+               ("Theo số ảnh cụ thể", "count"))
 FIT_PERCENT_LABEL = "Mục tiêu Đạt (% tổng ảnh)"
 FIT_COUNT_LABEL = "Mục tiêu Đạt (số ảnh)"
-FIT_ABSOLUTE_LABEL = "Fit tuyệt đối"
-BUDGET_TOOLTIP_V8 = BUDGET_TOOLTIP_V7.replace(
-    "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.",
-    "Số ảnh Đạt: Theo nội dung giữ đúng số trên; Fit lấy thêm từ Dự phòng (khác tư thế trước, rồi ảnh suýt "
-    "làm đại diện, cùng khoảnh khắc sau cùng) hoặc đẩy bớt vào Dự phòng (series nhiều Đạt nhất, ảnh có cảnh báo "
-    "và hạng thấp trước) cho đúng mục tiêu. Ảnh lỗi thật và ảnh Giữ/Bỏ tay không bị đụng tới.")
+FIT_ABSOLUTE_LABEL = "Cho phép cả loạt vào Dự phòng"
+BUDGET_TOOLTIP_V8 = ("OTIS chọn ảnh theo tư thế và khoảnh khắc. Khi bạn đặt mục tiêu, "
+                     "OTIS có thể lấy thêm ảnh từ Dự phòng hoặc chuyển bớt ảnh vào đó. "
+                     "Ảnh bạn đã chọn giữ không bị loại.")
 # v11.15 PD-06/PD-09: in budget v5 the ceiling only warns.
 WARNING_CEILING_LABEL = "Trần đầu ra (cảnh báo)"
-BUDGET_TOOLTIP_V5 = ("Ảnh Đạt cùng người, cùng cảnh, gần nhau theo thời gian và tên ảnh được gom thành series "
-                     "(so số người, mặt, trang phục từng người, phông nền). Mỗi khoảnh khắc giữ 1 ảnh; series ngắn "
-                     "(≤15 giây) giữ 1, series dài giữ tối đa số ảnh đã đặt, series rất dài (từ 25 ảnh) thêm 1. "
-                     "Ảnh dư vào Dự phòng. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. "
-                     "Trần và mốc dưới chỉ để cảnh báo, không cắt ảnh.")
+BUDGET_TOOLTIP_V5 = ("OTIS giữ một ảnh cho mỗi khoảnh khắc và giới hạn số ảnh theo độ dài loạt chụp. "
+                     "Ảnh dư vào Dự phòng. Ảnh bạn đã chọn giữ không bị loại. "
+                     "Các mốc tỷ lệ chỉ dùng để cảnh báo.")
 # v11.14 PD-05: V10 has no hard time boundary; these legacy rows stay in the snapshot, hidden.
 TIME_FIELDS = frozenset({"context_gap_s", "context_max_span_s"})
 
@@ -167,13 +159,13 @@ def delivery_lines(options, shoot=None, *, budget=None, v10=False):
 
 # label, limits, step, unit, interpretation
 NUMERIC = {
-    "minimum_eye_openness": ("Độ mở mắt EAR", .04, .35, .01, " EAR", "Tăng để xét mắt mở khắt khe hơn."),
+    "minimum_eye_openness": ("Độ mở mắt tối thiểu", .04, .35, .01, "", "Tăng giá trị này để yêu cầu mắt mở rõ hơn."),
     "eye_sensitivity": ("Độ nhạy nhắm mắt", 0, 100, 1, "/100", "Tăng để nhạy hơn với mắt nhắm."),
     "intentional_tilt_deg": ("Góc nghiêng cho phép", 0., 90., .5, " °", "Vượt góc này sẽ cảnh báo nếu đo được góc nghiêng tin cậy."),
     "blur_sensitivity": ("Độ nhạy mờ mặt", 0, 100, 1, "/100", "Tăng để phát hiện mờ nhẹ hơn."),
     "duplicate_sensitivity": ("Độ nhạy ảnh tương tự", 0, 100, 1, "/100", "Tăng để xét nhiều cặp hơn."),
-    "dark_fraction": ("Diện tích tối · đề xuất", 0., 1., .01, "", "Tỷ lệ 0–1. Tăng để đòi hỏi nhiều pixel tối hơn."),
-    "dark_pixel_level": ("Mức sáng pixel · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều pixel vào diện tích tối hơn."),
+    "dark_fraction": ("Diện tích tối · đề xuất", 0., 1., .01, "", "Tỷ lệ 0–1. Tăng để đòi hỏi nhiều điểm ảnh tối hơn."),
+    "dark_pixel_level": ("Ngưỡng sáng điểm ảnh · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều điểm ảnh vào diện tích tối hơn."),
     "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
     "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
     "review_quota_percent": ("Hạn mức Duyệt", 5, 15, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt."),
@@ -194,8 +186,8 @@ CHOICES = {
     "representative": ("Đại diện bộ trùng xác nhận", {"quality": "Chất lượng cao nhất", "first": "Tấm đầu tiên"}),
 }
 CONDITIONS = {
-    "EYES_CLOSED": "EAR và BlinkCNN hai mắt đồng thuận", "BLUR": "Độ nét cục bộ vùng mặt hợp lệ",
-    "POSSIBLE_OUTSIDER": "Số người và khoảng tách cụm", "DARK_IMAGE": "Diện tích và mức sáng pixel",
+    "EYES_CLOSED": "Các dấu hiệu đều cho thấy cả hai mắt nhắm", "BLUR": "Độ nét cục bộ vùng mặt hợp lệ",
+    "POSSIBLE_OUTSIDER": "Số người và khoảng tách cụm", "DARK_IMAGE": "Diện tích và mức sáng điểm ảnh",
     "TILT_WARNING": "Góc đo tin cậy vượt giới hạn", "SIMILAR_REVIEW": "Độ nhạy ảnh tương tự",
     "AWAY_FROM_CAMERA": "Ý đồ cảnh và vai trò người",
     "SAME_MOMENT": "Đã có tấm đại diện cho cùng biểu cảm và hành động",
@@ -401,7 +393,7 @@ class ProfileController:
         self._running_policy = None
         self._run_pending = False
         if saved:
-            detail = f"{saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}"
+            detail = f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}"
             if "moment_style" not in saved.get("params", {}):
                 detail += " · Chưa lọc theo khoảnh khắc"
             template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
@@ -438,7 +430,7 @@ class ProfileController:
             state = "Bật" if rule["enabled"] else "Tắt"
             lines.append(f"{RULES.get(key,key)} · {state} · Đủ: {ACTIONS[rule['action']]} · Thiếu: {ACTIONS[rule['fallback']]}")
         dialog = QDialog(self.window)
-        dialog.setWindowTitle(f"{saved['name']} v{saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
+        dialog.setWindowTitle(f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit("\n".join(lines))
         text.setReadOnly(True)
@@ -508,20 +500,20 @@ class ProfileEditor(QDialog):
             self.inputs[key] = combo(choices, GuardedComboBox)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
         self.v9_compact = QCheckBox("Bật")
-        self.v9_compact.setToolTip("V9: chỉ thu gọn lượt chụp đã xác minh. Không đổi lựa chọn tay.")
+        self.v9_compact.setToolTip("Chỉ thu gọn các lượt chụp đã xác minh. Giữ nguyên lựa chọn của bạn.")
         form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
         self.v9_cap = combo({1: "1 ảnh", 2: "2 ảnh"}, GuardedComboBox)
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
         self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
-        self.upgrade_button = button("Nâng cấp Gu lên V10", self.upgrade_profile)
-        self.upgrade_button.setToolTip("Giữ các quy tắc của Gu. Bấm Lưu gu để áp dụng bộ chọn mới.")
+        self.upgrade_button = button("Cập nhật cách chọn ảnh", self.upgrade_profile)
+        self.upgrade_button.setToolTip("Giữ nguyên quy tắc của gu và thêm giới hạn riêng cho ảnh đơn, đôi, nhóm và ảnh tĩnh. Bấm Lưu gu để xác nhận.")
         form.addRow("Bộ chọn ảnh", self.upgrade_button)
         self.delivery_enabled = QCheckBox("Bật")
         self.delivery_enabled.setToolTip("Bật để chỉnh giới hạn cụm của Gu này.")
         form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
         self.limit_time = QCheckBox("Giới hạn theo thời gian chụp")
-        self.limit_time.setToolTip("V10 chỉ so sánh trong cùng cụm thời gian, cùng thư mục và nguồn thời gian. Ảnh thiếu giờ chụp được xét riêng.")
+        self.limit_time.setToolTip("Chỉ so sánh ảnh chụp gần nhau trong cùng thư mục và có cùng nguồn giờ chụp. Ảnh thiếu giờ chụp được xét riêng.")
         form.addRow("Thời gian cụm", self.limit_time)
         self.delivery_form = form
         self.delivery_inputs = {}
@@ -546,12 +538,12 @@ class ProfileEditor(QDialog):
             spin.setSuffix(unit)
             self.keep_budget_inputs[key] = spin
 
-        self.range_tip = "Giữ tỷ lệ ảnh Đạt trong khoảng đã chọn. Ảnh giữ tay không bị cắt. Ảnh bàn được cắt sau cùng."
+        self.range_tip = "Giữ tỷ lệ ảnh Đạt trong khoảng đã chọn. OTIS luôn giữ ảnh bạn đã chọn. Ảnh chụp tại bàn được chuyển vào Dự phòng sau cùng."
         self.fit_mode = GuardedComboBox()
         for text, value in FIT_CHOICES:
             self.fit_mode.addItem(text, value)
-        self.fit_mode.setToolTip("Theo nội dung: không thêm/bớt. Fit: lấy thêm từ Dự phòng hoặc đẩy bớt vào Dự "
-                                 "phòng cho đúng mục tiêu. Đổi mục tiêu chỉ cần Lọc lại.")
+        self.fit_mode.setToolTip("Chọn Theo nội dung để giữ kết quả lọc. Khi đặt mục tiêu, "
+                                 "OTIS điều chỉnh số ảnh Đạt bằng cách chuyển ảnh sang hoặc từ Dự phòng.")
         self.fit_mode.setItemData(self.fit_mode.findData("range"), self.range_tip, Qt.ItemDataRole.ToolTipRole)
         form.addRow(FIT_LABEL, self.fit_mode)
         for key in ("target_min_percent", "target_max_percent"):
@@ -565,8 +557,8 @@ class ProfileEditor(QDialog):
         self.fit_count.setSuffix(" ảnh")
         form.addRow(FIT_COUNT_LABEL, self.fit_count)
         self.fit_absolute = QCheckBox("Bật")
-        self.fit_absolute.setToolTip("Tắt: khi bớt ảnh, mỗi khoảnh khắc luôn còn ít nhất 1 tấm Đạt; nếu vẫn thừa "
-                                     "sẽ báo thừa bao nhiêu. Bật: bớt cả khoảnh khắc chỉ còn 1 tấm để ra đúng số.")
+        self.fit_absolute.setToolTip("Khi tắt, mỗi loạt còn ít nhất một ảnh Đạt nên tổng số có thể vượt mục tiêu. "
+                                     "Khi bật, OTIS có thể chuyển cả ảnh cuối của một loạt vào Dự phòng.")
         form.addRow(FIT_ABSOLUTE_LABEL, self.fit_absolute)
         self.budget_rules = QLabel("<b>Quy tắc giữ ảnh</b>")
         form.addRow(self.budget_rules)
@@ -576,22 +568,21 @@ class ProfileEditor(QDialog):
         self.moment_scope = GuardedComboBox()
         for text, value in MOMENT_SCOPE_CHOICES:
             self.moment_scope.addItem(text, value)
-        self.moment_scope.setToolTip("Cả series: ảnh cùng khoảnh khắc với bất kỳ ảnh đã giữ nào trong series vào "
-                                     "Dự phòng (lọc trùng mạnh). Trong cùng tư thế: chỉ so trong cùng tư thế "
-                                     "(giữ nhiều tư thế hơn, loạt chụp nhanh dễ lọt trùng).")
+        self.moment_scope.setToolTip("So sánh cả loạt để giảm ảnh trùng. Chỉ so sánh trong cùng tư thế "
+                                     "để giữ được nhiều dáng khác nhau hơn.")
         form.addRow(MOMENT_SCOPE_LABEL, self.moment_scope)
         self.keep_orientations = QCheckBox("Bật")
         form.addRow(ORIENTATION_LABEL, self.keep_orientations)
         self.decor_layout = QCheckBox("Bật")
-        self.decor_layout.setToolTip("Ảnh không có người (decor, chi tiết) trong cùng series được tách theo bố cục "
-                                     "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
+        self.decor_layout.setToolTip("Bật để giữ riêng các bố cục khác nhau của ảnh phong cảnh, "
+                                     "trang trí hoặc chi tiết không có người.")
         form.addRow(DECOR_LABEL, self.decor_layout)
         self.tau = QLabel()
-        form.addRow("Ngưỡng điểm BlinkCNN", self.tau)
+        self.tau.hide()
         self.saved_learning = self.win.session_store.load_settings().learn_preferences
-        self.learn_preferences = QCheckBox("Lưu thống kê lựa chọn thủ công cho các lần phân tích mới")
+        self.learn_preferences = QCheckBox("Lưu thống kê trên máy này cho lần lọc sau (mọi gu)")
         self.learn_preferences.setChecked(self.saved_learning)
-        form.addRow("Học gu cục bộ (mọi gu)", self.learn_preferences)
+        form.addRow("Học từ lựa chọn của bạn", self.learn_preferences)
         self.tabs.addTab(self.scroll(form_body), "Thiết lập gu")
         rule_body = QWidget()
         grid = QGridLayout(rule_body)
@@ -862,7 +853,7 @@ class ProfileEditor(QDialog):
             elif key in ("burst_gap_s", "keep_wide_and_close") and params["moment_style"] == "off":
                 note = "Bật chọn đại diện mỗi khoảnh khắc để dùng thiết lập này."
             elif key == "minimum_eye_openness" and not params["eye_sensitivity"]:
-                note = "Tăng độ nhạy nhắm mắt để dùng ngưỡng EAR."
+                note = "Bật phát hiện nhắm mắt để chỉnh độ mở mắt tối thiểu."
             widget.setEnabled(not note)
             if key in self.input_notes:
                 self.input_notes[key].setText(note or self.input_help[key])
@@ -1075,6 +1066,9 @@ class ProfileEditor(QDialog):
             old = self.win.settings
             draft = snapshot_settings(old, self.draft())
             lines = [row.asset.relative_path]
+            roles = {"SUBJECT": "Chủ thể", "PINNED": "Chủ thể đã ghim", "BACKGROUND": "Người ở hậu cảnh"}
+            eyes = {"OPEN": "Mở mắt", "CLOSED": "Nhắm mắt", "HEAD_DOWN": "Nhìn xuống",
+                    "SQUINT_SMILE": "Nheo mắt khi cười", "UNKNOWN": "Chưa xác định"}
             for index, face in enumerate(row.face_evidence.get("face_observations", []), 1):
                 def state(settings):
                     return scene_eye_status(face, settings.eye_sensitivity, settings.minimum_eye_openness,
@@ -1085,11 +1079,11 @@ class ProfileEditor(QDialog):
                     factor = max(.55, min(1.3, reference / .25))
                 ref = "tham chiếu riêng theo người" if factor != 1. else "ngưỡng của gu"
                 lines.extend([
-                    f"Người {index} · {face.get('significance', '—')} · {state(old)} → {state(draft)}",
-                    f"EAR trái / phải: {face.get('left_ear','—')} / {face.get('right_ear','—')}",
-                    f"Ngưỡng EAR thực tế: {old.minimum_eye_openness * factor:.3f} → {draft.minimum_eye_openness * factor:.3f} ({ref})",
-                    f"BlinkCNN trái / phải: {face.get('left_blink_score','—')} / {face.get('right_blink_score','—')} · ngưỡng {_tau(draft.eye_sensitivity)}",
-                    f"Độ nét vùng mặt: {face.get('normalized_face_blur','—')} · vùng đo {face.get('face_region','—')}",
+                    f"Người {index} · {roles.get(face.get('significance'), 'Chưa rõ vai trò')} · {eyes.get(state(old), 'Chưa xác định')} → {eyes.get(state(draft), 'Chưa xác định')}",
+                    f"Độ mở mắt trái / phải: {face.get('left_ear','—')} / {face.get('right_ear','—')}",
+                    f"Độ mở mắt tối thiểu: {old.minimum_eye_openness * factor:.3f} → {draft.minimum_eye_openness * factor:.3f} ({ref})",
+                    f"Điểm nhắm mắt trái / phải: {face.get('left_blink_score','—')} / {face.get('right_blink_score','—')} · ngưỡng {_tau(draft.eye_sensitivity)}",
+                    f"Độ nét vùng mặt: {face.get('normalized_face_blur','—')}",
                 ])
             quality = row.quality_evidence
             tilt = (quality.get("frame_tilt") or {}).get("measured_degrees")
@@ -1100,11 +1094,14 @@ class ProfileEditor(QDialog):
             level = params["dark_pixel_level"]
             dark = (sum(histogram[:level])/sum(histogram) if len(histogram)==256 and sum(histogram) else
                     exposure.get("low_luma_fraction") if level==30 else None)
-            lines.append(f"Pixel dưới mức {level}: " + (f"{dark:.1%}" if dark is not None else "Chưa đo") +
+            lines.append(f"Tỷ lệ điểm ảnh dưới mức {level}: " + (f"{dark:.1%}" if dark is not None else "Chưa đo") +
                          f" · ngưỡng {params['dark_fraction']:.1%}")
             outside = quality.get("outsider_group") or {}
             if outside:
-                lines.append("Cụm và khoảng cách: " + json.dumps(outside, ensure_ascii=False, default=str))
+                lines.append(f"Nhóm chính: {len(outside.get('members') or [])} người · "
+                             f"Tách khỏi nhóm: {len(outside.get('outsiders') or [])} người")
+                if outside.get("reason"):
+                    lines.append(str(outside["reason"]))
             rel = quality.get("burst_v3") or {}
             if rel.get("representative_name"):
                 lines.append("Đại diện: " + rel["representative_name"])
@@ -1125,7 +1122,11 @@ class ProfileEditor(QDialog):
         try:
             settings = snapshot_settings(self.win.settings, draft)
             budget = settings.decision_policy.get("keep_budget") or {}
-            trace.data.update(mode=budget.get("fit_mode"), count=budget.get("fit_count"),
+            from ..culling.preview_budget import CAPS
+            shoot = settings.decision_policy.get("shoot_options") or {}
+            trace.data.update(caps={k: shoot[k] for k in CAPS if k in shoot},
+                              pose_cap=budget.get("pose_cap"), budget_enabled=budget.get("enabled"),
+                              mode=budget.get("fit_mode"), count=budget.get("fit_count"),
                               percent=budget.get("fit_percent"), absolute=budget.get("fit_absolute"),
                               minimum=budget.get("target_min_percent"), maximum=budget.get("target_max_percent"))
             updated = self.win._verified_reclassification(
@@ -1139,6 +1140,11 @@ class ProfileEditor(QDialog):
         dialog = QDialog(self)
         dialog.setWindowTitle("Xem trước tác động")
         layout = QVBoxLayout(dialog)
+        from .review_filters import LABELS as filter_labels
+        reason_labels = {**filter_labels, **RULES, "MANUAL": "Bạn đã chọn thủ công",
+                         "KEEP_BUDGET_RESERVE": "Chuyển vào Dự phòng theo ngân sách giữ ảnh",
+                         "KEEP_BUDGET_FIT": "Điều chỉnh theo mục tiêu số ảnh Đạt",
+                         "SHOOT_CONTEXT_REDUNDANT": "Đã đủ ảnh trong cụm"}
         counts, changes, missing, rejected = Counter(), [], [], []
         for row in updated:
             prior = self.win.model.find(row.asset.asset_id)
@@ -1146,7 +1152,7 @@ class ProfileEditor(QDialog):
             result = row.quality_evidence.get("policy_result", {})
             why = result.get("final_reason") or result.get("winning") or sorted(row.decision.issues)
             reasons = [why] if isinstance(why, str) else why
-            why = ", ".join(RULES.get(str(k), str(k)) for k in reasons)
+            why = ", ".join(reason_labels.get(str(k), str(k)) for k in reasons)
             name = row.asset.relative_path
             counts[after] += 1
             if before != after:
@@ -1155,7 +1161,7 @@ class ProfileEditor(QDialog):
                 rejected.append(f"{name} · {why}")
             absent = result.get("needs_reanalysis", [])
             if absent or "METRICS_CACHE_STALE_REANALYZE" in row.diagnostics:
-                missing.append(f"{name} · " + (", ".join(absent) or "Nguồn hoặc bộ đo đã đổi"))
+                missing.append(f"{name} · " + (", ".join(reason_labels.get(k, k) for k in absent) or "Ảnh nguồn hoặc cách đo đã thay đổi"))
         summary = f"{len(changes)} ảnh đổi nhóm · " + " · ".join(f"{label}: {counts[k]}" for k,label in LABELS.items())
         self.impact.setText(summary)
         layout.addWidget(QLabel(summary))

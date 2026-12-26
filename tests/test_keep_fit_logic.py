@@ -184,5 +184,5 @@ def test_keep_budget_lines_v8_and_detail_text():
     assert "Số ảnh Đạt: Theo nội dung (không thêm/bớt)" in lines
     assert not any("Trần" in x or "Mốc" in x for x in lines)
     lines = keep_budget_lines(dict(KEEP_BUDGET_DEFAULTS_V8, fit_mode="percent", fit_percent=27))
-    assert "Mục tiêu Đạt (% tổng ảnh): 27%" in lines and "Fit tuyệt đối: Tắt" in lines
+    assert "Mục tiêu Đạt (% tổng ảnh): 27%" in lines and "Cho phép cả loạt vào Dự phòng: Tắt" in lines
     assert "Trần đầu ra (cảnh báo): 30%" in keep_budget_lines(KEEP_BUDGET_DEFAULTS_V7)

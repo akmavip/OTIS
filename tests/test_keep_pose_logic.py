@@ -158,11 +158,11 @@ def test_keep_budget_lines_v6():
     from otis_culling.desktop.profile_editor import keep_budget_lines
     lines = keep_budget_lines(KEEP_BUDGET_DEFAULTS_V6)
     assert "Số ảnh giữ mỗi tư thế: 1 ảnh" in lines
-    assert "Phạm vi cùng khoảnh khắc: Cả series" in lines
+    assert "Phạm vi cùng khoảnh khắc: Cả loạt ảnh" in lines
     assert "Giữ cả ảnh ngang và dọc: Bật" in lines
     assert "Trần đầu ra (cảnh báo): 30%" in lines
-    assert not any("series:" in x for x in lines)
-    assert "Tối đa Đạt mỗi series: 2 ảnh" in keep_budget_lines(KEEP_BUDGET_DEFAULTS_V5)
+    assert not any("Số ảnh Đạt tối đa mỗi loạt:" in x for x in lines)
+    assert "Số ảnh Đạt tối đa mỗi loạt: 2 ảnh" in keep_budget_lines(KEEP_BUDGET_DEFAULTS_V5)
 
 
 # --- Task 2: pose groups and selection -------------------------------------------------------------

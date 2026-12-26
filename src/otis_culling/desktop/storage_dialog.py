@@ -21,7 +21,7 @@ class StorageDialog(QDialog):
         layout.addWidget(self.summary)
         info = QLabel(
             "Tự dọn khi đóng OTIS\n"
-            "Ảnh thu nhỏ tối đa 512 MB · Cache phân tích 1 GB\n"
+            "Ảnh thu nhỏ tối đa 512 MB · Bộ nhớ đệm phân tích 1 GB\n"
             "Nhật ký tối đa 14 ngày và 100 MB\n\n"
             "Tự động xóa vĩnh viễn lịch sử lọc quá 30 ngày.\n"
             "Gu đã lưu, dữ liệu học gu và ảnh gốc được giữ nguyên.")
@@ -29,7 +29,7 @@ class StorageDialog(QDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.clean = QPushButton("Dọn cache ngay…")
+        self.clean = QPushButton("Dọn bộ nhớ đệm ngay…")
         self.clean.setAutoDefault(False)
         self.clean.clicked.connect(self.confirm)
         layout.addWidget(self.clean)
@@ -48,7 +48,7 @@ class StorageDialog(QDialog):
             self.status.setText("Vui lòng chờ các tác vụ hoàn tất.")
             return
         answer = QMessageBox.question(
-            self, "Dọn cache", "Xóa ảnh thu nhỏ và cache phân tích có thể tạo lại? "
+            self, "Dọn bộ nhớ đệm", "Xóa ảnh thu nhỏ và dữ liệu phân tích có thể tạo lại? "
             "Dọn cả nhật ký quá hạn hoặc vượt giới hạn. Lần xem hoặc lọc lại tiếp theo có thể chậm hơn.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
@@ -58,19 +58,19 @@ class StorageDialog(QDialog):
         root = self.review.session_store.root
         self.clean.setEnabled(False)
         self.done_button.setEnabled(False)
-        self.status.setText("Đang dọn cache…" if manual else "Đang tính dung lượng…")
+        self.status.setText("Đang dọn bộ nhớ đệm…" if manual else "Đang tính dung lượng…")
 
         def work():
             try:
                 skipped = maintain(root, manual=True) if manual else 0
                 sizes = usage(root)
-                lines = [f"{k}     {v / MIB:,.1f} MB" for k, v in sizes.items()]
+                lines = [f"{k.replace('Cache', 'Bộ nhớ đệm')}     {v / MIB:,.1f} MB" for k, v in sizes.items()]
                 lines.append(f"Tổng     {sum(sizes.values()) / MIB:,.1f} MB")
-                note = "Đã dọn cache." if manual else ""
+                note = "Đã dọn bộ nhớ đệm." if manual else ""
                 if skipped:
                     note = f"Có {skipped} mục chưa dọn được. Hãy thử lại khi ổ đĩa đủ chỗ và tệp không bị khóa."
                 if sizes["Cache phân tích"] > CACHE_LIMIT:
-                    note += " Cache vượt mức 1 GB. OTIS giữ lại dữ liệu để tiếp tục phiên dở dang."
+                    note += " Bộ nhớ đệm vượt mức 1 GB. OTIS giữ lại dữ liệu để tiếp tục phiên dở dang."
                 self.finished_scan.emit("\n".join(lines), note)
             except Exception:
                 self.finished_scan.emit("", "Không thể hoàn tất. Hãy kiểm tra quyền truy cập thư mục dữ liệu.")

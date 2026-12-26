@@ -191,7 +191,7 @@ class GalleryActions(QObject):
             from .studio_menu import add_scene_actions
             add_scene_actions(self.menu, window)
             self.menu.addSeparator()
-            add("fresh", "Phân tích mới · Không dùng cache/lựa chọn cũ", self.analyze_fresh,
+            add("fresh", "Phân tích mới · Không dùng lại kết quả và lựa chọn cũ", self.analyze_fresh,
                 name="fresh-analysis")
         else:
             # Legacy windows do not have the workflow 3 profile editor.

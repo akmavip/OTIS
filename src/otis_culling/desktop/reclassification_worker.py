@@ -74,6 +74,12 @@ class ReclassificationWorker(QThread):
             from time import perf_counter
             metrics = self.preview_metrics
             if metrics is not None and self.budget_preview is not None:
+                from ..culling.preview_budget import evidence_stamp
+                stamp = evidence_stamp(self._identity_cache_path)
+                if stamp is None or stamp != self.budget_preview.evidence_stamp:
+                    if self.budget_preview.binding:
+                        self.budget_preview.unavailable = "evidence_changed"
+                    self.budget_preview.binding = None
                 self.updated_records = self.budget_preview.try_fit(
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
@@ -82,24 +88,35 @@ class ReclassificationWorker(QThread):
                     return
                 if self.is_cancelled():
                     return
+                cache = self.budget_preview
+                self.contexts = cache.quantity_contexts(
+                    self._records, self.preview_generation, self._settings,
+                    self._source_scope, self, metrics)
+                if self.contexts is None:
+                    cache.ranking = None
+                    cache.validated_contexts = None
+                cache.ranking_hit = False
+                cache.vector_hits = 0
                 self.budget_preview.base = None
                 self.budget_preview.binding = None
                 self.budget_preview.unavailable = "no_verified_baseline"
             started = perf_counter()
-            if self._model_paths is None:
-                from ..face import default_model_paths
-                face_path, blink_path = default_model_paths()
-            else:
-                face_path, blink_path = self._model_paths
-            self.contexts = build_reclassification_contexts(
-                self._records, face_path=face_path, blink_path=blink_path,
-                should_cancel=self.is_cancelled,
-            )
-            if metrics is not None:
-                metrics["source_sha_ms"] = round((perf_counter() - started) * 1000, 2)
+            if self.contexts is None:
+                if self._model_paths is None:
+                    from ..face import default_model_paths
+                    face_path, blink_path = default_model_paths()
+                else:
+                    face_path, blink_path = self._model_paths
+                self.contexts = build_reclassification_contexts(
+                    self._records, face_path=face_path, blink_path=blink_path,
+                    should_cancel=self.is_cancelled,
+                )
+                if metrics is not None:
+                    metrics["source_sha_ms"] = round((perf_counter() - started) * 1000, 2)
             if self._require_current_evidence and not self.is_cancelled():
                 self._check_current_evidence()
-            if (self._source_scope is not None or self._require_current_evidence) and not self.is_cancelled():
+            if ((self._source_scope is not None or self._require_current_evidence)
+                    and not self.is_cancelled() and not (metrics and metrics.get("hit"))):
                 if self._source_scope is None or not self._source_scope.matches(self._records, cancel=self):
                     self.evidence_unavailable = True
                     raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi hoặc không thể kiểm tra.")
@@ -107,6 +124,9 @@ class ReclassificationWorker(QThread):
                 from ..culling.preview_budget import preview_scope
                 if metrics is not None:
                     metrics["validation_ms"] = round((perf_counter() - started) * 1000, 2)
+                if self.budget_preview is not None:
+                    from ..culling.preview_budget import quantity_settings
+                    self.budget_preview.quantity_config = quantity_settings(self._settings)
                 with preview_scope(self.budget_preview):
                     self.updated_records = CachedReclassifier().reclassify(
                         self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
@@ -116,8 +136,12 @@ class ReclassificationWorker(QThread):
                     from ..diagnostics.fit_preview import phase_times
                     phase_times(metrics, self.updated_records)
                     if self.budget_preview is not None:
-                        self.budget_preview.bind(self._records, self.preview_generation)
-                        metrics["baseline_ready"] = self.budget_preview.binding is not None
+                        cache.validated_contexts = self.contexts if cache.quantity_config else None
+                        cache.evidence_stamp = stamp
+                        cache.bind(self._records, self.preview_generation)
+                        metrics.update(v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
+                                       quantity_ready=bool(cache.binding and cache.validated_contexts))
+                        metrics["baseline_ready"] = bool(cache.binding and cache.base)
         except FingerprintCancelled:
             self.cancel_token.cancel()
         except Exception as exc:

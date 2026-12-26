@@ -86,9 +86,9 @@ def test_factory_v7_seeds_from_v6_keeping_choices():                           #
 def test_keep_budget_lines_v7():
     from otis_culling.desktop.profile_editor import keep_budget_lines
     lines = keep_budget_lines(KEEP_BUDGET_DEFAULTS_V7)
-    assert "Tách ảnh decor theo bố cục: Bật" in lines
+    assert "Tách ảnh không có người theo bố cục: Bật" in lines
     assert "Số ảnh giữ mỗi tư thế: 1 ảnh" in lines and "Trần đầu ra (cảnh báo): 30%" in lines
-    assert not any("decor" in x for x in keep_budget_lines(KEEP_BUDGET_DEFAULTS_V6))
+    assert not any("Tách ảnh không có người" in x for x in keep_budget_lines(KEEP_BUDGET_DEFAULTS_V6))
 
 
 def test_decor_split_by_layout():                                               # B1

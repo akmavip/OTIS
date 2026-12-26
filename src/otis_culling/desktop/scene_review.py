@@ -121,7 +121,7 @@ class SceneReviewDialog(QDialog):
         self.region=QComboBox(); self.region.setAccessibleName('Vùng để so'); options.addWidget(self.region)
         for label,key in [('Toàn ảnh','frame'),('Thân','body'),('Mặt','face'),('Tay trái','left_hand'),('Tay phải','right_hand')]:
             self.region.addItem(label,key)
-        self.full=QPushButton('Xem crop từ file gốc'); options.addWidget(self.full)
+        self.full=QPushButton('Xem cận cảnh từ ảnh gốc'); options.addWidget(self.full)
         images=QHBoxLayout(); compare.addLayout(images)
         self.photos=[]; self.names=[]
         for _ in range(2):
@@ -303,7 +303,7 @@ class SceneReviewDialog(QDialog):
                 QThreadPool.globalInstance().start(_CropJob(r,box,self.results,self.generation,i,self.cancelled)); continue
             pic=QPixmap(); pic.loadFromData(r.thumbnail_png)
             if pic.isNull():
-                self.photos[i].setText('Bấm Xem crop từ file gốc.'); continue
+                self.photos[i].setText('Bấm Xem cận cảnh từ ảnh gốc.'); continue
             x,y,w,h=box
             tile=pic.copy(round(x*pic.width()),round(y*pic.height()),max(1,round(w*pic.width())),max(1,round(h*pic.height())))
             self._set_image(i,tile)
@@ -315,4 +315,4 @@ class SceneReviewDialog(QDialog):
         if generation != self.generation or not self.isVisible(): return
         pic=QPixmap()
         if png and pic.loadFromData(png): self._set_image(i,pic)
-        else: self.photos[i].setText('Không lấy được crop đã xác minh. Cần duyệt.')
+        else: self.photos[i].setText('Không thể xác minh ảnh cận cảnh. Vui lòng kiểm tra ảnh gốc.')

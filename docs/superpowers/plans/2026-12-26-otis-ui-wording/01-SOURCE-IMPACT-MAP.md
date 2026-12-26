@@ -1,0 +1,2 @@
+src/otis_culling app.py and desktop/profile_editor.py, detail_decision.py, subject_controls.py, otis_actions.py, otis_shell.py, storage_dialog.py. Presentation only. tests/test_keep_{session,series,pose,decor,fit}_logic.py expected text. Keep settings values, callbacks, rules, analytics and paths.
+Additional captions only in desktop/merge_review.py pitch_corrections.py scene_review.py for close-up photos. Apply existing filter labels to preview reasons.

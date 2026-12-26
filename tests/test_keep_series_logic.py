@@ -291,13 +291,13 @@ def test_reserve_disposition_and_detail_text():
     series = [rec(f"e{i}", i * 5, sharp=100 - i) for i in range(4)]
     run(series)
     assert detail_summary(series[2], None) == (
-        "Dự phòng · Cùng người, cùng cảnh với e0.JPG; series này đã đủ ảnh. Bấm Giữ để đưa về Đạt.")
+        "Dự phòng · Cùng người, cùng cảnh với e0.JPG. Loạt này đã đủ ảnh. Bấm Giữ để đưa về Đạt.")
 
 
 def test_editor_text_v5():
     from otis_culling.desktop.profile_editor import keep_budget_lines
     lines = keep_budget_lines(KEEP_BUDGET_DEFAULTS_V5)
-    assert "Tối đa Đạt mỗi series: 2 ảnh" in lines
+    assert "Số ảnh Đạt tối đa mỗi loạt: 2 ảnh" in lines
     assert "Trần đầu ra (cảnh báo): 30%" in lines
     assert not any("phiên tạo dáng" in x for x in lines)
     assert "Trần đầu ra: 30%" in keep_budget_lines(dict(V4, target_max_percent=30))

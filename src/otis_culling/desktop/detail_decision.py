@@ -177,7 +177,7 @@ def detail_summary(record, peer):
             if new.get("cause") == "MOMENT" and new.get("anchor_name"):
                 return f"Dự phòng · Cùng khoảnh khắc với {new['anchor_name']}. Bấm Giữ để đưa về Đạt."
             if new.get("cause") == "SERIES" and new.get("anchor_name"):
-                return (f"Dự phòng · Cùng người, cùng cảnh với {new['anchor_name']}; series này đã đủ ảnh. "
+                return (f"Dự phòng · Cùng người, cùng cảnh với {new['anchor_name']}. Loạt này đã đủ ảnh. "
                         "Bấm Giữ để đưa về Đạt.")
             if new.get("cause") == "SESSION" and new.get("anchor_name"):
                 return (f"Dự phòng · Cùng phiên chụp với {new['anchor_name']}, cảnh này đã đủ ảnh. "

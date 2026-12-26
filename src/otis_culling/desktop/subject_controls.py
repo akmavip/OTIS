@@ -63,12 +63,12 @@ class EyeThreshold(QWidget):
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(4, 35)
         self.slider.setValue(round(100 * settings.minimum_eye_openness))
-        self.slider.setAccessibleName("Độ mở mắt tối thiểu (EAR)")
+        self.slider.setAccessibleName("Độ mở mắt tối thiểu")
         self.note = QLabel()
         layout.addWidget(self.slider)
         layout.addWidget(self.note)
         self.preview = QLabel()
-        self.preview.setAccessibleName("Crop mắt đã đo")
+        self.preview.setAccessibleName("Ảnh cận mắt đã đo")
         layout.addWidget(self.preview)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -94,7 +94,7 @@ class EyeThreshold(QWidget):
                 if example is None and face.get("eye_crop_jpeg"):
                     example = (face, before, after)
         changed = sum(overall_eye_status(values) != self.prior_by_photo[key] for key, values in proposed.items())
-        self.note.setText(f"EAR {ear:.2f} · {changed} ảnh đổi nhãn tổng thể · {face_changes} mặt đổi nhãn mắt")
+        self.note.setText(f"Độ mở mắt {ear:.2f} · {changed} ảnh đổi nhóm · {face_changes} khuôn mặt đổi trạng thái mắt")
         self.preview.clear()
         if example or default:
             face, before, after = example or default
@@ -103,7 +103,7 @@ class EyeThreshold(QWidget):
             if preview.loadFromData(base64.b64decode(face["eye_crop_jpeg"]), "JPEG"):
                 self.preview.setPixmap(preview)
         else:
-            self.note.setText(self.note.text() + " · Chưa có crop mắt trong phiên.")
+            self.note.setText(self.note.text() + " · Phiên này chưa có ảnh cận mắt.")
 
 
 HEAD = {"FRONT": "hướng máy", "SIDE": "quay ngang", "DOWN": "cúi", "UNKNOWN": "chưa rõ"}

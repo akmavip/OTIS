@@ -83,7 +83,7 @@ class PitchCorrections(QWidget):
         for button in self.buttons:
             button.setEnabled(False)
         if not row:
-            self.info.setText("Chưa có crop rõ của cả hai mắt với số đo góc cúi phù hợp.")
+            self.info.setText("Chưa có ảnh rõ cả hai mắt với góc cúi phù hợp.")
             return
         photo, face, pitch = row
         self.event, current = self.service.last_eye(self.run_id, photo["asset_id"], face["face_id"])

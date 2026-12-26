@@ -371,7 +371,7 @@ class MergeDialog(QDialog):
             description = f"{frame.currentText()} · {item.currentText()} · x, y, rộng, cao: {rect}"
             label.setToolTip(description)
             label.setAccessibleDescription(description)
-            label.setText("Thiếu crop")
+            label.setText("Thiếu ảnh khuôn mặt")
             if face and self.base.isEnabled():
                 png = rec.thumbnail_png or self.thumbnails.get(rec.asset, 512).png
                 image = QPixmap()
@@ -427,7 +427,7 @@ class MergeDialog(QDialog):
         try:
             records = self.window._current_transfer_records(self.run_id)
             merge.export_plan(path, [r for r in records if r.asset.asset_id in self.by_id])
-            self.note.setText("Đã xuất danh sách file gốc và crop mặt vào " + path)
+            self.note.setText("Đã xuất danh sách tệp gốc và ảnh cận mặt vào " + path)
         except (OSError, ValueError, RuntimeError, ImportError) as exc:
             self.note.setText(str(exc))
 

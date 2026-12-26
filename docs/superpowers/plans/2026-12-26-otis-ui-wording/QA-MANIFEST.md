@@ -1,0 +1,2 @@
+AST, diff, six targeted text helpers, static scan of controls. 60s two retries. No GUI automation or changes to user profiles. Owner visual acceptance.
+8bd941c with pending cap and UI edits. Isolated .venv-build python -B -m pytest -q -p no:cacheprovider --noconftest: test_editor_text_matches_budget, test_editor_text_v5, test_reserve_disposition_and_detail_text, test_keep_budget_lines_v8_and_detail_text, test_keep_budget_lines_v6, test_keep_budget_lines_v7. Exit 0, 6 passed in 1.46s. Final static UI scan and AST 18, diff --check clean. No real run.

@@ -63,6 +63,60 @@ def fit_settings(settings):
     return values
 
 
+CAPS = ("solo_cap", "duo_cap", "group_cap", "static_cap")
+
+
+def quantity_settings(settings):
+    """Only V10 count and budget controls can reuse verified measurement contexts."""
+    values = deepcopy(vars(settings))
+    policy = values.get("decision_policy") or {}
+    shoot = policy.get("shoot_options") or {}
+    if policy.get("delivery_selector_version") != 4 or not shoot.get("enabled"):
+        return None
+    policy.pop("name", None)
+    for field in CAPS:
+        shoot.pop(field, None)
+    budget = policy.get("keep_budget") or {}
+    if budget.get("version") in (8, 9):
+        for field in ("enabled", "fit_mode", "fit_count", "fit_percent", "fit_absolute",
+                      "target_min_percent", "target_max_percent", "pose_cap", "moment_scope",
+                      "keep_orientations", "decor_layout"):
+            budget.pop(field, None)
+    return values
+
+
+def evidence_stamp(path):
+    """Invalidate preview reuse if shared models or the read-only evidence DB change."""
+    from pathlib import Path
+    from ..models.installed import model_directory
+    try:
+        paths = list(model_directory().glob("*.onnx"))
+        if path:
+            paths.extend(Path(str(path) + suffix) for suffix in ("", "-wal"))
+        return tuple((str(p), stat.st_size, stat.st_mtime_ns)
+                     for p in sorted(paths) if p.is_file() for stat in [p.stat()])
+    except OSError:
+        return None
+
+
+def ranking_key(records, validated):
+    """The four caps affect publication, not pair evidence. Keep all other inputs."""
+    digest = sha256()
+    for row in records:
+        quality = row.quality_evidence.copy()
+        result = quality.get("policy_result", {}).copy()
+        profile = result.get("profile", {}).copy()
+        profile.pop("name", None)
+        if "shoot_options" in profile:
+            profile["shoot_options"] = {k: v for k, v in profile["shoot_options"].items() if k not in CAPS}
+        result["profile"] = profile
+        quality["policy_result"] = result
+        decision = dict(vars(row.decision), issues=sorted(row.decision.issues), revision=0)
+        data = dict(vars(row), quality_evidence=quality, decision=decision)
+        digest.update(sha256(dumps((data, row.asset.asset_id in validated), protocol=5)).digest())
+    return digest.digest()
+
+
 def session_key(records):
     # History scrolling hydrates/evicts thumbnails independently of decisions.
     digest = sha256()
@@ -101,6 +155,12 @@ class PreviewBudget:
         self.base = None
         self.binding = None
         self.unavailable = "cold"
+        self.validated_contexts = None
+        self.quantity_config = None
+        self.ranking = None
+        self.evidence_stamp = None
+        self.ranking_hit = False
+        self.vector_hits = 0
 
     def capture(self, rows, candidates, summary, settings, rank):
         ids = {id(r) for r in candidates}
@@ -109,12 +169,31 @@ class PreviewBudget:
 
     def bind(self, rows, generation):
         self.binding = None
-        if self.base:
+        if self.base or self.validated_contexts is not None:
             try:
                 self.binding = (generation, session_key(rows))
             except (TypeError, ValueError, PickleError, AttributeError, RecursionError):
                 self.unavailable = "unsupported_session"
                 self.base = None
+
+    def quantity_contexts(self, records, generation, settings, scope, cancel, metrics):
+        from ..workflows.reclassification_evidence import source_stat_matches_saved
+        if not self.validated_contexts or not self.quantity_config or not self.binding:
+            return None
+        if quantity_settings(settings) != self.quantity_config:
+            metrics["reason"] = "non_quantity_change"
+            return None
+        if self.binding != (generation, session_key(records)):
+            metrics["reason"] = "session_changed"
+            return None
+        start = perf_counter()
+        if not scope.matches(records, cancel=cancel) or not all(
+                not cancel.is_cancelled() and source_stat_matches_saved(r) for r in records):
+            metrics["reason"] = "source_changed"
+            return None
+        metrics.update(metadata_ms=round((perf_counter() - start) * 1000, 2),
+                       source_sha_ms=0, reason="quantity", hit=True)
+        return self.validated_contexts
 
     def try_fit(self, records, generation, settings, scope, cancel, metrics):
         from ..workflows.reclassification_evidence import source_stat_matches_saved
@@ -179,8 +258,12 @@ class PreviewBudget:
                 mapping[local] = key
                 if key in self.vectors:
                     encoder.cache[local] = self.vectors[key]
+                    self.vector_hits += 1
         return mapping
 
     def save_vectors(self, encoder, mapping):
-        self.vectors = {mapping[k]: value for k, value in encoder.cache.items()
-                        if k in mapping and value is not None}
+        # Keep vectors for photos temporarily removed by a lower cap too.
+        self.vectors.update({mapping[k]: value for k, value in encoder.cache.items()
+                             if k in mapping and value is not None})
+        if len(self.vectors) > 12000:
+            self.vectors = dict(list(self.vectors.items())[-12000:])
