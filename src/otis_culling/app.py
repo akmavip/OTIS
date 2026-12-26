@@ -2309,7 +2309,7 @@ class MainWindow(QMainWindow):
             self.review_history.can_undo(run_id=run_id, legacy_asset_ids=asset_ids)))
         self.redo_button.setEnabled(review_allowed and (self.model.mask_history.pending(False) or
             self.review_history.can_redo(run_id=run_id, legacy_asset_ids=asset_ids)))
-        self._shell_state.counts(total, kept, rejected, review)
+        self._shell_state.counts(total, kept, rejected, review, reserve)
         self.otis_actions.refresh(kept=kept, rejected=rejected, review=review)
 
     def set_manual_choice(self, asset_id: str, keep: bool, *, single=False):

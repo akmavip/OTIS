@@ -233,3 +233,12 @@ Q1 thêm RESERVE trong danh sách cố định, category_labels, từ chối nú
 PJ sau fresh và reopen báo Chờ lọc lại dù không thao tác Gu. So analysis[0].profile với actions[4/11].result.profile chỉ lệch raw_quality_version=4 và context_review_version=1, hai cờ đóng dấu khi chạy trong enable_raw_quality_revision. EDIT otis_profiles và desktop/profile_editor.ProfileController.update_status chỉ ở phép so nhãn, test non-Qt và Runner.snapshot thêm trạng thái hiển thị để QC. Bỏ qua đúng hai cờ chỉ có ở bản chạy, bảo toàn khác biệt Gu, mode, rule, version và tham số. Không sửa snapshot lưu, logic phân tích hoặc cache. Kiểm ca âm và chạy cùng Q3.
 
 Q2 sửa riêng phép so và thêm pending_profile vào snapshot QA. test_picker_compares_user_settings_without_run_stamps và test_freeze qua 2/2 trong 0,85 giây, fitQ2 khớp T2 từng byte. Chờ kiểm màn hình lại sau Q3.
+
+### Q3 — G1 số đếm trên thẻ và lịch sử
+
+Ở PJ thẻ lịch sử ghi 338 bỏ. SessionCatalog._counts lưu rejected gộp Bỏ và Dự phòng, OtisActions._render_history lấy số chuyển đã trừ mặt nạ thay cho số Đạt trong phiên. Còn 82 ảnh Đạt khớp khóa EYES_CLOSED của bộ lọc tổng “Mắt · nhóm” gồm 78 UNKNOWN và 4 SQUINT_SMILE, không phải 82 chớp đã xác nhận.
+
+- EDIT desktop/review_filters, otis_actions._render_history, history_dialog.refresh, otis_shell.counts, app._refresh_counters, storage/notification_snapshot.snapshot_lines và offscreen_automation.Runner.snapshot, tests/test_history_counts.py. Đang mở lấy số bốn nhóm từ index chưa trừ mask. Nếu chỉ có metadata gộp, ghi rõ Bỏ + dự phòng. Không cập nhật DB, không đọc thêm từng ảnh khi khởi động. Rủi ro nhầm số đếm khi lọc, thiếu nhóm ở phiên cũ, thay đổi nhãn lịch sử. Kiểm thuần Python cho hai trạng thái và snapshot cũ, kiểm mở lại cùng Q2.
+- Q4 CONDITIONAL nhãn chuyển. Đọc PJ mode=ro qua select_export_records, keep=False cho 338 gồm 98 REJECT và 240 RESERVE, keep=True đúng 172 KEEP. Không COPY, không thay đổi tập chọn hoặc journal.
+
+Q3 thẻ active lấy từ index, gỡ biến đếm review thừa không còn caller, footer thêm dự phòng. Thẻ chưa mở, danh sách lịch sử và thông báo chỉ có metadata gộp ghi “Bỏ + dự phòng”. history_dialog.py chuyển mixed sang LF. Q3after.json qua 4 test trong 1,17 giây gồm tests/test_history_counts.py, test_snapshot_optional_elapsed_and_folder_pd08 và test_notification_snapshot_migration_and_same_run_history. fitQ3 trùng byte T2, chưa nghiệm thu GUI.

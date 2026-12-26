@@ -286,6 +286,19 @@ def indexed_photo(record):
     return IndexedPhoto(category, frozenset(keys), frozenset(signs))
 
 
+def history_card_summary(entry, index=None):
+    """Use unmasked tab counts. Catalog metadata combines rejects and reserves."""
+    if index is None:
+        kept, review = entry.kept, entry.review_count
+        rest = f"Bỏ + dự phòng {entry.rejected}"
+    else:
+        kept, review, rejected, reserve = (
+            index.counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT", "RESERVE")
+        )
+        rest = f"Bỏ {rejected} · Dự phòng {reserve}"
+    return f"{entry.total} ảnh · Đạt {kept} · Duyệt {review}\n{rest}"
+
+
 def eligible_keep_ids(index, excluded_keys):
     excluded = frozenset(excluded_keys) - {"ANY"}
     return frozenset(asset_id for asset_id, entry in index.photos.items()

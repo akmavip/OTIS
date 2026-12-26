@@ -99,3 +99,7 @@
 ## 2026-12-27 05:38 +07 — PJ và Q2
 
 - [Phase 2](PHASE-2.md), [PJ]([private-table-removed]). 17 bước, bốn tab đúng từng ID cả sau reopen, export Đạt khớp sau lọc. 510,625 giây, 0 diff. Hai lỗi thấy trên ảnh chụp. Q2 sửa cảnh báo đổi Gu giả do hai cờ phiên, 2 test qua, fit 0 diff. Còn Q3 thẻ lịch sử gộp 240 Dự phòng vào 98 Bỏ. GUI_PENDING_OWNER, NO_BUILD.
+
+## 2026-12-27 05:40 +07 — Q3
+
+- Sau Q2 51a1367. [Phase 2](PHASE-2.md) tách Dự phòng trên thẻ phiên đang mở, nhãn gộp rõ khi chỉ có metadata, không đổi DB. 4 test qua, replay 0 diff. Q4 sẽ sửa nhãn chuyển REJECT gồm cả Dự phòng. GUI_PENDING_OWNER, NO_BUILD.

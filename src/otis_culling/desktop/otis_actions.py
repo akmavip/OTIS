@@ -233,7 +233,6 @@ class GalleryActions(QObject):
             self.table_toast = TableToastController(window, side)
         self.thumb_key = None
         self.counts = (0, 0)
-        self.review_count = 0
         self.watched_workers = WeakSet()
         self.stale_targets = set()
         window.recovery_button.setText("Khôi phục mọi giao dịch…")
@@ -297,12 +296,10 @@ class GalleryActions(QObject):
     def _refresh_outcomes(self, kept=None, rejected=None, review=None):
         w = self.window
         if kept is not None and rejected is not None and review is not None and not w.analysis_finished:
-            self.review_count = review
             self.counts = kept, rejected
             self.stale_targets.clear()
             return
         counts = {True: 0, False: 0}
-        review_count = 0
         stale = set()
         for row in w.model.analyses:
             target = record_outcome(row)
@@ -310,9 +307,6 @@ class GalleryActions(QObject):
                 counts[target] += 1
                 if w.analysis_finished and self._is_stale(row):
                     stale.add(target)
-            elif row.status == "OK":
-                review_count += 1
-        self.review_count = review_count
         if w.model.excluded_keep_keys and w.model.filter_index is not None:
             from .review_filters import eligible_keep_ids
             counts[True] = len(eligible_keep_ids(w.model.filter_index, w.model.excluded_keep_keys))
@@ -417,10 +411,8 @@ class GalleryActions(QObject):
         path = entry.source_root or entry.raw_root
         title = (path.name or str(path)) if path else entry.created_at_utc[:10]
         active = self.window.analysis_finished and entry.run_id == self.window._active_catalog_run_id
-        kept = self.counts[0] if active else entry.kept
-        rejected = self.counts[1] if active else entry.rejected
-        review = self.review_count if active else entry.review_count
-        summary = f"{entry.total} ảnh · {kept} ảnh đạt\n{rejected} bỏ · {review} cần duyệt"
+        from .review_filters import history_card_summary
+        summary = history_card_summary(entry, self.window.model.filter_index if active else None)
         self.history_title.setText(title)
         self.history_counts.setText(summary)
         self.history_card.setToolTip(str(path or title))

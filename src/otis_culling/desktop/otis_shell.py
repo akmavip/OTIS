@@ -1060,7 +1060,7 @@ class ShellState(QObject):
             or (finished and not w.live_lanes.summary_only)))
         self.empty()
 
-    def counts(self, total, kept, rejected, review):
+    def counts(self, total, kept, rejected, review, reserve=0):
         if self._closed:
             return
         from .merge_review import update_merge_button
@@ -1069,7 +1069,8 @@ class ShellState(QObject):
         formats = Counter(record.asset.media_type for record in w.model.analyses)
         w.source_count.setText("  ·  ".join(f"{name} {n}" for name, n in sorted(formats.items())))
         w.source_count.setVisible(bool(total))
-        w.footer_stats.setText(f"{total} ảnh · {kept} đạt · {rejected} bỏ · {review} cần duyệt")
+        summary = f"{total} ảnh · {kept} đạt · {rejected} bỏ · {review} cần duyệt"
+        w.footer_stats.setText(summary + (f" · {reserve} dự phòng" if reserve else ""))
         w.footer_stats.setVisible(bool(total) and not w.status_label.text().startswith(("Đã lọc ", "Đã mở lại ")))
         self.filters()
         self.selection()
