@@ -44,6 +44,7 @@ def test_settings_dialog_has_single_boost_toggle():
     source = pathlib.Path(
         "src/otis_culling/desktop/general_settings.py").read_text(encoding="utf-8")
     assert "Boost tốc độ lọc ảnh" in source
-    assert "Tự động tối ưu theo cấu hình máy, mục tiêu khoảng 70% CPU" in source
+    assert "Tự động tối ưu theo cấu hình máy" not in source
+    assert "gsBoostHint" not in source
     assert "Tối ưu hiệu năng tự động" not in source
     assert "Tăng tốc lọc ảnh (mục tiêu khoảng 70% CPU)" not in source
