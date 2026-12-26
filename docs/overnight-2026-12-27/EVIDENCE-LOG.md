@@ -127,3 +127,7 @@
 ## 2026-12-27 06:24 +07 — G4 và PN
 
 - [Phase 2](PHASE-2.md), [PN]([private-table-removed]). Bản DEV 42e6c9f qua kiểm artifact sau lỗi gọi tên ngắn. PN fresh bằng chính EXE, 516,047 giây, 22/22, 0 diff với PA, 66 Duyệt, bàn 17/26. BUILD_PASS DEV, GUI_PENDING_OWNER. Đã phát hiện hai trường hợp cúi vẫn bị Bỏ ở A332 và A359. Q8 kiểm bảo vệ có phiên bản, sau đó mới kiểm EXE tiếp nếu có sửa. Không thay đổi PN.
+
+## 2026-12-27 06:26 +07 — Q8
+
+- Sau e7b6c8c, [Phase 2](PHASE-2.md), [đối chiếu Q8]([private-table-removed]). 9 test qua, v1 trùng T2, v2 chỉ đưa A332/A359 từ Bỏ sang Duyệt, dự kiến 68 Duyệt, bàn 17/26. PLAN_CONTRACT_ACK=v1.1 D001–D016, DEV_CANDIDATE mới sau commit này, GUI_PENDING_OWNER. Bản 42e6c9f giữ nguyên. Kiểm frozen PO trước báo cáo.

@@ -66,12 +66,29 @@ def _other_focus(record, affected, limit):
     return False
 
 
-def ambiguous_defect(code, affected, record=None, limit=None):
+def _bowed_with_conflicting_blinks(face):
+    # A bowed head can still be labelled FRONT by the yaw check. Gaze is
+    # relative to the head, so it need not point down in this pose.
+    from ..face import PITCH_LOOKDOWN_EXCLUDE
+    from ..models.eye_votes import BLEND_BLINK
+
+    pitch = face.get("pitch")
+    blink = (face.get("eye_blink_left"), face.get("eye_blink_right"))
+    return (face.get("head_direction") == "FRONT" and _number(pitch)
+            and -90 <= pitch <= -PITCH_LOOKDOWN_EXCLUDE and face.get("closed_votes") in (1, 2)
+            and all(_number(x) and 0 <= x <= 1 for x in blink)
+            and min(blink) < BLEND_BLINK <= max(blink))
+
+
+def ambiguous_defect(code, affected, record=None, limit=None, *, revision=1):
     if not affected or any(f.get("significance") == "PINNED" for f in affected):
         return False
     if code == "BLUR":
         return _other_focus(record, affected, limit)
-    return code == "EYES_CLOSED" and all(map(_ambiguous_closure, affected))
+    return code == "EYES_CLOSED" and all(
+        _ambiguous_closure(face) or (revision == 2 and _bowed_with_conflicting_blinks(face))
+        for face in affected
+    )
 
 
 def reviewable_rejection(entries, ambiguous):

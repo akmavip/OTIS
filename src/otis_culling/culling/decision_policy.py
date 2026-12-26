@@ -2,7 +2,7 @@
 from math import isfinite
 
 from ..analysis import blur_threshold
-from ..otis_profiles import compact_cap, less_review_v7, policy_schema
+from ..otis_profiles import compact_cap, context_review_version, less_review_v7, policy_schema
 from ..models.face_observations import scene_eye_status, selected_subjects
 from .static_pair import BLUR_KEY, clear_relative_blur, current_relative_blur
 
@@ -234,7 +234,7 @@ def evaluate(record, settings):
     entries = []
     regions = []
     ambiguous = set()
-    context_review = policy.get("context_review_version") == 1
+    context_review = context_review_version(policy)
     for code in sorted(triggered):
         rule = rules.get(code, {"action":"reject"} if code == "CONFIRMED_DUPLICATE" else {})
         sufficient = code not in missing and _context_supports(code, record, settings, intent)
@@ -274,7 +274,8 @@ def evaluate(record, settings):
                 action = "keep" if new_less else "review"
             elif context_review:
                 from .context_review import ambiguous_defect
-                if ambiguous_defect(code, reject_affected, record, blur_threshold(settings.blur_sensitivity)):
+                if ambiguous_defect(code, reject_affected, record, blur_threshold(settings.blur_sensitivity),
+                                    revision=context_review):
                     ambiguous.add(code)
         if not sufficient and rule.get("enabled", True) and code in {"BLUR", "EYES_CLOSED"}:
             keys = ("normalized_face_blur",) if code == "BLUR" else (
@@ -366,7 +367,7 @@ def evaluate(record, settings):
         profile=profile)
     if context_review:
         from .context_review import reviewable_rejection
-        profile["context_review_version"] = 1
+        profile["context_review_version"] = context_review
         if action == "reject" and winning in ambiguous and reviewable_rejection(entries, ambiguous):
             quality["policy_result"]["context_review"] = sorted(ambiguous)
     from ..core import policy_disposition

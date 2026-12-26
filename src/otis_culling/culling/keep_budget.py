@@ -27,6 +27,8 @@ from collections import Counter
 from math import dist, floor, isfinite, sqrt
 from time import perf_counter
 
+from ..otis_profiles import context_review_version
+
 KEY = "keep_budget_v1"
 SUMMARY_KEY = "keep_budget_summary_v1"
 KEY2 = "keep_budget_v2"
@@ -836,7 +838,7 @@ def finish_fit(records, candidates, summary, settings, rank, touched, start, sho
     fit_start = perf_counter()
     range_fit = None
     if options.get("fit_mode") == "range":
-        coverage = options["version"] == 9 and settings.decision_policy.get("context_review_version") == 1
+        coverage = options["version"] == 9 and context_review_version(settings.decision_policy)
         range_fit = _hard_range(candidates, records, total, options, ranked, mark, should_cancel,
                                 coverage=settings if coverage else None)
         if range_fit["range_table_restored"]:

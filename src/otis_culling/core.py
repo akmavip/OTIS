@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from .otis_profiles import delivery_owner
+from .otis_profiles import context_review_version, delivery_owner
 
 if TYPE_CHECKING:
     from .engine import PhotoAnalysis
@@ -260,7 +260,7 @@ def policy_disposition(status, decision, quality):
     action, reason = _policy_disposition_budgeted(status, decision, quality)
     if action == "reject" and reason in {"EYES_CLOSED", "BLUR"} and decision.override is None:
         result = quality.get("policy_result", {})
-        if (not quality.get("merge_protected") and result.get("profile", {}).get("context_review_version") == 1
+        if (not quality.get("merge_protected") and context_review_version(result.get("profile", {}))
                 and reason in result.get("context_review", ())):
             return "review", reason
     if (action == "reject" and decision.override is None and not quality.get("merge_protected")
@@ -312,7 +312,7 @@ def _table_coverage_disposition(action, reason, decision, quality):
     if isinstance(marker, dict) and marker.get("version") == 1:
         role = marker.get("role")
         fit = quality.get("keep_budget_v6") or {}
-        if (role == "member" and profile.get("context_review_version") == 1 and reason == "BLUR"
+        if (role == "member" and context_review_version(profile) and reason == "BLUR"
                 and fit.get("version") == 9 and fit.get("role") == "table" and fit.get("signal") == "CLEAR_GROUP"
                 and quality["policy_result"].get("context_review") == ["BLUR"]):
             return "keep", "TABLE_COVERAGE_CLEAR_GROUP"

@@ -14,6 +14,7 @@ MODE_LABELS = {"automatic": "Tự động", **MODES, "standard": "Lọc tiêu ch
 # v11.19 T2: the factory Thận trọng runs the Ít duyệt pipeline (snapshot mode "less_review", so
 # every Ít duyệt gate and proof applies) and differs only in the final step (core.policy_disposition).
 CAUTIOUS_REVIEW_VERSION = 1
+CONTEXT_REVIEW_VERSION = 2
 ALL_MODES = ("automatic", "less_review", "cautious", "standard")
 ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
            "technical": "Chưa đo được"}
@@ -138,6 +139,12 @@ def _raw_quality_profile(settings):
             and delivery_selector_version(profile) == 4)
 
 
+def context_review_version(profile):
+    """Only use the revision recorded by this run, including on refilter."""
+    version = profile.get("context_review_version")
+    return version if type(version) is int and version in (1, CONTEXT_REVIEW_VERSION) else None
+
+
 def same_profile_selection(selected, active):
     """Compare the Gu shown by the picker, without run-only revision stamps."""
     if not selected or not active:
@@ -155,7 +162,7 @@ def enable_raw_quality_revision(settings):
         return settings
     policy = dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION)
     if policy["id"] == FACTORY and mode_key(policy) == "less_review":
-        policy["context_review_version"] = 1
+        policy["context_review_version"] = CONTEXT_REVIEW_VERSION
     return replace(settings, decision_policy=policy)
 
 
@@ -276,9 +283,10 @@ def snapshot_settings(settings, snapshot):
             and current.get("mode") == policy.get("mode")
             and delivery_selector_version(current) == delivery_selector_version(policy)):
         policy["raw_quality_version"] = version
-        if (current.get("context_review_version") == 1 and policy["id"] == FACTORY
+        context_version = context_review_version(current)
+        if (context_version and policy["id"] == FACTORY
                 and mode_key(current) == mode_key(policy) == "less_review"):
-            policy["context_review_version"] = 1
+            policy["context_review_version"] = context_version
     return replace(settings, **mapped, decision_policy=policy)
 
 

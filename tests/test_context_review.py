@@ -15,7 +15,9 @@ def test_freeze():
     new = enable_raw_quality_revision(old)
     key = "context_review_version"
     assert key not in snapshot_settings(old, policy).decision_policy
-    assert snapshot_settings(new, policy).decision_policy[key] == 1
+    assert snapshot_settings(new, policy).decision_policy[key] == 2
+    legacy = replace(new, decision_policy=dict(new.decision_policy, context_review_version=1))
+    assert snapshot_settings(legacy, policy).decision_policy[key] == 1
     cautious = snapshot_settings(new, store.snapshot(FACTORY, "cautious"))
     assert key not in enable_raw_quality_revision(cautious).decision_policy
 
@@ -28,10 +30,10 @@ def test_picker_compares_user_settings_without_run_stamps():
     settings = replace(CullingSettings(), workflow_version=3, decision_policy=selected)
     active = enable_raw_quality_revision(settings).decision_policy
     assert same_profile_selection(selected, active)
-    assert active["context_review_version"] == 1 and "context_review_version" not in selected
+    assert active["context_review_version"] == 2 and "context_review_version" not in selected
     assert not same_profile_selection(selected, None)
     for change in (dict(mode="cautious"), dict(id="custom"), dict(version=0),
-                   dict(params={}), dict(rules={}), dict(context_review_version=2)):
+                   dict(params={}), dict(rules={}), dict(context_review_version=1)):
         assert not same_profile_selection(dict(selected, **change), active)
 
 
@@ -45,6 +47,20 @@ def test_closure():
     for face in (blink, dict(side, smile=.1), dict(side, squint=float("nan")), dict(pitch=-24)):
         assert not ambiguous_defect("EYES_CLOSED", [side, face])
     assert not ambiguous_defect("EYES_CLOSED", [])
+
+
+def test_bowed_head_requires_conflicting_blinks_and_new_revision():
+    face = dict(head_direction="FRONT", pitch=-40, eye_look_down=.008,
+                eye_blink_left=.21, eye_blink_right=.73, closed_votes=2)
+    eye = "EYES_CLOSED"
+    assert not ambiguous_defect(eye, [face], revision=1)
+    assert ambiguous_defect(eye, [face], revision=2)
+    assert ambiguous_defect(eye, [dict(face, closed_votes=1), dict(smile=.86, squint=.87, yaw=11)],
+                            revision=2)
+    for change in (dict(pitch=40), dict(pitch=None), dict(head_direction="SIDE"),
+                   dict(eye_blink_left=.68), dict(eye_blink_right=.32), dict(eye_blink_right=None),
+                   dict(eye_blink_left=float("nan")), dict(closed_votes=3), dict(significance="PINNED")):
+        assert not ambiguous_defect(eye, [face, dict(face, **change)], revision=2)
 
 
 def test_final_only():
