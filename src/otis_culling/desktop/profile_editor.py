@@ -1139,12 +1139,22 @@ class ProfileEditor(QDialog):
             raise ValueError("Phiên hoặc dữ liệu phân tích đã thay đổi. Hãy bấm Thử lại.")
         return checked
 
+    def _apply_state(self):
+        from ..workflows.verified_apply import ApplyState
+        win = self.win
+        selected = (row.asset.asset_id for index in win.grid.selectedIndexes()
+                    if (row := win.model.get(index)) is not None)
+        return ApplyState.capture(win._active_catalog_run_id, win._live_generation,
+                                  win._source_family_scope(), win.settings, self.draft(),
+                                  selected, win.model.analyses)
+
     def preview(self):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
         from ..diagnostics.refilter_parity import decision_snapshot
         trace = PreviewLog(self.win.session_store.root, len(self.win.model.analyses))
-        draft = self.draft()
+        state = self._apply_state()
+        draft = deepcopy(state.draft)
         if draft != self.saved_profile:
             draft["name"] += " (bản nháp)"
         try:
@@ -1163,8 +1173,7 @@ class ProfileEditor(QDialog):
             trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể thử", str(exc))
             return
-        run_id = self.win._active_catalog_run_id
-        revisions = {r.asset.asset_id:r.decision.revision for r in self.win.model.analyses}
+        run_id = state.run_id
         dialog = QDialog(self)
         dialog.setWindowTitle("Xem trước tác động")
         layout = QVBoxLayout(dialog)
@@ -1240,8 +1249,7 @@ class ProfileEditor(QDialog):
         try:
             from ..sources.verification import require_same_mode
             require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
-            if run_id != self.win._active_catalog_run_id:
-                raise ValueError("Phiên đang mở đã thay đổi.")
+            state.check(self._apply_state())
             reused = False
             if verify_apply:
                 # Even a cold preview can sit in the dialog while files change.
@@ -1266,15 +1274,14 @@ class ProfileEditor(QDialog):
                 updated = verified
             from time import perf_counter
             writing = perf_counter()
+            from ..workflows.verified_apply import commit_preview
+            require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
             with atomic_write(self.store.db):
-                entry = self.win.session_catalog._entry(run_id)
-                if (entry.source_root, entry.raw_root, entry.source_mode) != (
-                        self.win.source_folder, self.win.raw_folder, settings.source_mode):
-                    raise ValueError("Nguồn của phiên đã thay đổi. Hãy mở lại lịch sử.")
-                for record in updated:
-                    record.decision.revision = revisions[record.asset.asset_id] + 1
-                self.win.session_catalog.update_decisions(run_id, updated, expected_revisions=revisions, persist_analysis=True)
-                self.win.session_catalog.update_run_settings(run_id, settings)
+                if verify_apply and self.c.selection_snapshot(
+                        self.styles.currentData(), self.modes.currentData()) != self.saved_profile:
+                    raise ValueError("Gu đã thay đổi. Hãy bấm Thử lại.")
+                commit_preview(self.win.session_catalog, state, self._apply_state(), updated, settings,
+                               proof=proof if reused else None)
             trace.data["write_ms"] = round((perf_counter() - writing) * 1000, 2)
         except (ValueError, OSError, sqlite3.Error) as exc:
             if proof is not None:

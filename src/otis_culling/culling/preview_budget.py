@@ -181,6 +181,7 @@ class PreviewBudget:
         self.quantity = QuantityPreview()
         self.run_id = run_id
         self.committed = None
+        self.draft = None
         self.key = None
         self.vector_config = None
         self.vectors = {}
@@ -295,6 +296,7 @@ class PreviewBudget:
         self.base = (key, tuple(map(detached, rows)), indices, summary.copy(), rank) if key else None
 
     def bind(self, rows, generation, *, preserve_quantity=False):
+        self.draft = None
         if self.binding is not None and self.binding[0] != generation:
             self.vectors.clear()
             self.validated_contexts = self.committed = None
@@ -375,7 +377,6 @@ class PreviewBudget:
                            dino_ms=0, fit_ms=0, budget_ms=0, pre_cap_hit=False)
             return rows
         rows = self._finish_from_base(base, settings, cancel.is_cancelled, metrics)
-        self.quantity.remember(settings, rows, base)
         metrics.update(reason="fit_only", hit=True, source_sha_ms=0)
         return rows
 

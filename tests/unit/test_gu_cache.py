@@ -204,3 +204,177 @@ def test_gu_stage_reuse(tmp_path, monkeypatch):
         empty.capture(missing, None)
         assert empty.before_caps is None
     db.close()
+
+
+def test_try_apply_guard(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from otis_culling.workflows import verified_apply as va
+    from tests.unit.test_refilter_parity import photo
+
+    rows = [photo(tmp_path, "try.jpg"), photo(tmp_path, "apply.jpg")]
+    proof = va.SourceProof(rows, pin=lambda _: lambda: None)
+    proof.start()
+    try:
+        assert proof.done.wait(5)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            claimed = list(pool.map(lambda _: proof.claim(lambda: False, {}), range(2)))
+        assert sorted(claimed) == [False, True]
+    finally:
+        proof.close()
+
+    from otis_culling.culling import groups, keep_series
+    from otis_culling.diagnostics.refilter_parity import decision_snapshot
+    from otis_culling.sources.fingerprints import FingerprintCancelled
+    from otis_culling.sources.verification import capture_fast
+    from otis_culling.storage.session_catalog import SessionCatalog
+    from otis_culling.workflows.cancel import CancelToken
+    from otis_culling.workflows.reclassification_evidence import SourceFamilyScope, build_reclassification_contexts
+    from otis_culling.workflows.reclassify import CachedReclassifier, require_replay_evidence
+    from tests.test_keep_pose_logic import png
+
+    monkeypatch.setattr(pb, "_model_ready", lambda: True)
+    monkeypatch.setattr(keep_series, "_open_dino", lambda: object())
+    monkeypatch.setattr(keep_series, "_subject_cls", lambda *args: None)
+    calls = []
+    select = groups.DuplicateService.apply_delivery_and_budget
+
+    def counted(*args, **kwargs):
+        calls.append("selector")
+        return select(*args, **kwargs)
+
+    monkeypatch.setattr(groups.DuplicateService, "apply_delivery_and_budget", counted)
+    for verify in (True, False):
+        catalog = SessionCatalog(tmp_path / f"catalog-{verify}.db")
+        store = ProfileStore(catalog.connection, CullingSettings(workflow_version=3), enable_shoot_v4=True)
+        policy = store.snapshot(FACTORY, "less_review")
+        config = resolved(policy, verify)
+        target = deepcopy(config)
+        target.decision_policy["keep_budget"].update(fit_mode="count", fit_count=1)
+        scope = SourceFamilyScope(tmp_path, None, "JPG_PLUS_RAW", True)
+        cancel = CancelToken()
+        for i, row in enumerate(rows):
+            row.thumbnail_png = png([])
+            row.asset.capture_clock = dict(version=1, seconds=1700000000. + i * 500, kind="LOCAL")
+            row.sharpness = 30. + i
+            if not verify:
+                row.asset.fast_roots = (str(tmp_path), None)
+                row.source_fingerprints = capture_fast([row.asset.path], row.asset.fast_roots)
+        run = catalog.record_run(tmp_path, None, source_mode=config.source_mode, records=rows, settings=config)
+        state = va.ApplyState.capture(run.run_id, 3, scope, config, policy, {"try.jpg"}, rows)
+        cache = pb.PreviewBudget(run.run_id)
+        cache.quantity_config = pb.quantity_settings(target)
+        cache.evidence_stamp = ("db",)
+        contexts = build_reclassification_contexts(rows, face_path=None, blink_path=None)
+        assert all(c.matches(r) for r, c in zip(rows, contexts.values()))
+        cache.validated_contexts = contexts
+        calls.clear()
+        with pb.preview_scope(cache):
+            updated = CachedReclassifier(replay_metrics={}).reclassify(rows, target, contexts=contexts)
+        require_replay_evidence(updated, target, {})
+        cache.bind(rows, 3)
+        va.remember_preview(cache, target, updated, scope)
+        assert calls == ["selector"] and cache.draft
+        before = decision_snapshot(updated, target)
+        recent = cache.try_fit(rows, 3, target, scope, cancel, {})
+        assert decision_snapshot(recent, target) == before
+        recent[0].quality_evidence["policy_result"]["profile"]["version"] = 99
+        updated = cache.try_fit(rows, 3, target, scope, cancel, {})
+        assert updated[0].quality_evidence["policy_result"]["profile"]["version"] != 99
+        va.remember_preview(cache, target, updated, scope)
+
+        def snapshot():
+            return catalog.load_run_snapshot(run.run_id)
+
+        def claim(proof, **overrides):
+            params = dict(cache=cache, proof=proof, records=rows, result=updated, settings=target,
+                          scope=scope, generation=3, stamp=cache.evidence_stamp,
+                          cancel=cancel.is_cancelled, metrics={})
+            return va.claim_preview(**dict(params, **overrides))
+
+        changed = deepcopy(rows)
+        changed[0].source_fingerprints[str(rows[0].asset.path)]["size_bytes"] += 1
+        invalid = va.SourceProof(changed)
+        invalid.start()
+        assert invalid.done.wait(5)
+        try:
+            with pytest.raises(ValueError):
+                invalid.claim(lambda: False, {})
+        finally:
+            invalid.close()
+        closed = va.start_proof(cache, target, rows)
+        closed.close()
+        assert closed.done.wait(5) and not closed.handles
+        assert not claim(closed)
+        expired = va.SourceProof(rows, lifetime=.02)
+        expired.draft = cache.draft
+        expired.start()
+        assert expired.done.wait(5)
+        expired.timer.join(2)
+        assert expired.state == "expired" and not expired.handles and not claim(expired)
+        assert snapshot()[2] == config
+        proof = va.start_proof(cache, target, rows)
+        try:
+            assert proof.done.wait(5)
+            stale = deepcopy(target)
+            stale.decision_policy["version"] += 1
+            assert qp.config_key(stale) == qp.config_key(target)
+            for change in (dict(generation=4), dict(settings=stale), dict(settings=config),
+                           dict(stamp=("model",)), dict(scope=replace(scope, recursive=False)),
+                           dict(settings=replace(target, verify_images=not verify)), dict(records=rows[::-1])):
+                with pytest.raises(ValueError):
+                    claim(proof, **change)
+            for field, value in (("revision", 9), ("override", True)):
+                changed = deepcopy(rows)
+                setattr(changed[0].decision, field, value)
+                with pytest.raises(ValueError):
+                    claim(proof, records=changed)
+            changed = deepcopy(updated)
+            changed[0].decision.override = False
+            assert not claim(proof, result=changed)
+            assert claim(proof) and not claim(proof)
+            checked = build_reclassification_contexts(rows, face_path=None, blink_path=None, source_proof=proof)
+
+            def finish(current=checked, stamp=("db",), token=cancel):
+                va.finish_verification(cache, proof, rows, updated, current, scope, token, lambda: stamp)
+
+            with pytest.raises(ValueError):
+                finish(stamp=("model",))
+            with pytest.raises(ValueError):
+                finish(current={})
+            extra = photo(tmp_path, "extra.jpg")
+            with pytest.raises(ValueError):
+                finish()
+            extra.asset.path.unlink()  # Only the synthetic extra file created above.
+            stopped = CancelToken()
+            stopped.cancel()
+            with pytest.raises(FingerprintCancelled):
+                finish(token=stopped)
+            finish()
+            for change in (dict(run_id="other"), dict(selection=frozenset()), dict(draft={}),
+                           dict(generation=9), dict(decisions=state.decisions[::-1])):
+                with pytest.raises(ValueError):
+                    va.commit_preview(catalog, state, replace(state, **change), updated, target, proof=proof)
+            assert snapshot()[2] == config and all(r.decision.revision == 0 for r in snapshot()[1])
+            with monkeypatch.context() as failure:
+                def fail(*_):
+                    raise sqlite3.OperationalError("injected before settings write")
+                failure.setattr(catalog, "update_run_settings", fail)
+                with pytest.raises(sqlite3.OperationalError):
+                    va.commit_preview(catalog, state, state, deepcopy(updated), target)
+                assert all(r.decision.revision == 0 for r in snapshot()[1])
+                assert snapshot()[2] == config
+            va.commit_preview(catalog, state, state, updated, target, proof=proof)
+            with pytest.raises(ValueError):
+                finish()
+            with pytest.raises(ValueError):
+                va.commit_preview(catalog, state, state, updated, target, proof=proof)
+            with pytest.raises(ValueError, match="Quyết định"):
+                va.commit_preview(catalog, state, state, updated, target)
+        finally:
+            proof.close()
+        _, persisted, saved = snapshot()
+        assert saved == target and all(r.decision.revision == 1 for r in persisted)
+        assert decision_snapshot(persisted, saved) == before and calls == ["selector"]
+        assert catalog.connection.execute("SELECT count(*) FROM session_catalog").fetchone()[0] == 1
+        catalog.connection.close()

@@ -1,10 +1,12 @@
 """One short-lived source proof per fast preview. No Qt or DB access in hash threads."""
-from ..sources.verification import member_key, saved_roots
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from dataclasses import dataclass
 import os
 from threading import Event, Lock, Thread, Timer
 from time import perf_counter
 
+from ..sources.verification import member_key, saved_roots
 from ..sources.fingerprints import (
     FingerprintCancelled, _identity, _safe_stat, capture_source_fingerprints,
 )
@@ -34,6 +36,15 @@ def _family(row):
     return (row.asset.path, *row.asset.companions)
 
 
+@dataclass(frozen=True)
+class DraftBinding:
+    run_id: str
+    binding: tuple
+    stamp: tuple
+    scope: object
+    settings: object
+
+
 class SourceProof:
     def __init__(self, rows, pin=_pin, lifetime=30):
         self.files = {}
@@ -57,6 +68,9 @@ class SourceProof:
         self.stop = Event()
         self.handles = {}
         self.claimed = False
+        self.draft = None
+        self.approved = None
+        self.consumed = False
         self.timer = None
         self.elapsed = 0
         self.state = "pending"
@@ -113,6 +127,7 @@ class SourceProof:
             if expired and self.claimed:
                 return
             self.stop.set()
+            self.approved = None
             if self.timer:
                 self.timer.cancel()
             self.state = "expired" if expired else "closed"
@@ -123,6 +138,8 @@ class SourceProof:
     def claim(self, cancel, metrics):
         start = perf_counter()
         with self.guard:
+            if self.claimed:
+                return False
             self.claimed = True
             metrics["background_ready"] = self.state == "ready"
             if self.timer:
@@ -137,9 +154,22 @@ class SourceProof:
         metrics.update(hash_workers=self.workers if strong else 0, hash_files=strong,
                        background_hash_ms=self.elapsed if strong else 0,
                        hash_wait_ms=round((perf_counter() - start) * 1000, 2))
+        if cancel():
+            self.close()
+            raise FingerprintCancelled()
         if self.changed:
             raise ValueError("Nội dung ảnh nguồn đã thay đổi. Chưa lưu kết quả.")
         return self.state == "ready" and len(self.handles) == len(self.files)
+
+    def consume(self, state, result, settings):
+        with self.guard:
+            if (self.state != "ready" or not self.claimed or self.approved is not result
+                    or self.draft is None or self.draft.run_id != state.run_id
+                    or self.draft.binding[0] != state.generation or self.draft.scope != state.scope
+                    or self.draft.settings != settings):
+                raise ValueError("Kết quả chưa được xác minh. Hãy bấm Thử lại.")
+            self.consumed = True
+            self.approved = None
 
     def covers(self, row):
         paths = _family(row)
@@ -168,12 +198,110 @@ def unchanged_measurements(inputs, results):
 
 def start_proof(cache, settings, rows):
     from ..culling.quantity_preview import config_key
-    if (os.name != "nt" or cache is None or not cache.binding or not cache.evidence_stamp
+    if (os.name != "nt" or cache is None or cache.draft is None or not cache.binding or not cache.evidence_stamp
             or not cache.validated_contexts or config_key(settings) not in cache.quantity.recent):
         return None
     try:
         proof = SourceProof(rows)
+        proof.draft = cache.draft
         proof.start()
         return proof
     except (OSError, ValueError, RuntimeError):
         return None
+
+
+def remember_preview(cache, settings, result, scope):
+    """Worker only. Remember the actual preview after reconciliation, including its label."""
+    from ..culling.preview_budget import fit_settings
+    from ..culling.quantity_preview import config_key
+
+    cache.draft = None
+    if not cache.binding or not cache.validated_contexts or not cache.evidence_stamp or scope is None:
+        return
+    key = config_key(settings)
+    if key is None:
+        return
+    config = fit_settings(settings)
+    base = cache.base if cache.base and cache.base[0] == config else cache.quantity.fit_base(config)
+    cache.quantity.remember(settings, result, base)
+    if key in cache.quantity.recent:
+        cache.draft = DraftBinding(cache.run_id, cache.binding, cache.evidence_stamp, scope, deepcopy(settings))
+
+
+def claim_preview(cache, proof, records, result, settings, scope, generation, stamp, cancel, metrics):
+    """An effective settings hit alone never authorizes publishing a result."""
+    from ..culling.preview_budget import quantity_settings, session_key
+    from ..culling.quantity_preview import config_key
+
+    if (not stamp or stamp != cache.evidence_stamp
+            or cache.binding != (generation, session_key(records))
+            or not cache.quantity.matches(records)
+            or cache.draft is None or proof.draft is not cache.draft
+            or cache.draft != DraftBinding(cache.run_id, cache.binding, stamp, scope, settings)):
+        raise ValueError("Dữ liệu đã thay đổi. Hãy bấm Thử lại.")
+    saved = cache.quantity.recent.get(config_key(settings))
+    if (not saved or not cache.validated_contexts
+            or cache.quantity_config != quantity_settings(settings)
+            or len(result) != len(records) or session_key(saved[0]) != session_key(result)):
+        metrics["fallback"] = "draft_or_inputs_changed"
+        return False
+    if not proof.claim(cancel, metrics):
+        metrics["fallback"] = "source_proof_unavailable"
+        return False
+    return True
+
+
+def finish_verification(cache, proof, records, result, contexts, scope, cancel, current_stamp):
+    """Called by the worker after building contexts and checking the required models."""
+    if scope is None or not scope.matches_all(records, cancel=cancel):
+        raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi.")
+    if (contexts != cache.validated_contexts or not all(proof.covers(r) for r in records)
+            or current_stamp() != cache.evidence_stamp):
+        raise ValueError("Dữ liệu xác minh đã thay đổi. Hãy bấm Thử lại.")
+    if cancel.is_cancelled():
+        raise FingerprintCancelled()
+    with proof.guard:
+        if proof.consumed or not proof.claimed or proof.state != "ready" or proof.draft is not cache.draft:
+            raise ValueError("Kết quả chưa được xác minh. Hãy bấm Thử lại.")
+        proof.approved = result
+
+
+@dataclass(frozen=True)
+class ApplyState:
+    run_id: str
+    generation: int
+    scope: object
+    settings: object
+    draft: dict
+    selection: frozenset
+    decisions: tuple
+
+    @classmethod
+    def capture(cls, run_id, generation, scope, settings, draft, selected, records):
+        return cls(run_id, generation, scope, deepcopy(settings), deepcopy(draft), frozenset(selected),
+                   tuple((r.asset.asset_id, r.decision.revision, r.decision.override) for r in records))
+
+    def check(self, current):
+        if self != current:
+            raise ValueError("Phiên ảnh hoặc Gu đã thay đổi. Hãy bấm Thử lại.")
+
+
+def commit_preview(catalog, state, current, updated, settings, *, proof=None):
+    """Publish only the reviewed batch, on the catalog's owning connection."""
+    from ..storage.transactions import atomic_write
+
+    state.check(current)
+    revisions = {aid: revision for aid, revision, _ in state.decisions}
+    if len(revisions) != len(updated) or [r.asset.asset_id for r in updated] != list(revisions):
+        raise ValueError("Kết quả đã thay đổi. Hãy bấm Thử lại.")
+    if proof is not None:
+        proof.consume(state, updated, settings)
+    with atomic_write(catalog.connection):
+        entry = catalog._entry(state.run_id)
+        if (entry.source_root, entry.raw_root, entry.source_mode) != (
+                state.scope.jpg_folder, state.scope.raw_folder, settings.source_mode):
+            raise ValueError("Nguồn của phiên đã thay đổi. Hãy mở lại lịch sử.")
+        for record in updated:
+            record.decision.revision = revisions[record.asset.asset_id] + 1
+        catalog.update_decisions(state.run_id, updated, expected_revisions=revisions, persist_analysis=True)
+        catalog.update_run_settings(state.run_id, settings)
