@@ -222,14 +222,14 @@ class FolderQueueController:
         self._closing = Event()
         self.blocker = None
 
-    def recover(self, decide):
+    def recover(self, decide, *, deliver=True):
         """Before Start. Prompt without a writer. None defers the decision."""
         with self.owner.connect() as queue:
             for prompt in queue.pending_restart():
                 answer = decide(prompt)
                 if answer is True or answer is False:
                     queue.decide_restart(prompt, resume=answer)
-            while queue.deliver_next() is not None:
+            while deliver and queue.deliver_next() is not None:
                 pass
             return queue.next_ticket() is not None
 
@@ -477,13 +477,16 @@ def run_command(parent, kind, action):
 
 def attach_queue(window, controller):
     """Opt-in startup hook, before accepting commands. No panel or auto-start."""
-    from PySide6.QtWidgets import QMessageBox
     controller.owner.check()
     if (controller.work is not scheduler or controller.busy()
             or not controller.owner.path.samefile(window.session_catalog.db_path)
             or getattr(window, "_folder_queue_controller", None) is not None):
         raise ValueError("QUEUE_OWNER_MISMATCH")
     window._folder_queue_controller = controller
+
+
+def prompt_restart(window, controller):
+    from PySide6.QtWidgets import QMessageBox
 
     def decide(prompt):
         box = QMessageBox(window)
@@ -498,5 +501,5 @@ def attach_queue(window, controller):
             return False
         return None
 
-    if controller.recover(decide) and not window._close_pending:
+    if controller.recover(decide, deliver=False) and not window._close_pending:
         controller.start()

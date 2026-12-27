@@ -193,6 +193,9 @@ class GalleryActions(QObject):
             self.menu.addSeparator()
             add("fresh", "Phân tích mới · Không dùng lại kết quả và lựa chọn cũ", self.analyze_fresh,
                 name="fresh-analysis")
+            if window.launch_workflow_version == 3:
+                add("queue", "Lọc nhiều thư mục…", lambda: window.folder_queue_session.prepare(pick=True))
+                self.menu_actions["queue"].setEnabled(False)
         else:
             # Legacy windows do not have the workflow 3 profile editor.
             add("settings", "Cài đặt lọc…", window.open_settings)

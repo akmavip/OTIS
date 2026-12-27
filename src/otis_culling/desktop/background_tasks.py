@@ -8,6 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 import logging
 import os
 from pathlib import Path
@@ -322,8 +323,33 @@ class TaskManager(QObject):
             return None
 
 
+def queue_problem(code):
+    return {
+        "QUEUE_EMPTY_SOURCE": "Thư mục không có ảnh",
+        "QUEUE_INCOMPLETE_SCAN": "Chưa quét đủ ảnh",
+        "QUEUE_NO_READABLE_PHOTOS": "Không đọc được ảnh",
+        "QUEUE_ROOT_CHANGED": "Thư mục đã thay đổi",
+        "QUEUE_SOURCE_CHANGED": "Nguồn đã thay đổi",
+        "QUEUE_INVALID_FAMILY": "Tệp đi kèm không hợp lệ",
+        "QUEUE_LEDGER_CHANGED": "Lựa chọn đã thay đổi",
+        "QUEUE_FOLDER_RESERVED": "Thư mục đang được dùng",
+        "MODEL_RUNTIME_FAILED": "Mô hình gặp lỗi",
+    }.get(code, "Không thể hoàn tất phân tích")
+
+
 def notification_text(event):
     kind, status = event.get("kind"), event.get("status")
+    if kind == "queue" and status == "SUMMARY":
+        counts = json.loads(event["diagnostic"])
+        return (f"Tổng kết · {counts.get('DONE', 0)} xong · {counts.get('FAILED', 0)} lỗi · "
+                f"{counts.get('CANCELLED', 0)} hủy · {counts.get('WITHDRAWN', 0)} rút.")
+    if kind == "analysis" and status in ("FAILED", "CANCELLED"):
+        detail = event.get("diagnostic") or ""
+        if detail.startswith("{"):
+            data = json.loads(detail)
+            if status == "FAILED":
+                return f"{data['folder']} · {queue_problem(data['reason'])}."
+            return f"Đã hủy {data['folder']} · {data['processed']}/{data['total'] or '…'} ảnh."
     if kind == "copy":
         if status == "COMMITTED":
             dest = event.get("dest") or ""
@@ -380,8 +406,11 @@ class Toast(QFrame):
             return
         self.setFixedWidth(max(1, min(360, parent.width() - 32)))
         self.adjustSize()
-        self.move(max(0, parent.width() - self.width() - 16),
-                  max(0, parent.height() - self.height() - 16))
+        bottom = parent.height() - 16
+        panel = getattr(parent, "folder_queue_panel", None)
+        if panel is not None and panel.isVisible():
+            bottom = panel.mapTo(parent, QPoint(0, 0)).y() - 8
+        self.move(max(0, parent.width() - self.width() - 16), max(0, bottom - self.height()))
 
     def show_notice(self, message, callback=None):
         self._callback = callback
@@ -549,7 +578,7 @@ class NotificationBell(QToolButton):
         self._update_actions()
 
     def _add_notice(self, event):
-        title = {"copy": "Chuyển ảnh Đạt", "refilter": "Lọc lại", "analysis": "Phân tích ảnh"}.get(
+        title = {"queue": "Hàng đợi lọc ảnh", "copy": "Chuyển ảnh Đạt", "refilter": "Lọc lại", "analysis": "Phân tích ảnh"}.get(
             event.get("kind"), "Tác vụ")
         content = notification_text(event)
         path = event.get("dest") or ""

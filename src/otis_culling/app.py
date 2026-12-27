@@ -1284,6 +1284,8 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _selection_changed(self):
+        if hasattr(self, "folder_queue_session"):
+            self.folder_queue_session.clear_request()
         self._start_after_stop = None  # v11.18 PD-12: a new source cancels a queued start.
         self._refresh_raw_source_label()
         self._refresh_counters()
@@ -2921,6 +2923,8 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def reopen_history_entry(self, entry):
+        if hasattr(self, "folder_queue_session"):
+            self.folder_queue_session.clear_request()
         if self.launch_workflow_version >= 3:
             if self._close_pending or self._other_history_workers():
                 return
@@ -2962,6 +2966,11 @@ class MainWindow(QMainWindow):
         self._active_catalog_run_id = entry.run_id
         # These diagnostics describe the current scan, never a different saved run.
         self._scan_diagnostics = []
+        if hasattr(self, "folder_queue_session"):
+            detail = self.session_catalog.connection.execute(
+                "SELECT detail FROM folder_jobs_v1 WHERE run_id=?", (entry.run_id,)).fetchone()
+            if detail and detail[0]:
+                self._scan_diagnostics = json.loads(detail[0]).get("scan_codes", [])
         self._scan_retry_worker = None
         if entry.source_root is not None:
             self.source_folder = entry.source_root
@@ -3635,6 +3644,13 @@ class MainWindow(QMainWindow):
     def _task_finished(self, event):
         from .desktop.background_tasks import notification_text
         self.notification_bell.refresh()
+        if not self._close_pending and event.get("kind") == "analysis" and event.get("job_id"):
+            self.otis_actions.refresh_history()
+            from .desktop.history_dialog import HistoryDialog
+            for history in self.findChildren(HistoryDialog):
+                if history.isVisible():
+                    selected = history.current_entry()
+                    history.refresh(selected.run_id if selected else None)
         if not self._close_pending:
             # v11.18 PD-08: flash the taskbar when the app is minimised or behind.
             QApplication.alert(self)
@@ -3683,6 +3699,10 @@ class MainWindow(QMainWindow):
                 return
             if any(p is not None and not p.is_dir() for p in (entry.source_root, entry.raw_root)):
                 self.status_label.setText("Thiếu nguồn ảnh của phiên. Hãy nối lại trong lịch sử.")
+                return
+            session = getattr(self, "folder_queue_session", None)
+            if session and (self._other_history_workers() or QApplication.activeModalWidget() is not None):
+                session.defer_open(entry)
                 return
             self.reopen_history_entry(entry)
 

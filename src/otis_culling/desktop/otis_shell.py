@@ -1105,6 +1105,10 @@ def build_shell(window):
     make_toolbar(window, layout)
     make_progress(window, layout)
     make_gallery(window, layout)
+    if window.launch_workflow_version == 3:
+        from .folder_queue_panel import QueuePanel
+        window.folder_queue_panel = QueuePanel(window)
+        layout.addWidget(window.folder_queue_panel, 0, Qt.AlignmentFlag.AlignRight)
     window._shell_state = ShellState(window)
     window._shell_state.view(window.grid.display_mode)
     from .accessibility import CompactReviewLayout

@@ -494,11 +494,12 @@ class FolderQueue:
     def cards(self):
         rows = self.db.execute("""SELECT j.job_id,j.attempt,j.state,j.phase,j.processed,j.total,j.run_id,
                 j.reason,j.detail,b.paused,b.started,
-                json_extract(j.snapshot,'$.root.path') AS path,
+                coalesce(json_extract(j.snapshot,'$.root.path'),r.source_root,r.raw_root) AS path,
                 json_extract(j.snapshot,'$.settings.decision_policy.name') AS gu,
                 json_extract(j.snapshot,'$.settings.source_mode') AS mode,
                 json_extract(j.snapshot,'$.settings.verify_images') AS verify
             FROM folder_jobs_v1 j JOIN folder_batches_v1 b USING(batch_id)
+            LEFT JOIN session_catalog r ON r.run_id=j.run_id
             WHERE j.hidden=0 ORDER BY b.rowid,j.position""")
         for row in rows:
             detail = json.loads(row["detail"] or "{}")

@@ -104,6 +104,8 @@ class HistoryDialog(DetailOverlay):
         return missing
 
     def refresh(self, run_id=None):
+        current = self.runs_list.currentItem()
+        prior = current.text() if current and not run_id and not self.current_entry() else None
         self.runs_list.clear()
         selected_row = 0
         for entry in self.catalog.list_runs():
@@ -122,13 +124,22 @@ class HistoryDialog(DetailOverlay):
             if entry.run_id == run_id:
                 selected_row = self.runs_list.count()
             self.runs_list.addItem(item)
+        from ..storage.folder_queue import cancelled_history
+        for stamp, data, processed, total in cancelled_history(self.catalog.connection):
+            item = QListWidgetItem(
+                f"Đã hủy · {stamp[:16]} · {processed}/{total or '…'} ảnh · Chỉ xem\n"
+                f"{data['folder']} · {data['gu']}")
+            if item.text() == prior:
+                selected_row = self.runs_list.count()
+            item.setToolTip("Đã hủy theo yêu cầu. Không có kết quả để mở.")
+            self.runs_list.addItem(item)
         if self.runs_list.count():
             self.runs_list.setCurrentRow(selected_row)
         self._update_actions()
 
     def _update_actions(self, *_):
-        selected = self.runs_list.currentItem() is not None
-        self.forget_button.setEnabled(selected)
+        item = self.runs_list.currentItem()
+        self.forget_button.setEnabled(bool(item and item.data(Qt.ItemDataRole.UserRole)))
 
     def copy_selected_path(self, item=None) -> bool:
         item = item if item is not None else self.runs_list.currentItem()
@@ -141,7 +152,7 @@ class HistoryDialog(DetailOverlay):
 
     def current_entry(self) -> SessionEntry | None:
         item = self.runs_list.currentItem()
-        if item is not None:
+        if item is not None and item.data(Qt.ItemDataRole.UserRole):
             try:
                 return self.catalog._entry(item.data(Qt.ItemDataRole.UserRole))
             except ValueError:
