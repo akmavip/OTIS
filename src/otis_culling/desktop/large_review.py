@@ -9,7 +9,7 @@ from ..core import needs_review
 from ..ui import original_removed_image, read_bounded_preview
 from .detail_decision import bind_review_shortcuts
 from .live_photo_preview import LivePhotoPreviewWorker
-from .issue_presentation import decision_label, displayed_outcome, issue_badges
+from .issue_presentation import decision_label, displayed_outcome, issue_badges, raw_preview_label
 from .photo_actions import close_photo, style_decision
 from .otis_shell import action
 
@@ -321,9 +321,11 @@ class LargeReview(QWidget):
             placeholder = "Cần phân tích lại để cập nhật ảnh xem trước."
         elif self.review._history_active and not record.thumbnail_png:
             placeholder = "Chưa có ảnh xem trước đã xác minh."
+        elif record.status == "UNSUPPORTED":
+            placeholder = raw_preview_label(record)
         else:
-            placeholder = {"PENDING": "Chưa có ảnh xem trước", "UNREADABLE": "Không đọc được ảnh",
-                           "UNSUPPORTED": "RAW không hỗ trợ"}.get(record.status, "Không có ảnh xem trước")
+            placeholder = {"PENDING": "Chưa có ảnh xem trước", "UNREADABLE": "Không đọc được ảnh"}.get(
+                record.status, "Không có ảnh xem trước")
         dim = results and outcome is False
         png = record.thumbnail_png
         if self._large_asset_id == asset.asset_id and self._large_png:

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
 )
 
+from .error_messages import transfer_message
 from ..core import record_outcome
 from ..engine import PhotoAnalysis
 from ..transfers.plan import TransferPlan, prepare_copy_plan
@@ -734,7 +735,7 @@ class TransferPlanDialog(QDialog):
             if isinstance(plan, Exception):
                 raise plan
         except Exception as exc:
-            self.summary_label.setText("Không thể lập kế hoạch: "+str(exc))
+            self.summary_label.setText("Không thể lập kế hoạch: " + transfer_message(exc))
             return False
         finally:
             self._preview_busy = False

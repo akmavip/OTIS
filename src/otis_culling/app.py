@@ -34,6 +34,7 @@ from .engine import PhotoAnalysis, analyze_folder
 from .photo_grid import PhotoGrid, PhotoListModel
 from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
+from .desktop.error_messages import analysis_message
 from .desktop.review_controller import ReviewHistory
 from .desktop.switch_control import SwitchControl
 from .desktop.progress_page import LiveProgressController, ProgressCadence, measurement_text, percent_text, progress_value
@@ -2138,7 +2139,7 @@ class MainWindow(QMainWindow):
         )
         return ErrorDialog(
             code="WORKER_ERROR" if self.last_error else "SOURCE_DIAGNOSTICS",
-            message=self.last_error or (
+            message=analysis_message(self.last_error) if self.last_error else (
                 "Thông tin xử lý ảnh và quét thư mục. Thử lại sẽ quét lại phần nguồn "
                 "không truy cập được, rồi xử lý bằng mô hình CPU cục bộ đã xác minh."
             ),
@@ -2189,7 +2190,7 @@ class MainWindow(QMainWindow):
             self.profiles.finish_running_policy()
         self.status_label.setText("Có lỗi khi xử lý ảnh.")
         self._error_box = QMessageBox(
-            QMessageBox.Icon.Warning, "Lọc ảnh", message,
+            QMessageBox.Icon.Warning, "Lọc ảnh", analysis_message(message),
             QMessageBox.StandardButton.Ok, self
         )
         self._error_box.open()  # non-modal, never blocks test or live worker signals

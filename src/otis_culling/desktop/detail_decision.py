@@ -1,7 +1,7 @@
 """A short decision for the current photo and its directly linked comparison."""
 from ..core import disposition, policy_disposition, record_outcome
 from ..media.face_evidence import FaceRegion, project_roi
-from .issue_presentation import dominant_issue, issue_badges
+from .issue_presentation import ISSUE_MEANINGS, dominant_issue, issue_badges
 
 
 def display_name(record):
@@ -165,7 +165,7 @@ def detail_summary(record, peer):
     if action == "source":
         return "Vấn đề nguồn · Kiểm tra các tệp trùng tên."
     if record.status not in ("OK", "PENDING"):
-        return {"UNREADABLE": "Không đọc được tệp nguồn.", "UNSUPPORTED": "Định dạng chưa được hỗ trợ."}.get(
+        return {"UNREADABLE": "Không đọc được tệp nguồn.", "UNSUPPORTED": ISSUE_MEANINGS["RAW_UNSUPPORTED"]}.get(
             record.status, "Chưa có kết quả phân tích.")
     if action == "technical":
         return "Chưa đủ phép đo · Phân tích lại nguồn."
