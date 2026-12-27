@@ -153,3 +153,7 @@
 ## 2026-12-27 07:06 +07 — J1 theo yêu cầu chủ
 
 - [J1](JPG-1689.md). ddf41cb sạch, mở rộng riêng ngoại lệ D004/D005/D011 cho fresh 1.689 JPG cách ly. Không áp cap. NO_BUILD, GUI_PENDING_OWNER. Đo cả Đạt + Dự phòng và phân rã Duyệt. Có thêm phiên 036014f PID 15344/11712 bên cạnh 22040, cả ba CPU 0% trong 6 giây, I/O tăng tổng 581 byte đọc. Giữ nguyên phiên.
+
+## 2026-12-27 07:40 +07 — J1R hoàn tất 1.689 JPG
+
+- [Báo cáo](JPG-1689.md) · [1.689 quyết định]([private-table-removed]). J1 gián đoạn ở 247 ảnh, giữ log. J1R fresh cách ly e8a2430, Ít duyệt, không cap, 1.489,843 giây bấm tới kết quả. 506 Đạt + 150 Dự phòng = 656 (38,84%). 80 Duyệt (4,74%) gồm 62 mắt, 16 mờ, 2 bảo vệ bàn. 953 Bỏ thật gồm 793 SAME_MOMENT, 178 liên kết tới Dự phòng. Khớp catalog và snapshot, 0 sai khác phân nhóm. PO 11,81% Duyệt trên album khác, không phải A/B định dạng. Chưa chốt trần. CODE_UNCHANGED, NO_BUILD, GUI_PENDING_OWNER.
