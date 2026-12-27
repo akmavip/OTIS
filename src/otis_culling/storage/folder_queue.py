@@ -10,7 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from ..workflows.folder_queue import Snapshot, digest, encode
-from ..workflows.folder_scope import Folder, require_free
+from ..workflows.folder_scope import Folder, foreground_folders, require_free
 from .maintenance import expired_run
 from .notification_snapshot import insert_notification, result_snapshot
 from .session_catalog import SessionCatalog
@@ -229,7 +229,7 @@ class FolderQueue:
                 if prior[0] != request:
                     raise ValueError("QUEUE_BATCH_REUSED")
                 return self.tickets(batch_id)
-            reserved = [*self.reservations(), *occupied]
+            reserved = [*self.reservations(), *occupied, *foreground_folders()]
             self.db.execute("INSERT INTO folder_batches_v1(batch_id,request_hash,created) VALUES(?,?,?)",
                             (batch_id, request, _now()))
             for position, snapshot in enumerate(snapshots):

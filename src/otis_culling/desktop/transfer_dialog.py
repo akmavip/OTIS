@@ -635,7 +635,8 @@ class TransferPlanDialog(QDialog):
             return False
         if self.task_manager is not None:
             reservation = "recovery-" + plan.tx_id
-            if not self.task_manager.reserve_recovery(reservation, plan):
+            extra = (self.app_data_dir / "transfer_journals", self.app_data_dir / "transfer_vault")
+            if not self.task_manager.reserve_recovery(reservation, plan, extra=extra):
                 self.summary_label.setText("Đang có tác vụ xung đột với nguồn hoặc thư mục đích.")
                 return False
             self._recovery_reservation = reservation
@@ -728,6 +729,10 @@ class TransferPlanDialog(QDialog):
             if not selected:
                 self.summary_label.setText(f"Không có ảnh thuộc nhóm {self.selection_box.currentText()}.")
                 return False
+            if self.task_manager is not None:
+                from ..workflows.folder_scope import guard_catalog
+                guard_catalog(self.task_manager.connection, (self.source_root, self.raw_root),
+                              targets=(self._destination(),))
             worker = PreviewWorker(busy,
                 self.source_root, self.raw_root, self._destination(), selected,
                 stored_mode=getattr(self.output_settings, "transfer_mode", "COPY"),

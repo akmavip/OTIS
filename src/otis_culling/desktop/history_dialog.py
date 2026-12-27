@@ -193,7 +193,10 @@ class HistoryDialog(DetailOverlay):
             current = self.catalog._entry(entry.run_id)
             if self._roots(current) != self._roots(entry):
                 raise ValueError("Nguồn của phiên đã thay đổi. Hãy mở lại lịch sử.")
-            self.catalog.relink(entry.run_id, **replacements)
+            from ..workflows.folder_scope import reserve_action
+            with reserve_action(self.catalog.connection, (entry.source_root, entry.raw_root),
+                                run_id=entry.run_id, targets=replacements.values()):
+                self.catalog.relink(entry.run_id, **replacements)
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể nối nguồn", "Không thể xác minh đường dẫn mới. " + str(exc))
             return False
@@ -211,5 +214,13 @@ class HistoryDialog(DetailOverlay):
             QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
-            self.catalog.forget(entry.run_id)
+            from ..storage.transactions import atomic_write
+            from ..workflows.folder_scope import guard_catalog
+            try:
+                with atomic_write(self.catalog.connection):
+                    guard_catalog(self.catalog.connection, (entry.source_root, entry.raw_root), run_id=entry.run_id)
+                    self.catalog.forget(entry.run_id)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "Không thể xóa phiên", str(exc))
+                return
             self.refresh()

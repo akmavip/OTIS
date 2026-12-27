@@ -42,6 +42,7 @@ from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWork
 from .workflows.events import ActivePipelineClock, RunPhase
 from .storage.session_catalog import SessionCatalog
 from .storage.transactions import atomic_write
+from .workflows.folder_scope import guard_catalog, guard_window, review_write
 
 
 _FONT_READY = False
@@ -1270,6 +1271,11 @@ class MainWindow(QMainWindow):
         if self._analysis_worker is not None and self._analysis_worker.isRunning():
             return
         if self._has_selected_sources():
+            try:
+                guard_catalog(self.session_catalog.connection, self._selected_source_roots())
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                self.status_label.setText(str(exc))
+                return
             self.status_label.setText("Nguồn đã chọn. Bấm Phân tích để bắt đầu.")
         elif self.mode.currentIndex() == 2:
             self.status_label.setText("Chọn đủ thư mục JPG và RAW để phân tích.")
@@ -1542,6 +1548,11 @@ class MainWindow(QMainWindow):
                 source_mode = "RAW_ONLY" if self._picking_raw_only() else "JPG_PLUS_RAW"
                 run_settings = replace(run_settings, source_mode=source_mode)
             if not any(roots):
+                return
+            try:
+                guard_catalog(self.session_catalog.connection, roots)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                self.status_label.setText(str(exc))
                 return
             if self.task_manager.conflicts_read(roots):
                 self.status_label.setText("Nguồn đang có tác vụ ghi file. Hãy thử lại sau.")
@@ -2247,6 +2258,7 @@ class MainWindow(QMainWindow):
                 or self._settings_worker is not None
                 or any(row is None or not has_deliverable_source(row) for row in rows)):
             raise ValueError("Chỉ ghim được hai ảnh nguồn hợp lệ của phiên đã lưu.")
+        guard_window(self)
         expected = self._merge_pair_identity(rows)
         if self.task_manager.conflicts_read(expected[2:4]):
             raise ValueError("Nguồn đang có tác vụ ghi file.")
@@ -2532,7 +2544,8 @@ class MainWindow(QMainWindow):
         staged = []
         revisions = {}
         try:
-            with atomic_write(self.session_catalog.connection):
+            guard_window(self)
+            with review_write(self):
                 changes = operation()
                 merge = self.review_history.take_merge()
                 if not changes:
@@ -3213,6 +3226,7 @@ class MainWindow(QMainWindow):
             require_same_mode(self.settings, self.general_settings_dialog.verification_enabled())
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
+        guard_window(self)
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
             raise ValueError("Nguồn đang có tác vụ ghi file.")
         if self._active_workers():
@@ -3394,7 +3408,7 @@ class MainWindow(QMainWindow):
                 # old-window review commands even if the KEEP value is unchanged.
                 record.decision.revision = prior.decision.revision + 1
         writing = time.monotonic()
-        with atomic_write(self.session_catalog.connection):
+        with review_write(self):
             if prior_settings is not None and self.session_store.load_settings() != prior_settings:
                 raise ValueError("Cài đặt đã thay đổi. Hãy đóng và mở lại cài đặt.")
 
@@ -3505,6 +3519,11 @@ class MainWindow(QMainWindow):
             self._transfer_blocked()
             return
         if not self.otis_actions.can_transfer():
+            return
+        try:
+            guard_window(self)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            self.status_label.setText(str(exc))
             return
         from .desktop.transfer_dialog import TransferPlanDialog
         from .desktop.review_filters import eligible_keep_ids

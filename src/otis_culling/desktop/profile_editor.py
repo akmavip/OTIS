@@ -1277,6 +1277,8 @@ class ProfileEditor(QDialog):
             from ..workflows.verified_apply import commit_preview
             require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
             with atomic_write(self.store.db):
+                from ..workflows.folder_scope import guard_window
+                guard_window(self.win)
                 if verify_apply and self.c.selection_snapshot(
                         self.styles.currentData(), self.modes.currentData()) != self.saved_profile:
                     raise ValueError("Gu đã thay đổi. Hãy bấm Thử lại.")

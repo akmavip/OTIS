@@ -26,6 +26,7 @@ from ..storage.notification_snapshot import ensure_schema, insert_notification, 
 from ..transfers.journal import TornJournal, read_events, validate_transaction_id
 from ..transfers.preflight import _reject_reparse
 from .transfer_dialog import CopyWorker
+from ..workflows.folder_scope import reserve_action
 
 LOG = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ class TaskManager(QObject):
         self.connection = connection
         self._jobs = {}
         self._locks = {}
+        self._reservations = {}
         self._accepting = True
         ensure_schema(connection)
 
@@ -142,21 +144,34 @@ class TaskManager(QObject):
         except (OSError, ValueError, TypeError):
             return True
 
-    def reserve_recovery(self, job_id: str, plan_or_paths) -> bool:
+    def _reserve(self, job_id, paths, extra=()):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(reserve_action(self.connection, paths.reads, targets=(*paths.writes, *extra)))
+        self._reservations[job_id] = stack
+
+    def _release(self, job_id):
+        self._locks.pop(job_id, None)
+        stack = self._reservations.pop(job_id, None)
+        if stack:
+            stack.close()
+
+    def reserve_recovery(self, job_id: str, plan_or_paths, *, extra=()) -> bool:
         if not self._accepting or not job_id or job_id in self._locks:
             return False
         try:
             paths = _recovery_paths(plan_or_paths)
             if self._conflicts(paths):
                 return False
-        except (OSError, ValueError, TypeError, AttributeError):
+            self._reserve(job_id, paths, extra)
+        except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
             return False
         self._locks[job_id] = paths
         return True
 
     def release_recovery(self, job_id: str) -> None:
         if job_id not in self._jobs:
-            self._locks.pop(job_id, None)
+            self._release(job_id)
 
     def submit_copy(self, plan, journal_root: Path, *, run_id: str | None) -> str | None:
         if not self._accepting or getattr(plan, "mode", "COPY") != "COPY":
@@ -173,6 +188,7 @@ class TaskManager(QObject):
         job_id = uuid4().hex
         worker = None
         try:
+            self._reserve(job_id, paths, (journal_root,))
             worker = CopyWorker(snapshot, journal_root, self)
             self._locks[job_id] = paths
             self._jobs[job_id] = _Job(job_id, worker, snapshot, run_id, journal_root)
@@ -185,7 +201,7 @@ class TaskManager(QObject):
             if worker is not None and worker.isRunning():
                 return job_id
             self._jobs.pop(job_id, None)
-            self._locks.pop(job_id, None)
+            self._release(job_id)
             if worker is not None:
                 worker.deleteLater()
             return None
@@ -238,7 +254,7 @@ class TaskManager(QObject):
                                 diagnostic=diagnostic, job_id=job.id, copied=count)
         finally:
             self._jobs.pop(job.id, None)
-            self._locks.pop(job.id, None)
+            self._release(job.id)
             worker.deleteLater()
         self.taskFinished.emit(event)
 

@@ -396,6 +396,8 @@ class MergeDialog(QDialog):
 
     def change(self, plan, *, undo=False):
         try:
+            from ..workflows.folder_scope import guard_window, review_write
+            guard_window(self.window)
             if self.window._active_catalog_run_id != self.run_id:
                 raise ValueError("Phiên đã thay đổi.")
             if plan is not None:
@@ -407,8 +409,9 @@ class MergeDialog(QDialog):
                     if (row is None or not has_deliverable_source(row)
                             or not source_matches_saved(row)):
                         raise ValueError(STATES["SOURCE_RECHECK"])
-            fresh = merge.save_plan(self.window.session_catalog, self.run_id, self.rows,
-                                    self.window.settings, plan, undo=undo)
+            with review_write(self.window):
+                fresh = merge.save_plan(self.window.session_catalog, self.run_id, self.rows,
+                                        self.window.settings, plan, undo=undo)
             update_window(self.window, fresh)
             self.reload()
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -426,7 +429,11 @@ class MergeDialog(QDialog):
             return
         try:
             records = self.window._current_transfer_records(self.run_id)
-            merge.export_plan(path, [r for r in records if r.asset.asset_id in self.by_id])
+            from pathlib import Path
+            from ..workflows.folder_scope import reserve_action
+            with reserve_action(self.window.session_catalog.connection, run_id=self.run_id,
+                                targets=(Path(path).parent,)):
+                merge.export_plan(path, [r for r in records if r.asset.asset_id in self.by_id])
             self.note.setText("Đã xuất danh sách tệp gốc và ảnh cận mặt vào " + path)
         except (OSError, ValueError, RuntimeError, ImportError) as exc:
             self.note.setText(str(exc))

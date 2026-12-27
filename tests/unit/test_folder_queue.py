@@ -212,6 +212,57 @@ def test_scope_guard(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="RESERVED"):
             operation.check((b, None), held, targets=[target], **args)
 
+    # Live command gates: a stale scene/merge/undo dialog, an unrelated
+    # picker, both relink roles and a yet-to-exist COPY/recovery destination.
+    from otis_culling.storage.folder_queue import own_queue
+    from otis_culling.workflows.folder_queue import Runtime, Snapshot
+    from otis_culling.workflows.folder_scope import guard_catalog, reserve_action, review_write
+    db_path = tmp_path / "scope.db"
+    catalog = SessionCatalog(db_path)
+    runtime = Runtime("v11", "build1", "manifest1", "CPU")
+    base = CullingSettings(workflow_version=3)
+    policy = ProfileStore(catalog.connection, base, enable_shoot_v4=True).snapshot(FACTORY, "less_review")
+    settings = enable_raw_quality_revision(snapshot_settings(base, policy))
+    old = catalog.record_run(b, None, source_mode="JPG_PLUS_RAW", records=_measurements(b), settings=settings)
+    window = SimpleNamespace(session_catalog=catalog, source_folder=b, raw_folder=None,
+                             _selected_jpg=a, _active_catalog_run_id=old.run_id)
+    job_a = Snapshot.freeze(a, settings, runtime, auto=True, max_resources=False)
+    alternate = replace(settings, verify_images=False, decision_policy=dict(settings.decision_policy, name="other"))
+    with own_queue(db_path, runtime) as owner, owner.connect() as queue:
+        db = catalog.connection
+        with reserve_action(db, (b, None), targets=(child / "out",)):
+            assert not db.in_transaction
+            with pytest.raises(ValueError, match="RESERVED"):
+                queue.enqueue("during-file", [job_a])
+        with review_write(window):
+            assert db.in_transaction
+        waiting, = queue.enqueue("waiting", [job_a])
+        with pytest.raises(ValueError, match="RESERVED"):
+            queue.enqueue("new-gu", [Snapshot.freeze(a, alternate, runtime, auto=False, max_resources=False)])
+        queue.start("waiting")
+        for state in ("WAITING", "RUNNING", "YIELDED"):
+            assert queue.job(waiting.job_id)["state"] == state
+            with review_write(window):
+                assert db.in_transaction
+            for dest in (a, child, child / "not-created", tmp_path):
+                with pytest.raises(ValueError), reserve_action(db, (b, None), targets=(dest,)):
+                    pytest.fail("overlapping COPY/recovery or relink")
+            with pytest.raises(ValueError):
+                guard_catalog(db, (a, None))
+            window.source_folder = a
+            with pytest.raises(ValueError), review_write(window):
+                pytest.fail("stale run")
+            window.source_folder = b
+            if state == "WAITING":
+                current = queue.claim(waiting)
+            elif state == "RUNNING":
+                queue.stop(current, "FOREGROUND")
+        queue.cancel(current)
+        assert queue.job(current.job_id)["state"] == "CANCELLED"
+        with reserve_action(db, (b, None), targets=(a,)):
+            assert not queue.reservations()
+    catalog.close()
+
     rows = _measurements(b)
     job = JobInputs(Folder.inspect(b), CullingSettings(workflow_version=3), False, False)
     cancel = SimpleNamespace(is_cancelled=lambda: False)

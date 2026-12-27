@@ -322,6 +322,8 @@ class SessionCatalog:
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
+            from ..workflows.folder_scope import guard_catalog
+            guard_catalog(db, (source_root, raw_root))
             self._insert_run(db, prepared)
             db.execute("COMMIT")
         except BaseException:
