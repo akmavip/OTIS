@@ -346,8 +346,8 @@ class ProfileController:
     def set_active_policy(self, settings):
         self.show_history(settings)
 
-    def configure_run(self, settings):
-        return snapshot_settings(settings, self.snapshot())
+    def configure_run(self, settings, *, refilter=False):
+        return snapshot_settings(settings, self.snapshot(), refilter=refilter)
 
     def selection_snapshot(self, identifier, mode):
         if mode == "standard":
@@ -1148,7 +1148,7 @@ class ProfileEditor(QDialog):
         if draft != self.saved_profile:
             draft["name"] += " (bản nháp)"
         try:
-            settings = snapshot_settings(self.win.settings, draft)
+            settings = snapshot_settings(self.win.settings, draft, refilter=True)
             budget = settings.decision_policy.get("keep_budget") or {}
             from ..culling.preview_budget import CAPS
             shoot = settings.decision_policy.get("shoot_options") or {}

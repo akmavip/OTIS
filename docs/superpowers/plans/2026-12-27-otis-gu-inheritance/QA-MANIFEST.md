@@ -1,0 +1,7 @@
+# G3/G5 · Một nguồn kiểm tra
+
+- D014, tối đa 120 giây/lượt. Python .venv-build -B, PYTHONPATH=src, tắt tự nạp plugin và cache pytest. RED chọn các ca kế thừa mới trong tests/unit/test_gu_copy.py. GREEN chọn cùng ca, independent_copy, saved_profile_title_after_reopen, switch_recipe_and_legacy_opt_in, restore_saved_v10_recipe, tests/test_context_review.py, tests/test_range_coverage.py, các ca copied hoặc direct_replacement của tests/unit/test_v11_3_quality.py và snapshot_settings của tests/unit/test_v11_20_raw_speed.py. Không Qt, không suite hay benchmark. Quy định repo ưu tiên hơn bước suite đầy đủ của kỹ năng TDD.
+- Kiểm AST, git diff --check, tự rà tác động một lần. Đối chiếu tối đa ba snapshot thuộc [private-id], chỉ đọc, so kết quả cũ trước khi thử thay đổi trong RAM. Không đọc ảnh gốc hay chạy lại album.
+- Khi bổ sung đối chứng toàn bộ cấu hình sau áp dụng, chỉ chạy lại independent_copy và các ca inheritance thay đổi.
+- Chủ thử tạo, nhân bản, thay một giới hạn, xem thử, lọc lại, mở lịch sử, so hai chế độ, giữ tay và ảnh lỗi rõ. Ghi run ID và kết quả trên bản mới khi có. Phiên 576 RAW cũ là chứng cứ lỗi, chưa nghiệm thu bản sửa.
+- Chủ yêu cầu chạy lại nhóm GREEN trước commit, kiểm AST và git diff --check trên cả 10 tệp sau khi đưa vào index. G4 dùng build.cmd --check rồi build.cmd mặc định, giới hạn 900 giây cho build. Kiểm mã thoát, PE, kích thước, SHA256, commit, thư viện và đường dẫn models trong build-report.json. Dừng nếu lỗi, giữ nguyên mọi EXE cũ.

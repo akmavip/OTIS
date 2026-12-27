@@ -1,0 +1,12 @@
+# G1 · Phạm vi
+
+| Quyền và đường gọi | Thay đổi, rủi ro và đối chứng |
+|---|---|
+| EDIT src/otis_culling/otis_profiles.py · enable_raw_quality_revision, snapshot_settings | Phiên phân tích mới có cùng workflow 3 và selector 4 dùng chung phiên bản chất lượng. Ít duyệt dùng xét ngữ cảnh, Thận trọng có luật riêng. Chuyển Gu tương thích giữ phiên bản đo đã có và xét ngữ cảnh phù hợp. Lọc lại chủ động có thể bổ sung xét ngữ cảnh thiếu cho phiên đo v4. Không giả lập phép đo, tăng phiên bản đã có hay ghi vào Gu lưu. |
+| EDIT src/otis_culling/app.py · MainWindow.refilter_saved_run và desktop/profile_editor.py · ProfileController.configure_run, ProfileEditor.preview | Cùng một chế độ áp dụng khi bấm lọc lại hoặc xem thử. Không nâng cấp khi chỉ mở lịch sử, tiếp tục hoặc thử lại phiên. Giữ kiểm tra nguồn và giao dịch. |
+| EDIT tests/unit/test_gu_copy.py, tests/unit/test_v11_3_quality.py và tài liệu trong thư mục này | Kiểm phân loại thật trên fixture, đối chứng cấu hình, giữ kiểm tra đường dự phòng rung khi phiên chưa có phiên bản đo. |
+| READ_ONLY ProfileStore.save/snapshot/upgrade_delivery, ProfileEditor.create/duplicate/draft/persist, validate_decision_policy, MainWindow.start_analysis/_commit_settings | Gu có ID riêng, giữ lựa chọn người dùng, phiên bản cấu hình và giao dịch. Không tự nâng Gu cũ lên V10 hay đổi ngân sách. |
+| READ_ONLY decision_policy.evaluate, context_review.ambiguous_defect, core.policy_disposition, keep_budget.finish_fit, range_coverage.exchanges | Cờ xét ngữ cảnh điều khiển đánh giá mờ, mắt và đổi ảnh đại diện khi giữ theo khoảng v9. Bảo toàn lỗi rõ, manual, merge, stale, technical, gallery, COPY. |
+| READ_ONLY lean_selector_v10, lean_pair_v10, table_toast, motion_blur, engine, CachedReclassifier, analysis_checkpoints, preview_budget | Phiên bản đo chi phối so cặp gần, mặt bàn, cảnh mời bàn, rung và xử lý RAW. Không sửa nhận diện, dữ liệu, schema hoặc cache. Khóa checkpoint và preview chứa cấu hình, phép đo thô không đổi. Dừng nếu thiếu căn cứ tương thích. |
+| EDIT chú thích media/motion_blur.py · has_severe_raw_motion | Chú thích cũ nói đổi Gu luôn mất phiên bản. Giải thích đúng đường dự phòng cho phiên từng mất dấu phiên bản. Logic vẫn READ_ONLY. |
+| READ_ONLY build.cmd, package_windows.verify_shared_model_layout, installed.model_directory | G4 chạy quy trình DEV có sẵn sau commit. Kiểm đường dẫn models dùng chung, không tạo models cạnh EXE, giữ nguyên bản cũ và công cụ đóng gói. |

@@ -162,12 +162,14 @@ def same_profile_selection(selected, active):
 
 
 def enable_raw_quality_revision(settings):
-    """Freeze the quality revision only at the new-analysis entry point."""
+    """Freeze measurement and decision revisions for any compatible new run."""
     if not _raw_quality_profile(settings):
         return settings
     policy = dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION)
-    if policy["id"] == FACTORY and mode_key(policy) == "less_review":
+    if mode_key(policy) == "less_review":
         policy["context_review_version"] = CONTEXT_REVIEW_VERSION
+    else:
+        policy.pop("context_review_version", None)
     return replace(settings, decision_policy=policy)
 
 
@@ -269,29 +271,34 @@ def rule_actions(code, policy_version):
     return allowed
 
 
-def snapshot_settings(settings, snapshot):
+def snapshot_settings(settings, snapshot, *, refilter=False):
+    """Apply Gu choices without treating a profile ID as measurement provenance."""
     from .domain.settings import validate_decision_policy
 
     validate_decision_policy(snapshot)
-    if delivery_selector_version(snapshot) in (2, 3, 4) and getattr(settings, "workflow_version", 2) != 3:
+    selector = delivery_selector_version(snapshot)
+    if selector in (2, 3, 4) and getattr(settings, "workflow_version", 2) != 3:
         raise ValueError("INVALID_SETTING:shoot_workflow")
     mapped = {k: v for k, v in snapshot["params"].items() if k in PARAMS and hasattr(settings, k)}
     policy = deepcopy(snapshot)
+    # A draft can come from a different run. Only the active session knows
+    # which measurements exist. Never stamp a newer RAW format on saved data.
+    policy.pop("raw_quality_version", None)
+    policy.pop("context_review_version", None)
     current = getattr(settings, "decision_policy", None) or {}
-    version = current.get("raw_quality_version")
-    # The freeze is stamped on the open session at new analysis, never stored in
-    # the profile store. Applying a store snapshot to that same session (Gu save/
-    # preview/refilter) must not drop it; a different profile/mode/selector must
-    # not inherit it.
-    if (type(version) is int and version in (1, 2, 3, RAW_QUALITY_VERSION)
-            and current.get("id") == policy.get("id")
-            and current.get("mode") == policy.get("mode")
-            and delivery_selector_version(current) == delivery_selector_version(policy)):
-        policy["raw_quality_version"] = version
-        context_version = context_review_version(current)
-        if (context_version and policy["id"] == FACTORY
-                and mode_key(current) == mode_key(policy) == "less_review"):
-            policy["context_review_version"] = context_version
+    # Validation above restricts selector 4 to the same V10 pipeline for
+    # factory and custom Gu, including the aligned cautious mode.
+    if selector == 4 and raw_quality_revision_enabled(settings):
+        policy["raw_quality_version"] = current["raw_quality_version"]
+        if mode_key(policy) == "less_review":
+            context_version = context_review_version(current)
+            if context_version and mode_key(current) == "less_review":
+                policy["context_review_version"] = context_version
+            elif (refilter and current["raw_quality_version"] == 4
+                  and "context_review_version" not in current):
+                # Pre-fix custom runs and cautious runs have v4 measurements
+                # but no ambiguity routing. Opt in only on preview/refilter.
+                policy["context_review_version"] = CONTEXT_REVIEW_VERSION
     return replace(settings, **mapped, decision_policy=policy)
 
 

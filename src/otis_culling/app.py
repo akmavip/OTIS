@@ -3411,7 +3411,7 @@ class MainWindow(QMainWindow):
         preferences = self.session_store.load_settings()
         draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
                         destination_root=preferences.destination_root)
-        draft = self.profiles.configure_run(draft)
+        draft = self.profiles.configure_run(draft, refilter=True)
         from .diagnostics.delivery_patch import saved_fresh_token
         try:
             if saved_fresh_token(self.model.analyses):

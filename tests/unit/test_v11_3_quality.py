@@ -77,7 +77,7 @@ def test_severe_raw_motion_requires_corroborated_regions(tmp_path):
     assert disposition(record) == "keep"
 
 
-def test_copied_profile_keeps_confirmed_raw_motion_without_inheriting_other_revisions(tmp_path):
+def test_copied_profile_keeps_confirmed_raw_motion_with_or_without_saved_revisions(tmp_path):
     from otis_culling.culling.decision_policy import evaluate
     from otis_culling.media.motion_blur import severe_raw_motion_scope
     from otis_culling.otis_profiles import enable_raw_quality_revision, snapshot_settings
@@ -85,7 +85,11 @@ def test_copied_profile_keeps_confirmed_raw_motion_without_inheriting_other_revi
     original = replace(settings4(), source_mode="RAW_ONLY")
     active = enable_raw_quality_revision(original)
     draft = dict(original.decision_policy, id="qc-copy", custom_delivery_version=1)
-    copied = snapshot_settings(active, draft)
+    compatible = snapshot_settings(active, draft)
+    assert compatible.decision_policy["raw_quality_version"] == 4
+    assert compatible.decision_policy["context_review_version"] == 2
+    # Historical runs may already have lost their revisions before this fix.
+    copied = snapshot_settings(original, draft, refilter=True)
     assert "raw_quality_version" not in copied.decision_policy
     assert "context_review_version" not in copied.decision_policy
     row = photo(tmp_path, "shake.arw")
@@ -96,7 +100,7 @@ def test_copied_profile_keeps_confirmed_raw_motion_without_inheriting_other_revi
     evidence = dict(version=2, supporting_regions=4, angle=90)
     row.quality_evidence.update(severe_raw_motion=evidence, variant_observation=dict(status="MEASURED", people=[]))
     assert not severe_raw_motion_scope(row, copied)  # measuring new pixels still requires a frozen revision
-    for settings in (active, copied, snapshot_settings(copied, draft)):
+    for settings in (active, compatible, copied, snapshot_settings(copied, draft)):
         evaluate(row, settings)
         assert disposition(row) == "reject"
         assert row.quality_evidence["policy_result"]["winning"] == "MOTION_BLUR"

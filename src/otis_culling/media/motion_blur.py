@@ -142,8 +142,8 @@ def has_severe_raw_motion(record, settings):
         return False
     policy = settings.decision_policy or {}
     if "raw_quality_version" not in policy:
-        # Changing Gu drops run-level revisions. Only v2 has corroboration at
-        # both source scales. Reuse that observation without enabling other rules.
+        # Older refilters may have lost the run revision when switching Gu.
+        # Only v2 has corroboration at both source scales.
         from ..otis_profiles import delivery_selector_version
 
         return (evidence["version"] == 2 and settings.workflow_version == 3
