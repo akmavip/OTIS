@@ -219,3 +219,9 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 
 - [So với 09/12 và biên nhận](RAW-576-SETUP.md). PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. EXE 100cede, 542,578 giây tới kết quả. 172 Đạt, 240 Dự phòng, 68 Duyệt, 96 Bỏ. 0/576 sai khác với PO. 33 bước EXE và 92 kiểm thử đạt. Ảnh chụp cục bộ. Còn 11,81% Duyệt, bàn 17/26, A263 nhận nhầm, A572 phụ thuộc chế độ Fit. GUI_PENDING_OWNER.
 - Muse vui lòng gửi chủ đường dẫn Drive trực tiếp ngay khi upload Setup mới thành công và xác minh đúng tệp.
+
+## 2026-12-27 09:02 +07 · Menu chuột phải và nhiều bộ lọc trong vùng chọn
+
+- PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. Bổ sung cho [lượt RAW](RAW-576-SETUP.md) trước đó chỉ kiểm logic và lọc toàn bộ. G0/G1 f10db24, không đổi src từ 100cede. D004/D005/D011 giới hạn Qt offscreen trên bản sao catalog và thumbnail thử 576 RAW, không mở phiên chủ. Biên nhận cục bộ build/overnight-20261227/supervisor-setup-raw-100cede/gallery1, PID 10824, 36,75 giây, exit 0, không còn tiến trình con.
+- Shift chọn 12 ảnh Đạt, QTest gửi nút phải và bổ sung QContextMenuEvent kiểu Mouse vì offscreen không tự phát sự kiện menu Windows. Bấm mục Tắt biến thể khác trong menu thực tế của ứng dụng. Ẩn đúng A188, A216, A217, còn 169/172 và đủ 35 biến thể ngoài vùng. Hoàn tác, làm lại, hoàn tác cho 172, 169, 172.
+- Chọn lại cùng 12 ảnh, mở bộ lọc, phạm vi mặc định Chỉ 12 ảnh đã chọn. Tắt Biến thể khác rồi Mắt · nhóm. 3 và 5 ảnh trùng A217 nên ẩn đúng 7. Còn 165, bật lại biến thể còn 167, bật lại mắt đủ 172. Hoàn tác và làm lại cho 167 và 172. So từng ID hiển thị và đủ điều kiện COPY, số trên nút xuất, tổng Đạt và lựa chọn tay. Không xuất file. Chưa thử chuột vật lý trên Windows hoặc điều khiển EXE. GUI_PENDING_OWNER.
