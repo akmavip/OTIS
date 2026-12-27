@@ -36,6 +36,13 @@ class SessionEntry:
     review_count: int = 0
 
 
+@dataclass(frozen=True)
+class PreparedRun:
+    entry: SessionEntry
+    settings_json: str | None
+    photos: tuple[tuple[str, str, str], ...]
+
+
 def _counts(status, decision, quality, version):
     if (quality or {}).get("policy_result") and version in (None, 3):
         action, _ = policy_disposition(status, decision, quality)
@@ -249,12 +256,13 @@ class SessionCatalog:
                 }
         raise ValueError("PHYSICAL_MEMBER_OUTSIDE_SOURCE_ROOT")
 
-    def _serialize_photo(self, record:PhotoAnalysis, jpg_root:Path|None,
+    @classmethod
+    def _serialize_photo(cls, record:PhotoAnalysis, jpg_root:Path|None,
                          raw_root:Path|None, workflow_version:int|None)->str:
         asset=record.asset
         def describe_member(path):
             fp = record.source_fingerprints.get(str(path))
-            return self._physical(path, jpg_root, raw_root, fp if is_fast(fp) else None)
+            return cls._physical(path, jpg_root, raw_root, fp if is_fast(fp) else None)
 
         primary = describe_member(asset.path)
         companions = [describe_member(member) for member in asset.companions]
@@ -309,6 +317,20 @@ class SessionCatalog:
     def record_run(self,source_root:Path|None,raw_root:Path|None,
                    *,source_mode:str, records:Sequence[PhotoAnalysis],
                    settings:CullingSettings|None=None)->SessionEntry:
+        prepared = self._prepare_run(source_root, raw_root, source_mode=source_mode,
+                                     records=records, settings=settings)
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            self._insert_run(db, prepared)
+            db.execute("COMMIT")
+        except BaseException:
+            db.rollback()
+            raise
+        return prepared.entry
+
+    @classmethod
+    def _prepare_run(cls, source_root, raw_root, *, source_mode, records, settings) -> PreparedRun:
         if source_root is None and raw_root is None:
             raise ValueError("RUN_HAS_NO_SOURCE_ROOT")
         jpg=Path(source_root).resolve(strict=True) if source_root else None
@@ -333,42 +355,45 @@ class SessionCatalog:
                 if (not saved_roots(item.source_fingerprints)
                         or set(map(str, members)) != item.source_fingerprints.keys()):
                     raise ValueError(CHANGED)
-        snapshot=[
-            (run_id,item.asset.asset_id,self._serialize_photo(item,jpg,raw,version))
+        snapshot=tuple(
+            (run_id,item.asset.asset_id,cls._serialize_photo(item,jpg,raw,version))
             for item in records
-        ]
+        )
         entry=SessionEntry(
             run_id, jpg, raw, str(source_mode),len(records),
             kept,rejected,created,review
         )
-        settings_json = self._encode_settings(settings, source_mode) if settings is not None else None
-        db=self.connection
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            roots = (str(jpg) if jpg else None, str(raw) if raw else None)
-            prior = db.execute("""SELECT project_id FROM session_catalog
-                                WHERE source_root IS ? AND raw_root IS ?
-                                ORDER BY created_at_utc DESC,run_id DESC LIMIT 1""", roots).fetchone()
-            project_id = prior[0] if prior else run_id
-            db.execute(
-                "INSERT INTO session_catalog "
-                "(run_id,source_root,raw_root,source_mode,total,kept,rejected,created_at_utc,settings_json,project_id,review_count) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    run_id,str(jpg) if jpg else None,str(raw) if raw else None,
-                    entry.source_mode,entry.total,entry.kept,entry.rejected,created,settings_json,project_id,entry.review_count
-                )
+        settings_json = cls._encode_settings(settings, source_mode) if settings is not None else None
+        return PreparedRun(entry, settings_json, snapshot)
+
+    @staticmethod
+    def _insert_run(db, prepared: PreparedRun):
+        """Caller owns the transaction, including any job state and outbox."""
+        if not db.in_transaction:
+            raise RuntimeError("RUN_REQUIRES_TRANSACTION")
+        entry = prepared.entry
+        jpg, raw = entry.source_root, entry.raw_root
+        run_id = entry.run_id
+        roots = (str(jpg) if jpg else None, str(raw) if raw else None)
+        prior = db.execute("""SELECT project_id FROM session_catalog
+                            WHERE source_root IS ? AND raw_root IS ?
+                            ORDER BY created_at_utc DESC,run_id DESC LIMIT 1""", roots).fetchone()
+        project_id = prior[0] if prior else run_id
+        db.execute(
+            "INSERT INTO session_catalog "
+            "(run_id,source_root,raw_root,source_mode,total,kept,rejected,created_at_utc,settings_json,project_id,review_count) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                run_id,str(jpg) if jpg else None,str(raw) if raw else None,
+                entry.source_mode,entry.total,entry.kept,entry.rejected,entry.created_at_utc,
+                prepared.settings_json,project_id,entry.review_count
             )
-            db.executemany(
-                "INSERT INTO run_photo_snapshots(run_id,asset_id,payload_json) "
-                "VALUES(?,?,?)",snapshot
-            )
-            db.execute("UPDATE session_catalog SET review_dirty=0 WHERE run_id=?", (run_id,))
-            db.execute("COMMIT")
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-        return entry
+        )
+        db.executemany(
+            "INSERT INTO run_photo_snapshots(run_id,asset_id,payload_json) "
+            "VALUES(?,?,?)",prepared.photos
+        )
+        db.execute("UPDATE session_catalog SET review_dirty=0 WHERE run_id=?", (run_id,))
 
     def update_run_settings(self, run_id: str, settings: CullingSettings):
         db = self.connection

@@ -1,0 +1,269 @@
+"""P2 only: no scheduler, Qt, models, real albums or user databases."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import json
+import sqlite3
+from threading import Barrier
+from types import SimpleNamespace
+
+import pytest
+
+from otis_culling.core import CullingSettings, PhotoAsset, PhotoDecision
+from otis_culling.desktop.review_controller import ReviewHistory
+from otis_culling.engine import PhotoAnalysis
+from otis_culling.otis_profiles import FACTORY, ProfileStore, enable_raw_quality_revision, snapshot_settings
+from otis_culling.sources.fingerprints import capture_source_fingerprints
+from otis_culling.storage import folder_queue as storage
+from otis_culling.storage.maintenance import _expire_history
+from otis_culling.storage.notification_snapshot import ensure_schema, read_notifications
+from otis_culling.storage.review_locks import remember_review_lock
+from otis_culling.storage.session_catalog import SessionCatalog
+from otis_culling.workflows.folder_queue import Runtime, Snapshot
+from otis_culling.workflows.folder_scope import WriteScope
+from tests.test_keep_pose_logic import png
+
+
+RUNTIME = Runtime("v11", "test-build", "test-manifest", "CPU")
+CANCEL = SimpleNamespace(is_cancelled=lambda: False)
+
+
+def _album(root, settings, name, on=True):
+    root.mkdir()
+    settings = replace(settings, verify_images=on, decision_policy=dict(settings.decision_policy, name=name))
+    snap = Snapshot.freeze(root, settings, RUNTIME, auto=True, max_resources=False)
+    rows = []
+    for key in ("a", "b"):
+        path = root / (key + ".jpg")
+        path.write_bytes(png([]))
+        members = [path]
+        if key == "b":
+            sidecar = path.with_suffix(".xmp")
+            sidecar.write_bytes(b"test")
+            members.append(sidecar)
+        fast = () if on else (str(root), None)
+        asset = PhotoAsset(key, path, root, path.name, companions=tuple(members[1:]), fast_roots=fast)
+        rows.append(PhotoAnalysis(asset, PhotoDecision(key, auto_keep=False), workflow_version=3,
+                                  source_fingerprints=capture_source_fingerprints(members, fast_roots=fast)))
+    return snap, rows
+
+
+def _counts(db):
+    return tuple(db.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in (
+        "session_catalog", "run_photo_snapshots", "folder_outbox_v1",
+        "ui_review_history", "local_preference_votes", "studio_reviews"))
+
+
+def _ready(q, ticket, rows):
+    q.checkpoint(ticket, rows)
+    return dict(settings=q.inputs(ticket).settings, ledger=q.ledger(ticket, rows), cancel=CANCEL)
+
+
+def _faults(path, snapshot, rows, monkeypatch):
+    # Each storage fault requires a new owner. None of these errors can
+    # convert RUNNING into success, cancellation or a new dispatch.
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        (waiting,) = q.enqueue("fault", [snapshot])
+        q.db.execute("PRAGMA busy_timeout=1")
+        with owner.connect() as writer:
+            writer.db.execute("BEGIN IMMEDIATE")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                q.start("fault")
+            writer.db.rollback()
+            with pytest.raises(RuntimeError):
+                writer.start("fault")
+    for point in ("after_catalog", "after_photos", "before_commit", "lost_ack"):
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            before = _counts(q.db)
+            with pytest.raises(ValueError, match="RESUME"):
+                q.start("fault")
+            q.start("fault", resume=True)
+            (pending,) = q.tickets("fault")
+            t = q.claim(pending)
+            assert t.attempt == pending.attempt + 1
+            args = _ready(q, t, rows)
+            if point == "after_catalog":
+                q.db.execute("""CREATE TEMP TRIGGER simulated_full BEFORE INSERT ON run_photo_snapshots
+                    BEGIN SELECT RAISE(ABORT,'disk full'); END""")
+            elif point == "after_photos":
+                q.db.execute("""CREATE TEMP TRIGGER simulated_fault BEFORE UPDATE OF run_id ON folder_jobs_v1
+                    BEGIN SELECT RAISE(ABORT,'after photos'); END""")
+            else:
+                atomic = storage.atomic_write
+
+                @contextmanager
+                def inject(db):
+                    with atomic(db):
+                        yield
+                        assert q.job(t.job_id)["state"] == "DONE"
+                        assert _counts(db)[2] == before[2] + 2
+                        if point == "before_commit":
+                            raise sqlite3.OperationalError("before commit")
+                    raise sqlite3.OperationalError("lost ack")
+
+                monkeypatch.setattr(storage, "atomic_write", inject)
+            with pytest.raises(sqlite3.Error, match={"after_catalog": "disk full", "after_photos": "after photos",
+                                      "before_commit": "before commit", "lost_ack": "lost ack"}[point]):
+                q.commit(t, rows, **args)
+            if point in ("before_commit", "lost_ack"):
+                monkeypatch.setattr(storage, "atomic_write", atomic)
+            assert not q.db.in_transaction and owner.blocked
+            if point != "lost_ack":
+                assert _counts(q.db) == before and q.job(t.job_id)["state"] == "RUNNING"
+            else:
+                assert _counts(q.db) == (before[0]+1, before[1]+2, before[2]+2, *before[3:])
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        (done,) = q.enqueue("fault", [snapshot])
+        assert done.job_id == waiting.job_id and q.job(done.job_id)["state"] == "DONE"
+        assert q.claim(done) is None
+        with pytest.raises(ValueError, match="STALE"):
+            q.commit(t, rows, **args)
+
+
+def test_atomic_outcome(tmp_path, monkeypatch):
+    path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(path)
+    db = catalog.connection
+    ReviewHistory(path, connection=db)
+    ensure_schema(db)
+    base = CullingSettings(workflow_version=3)
+    policy = ProfileStore(db, base, enable_shoot_v4=True).snapshot(FACTORY, "less_review")
+    settings = enable_raw_quality_revision(snapshot_settings(base, policy))
+    a, b, c = (tmp_path / name for name in ("A", "B", "C"))
+    sa, ra = _album(a, settings, "Gu A")
+    sb, rb = _album(b, settings, "Gu B", False)
+    sc, rc = _album(c, settings, "Gu C")
+    # Existing catalog and legacy API before queue schema installation.
+    old = catalog.record_run(a, None, source_mode="JPG_PLUS_RAW", records=ra, settings=settings)
+    original = [tuple(r) for r in db.execute("SELECT * FROM run_photo_snapshots")]
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name LIKE 'folder_%'").fetchone()
+    catalog.close()
+    catalog = SessionCatalog(path)
+    db = catalog.connection
+    try:
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q, owner.connect() as other:
+            with pytest.raises(OSError), storage.own_queue(path, RUNTIME):
+                pytest.fail("second owner acquired")
+            assert q.db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+            assert q.db.execute("PRAGMA synchronous").fetchone()[0] == 2
+            assert not db.execute("""SELECT 1 FROM sqlite_master m,pragma_foreign_key_list(m.name) f
+                WHERE m.name LIKE 'folder_%' AND f."table"='session_catalog'""").fetchone()
+            scope = WriteScope.capture((a, None), (), run_id=old.run_id, revisions={"a": 0})
+            current = dict(run_id=old.run_id, revisions={"a": 0})
+            with q.guarded_write(scope, (a, None), **current) as connection:
+                assert connection.in_transaction
+            with pytest.raises(ValueError, match="REVISION"), q.guarded_write(
+                    replace(scope, revisions=(("a", 1),)), (a, None), run_id=old.run_id, revisions={"a": 1}):
+                pytest.fail("stale revision")
+            jobs = q.enqueue("main", [sa, sa, sb, sc])
+            assert q.enqueue("main", [sa, sa, sb, sc]) == jobs
+            with pytest.raises(ValueError, match="REUSED"):
+                q.enqueue("main", [sa])
+            j1, j2, j3 = jobs
+            with pytest.raises(ValueError, match="RESERVED"), other.guarded_write(scope, (a, None), **current):
+                pytest.fail("stale dialog wrote")
+            with pytest.raises(ValueError, match="RESERVED"):
+                q.enqueue("overlap", [Snapshot.freeze(a, settings, RUNTIME, auto=False, max_resources=True)])
+            assert q.claim(j1) is None
+            q.cancel(j3)
+            assert q.job(j3.job_id)["state"] == "WITHDRAWN"
+            q.start("main")
+            assert q.claim(j2) is None
+            barrier = Barrier(2)
+
+            def race(_):
+                with owner.connect() as contender:
+                    barrier.wait(timeout=5)
+                    return contender.claim(j1)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                winners = [t for t in pool.map(race, range(2)) if t]
+            assert len(winners) == 1
+            first = winners[0]
+            q.checkpoint(first, ra)
+            q.stop(first, "FOREGROUND")
+            active = other.claim(first)
+            assert active.attempt == 2
+            with pytest.raises(ValueError, match="STALE"):
+                q.cancel(first)
+            args = _ready(q, active, ra)
+            with pytest.raises(ValueError, match="STALE"):
+                q.commit(first, ra, **args)
+            with pytest.raises(ValueError, match="INPUT"):
+                q.commit(active, ra, **dict(args, settings=sb.open(RUNTIME).settings))
+            remember_review_lock(db, ra[0], (a, None))
+            with pytest.raises(ValueError, match="LEDGER"):
+                q.commit(active, ra, **args)
+            args = _ready(q, active, ra)
+            result = q.commit(active, ra, **args, elapsed_s=5)
+            other.cancel(active)
+            assert q.job(active.job_id)["hidden"] and q.job(active.job_id)["state"] == "DONE"
+            assert result.run_id != old.run_id and result.kept == 0
+            assert db.execute("SELECT project_id,review_dirty FROM session_catalog WHERE run_id=?",
+                              (result.run_id,)).fetchone()[:] == (old.run_id, 0)
+            assert original == [tuple(r) for r in db.execute(
+                "SELECT * FROM run_photo_snapshots WHERE run_id=?", (old.run_id,))]
+            assert _counts(db) == (2, 4, 1, 0, 0, 0)
+            saved, photos, gu = SessionCatalog.load_run_snapshot_readonly(path, result.run_id)
+            assert saved == result and gu.verify_images and gu.decision_policy["name"] == "Gu A"
+            assert photos[1].asset.companions == ra[1].asset.companions
+            second = q.claim(j2)
+            args = _ready(q, second, rb)
+            q.progress(second, "VERIFY", 1, 2)
+            other.cancel(second)
+            with pytest.raises(ValueError, match="STALE"):
+                q.commit(second, rb, **args)
+            assert _counts(db) == (2, 4, 1, 0, 0, 0)
+
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            j1, j2, j3 = q.tickets("main")
+            assert q.job(j2.job_id)["state"] == "CANCEL_REQUESTED"
+            assert q.claim(j2) is None
+            q.cancelled(j2)
+            cancelled = q.job(j2.job_id)
+            assert cancelled["processed"] == 1 and cancelled["snapshot"] is None and not cancelled["run_id"]
+            assert json.loads(cancelled["detail"])["gu"] == "Gu B"
+            assert not q.reservations()
+            assert _counts(db) == (2, 4, 3, 0, 0, 0)
+            db.execute("UPDATE run_photo_snapshots SET payload_json=payload_json WHERE run_id=?", (result.run_id,))
+            assert db.execute("SELECT review_dirty FROM session_catalog WHERE run_id=?", (result.run_id,)).fetchone()[0]
+            assert result in catalog.list_runs()
+            assert q.deliver_next()["result"]["elapsed_s"] == 5
+            assert q.deliver_next()["status"] == "CANCELLED"
+            assert json.loads(q.deliver_next()["diagnostic"]) == {"DONE": 1, "WITHDRAWN": 1, "CANCELLED": 1}
+            assert q.deliver_next() is None and len(read_notifications(db)) == 3
+            assert catalog.forget(result.run_id)
+            assert q.job(j1.job_id)["detail"] is None and q.claim(j1) is None
+            assert len(read_notifications(db)) == 3
+
+        _faults(path, sb, rb, monkeypatch)
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            done = q.tickets("fault")[0]
+            rid = q.job(done.job_id)["run_id"]
+            _, rows, gu = catalog.load_run_snapshot(rid)
+            assert not gu.verify_images and gu.decision_policy["name"] == "Gu B"
+            assert rows[1].source_fingerprints == rb[1].source_fingerprints
+            pair = catalog.record_run(a, b, source_mode="JPG_PLUS_RAW", records=ra, settings=settings)
+            swapped = catalog.record_run(b, a, source_mode="JPG_PLUS_RAW", records=ra, settings=settings)
+            for entry in (pair, swapped):
+                assert db.execute("SELECT project_id FROM session_catalog WHERE run_id=?",
+                                  (entry.run_id,)).fetchone()[0] == entry.run_id
+            db.execute("""INSERT INTO local_preference_votes(run_id,asset_id,asset_key,revision,choice,issues_json)
+                VALUES(?,'a','old',1,1,'[]')""", (rid,))
+            now = datetime.now(timezone.utc)
+            db.execute("UPDATE session_catalog SET created_at_utc=? WHERE run_id=?",
+                       ((now - timedelta(days=31)).isoformat(), rid))
+            _expire_history(db, now)
+            assert rid not in {r.run_id for r in catalog.list_runs()}
+            assert db.execute("""SELECT source_mode FROM local_preference_votes
+                JOIN session_catalog USING(run_id)""").fetchone()[0] == "LEARNING_ONLY"
+            assert "LEARNING_ONLY" not in {r.source_mode for r in catalog.list_runs()}
+            assert q.job(done.job_id)["detail"] is None
+            assert q.deliver_next()["status"] == "SUMMARY" and q.deliver_next() is None
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            assert q.claim(q.tickets("fault")[0]) is None
+            assert q.claim(q.tickets("main")[0]) is None
+    finally:
+        catalog.close()

@@ -1,0 +1,415 @@
+"""Opt-in workflow-3 queue. Nothing here starts a worker or opens a gallery."""
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from ..workflows.folder_queue import Snapshot, digest, encode
+from ..workflows.folder_scope import Folder
+from .maintenance import expired_run
+from .notification_snapshot import insert_notification, result_snapshot
+from .session_catalog import SessionCatalog
+from .transactions import atomic_write
+
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS folder_batches_v1(
+        batch_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+        started INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0,
+        created TEXT NOT NULL, summary TEXT)""",
+    # run_id is deliberately NOT a foreign key. History expiry transfers
+    # learning to another run and must never resurrect a job or lose its fence.
+    """CREATE TABLE IF NOT EXISTS folder_jobs_v1(
+        job_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES folder_batches_v1,
+        position INTEGER NOT NULL, snapshot TEXT, checksum TEXT, manifest TEXT,
+        state TEXT NOT NULL CHECK(state IN ('WAITING','RUNNING','YIELDED','INTERRUPTED',
+            'CANCEL_REQUESTED','DONE','FAILED','CANCELLED','WITHDRAWN')),
+        attempt INTEGER NOT NULL DEFAULT 0, phase TEXT, processed INTEGER NOT NULL DEFAULT 0,
+        total INTEGER, reason TEXT, started TEXT, finished TEXT, hidden INTEGER NOT NULL DEFAULT 0,
+        run_id TEXT UNIQUE, detail TEXT, UNIQUE(batch_id,position),
+        CHECK((state='DONE')=(run_id IS NOT NULL)),
+        CHECK((state IN ('DONE','FAILED','CANCELLED','WITHDRAWN'))=(finished IS NOT NULL)))""",
+    """CREATE UNIQUE INDEX IF NOT EXISTS folder_active_v1 ON folder_jobs_v1((1))
+        WHERE state='RUNNING'""",
+    """CREATE TABLE IF NOT EXISTS folder_outbox_v1(
+        event_key TEXT PRIMARY KEY, payload TEXT, delivered INTEGER NOT NULL DEFAULT 0)""",
+    """CREATE TRIGGER IF NOT EXISTS folder_forget_v1 AFTER DELETE ON session_catalog
+        BEGIN
+          UPDATE folder_outbox_v1 SET payload=NULL WHERE event_key IN (
+            SELECT 'job:'||job_id FROM folder_jobs_v1 WHERE run_id=OLD.run_id);
+          UPDATE folder_jobs_v1 SET detail=NULL,hidden=1,phase=NULL,processed=0,total=NULL
+            WHERE run_id=OLD.run_id;
+        END""",
+)
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+@contextmanager
+def _exclusive(path):
+    """A non-stealable OS lock. Closing the handle also releases it on crash."""
+    with path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+@dataclass(frozen=True)
+class Ticket:
+    job_id: str
+    attempt: int
+    owner: str
+
+
+@contextmanager
+def own_queue(path, runtime):
+    """Acquire once per initialized catalog. Reopening always requires consent."""
+    path = Path(path).resolve(strict=True)
+    Folder.inspect(path.parent)
+    if path.stat().st_nlink != 1:
+        raise ValueError("QUEUE_CATALOG_ALIAS")
+    with _exclusive(path.with_suffix(path.suffix + ".queue-lock")):
+        owner = _Owner(path, runtime)
+        try:
+            with owner.connect() as queue:
+                queue._recover()
+            yield owner
+        finally:
+            owner.live = False
+
+
+class _Owner:
+    def __init__(self, path, runtime):
+        self.path, self.runtime = path, runtime
+        self.identity = path.stat()
+        self.epoch = uuid4().hex
+        self.live = True
+        self.blocked = False
+
+    def check(self):
+        info = self.path.stat()
+        if not self.live or self.blocked or info.st_nlink != 1 or not os.path.samestat(self.identity, info):
+            raise RuntimeError("QUEUE_OWNER_UNAVAILABLE")
+
+    @contextmanager
+    def connect(self):
+        self.check()
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
+                                     isolation_level=None, timeout=5)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                raise ValueError("QUEUE_REQUIRES_WAL_CATALOG")
+            yield FolderQueue(self, db)
+
+
+class FolderQueue:
+    def __init__(self, owner, db):
+        self.owner, self.db = owner, db
+
+    @contextmanager
+    def _write(self):
+        if self.db.in_transaction:
+            raise RuntimeError("QUEUE_NESTED_WRITE")
+        try:
+            with atomic_write(self.db):
+                self.owner.check()
+                yield
+                self.owner.check()
+        except sqlite3.Error:
+            # No retry on this owner, even if COMMIT acknowledgement is lost.
+            self.owner.blocked = True
+            raise
+
+    def _recover(self):
+        with self._write():
+            for sql in _SCHEMA:
+                self.db.execute(sql)
+            self.db.execute("""UPDATE folder_batches_v1 SET paused=1
+                WHERE batch_id IN (SELECT batch_id FROM folder_jobs_v1 WHERE finished IS NULL)""")
+            self.db.execute("""UPDATE folder_jobs_v1 SET state='INTERRUPTED',reason='RESTART'
+                WHERE state IN ('RUNNING','YIELDED')""")
+            # A vanished R must have been redacted by the delete trigger.
+            inconsistent = self.db.execute("""SELECT 1 FROM folder_jobs_v1 j
+                LEFT JOIN session_catalog r USING(run_id)
+                WHERE j.state='DONE' AND (
+                    (r.run_id IS NULL AND j.detail IS NOT NULL) OR
+                    (r.run_id IS NOT NULL AND (j.detail IS NULL OR r.total!=j.total OR
+                        r.total!=(SELECT count(*) FROM run_photo_snapshots p WHERE p.run_id=j.run_id))))
+                LIMIT 1""").fetchone()
+            if inconsistent:
+                raise ValueError("QUEUE_INCONSISTENT_RUN")
+            self._expire_details(datetime.now(timezone.utc))
+
+    def _expire_details(self, now):
+        with atomic_write(self.db):
+            for job, finished in self.db.execute("""SELECT job_id,finished FROM folder_jobs_v1
+                    WHERE state IN ('FAILED','CANCELLED') AND detail IS NOT NULL""").fetchall():
+                if expired_run(finished, now):
+                    self.db.execute("""UPDATE folder_jobs_v1 SET detail=NULL,hidden=1,reason=NULL,
+                        processed=0,total=NULL,phase=NULL WHERE job_id=?""", (job,))
+                    self.db.execute("UPDATE folder_outbox_v1 SET payload=NULL WHERE event_key=?", ("job:" + job,))
+
+    def job(self, job_id):
+        row = self.db.execute("SELECT * FROM folder_jobs_v1 WHERE job_id=?", (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        return row
+
+    def tickets(self, batch_id):
+        return tuple(Ticket(job, attempt, self.owner.epoch) for job, attempt in self.db.execute(
+            "SELECT job_id,attempt FROM folder_jobs_v1 WHERE batch_id=? ORDER BY position", (batch_id,)))
+
+    def _current(self, ticket, *states):
+        row = self.job(ticket.job_id)
+        if (ticket.owner != self.owner.epoch or row["attempt"] != ticket.attempt
+                or row["state"] not in states):
+            raise ValueError("QUEUE_STALE_ATTEMPT")
+        return row
+
+    def reservations(self):
+        return tuple(Snapshot(payload, checksum).folder() for payload, checksum in self.db.execute(
+            "SELECT snapshot,checksum FROM folder_jobs_v1 WHERE finished IS NULL"))
+
+    @contextmanager
+    def guarded_write(self, scope, roots, **current):
+        """Recheck the dialog's scope under the same writer as admission."""
+        with self._write():
+            scope.check(roots, self.reservations(), **current)
+            if scope.run_id:
+                row = self.db.execute("SELECT source_root,raw_root FROM session_catalog WHERE run_id=?",
+                                      (scope.run_id,)).fetchone()
+                if not row or tuple(row) != tuple(p.path if p else None for p in scope.roots):
+                    raise ValueError("QUEUE_STALE_RUN")
+                for key, revision in scope.revisions:
+                    saved = self.db.execute("""SELECT json_extract(payload_json,'$.decision.revision')
+                        FROM run_photo_snapshots WHERE run_id=? AND asset_id=?""",
+                        (scope.run_id, key)).fetchone()
+                    if not saved or saved[0] != revision:
+                        raise ValueError("QUEUE_STALE_REVISION")
+            yield self.db
+
+    def enqueue(self, batch_id, snapshots, *, occupied=()):
+        """Caller retains batch_id across acknowledgement loss. Return accepted jobs in order."""
+        snapshots = tuple(snapshots)
+        if not batch_id or not snapshots:
+            raise ValueError("QUEUE_EMPTY_BATCH")
+        request = digest([s.checksum for s in snapshots])
+        with self._write():
+            prior = self.db.execute("SELECT request_hash FROM folder_batches_v1 WHERE batch_id=?",
+                                    (batch_id,)).fetchone()
+            if prior:
+                if prior[0] != request:
+                    raise ValueError("QUEUE_BATCH_REUSED")
+                return self.tickets(batch_id)
+            reserved = [*self.reservations(), *occupied]
+            self.db.execute("INSERT INTO folder_batches_v1(batch_id,request_hash,created) VALUES(?,?,?)",
+                            (batch_id, request, _now()))
+            for position, snapshot in enumerate(snapshots):
+                root = snapshot.open(self.owner.runtime).folder
+                if any(root.overlaps(other) for other in reserved):
+                    continue
+                self.db.execute("""INSERT INTO folder_jobs_v1
+                    (job_id,batch_id,position,snapshot,checksum,state) VALUES(?,?,?,?,?,'WAITING')""",
+                    (uuid4().hex, batch_id, position, snapshot.payload, snapshot.checksum))
+                reserved.append(root)
+            accepted = self.tickets(batch_id)
+            if not accepted:
+                raise ValueError("QUEUE_FOLDER_RESERVED")
+            return accepted
+
+    def start(self, batch_id, *, resume=False):
+        with self._write():
+            if resume:
+                self.db.execute("""UPDATE folder_jobs_v1 SET state='YIELDED'
+                    WHERE batch_id=? AND state='INTERRUPTED'""", (batch_id,))
+            if not self.db.execute("""UPDATE folder_batches_v1 SET started=1,paused=0
+                    WHERE batch_id=? AND summary IS NULL AND (paused=0 OR ?)""",
+                    (batch_id, resume)).rowcount:
+                raise ValueError("QUEUE_REQUIRES_RESUME")
+
+    def claim(self, expected):
+        with self._write():
+            if self.db.execute("""SELECT 1 FROM folder_jobs_v1
+                    WHERE state IN ('RUNNING','CANCEL_REQUESTED')""").fetchone():
+                return None
+            first = self.db.execute("""SELECT j.* FROM folder_jobs_v1 j JOIN folder_batches_v1 b USING(batch_id)
+                WHERE j.finished IS NULL AND b.started=1 AND b.paused=0
+                ORDER BY b.rowid,j.position LIMIT 1""").fetchone()
+            if not first or expected != Ticket(first["job_id"], first["attempt"], self.owner.epoch):
+                return None
+            self._inputs(first)
+            changed = self.db.execute("""UPDATE folder_jobs_v1 SET state='RUNNING',attempt=attempt+1,
+                started=coalesce(started,?),phase='SCAN',reason=NULL,processed=0
+                WHERE job_id=? AND attempt=? AND state IN ('WAITING','YIELDED')""",
+                (_now(), expected.job_id, expected.attempt))
+            if changed.rowcount:
+                return Ticket(expected.job_id, expected.attempt + 1, self.owner.epoch)
+            return None
+
+    def _inputs(self, row):
+        return Snapshot(row["snapshot"], row["checksum"]).open(self.owner.runtime)
+
+    def inputs(self, ticket):
+        return self._inputs(self._current(ticket, "RUNNING"))
+
+    def progress(self, ticket, phase, processed, total=None):
+        if processed < 0 or total is not None and total < processed:
+            raise ValueError("QUEUE_INVALID_PROGRESS")
+        with self._write():
+            self._current(ticket, "RUNNING")
+            self.db.execute("UPDATE folder_jobs_v1 SET phase=?,processed=?,total=? WHERE job_id=?",
+                            (phase, processed, total, ticket.job_id))
+
+    def checkpoint(self, ticket, records):
+        """First complete manifest wins, including across retries and restarts."""
+        mark = self.inputs(ticket).manifest(records)
+        with self._write():
+            row = self._current(ticket, "RUNNING")
+            if row["manifest"] not in (None, mark):
+                raise ValueError("QUEUE_SOURCE_CHANGED")
+            self.db.execute("UPDATE folder_jobs_v1 SET manifest=?,total=? WHERE job_id=?",
+                            (mark, len(records), ticket.job_id))
+
+    def stop(self, ticket, reason, *, interrupted=False):
+        """Call only after teardown. Neither yield nor close is a cancellation."""
+        with self._write():
+            row = self._current(ticket, "RUNNING")
+            if interrupted:
+                self.db.execute("UPDATE folder_batches_v1 SET paused=1 WHERE batch_id=?", (row["batch_id"],))
+            self.db.execute("UPDATE folder_jobs_v1 SET state=?,reason=? WHERE job_id=?",
+                            ("INTERRUPTED" if interrupted else "YIELDED", reason, ticket.job_id))
+
+    def cancel(self, ticket):
+        with self._write():
+            row = self.job(ticket.job_id)
+            self._current(ticket, row["state"])
+            if row["finished"]:
+                self.db.execute("UPDATE folder_jobs_v1 SET hidden=1 WHERE job_id=?", (ticket.job_id,))
+            elif not ticket.attempt:
+                self._finish(row, "WITHDRAWN")
+            else:
+                self.db.execute("UPDATE folder_jobs_v1 SET state='CANCEL_REQUESTED' WHERE job_id=?",
+                                (ticket.job_id,))
+
+    def cancelled(self, ticket):
+        with self._write():
+            self._finish(self._current(ticket, "CANCEL_REQUESTED"), "CANCELLED", reason="USER")
+
+    def fail(self, ticket, code):
+        with self._write():
+            self._finish(self._current(ticket, "RUNNING", "WAITING", "YIELDED"), "FAILED", reason=code)
+
+    def ledger(self, ticket, records):
+        """Read immediately before restoring manual choices, then fence publication."""
+        job = self.inputs(ticket)
+        ids = [r.asset.asset_id for r in records]
+        return self._ledger(job, ids)
+
+    def _ledger(self, job, ids):
+        # Include withdrawn choices and fallback IDs from older, relinked runs.
+        # Unrelated projects must not invalidate a job during foreground edits.
+        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        root = job.folder.path
+        runs = [tuple(r) for r in self.db.execute("""SELECT run_id,source_root,raw_root,created_at_utc
+            FROM session_catalog WHERE source_root=? OR raw_root=? ORDER BY run_id""", (root, root))]
+        keys = set(ids)
+        history = []
+        if "ui_review_history" in tables:
+            history = [tuple(r) for r in self.db.execute("""SELECT h.id,h.run_id,h.asset_id,h.applied,h.after_json
+                FROM ui_review_history h JOIN session_catalog s USING(run_id)
+                WHERE s.source_root=? OR s.raw_root=? ORDER BY h.id""", (root, root))]
+            keys.update(r[2] for r in history)
+        current, locks = [], []
+        if "ui_review_current" in tables:
+            current = [tuple(r) for r in self.db.execute("""SELECT asset_id,override_json FROM ui_review_current
+                WHERE asset_id IN (SELECT value FROM json_each(?)) ORDER BY asset_id""", (encode(sorted(keys)),))]
+        if "v3_verified_review_locks" in tables:
+            prefix = "" if job.settings.verify_images else "fast-v1:"
+            locks = [tuple(r) for r in self.db.execute("""SELECT asset_id,family_json,choice
+                FROM v3_verified_review_locks WHERE asset_id IN (SELECT value FROM json_each(?))
+                ORDER BY asset_id""", (encode([prefix + key for key in ids]),))]
+        return digest((runs, history, current, locks))
+
+    def commit(self, ticket, records, *, settings, ledger, cancel, elapsed_s=None):
+        """Publish only a complete, finalized ordinary run for the claimed inputs."""
+        row = self._current(ticket, "RUNNING")
+        job = self._inputs(row)
+        if (not row["manifest"] or settings.source_mode != job.settings.source_mode
+                or json.loads(SessionCatalog._encode_settings(settings, settings.source_mode))
+                != json.loads(row["snapshot"])["settings"]):
+            raise ValueError("QUEUE_INPUT_MISMATCH")
+        prepared = SessionCatalog._prepare_run(*job.roots, source_mode=job.settings.source_mode,
+                                               records=records, settings=job.settings)
+        job.verify(records, row["manifest"], cancel)
+        ids = [asset_id for _, asset_id, _ in prepared.photos]
+        with self._write():
+            latest = self._current(ticket, "RUNNING")
+            if (latest["manifest"] != row["manifest"] or latest["checksum"] != row["checksum"]
+                    or latest["snapshot"] != row["snapshot"] or cancel.is_cancelled()):
+                raise ValueError("QUEUE_STALE_ATTEMPT")
+            job.folder.check()
+            if self._ledger(job, ids) != ledger:
+                raise ValueError("QUEUE_LEDGER_CHANGED")
+            SessionCatalog._insert_run(self.db, prepared)
+            result = result_snapshot(prepared.entry, job.settings, elapsed_s=elapsed_s,
+                                     folder=Path(job.folder.path).name)
+            self._finish(latest, "DONE", entry=prepared.entry, result=result)
+        return prepared.entry
+
+    def _finish(self, row, state, *, entry=None, result=None, reason=None):
+        job, batch, stamp = row["job_id"], row["batch_id"], _now()
+        detail = None
+        if state != "WITHDRAWN":
+            spec = json.loads(row["snapshot"])
+            policy = spec["settings"]["decision_policy"]
+            detail = encode(dict(folder=Path(spec["root"]["path"]).name,
+                                 gu=policy["name"], version=policy["version"]))
+        rid = entry.run_id if entry else None
+        changed = self.db.execute("""UPDATE folder_jobs_v1 SET state=?,reason=?,finished=?,run_id=?,
+            snapshot=NULL,checksum=NULL,manifest=NULL,detail=?,hidden=?,
+            processed=coalesce(?,processed),total=coalesce(?,total)
+            WHERE job_id=? AND attempt=? AND state=? AND finished IS NULL""",
+            (state, reason, stamp, rid, detail, state == "WITHDRAWN",
+             entry.total if entry else None, entry.total if entry else None, job, row["attempt"], row["state"]))
+        if changed.rowcount != 1:
+            raise ValueError("QUEUE_STALE_ATTEMPT")
+        if state != "WITHDRAWN":
+            self._event("job:" + job, job, "analysis", "COMMITTED" if entry else state,
+                        stamp, rid, reason, result)
+        counts = dict(self.db.execute("""SELECT state,count(*) FROM folder_jobs_v1
+            WHERE batch_id=? GROUP BY state""", (batch,)))
+        if counts.keys() <= {"DONE", "FAILED", "CANCELLED", "WITHDRAWN"}:
+            summary = encode(counts)
+            self.db.execute("UPDATE folder_batches_v1 SET summary=? WHERE batch_id=?", (summary, batch))
+            if self.db.execute("SELECT started FROM folder_batches_v1 WHERE batch_id=?", (batch,)).fetchone()[0]:
+                self._event("batch:" + batch, batch, "queue", "SUMMARY", stamp, None, summary, None)
+
+    def _event(self, key, job, kind, status, stamp, rid, diagnostic, result):
+        event = dict(job_id=job, kind=kind, status=status, dest=None, run_id=rid,
+                     diagnostic=diagnostic, copied=0, created_utc=stamp, result=result)
+        self.db.execute("INSERT INTO folder_outbox_v1(event_key,payload) VALUES(?,?)", (key, encode(event)))
+
+    def deliver_next(self):
+        """DB only. The existing notification schema must already be installed."""
+        with self._write():
+            row = self.db.execute("""SELECT event_key,payload FROM folder_outbox_v1
+                WHERE delivered=0 AND payload IS NOT NULL ORDER BY rowid LIMIT 1""").fetchone()
+            if row is None:
+                return None
+            event = json.loads(row["payload"])
+            event["id"] = insert_notification(self.db, event)
+            self.db.execute("UPDATE folder_outbox_v1 SET delivered=1,payload=NULL WHERE event_key=?", (row[0],))
+            return event
