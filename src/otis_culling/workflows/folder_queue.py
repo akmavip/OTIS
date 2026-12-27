@@ -36,6 +36,14 @@ class Runtime:
         build = build_identity()["build_commit"]
         if build == "UNKNOWN" or not entries:
             raise ValueError("QUEUE_RUNTIME_REQUIRED")
+        # Hash-only reports omit providers. Reject a probed production
+        # adapter that no longer uses the approved CPU execution path.
+        for entry in entries:
+            provider = entry.get("provider")
+            expected = {"face": "CPU", "yunet": "OpenCV CPU", "pose": "MediaPipe CPU",
+                        "hand": "MediaPipe CPU", "pca": "NumPy CPU"}.get(entry["name"], "CPUExecutionProvider")
+            if provider and provider != expected:
+                raise ValueError("QUEUE_RUNTIME_REQUIRED")
         models = sorted((e["name"], e["path"], e["sha256"]) for e in entries)
         return cls(__version__, build, digest((configured_group_mode(), models)), "CPUExecutionProvider")
 

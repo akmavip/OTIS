@@ -1,5 +1,9 @@
 """Opt-in background FIFO. No Qt signals, gallery references or automatic startup."""
 from contextlib import contextmanager
+import errno
+from hashlib import sha256
+import json
+from multiprocessing import active_children
 import sqlite3
 from threading import Lock, Thread, current_thread, enumerate as threads
 from time import monotonic
@@ -16,6 +20,7 @@ from ..workflows.events import ActivePipelineClock
 from ..workflows.folder_queue import Runtime
 from ..workflows.folder_run import (TeardownError, analysis_slot, finalize_results, measure_folder,
                                     probe_hardware, restore_choices)
+from ..workflows.folder_scope import require_free
 from ..workflows.stream_analysis import analyze_stream, source_roots
 
 
@@ -28,24 +33,31 @@ def _children():
     return {(p.pid, p.create_time()) for p in psutil.Process().children(recursive=True)}
 
 
-def _pipeline_threads():
+def _pipeline_busy():
     prefixes = ("OTIS analysis dispatcher", "OTIS source enumeration", "OTIS lane spawn",
                 "OTIS-prep", "otis-cache-probe")
-    return [t for t in threads() if t.name.startswith(prefixes)]
+    # The face analyzer and GPU probe have no stable process name. They
+    # and the lane processes are daemon children of this application.
+    return (any(t.name.startswith(prefixes) for t in threads())
+            or any(p.daemon and p.is_alive() for p in active_children()))
 
 
 @contextmanager
 def _resources():
     # A timeout in pool.close or a dropped process reference is not proof
     # of teardown. An unaccounted-for child is a stop, never a kill target.
-    before = _children()
-    if _pipeline_threads():
+    try:
+        before = _children()
+        busy = _pipeline_busy()
+    except Exception as exc:
+        raise TeardownError("PIPELINE_UNVERIFIED") from exc
+    if busy:
         raise TeardownError("PIPELINE_ALREADY_ACTIVE")
     try:
         yield
     finally:
         try:
-            released = not _pipeline_threads() and not (_children() - before)
+            released = not _pipeline_busy() and not (_children() - before)
         except Exception as exc:
             raise TeardownError("TEARDOWN_UNVERIFIED") from exc
         if not released:
@@ -56,8 +68,9 @@ class _Attempt:
     cpu_fallback = False
     model_health_provider = None
 
-    def __init__(self, queue, ticket, token, job):
+    def __init__(self, queue, ticket, token, job, occupied):
         self.queue, self.ticket, self.cancel_token = queue, ticket, token
+        self.job, self.occupied = job, occupied
         self.source_roots = job.roots
         self.settings = job.worker_settings()
         self.checkpoint_path = fresh_cache_path(queue.owner.path.parent)
@@ -72,6 +85,7 @@ class _Attempt:
         self._streaming = False
         self._thread = current_thread()
         self._manifest = None
+        self._seen = set()
         self._codes = ()
 
     def should_cancel(self):
@@ -99,9 +113,20 @@ class _Attempt:
         if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO", "SCAN_CANCELLED"}.intersection(self._codes):
             raise ValueError("QUEUE_INCOMPLETE_SCAN")
         self._manifest = tuple(a.asset_id for a in assets)
+        self._seen.clear()
         if not self._manifest:
             raise ValueError("QUEUE_EMPTY_SOURCE")
         self._progress("VERIFY", 0, len(assets))
+
+    def _sample(self, sample):
+        if self._streaming and current_thread() is self._thread and self._manifest is None:
+            self._seen.add(sample[0])
+            self._progress("ANALYZING", len(self._seen))
+
+    def _grouping(self, *_):
+        # Group callbacks count scenes. The durable count is always photos.
+        if self._streaming and self._manifest is not None:
+            self._progress("GROUPING", len(self._manifest), len(self._manifest))
 
     def _analyze(self, analyzer, checkpoint):
         roots = source_roots(*self.source_roots, self.settings.source_mode)
@@ -114,7 +139,7 @@ class _Attempt:
                 roots, self.settings, face_analyzer=analyzer, checkpoint_store=checkpoint,
                 strategy=self.strategy, progress_clock=self.progress_clock, should_cancel=self.should_cancel,
                 on_manifest=self._scanned, on_progress=lambda i, n: self._progress("VERIFY", i, n),
-                on_phase=self._progress, on_group_progress=lambda i, n: self._progress("GROUPING", i, n))
+                on_sample=self._sample, on_phase=self._grouping, on_group_progress=self._grouping)
         finally:
             self._streaming = False
         self._check()
@@ -129,8 +154,11 @@ class _Attempt:
             raise QueueBlocked("QUEUE_RUNTIME_CHANGED")
 
     def run(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.touch(exist_ok=False)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.touch(exist_ok=False)
+        except OSError as exc:
+            raise QueueBlocked("QUEUE_TRACE_UNAVAILABLE") from exc
         t = self.ticket
         trace = (RunTraceV3(self.trace_id, t.attempt, self.path, selector_version=self.selector)
                  if self.selector in (3, 4) else None)
@@ -138,9 +166,12 @@ class _Attempt:
               timing.scoped_fields(job_id=t.job_id, attempt=t.attempt, trace_id=self.trace_id, generation=t.attempt)):
             timing.mark("ANALYSIS_START", workflow=3, source_mode=self.settings.source_mode,
                         selector_version=self.selector, verify_images=self.settings.verify_images,
+                        policy_sha256=sha256(json.dumps(self.settings.decision_policy, sort_keys=True,
+                                                        separators=(",", ":")).encode()).hexdigest(),
                         performance_auto=bool(self.strategy and self.strategy.auto), force_cold=False,
                         resume_cached=False, cpu_fallback=False, fresh=False, **timing.build_identity())
             measured = False
+            problem = None
             try:
                 self._check()
                 if trace:
@@ -150,8 +181,11 @@ class _Attempt:
                     rows = measure_folder(self, self._analyze, check_identity=self._identity)
                 self._check()
                 measured = rows is not None
+            except Exception as exc:
+                problem = type(exc).__name__
+                raise
             finally:
-                timing.mark("ANALYSIS_END", cancelled=self.should_cancel(), success=measured)
+                timing.mark("ANALYSIS_END", cancelled=self.should_cancel(), success=measured, problem=problem)
                 if trace:
                     trace.resource_sample("END")
                     trace.summary()
@@ -169,6 +203,7 @@ class _Attempt:
             self._check()
             rows = finalize_results(rows, self.settings)
             self._check()
+            require_free([self.job.folder], self.occupied())
             self.queue.progress(t, "SAVING", len(rows), len(rows))
             entry = self.queue.commit(t, rows, settings=self.settings, ledger=ledger, cancel=self.cancel_token,
                                       elapsed_s=int(self.progress_clock.now()) if t.attempt == 1 else None)
@@ -257,15 +292,15 @@ class FolderQueueController:
             job = queue.inputs(ticket)
             if self.owner.path.is_relative_to(job.folder.path):
                 raise QueueBlocked("QUEUE_CATALOG_INSIDE_SOURCE")
-            _Attempt(queue, ticket, token, job).run()
+            _Attempt(queue, ticket, token, job, self.occupied).run()
         except (TeardownError, QueueBlocked, sqlite3.Error):
             raise
         except (ValueError, OSError, RuntimeError, FingerprintCancelled) as exc:
             code = str(exc).partition(":")[0]
             if code in {"MODEL_HEALTH_BLOCKED", "QUEUE_RUNTIME_REQUIRED", "QUEUE_INCOMPATIBLE_SNAPSHOT"}:
                 raise QueueBlocked(code) from exc
-            if isinstance(exc, FileExistsError):
-                raise QueueBlocked("QUEUE_TRACE_COLLISION") from exc
+            if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                raise QueueBlocked("QUEUE_DISK_FULL") from exc
             problem = code if code in {
                 "QUEUE_INCOMPLETE_SCAN", "QUEUE_EMPTY_SOURCE", "QUEUE_NO_READABLE_PHOTOS",
                 "QUEUE_INVALID_FAMILY", "QUEUE_SOURCE_CHANGED", "QUEUE_LEDGER_CHANGED",

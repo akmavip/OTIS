@@ -342,7 +342,7 @@ def test_fifo_isolation(tmp_path, monkeypatch):
 
 def _fifo(tmp_path, monkeypatch):
     import json
-    from threading import Lock
+    from threading import Event, Lock
     from PIL import Image
     from otis_culling.desktop import folder_queue_controller as fifo
     from otis_culling.diagnostics import timing
@@ -363,7 +363,7 @@ def _fifo(tmp_path, monkeypatch):
     monkeypatch.setattr(timing, "build_identity", lambda: {"build_commit": "qa"})
     model = dict(name="test", path="fixture", sha256="b"*64, required=False, status="OK")
     runtime = Runtime.from_health([model])
-    names = ["withdraw", "scan", "verify", "group", "finalize", "prepublish", "postpublish",
+    names = ["withdraw", "scan", "verify", "group", "finalize", "prepublish", "postpublish", "save",
              "empty", "io", "model", "unreadable", "A", "B"]
     roots = {name: tmp_path / "albums" / name for name in names}
     snapshots = {}
@@ -380,6 +380,7 @@ def _fifo(tmp_path, monkeypatch):
         settings.decision_policy["name"] = "changed after enqueue"
 
     active, closed, measured, published, late = [], [], [], [], []
+    scan_entered, cancelled = Event(), Event()
     foreground = catalog.record_run(roots["withdraw"], None, source_mode=base.source_mode,
                                     records=_measurements(roots["withdraw"]), settings=base)
     before = [tuple(r) for r in db.execute("SELECT * FROM run_photo_snapshots ORDER BY asset_id")]
@@ -412,13 +413,16 @@ def _fifo(tmp_path, monkeypatch):
         if name == "A" and asset.path.name == "0.jpg":
             # Restored choice must come from this job's ledger, never cache.
             row.decision.override = True
+        if kw.get("on_sample"):
+            kw["on_sample"]((asset.asset_id, 0, 1, "reject", "INFERENCE"))
         return row
 
     def stream(roots, settings, **kw):
-        assert not any(kw.get(k) for k in ("on_live_groups", "on_photo", "on_sample"))
+        assert not any(kw.get(k) for k in ("on_live_groups", "on_photo"))
         name = active[0]
         if name == "scan":
-            cancel_active()
+            scan_entered.set()
+            assert cancelled.wait(5) and kw["should_cancel"]()
         if name == "io":
             kw["on_manifest"]([], ["SOURCE_SCAN_IO:OSError"])
         if name == "model":
@@ -466,6 +470,22 @@ def _fifo(tmp_path, monkeypatch):
     monkeypatch.setattr(stream_analysis, "finalize_groups", group)
     monkeypatch.setattr(fifo, "finalize_results", finalize)
     monkeypatch.setattr(fifo, "analyze_stream", stream)
+    from otis_culling.storage.folder_queue import FolderQueue
+    progress_write = FolderQueue.progress
+    mark_committed = timing.mark_committed
+
+    def progress(queue, ticket, phase, *args):
+        progress_write(queue, ticket, phase, *args)
+        if phase == "SAVING" and ticket.job_id == jobs[names.index("save")].job_id:
+            cancel_active()
+
+    def mark(*args, **kwargs):
+        if kwargs["settings"].decision_policy["name"] == "A":
+            cancel_active()  # durable commit has already won, only hide
+        mark_committed(*args, **kwargs)
+
+    monkeypatch.setattr(FolderQueue, "progress", progress)
+    monkeypatch.setattr(timing, "mark_committed", mark)
     try:
         with own_queue(db_path, runtime) as owner, owner.connect() as q:
             jobs = q.enqueue("test", snapshots.values())
@@ -481,15 +501,19 @@ def _fifo(tmp_path, monkeypatch):
             assert not measured and q.next_ticket() == jobs[1]
             occupied.clear()
             thread = controller.start()
+            assert scan_entered.wait(5)
+            controller.cancel(q.tickets("test")[1])
+            cancelled.set()
             thread.join(20)
             assert not thread.is_alive()
             state = [(name, q.job(j.job_id)["state"], q.job(j.job_id)["reason"]) for name,j in zip(names,jobs)]
             assert controller.blocker is None, (controller.blocker, state)
             assert measured == closed == names[1:] and not active and not fifo.analysis_slot.locked()
-            assert [s for _,s,_ in state] == ["WITHDRAWN"] + ["CANCELLED"]*6 + ["FAILED"]*4 + ["DONE"]*2, state
-            assert [r for _,_,r in state[7:11]] == ["QUEUE_EMPTY_SOURCE", "QUEUE_INCOMPLETE_SCAN",
+            assert [s for _,s,_ in state] == ["WITHDRAWN"] + ["CANCELLED"]*7 + ["FAILED"]*4 + ["DONE"]*2, state
+            assert [r for _,_,r in state[8:12]] == ["QUEUE_EMPTY_SOURCE", "QUEUE_INCOMPLETE_SCAN",
                                                    "MODEL_RUNTIME_FAILED", "QUEUE_NO_READABLE_PHOTOS"]
-            assert published == ["finalize", "postpublish", "A", "B"]
+            assert published == ["finalize", "postpublish", "save", "A", "B"]
+            assert q.job(jobs[-2].job_id)["hidden"]
             assert not q.reservations() and len(catalog.list_runs()) == 3
             assert before == [tuple(r) for r in db.execute(
                 "SELECT * FROM run_photo_snapshots WHERE run_id=? ORDER BY asset_id", (foreground.run_id,))]
@@ -512,5 +536,40 @@ def _fifo(tmp_path, monkeypatch):
                 assert committed == ([rid] if rid else [])
                 linked.add(start["job_id"])
             assert linked == {j.job_id for j in jobs[1:]}
+        # Each fault owns a different temporary DB and isolated slot. A
+        # quarantined slot is never released by the application on timeout.
+        for fault in ("provider", "postflight", "dispatcher", "child", "close"):
+            fault_path = tmp_path / ("fault-" + fault) / "sessions-v3.db"
+            SessionCatalog(fault_path).close()
+            with (monkeypatch.context() as patch, own_queue(fault_path, runtime) as owner,
+                  owner.connect() as q):
+                patch.setattr(fifo, "analysis_slot", Lock())
+                first, next_job = q.enqueue("fault", [snapshots["A"], snapshots["B"]])
+                q.start("fault")
+                if fault == "provider":
+                    patch.setattr(health, "worker_health_provider", lambda *a, **kw: [dict(model, provider="other")])
+                elif fault == "postflight":
+                    patch.setattr(health, "check_model_health", lambda *a, **kw: [dict(model, sha256="c"*64)])
+                elif fault == "dispatcher":
+                    busy = iter([False, True])
+                    patch.setattr(fifo, "_pipeline_busy", lambda: next(busy))
+                elif fault == "child":
+                    children = iter([{(100, 12.)}, {(100, 13.)}])
+                    patch.setattr(fifo, "_children", lambda: next(children))
+                else:
+                    def bad_close():
+                        close()
+                        raise RuntimeError("teardown failed")
+                    patch.setattr(isolated_face, "IsolatedFaceAnalyzer",
+                                  lambda *a, **kw: SimpleNamespace(close=bad_close))
+                controller = fifo.FolderQueueController(owner, occupied=lambda: ())
+                controller.drain()
+                assert owner.blocked and not active
+                expected = {"provider": "QUEUE_RUNTIME_REQUIRED", "postflight": "QUEUE_RUNTIME_CHANGED"}
+                assert controller.blocker == expected.get(fault, "TEARDOWN_UNVERIFIED"), fault
+                assert fifo.analysis_slot.locked() == (fault not in expected)
+                assert q.job(first.job_id)["state"] == "RUNNING" and q.job(next_job.job_id)["attempt"] == 0
+                assert not q.db.execute("SELECT 1 FROM session_catalog").fetchone()
+                assert not q.db.execute("SELECT 1 FROM folder_outbox_v1").fetchone()
     finally:
         catalog.close()

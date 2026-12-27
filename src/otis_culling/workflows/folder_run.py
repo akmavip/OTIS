@@ -164,6 +164,10 @@ def measure_folder(worker, analyze, *, check_identity=None):
                 if current_signature != raw_signature:
                     worker.runtime_model_problems.append({"reason": "RAW_MEASUREMENT_IDENTITY_CHANGED"})
         if worker.runtime_model_problems and not worker.should_cancel():
+            if check_identity is not None and any(
+                    p.get("reason") in {"RAW_MEASUREMENT_IDENTITY_CHANGED", "MODEL_IDENTITY_CHANGED"}
+                    for p in worker.runtime_model_problems):
+                raise RuntimeError("MODEL_HEALTH_BLOCKED")
             raise RuntimeError("MODEL_RUNTIME_FAILED:" + json.dumps(worker.runtime_model_problems[:20], ensure_ascii=False))
         if not worker.should_cancel():
             from ..diagnostics import timing
