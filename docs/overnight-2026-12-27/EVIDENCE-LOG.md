@@ -182,3 +182,9 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 
 - [Báo cáo](CHECKPOINT-0800.md) · [67 ảnh thay đổi]([private-table-removed]). Trước báo cáo c1377a2 sạch. Đọc lại riêng A1/PO, khớp 576 fingerprint, kiểm 21 trường, 62 đổi nhóm (17 mẫu khóa) và 5 chỉ đổi lý do/ngữ cảnh. Đối chiếu nhánh luật cho từng ca mơ hồ, hash hai EXE và DONE_SHOWN chín lượt. CSV SHA-256 bd8686d043efe7336c078f3fb419887351d1bebf5b0369625894ee3f320562a9. PO 508,172 giây, 172/240/68/96, 17/26 bàn. J1R 1.489,843 giây, 506/150/80/953.
 - Theo chỉ đạo checkpoint mới, tiếp tục QC. PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. Tiếp theo kiểm giới hạn non-Qt trên fixture lọc lại và preview số lượng, chú ý cache, kết quả cũ và sai quyết định sau áp dụng. Chỉ đọc mã và test, ghi log cách ly và tài liệu. Muse giữ phần chẩn đoán phiên chủ. Chưa sửa sản phẩm, chưa chạy lại album hoặc mô phỏng thêm trần.
+
+## 2026-12-27 07:52 +07 — QC sau e6d3576
+
+- [Mục 7 báo cáo](CHECKPOINT-0800.md). Python -B -m pytest -q -p no:cacheprovider, node chọn trong test_budget_preview, test_quantity_preview và test_v10_refilter_previews qua 11/11, test_verified_apply qua 5/5. Timeout từng lệnh 90 giây, exit 0. Biên nhận giữ cả lệnh và selector trong build/overnight-20261227/checkpoint-0800-logic/receipt.json và apply/receipt.json. SHA-256 lần lượt 4b48f4a6e5b00ad549af7b93a1b62744fb083220e11197146798fe7cc88e6b49 và [private-digest].
+- Cùng thư mục, fit-parity/check.py chỉ dựng lại phần trước fit từ snapshot cách ly, timeout 90 giây, exit 0. fit-parity/receipt.json SHA-256 [private-digest]. Generation đúng cho 0 diff trên PO và J1R, generation sai bị từ chối. Chưa đo lọc lại GUI. Không suy diễn TEST1 từ Gu mặc định.
+- Đối chiếu lại trace J1R trong khoảng hai lần đọc 99%. Hợp khoảng SFace 79,986/105,346 giây, đối chứng bằng timestamp dòng trace 79,751/105,305. Chuyển bằng chứng cho Muse, giữ xác minh nguồn. CODE_UNCHANGED · NO_BUILD · GUI_PENDING_OWNER.

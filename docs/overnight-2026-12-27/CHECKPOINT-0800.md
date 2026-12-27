@@ -74,3 +74,26 @@ Hai mẫu progress cách nhau 105 giây (07:37:10 và 07:38:55) cùng hiện 334
 1. QC phạm vi lọc lại và xem trước số lượng. Chủ ghi nhận v9 TEST1 trên 576 mất 15 phút 15 giây, v6 mất 2 phút 10 giây, v8 trên 1.689 mất 9 phút 02 giây. Đây là dữ liệu trước overnight. Muse phụ trách chẩn đoán. Codex kiểm thử tập trung theo phạm vi đã giao. Đo cùng phiên, cache, Gu trên từng bộ khi vào phase đó. Không suy từ fresh ra tốc độ lọc lại.
 2. Giữ mở 68 Duyệt RAW (34 mắt, 20 mờ, 5 kép, 7 bàn, 2 mép). [Mô phỏng cũ]([private-table-removed]) ở 10% còn 57, chuyển 11 sang Dự phòng, thêm 5 cảnh thiếu cả Đạt và Duyệt theo thứ tự có nhãn QC. Chủ tính Dự phòng trong tập ảnh đạt. Tạm hoãn thử thêm và chưa áp trần.
 3. Chín lượt bàn A558/A560/A561/A562/A564/A565/A569/A571/A575 chỉ có Duyệt. Không tính vào 17/26, không ép nâng để đạt 24. Còn rủi ro mất biến thể và biểu cảm ở 102 đại diện JPG Dự phòng. Giữ riêng dữ liệu ảnh cho QC tại máy.
+
+## 7. Kiểm tra tiếp sau khi push báo cáo lần đầu
+
+### Xem trước số lượng với dữ liệu có sẵn
+
+Đã kiểm đường `PreviewBudget.try_fit` trên hai snapshot cách ly. Khi cung cấp dữ liệu trước bước phân bổ, **0/576 và 0/1.689 ảnh đổi kết quả** so với lần fresh tương ứng. Khi đưa generation 2 thay cho 1, cả hai trả session_changed, không dùng lại dữ liệu sai phiên.
+
+- Tại `e6d3576`, mở snapshot chỉ đọc, dùng detached để tách phần sẽ sửa trong bộ nhớ. Hoàn tác riêng các marker RANGE/OVER (195 trên PO, 73 trên J1R) và bỏ marker CLEAR_GROUP thêm sau fit của A572. Đưa 411 và 656 ứng viên tương ứng vào capture, bind với bản gốc. Chạy cùng Gu và mục tiêu 25–30%, dùng SourceFamilyScope và kiểm metadata thật, không đọc lại điểm ảnh. Cả hai trả fit_only. Khóa session_key của đầu vào không đổi.
+- Đối chiếu theo asset_id gồm hành động/lý do suy ra và lưu, marker budget đầy đủ, group, đại diện burst và delivery, override và merge. Dựng lại đầu vào trong bộ nhớ chỉ kiểm được tính tương đương của bước fit. Chưa biết GUI chủ có tạo được dữ liệu đó, cache có hit khi mở lại hay TEST1 đi theo đường nào. Chưa đo thời gian lọc lại từ bấm tới kết quả.
+- 11 ca non-Qt qua trong 4,29 giây, gồm dùng lại dữ liệu v8/v9, đổi tập ứng viên, nguồn thay đổi, thiếu preview và đối chiếu lựa chọn fresh với replay. Thêm 5 ca Apply qua trong 1,10 giây trên fixture riêng, gồm thay nội dung dù giữ kích thước/mtime, tệp đi kèm, hết hạn, hủy, khóa tệp Windows và bảo vệ quyết định tay. Xem [biên nhận](EVIDENCE-LOG.md).
+
+### Khoảng chờ 99% của J1R
+
+Trong **105,346 giây giữa hai mẫu progress**, bốn nhóm lệnh có gắn thời gian của SFace phủ khoảng **79,986 giây (75,93%)**. Riêng đọc và giải mã preview phủ khoảng 52,065 giây. Đây là hai mẫu của cùng lượt J1R. Chưa xác định thời điểm bắt đầu và kết thúc toàn bộ trạng thái 99%.
+
+| Sự kiện | Lần toàn FINALIZE | Trung vị mỗi lần, ms | P95, ms | Giây trong cửa sổ đo, xấp xỉ |
+|---|---:|---:|---:|---:|
+| SHOOT_SFACE_SOURCE_VERIFY | 638 | 9,509 | 11,821 | 4,682 |
+| SHOOT_SFACE_PREVIEW_DECODE | 319 | 217,946 | 241,909 | 52,065 |
+| SHOOT_SFACE_FULL_JPEG | 149 | 117,931 | 136,815 | 13,964 |
+| SFACE_VECTOR | 1.420 | 10,619 | 13,129 | 9,572 |
+
+Đọc lại trace J1R, cùng trace_id và generation, không chạy lại album. Với mỗi sự kiện có elapsed_ms từ timing.measure_call, ước lượng khoảng từ `t − elapsed_ms/1000` tới `t`. Cắt theo hai mẫu lúc 07:37:10,471 và 07:38:55,817 +07 rồi lấy hợp khoảng để tránh cộng chồng. Kiểm chéo theo timestamp hai dòng 93.917 và 99.144 lấy sau khi đọc progress cho 79,751/105,305 giây (75,73%). Trên toàn FINALIZE, hợp bốn nhóm khoảng 103,413/241,663 giây (42,79%), tương đương 6,94% thời gian bấm tới kết quả. Ghi log có độ trễ, các hàm có thể chạy đồng thời và số lần gọi không đồng nghĩa số ảnh khác nhau. Không suy ra có thể giảm từng ấy giây hoặc bỏ kiểm tra nguồn. Đây là dữ liệu fresh JPG để Muse đối chiếu riêng với báo cáo lọc lại.
