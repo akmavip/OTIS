@@ -72,8 +72,9 @@ class QuantityPreview:
             path = str(row.asset.path)
             image = self.images[row.asset.asset_id][1]
             fp = getattr(row, "source_fingerprints", {}).get(path)
-            if image and fp and member_key(fp):
-                new.published_images[row.asset.asset_id] = (path, member_key(fp), image)
+            key = member_key(fp) if image and fp else None
+            if key:
+                new.published_images[row.asset.asset_id] = (path, key, image)
                 new.bytes += len(image)
         return new
 

@@ -1,7 +1,6 @@
 """Small isolated V gates. Never open a user catalog or run Qt."""
 import hashlib
 import os
-from pathlib import Path
 
 import pytest
 

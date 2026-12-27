@@ -52,7 +52,7 @@ def stage_key(settings, stage):
         # there: only a validated run snapshot can equate different profiles.
         budget = policy.get("keep_budget", {})
         shoot = policy.get("shoot_options", {})
-        if stage == "fit" and (not budget.get("enabled") or budget.get("version") not in (8, 9)):
+        if stage in ("fit", "budget") and (not budget.get("enabled") or budget.get("version") not in (8, 9)):
             return None
         if stage in ("quantity", "vectors"):
             if policy.get("delivery_selector_version") != 4 or not shoot.get("enabled"):
@@ -63,8 +63,6 @@ def stage_key(settings, stage):
                 for key in GROUP:
                     budget.pop(key, None)
         if stage == "budget":
-            if not budget.get("enabled") or budget.get("version") not in (8, 9):
-                return None
             for key in GROUP:
                 if key != "enabled":
                     budget.pop(key, None)

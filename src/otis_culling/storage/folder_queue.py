@@ -196,10 +196,15 @@ class FolderQueue:
             ORDER BY b.rowid,j.position LIMIT 1""").fetchone()
         return Ticket(*row, self.owner.epoch) if row else None
 
-    def _current(self, ticket, *states):
+    def _ticket_row(self, ticket):
         row = self.job(ticket.job_id)
-        if (ticket.owner != self.owner.epoch or row["attempt"] != ticket.attempt
-                or row["state"] not in states):
+        if ticket.owner != self.owner.epoch or row["attempt"] != ticket.attempt:
+            raise ValueError("QUEUE_STALE_ATTEMPT")
+        return row
+
+    def _current(self, ticket, *states):
+        row = self._ticket_row(ticket)
+        if row["state"] not in states:
             raise ValueError("QUEUE_STALE_ATTEMPT")
         return row
 
@@ -350,8 +355,7 @@ class FolderQueue:
 
     def cancel(self, ticket, *, intent=None):
         with self._write():
-            row = self.job(ticket.job_id)
-            self._current(ticket, row["state"])
+            row = self._ticket_row(ticket)
             if intent is not None and intent != (row["state"], card_action(row["state"])):
                 raise ValueError("QUEUE_STALE_ACTION")
             if row["finished"]:
@@ -461,7 +465,8 @@ class FolderQueue:
         if state != "WITHDRAWN":
             spec = json.loads(row["snapshot"])
             policy = spec["settings"]["decision_policy"]
-            detail = encode(dict(json.loads(row["detail"] or "{}"), folder=Path(spec["root"]["path"]).name,
+            folder = Path(spec["root"]["path"]).name
+            detail = encode(dict(json.loads(row["detail"] or "{}"), folder=folder,
                                  gu=policy["name"], version=policy["version"],
                                  mode=spec["settings"]["source_mode"], verify=spec["settings"]["verify_images"]))
         rid = entry.run_id if entry else None
@@ -474,8 +479,8 @@ class FolderQueue:
         if changed.rowcount != 1:
             raise ValueError("QUEUE_STALE_ATTEMPT")
         if state != "WITHDRAWN":
-            diagnostic = None if entry else encode(dict(folder=Path(spec["root"]["path"]).name,
-                                                         reason=reason, processed=row["processed"], total=row["total"]))
+            diagnostic = None if entry else encode(dict(
+                folder=folder, reason=reason, processed=row["processed"], total=row["total"]))
             self._event("job:" + job, job, "analysis", "COMMITTED" if entry else state,
                         stamp, rid, diagnostic, result)
         counts = dict(self.db.execute("""SELECT state,count(*) FROM folder_jobs_v1

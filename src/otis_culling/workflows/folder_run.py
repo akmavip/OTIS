@@ -170,7 +170,6 @@ def measure_folder(worker, analyze, *, check_identity=None):
                 raise RuntimeError("MODEL_HEALTH_BLOCKED")
             raise RuntimeError("MODEL_RUNTIME_FAILED:" + json.dumps(worker.runtime_model_problems[:20], ensure_ascii=False))
         if not worker.should_cancel():
-            from ..diagnostics import timing
             if raw_signature is not None:
                 from copy import deepcopy
 
