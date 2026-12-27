@@ -226,7 +226,12 @@ class ReclassificationWorker(QThread):
             pose_was_measured = variant.get("status") == "MEASURED" or bool(variant.get("people"))
             unsigned_pose = (record.workflow_version == 3 and pose_was_measured
                              and SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence)
-            if (not self.contexts[record.asset.asset_id].matches(record) or unsigned_pose
+            context = self.contexts[record.asset.asset_id]
+            if not context.source_valid:
+                self.evidence_unavailable = True
+                raise ValueError("Không thể xác minh ảnh nguồn hoặc tệp đi kèm. "
+                                 "Kiểm tra quyền đọc và xem tệp có bị thay đổi không.")
+            if (not context.matches(record) or unsigned_pose
                     or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
                 self.evidence_unavailable = True
                 raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")

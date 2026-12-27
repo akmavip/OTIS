@@ -1,6 +1,8 @@
 """Read-only validation of the source and model inputs behind saved metrics."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,6 +133,34 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
     return True, png
 
 
+def _verified_sources(records, source_proof, should_cancel):
+    """Keep proofs on the caller and bound RAW reads to one pair at a time."""
+    def check_cancel():
+        if should_cancel is not None and should_cancel():
+            raise FingerprintCancelled()
+
+    if (source_proof is not None or len(records) < 2
+            or not all(record.asset.media_type == "RAW" for record in records)):
+        for record in records:
+            check_cancel()
+            valid = (source_proof.covers(record) if source_proof is not None
+                     else source_matches_saved(record, should_cancel=should_cancel))
+            yield record, valid
+        return
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="raw-verify") as pool:
+        for start in range(0, len(records), 2):
+            check_cancel()
+            pair = records[start:start + 2]
+            # Each task needs its own Context, sharing this run's locked perf counters.
+            jobs = [pool.submit(copy_context().run, source_matches_saved, record,
+                                should_cancel=should_cancel) for record in pair]
+            for record, job in zip(pair, jobs):
+                valid = job.result()
+                check_cancel()
+                yield record, valid
+
+
 def build_reclassification_contexts(
     records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
     source_proof=None,
@@ -170,17 +200,14 @@ def build_reclassification_contexts(
         from ..models.face_parsing import model_fingerprint
         parser_digest = model_fingerprint()
     contexts = {}
-    for record in records:
-        if should_cancel is not None and should_cancel():
-            raise FingerprintCancelled()
+    for record, source_valid in _verified_sources(records, source_proof, should_cancel):
         mask = body_mask(record)
         mask_matches = (mask is None or (isinstance(mask, dict) and parser_digest is not None
                                          and type(mask.get("version")) is int
                                          and mask["version"] == BODY_EDGE_MASK_VERSION
                                          and mask.get("model_sha256") == parser_digest))
         contexts[record.asset.asset_id] = EvidenceContext(
-            source_valid=(source_proof.covers(record) if source_proof is not None
-                          else source_matches_saved(record, should_cancel=should_cancel)),
+            source_valid=source_valid,
             measurement_valid=(SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence
                                or measurement_signature is not None and
                                measurement_signature == record.quality_evidence[SAVED_MEASUREMENT_SIGNATURE]),
