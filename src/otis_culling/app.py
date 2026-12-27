@@ -1657,16 +1657,12 @@ class MainWindow(QMainWindow):
             run_settings = replace(run_settings, workflow_version=self.launch_workflow_version)
             if not retry_current:
                 preferences = self.session_store.load_settings()
-                run_settings = replace(run_settings, learn_preferences=preferences.learn_preferences,
-                                       destination_root=preferences.destination_root)
-                run_settings = self.profiles.configure_run(run_settings)
-                if fresh_token:
-                    run_settings = replace(run_settings,learn_preferences=False,studio_pitch_deg=None)
-                run_settings = self.session_catalog.preferences.studio.for_new_analysis(run_settings)
-                if not resume_cached:
-                    from .otis_profiles import enable_raw_quality_revision
-
-                    run_settings = enable_raw_quality_revision(run_settings)
+                from .workflows.folder_run import prepare_settings
+                run_settings = prepare_settings(
+                    run_settings, preferences, configure=self.profiles.configure_run,
+                    studio=self.session_catalog.preferences.studio.for_new_analysis,
+                    fresh=bool(fresh_token), resume_cached=resume_cached,
+                )
             self.settings = run_settings
             self.profiles.set_running_policy(run_settings)
             self.model.replace([], reset_filters=True)
@@ -2012,17 +2008,9 @@ class MainWindow(QMainWindow):
         self._render_live_updates(force=True)
         self.phase_label.repaint()
         from .storage.review_locks import restore_scan_choice
-        for item in results:
-            existing = self.model.find(item.asset.asset_id)
-            if not item.thumbnail_png and existing is not None:
-                item.thumbnail_png = existing.thumbnail_png
-            saved = restore_scan_choice(self, item, final=True)
-            if saved is not None:
-                item.decision.set_manual(saved, restored=(
-                    existing is None or existing.decision.override is not saved or existing.decision.restored_override
-                ))
-            if existing is not None and saved == existing.decision.override:
-                item.decision.revision = max(item.decision.revision, existing.decision.revision)
+        from .workflows.folder_run import finalize_results, mark_fresh_results, restore_choices
+        restore_choices(results, choice=lambda item: restore_scan_choice(self, item, final=True),
+                        lookup=self.model.find)
         if self.settings.workflow_version >= 3 and not results:
             self.live_progress.phase(RunPhase.FAILED)
             self._show_progress()
@@ -2039,25 +2027,13 @@ class MainWindow(QMainWindow):
                 if self.settings.source_mode == "RAW_ONLY" else "Không tìm thấy ảnh trong nguồn đã chọn. Có thể thử lại."
             )
             return
-        from .culling.scenes import resolve_manual_choices
         roots = getattr(self._analysis_worker, "source_roots", None)
         source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
         run_settings = getattr(self._analysis_worker, "settings", self.settings)
         fresh_token = getattr(self._analysis_worker,"fresh_cache_token",None)
-        if fresh_token:
-            for item in results:
-                item.quality_evidence["fresh_cache_token_v9"] = fresh_token
+        mark_fresh_results(results, fresh_token)
         try:
-            from .culling.merge_review import stage_review_plans
-            locked = {r.asset.asset_id for r in results if r.decision.override is not None}
-            updated, _ = stage_review_plans(results, [], locked, run_settings)
-            if updated:
-                by_id = {r.asset.asset_id: r for r in updated}
-                results = [by_id.get(r.asset.asset_id, r) for r in results]
-            resolve_manual_choices(results)
-            if any(r.quality_evidence.get("delivery_v9",{}).get("selector_version") in (2,3,4) for r in results):
-                from .culling.delivery_context import reconcile_delivery
-                reconcile_delivery(results)
+            results = finalize_results(results, run_settings)
             if source_root is None and raw_root is None:
                 raise ValueError("MISSING_SOURCE_SCOPE")
             entry = self.session_catalog.record_run(

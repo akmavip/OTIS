@@ -1,4 +1,4 @@
-# Lọc nhiều thư mục · 28/12/2026 · Phase 0B · WAIT_MUSE_QC
+# Lọc nhiều thư mục · 28/12/2026 · P1 · WAIT_MUSE_QC
 
 [Hợp đồng v1.1](../engineering-contract/00-START-HERE.md) · 01/02/03/06/07 · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · **NO_BUILD**
 [Kiểm kê 70 mục](00-OUTPUT-INVENTORY.md) · [Bản đồ tác động](01-SOURCE-IMPACT-MAP.md) · [QA duy nhất](QA-MANIFEST.md) · [Checkpoint và bằng chứng G0](PROGRESS.md)
@@ -9,21 +9,26 @@
 - Thẻ góc phải dưới cho xem tiến độ, rút bộ chờ, xác nhận hủy bộ chạy, thu gọn và xem lý do chờ khi nhường việc nặng.
 - Vẫn duyệt bộ khác. Bộ đang chờ hoặc chạy chỉ xem. Việc nặng anh yêu cầu được ưu tiên sau khi worker nền nhả tài nguyên.
 - Rủi ro lớn nhất là ghi nhầm phiên, bỏ sót khóa tay hoặc chạy lại bộ đã lưu sau sự cố. Mỗi lần ghi phải kiểm đúng bộ, đúng lượt, đúng nguồn.
-- Không đổi thuật toán, model, ngưỡng, SHA-256 nguồn, UI ngoài phạm vi duyệt, bộ cài hay dữ liệu cũ. Phase 0B chỉ có tài liệu, chờ Muse duyệt kiểm kê và cấp GO mới.
+- Không đổi thuật toán, model, ngưỡng, SHA-256 nguồn, UI ngoài phạm vi duyệt, bộ cài hay dữ liệu cũ. P1 chỉ tách tính toán lượt đơn, chưa bật hàng đợi.
 - Ước tính ban đầu 9–14 giờ làm source và kiểm tra tập trung sau GO, cần ước lượng lại P2–P5 sau khi QC các đường ghi bổ sung. Chưa gồm gián đoạn quota, build hay nghiệm thu GUI và ảnh thật của anh.
 - Đề xuất chia từng mốc có thể dừng an toàn. Chỉ bật trọn tính năng khi đủ bảo vệ, không coi bản đang làm dở là bản nghiệm thu.
 
 ## Quyết định sau QC vòng 2 và Phase 0B
 
-Chỉ thị Phase 0B mới hơn thay lệnh bắt đầu P1. **Chưa GO code**. Giữ quyết định nhường an toàn rồi quét lại, cho phép lùi tiến độ có giải thích, mở lại hỏi Tiếp tục/Hủy, nguồn đổi báo lỗi và thêm lại, NO_BUILD. Bỏ Pause toàn hàng theo điều chỉnh rõ của Muse, giữ nút tạm dừng lượt đơn. Menu và hướng panel đã được chấp nhận về phạm vi. Metadata hủy và tổng kết không được tạo run. Chủ nghiệm thu toàn bộ GUI.
+Muse đã duyệt Phase 0B tại ddf8847 và cấp GO riêng P1, commit và push nhánh dev private rồi dừng. Giữ quyết định nhường an toàn rồi quét lại, cho phép lùi tiến độ có giải thích, mở lại hỏi Tiếp tục/Hủy, nguồn đổi báo lỗi và thêm lại, NO_BUILD. Bỏ Pause toàn hàng theo điều chỉnh rõ của Muse, giữ nút tạm dừng lượt đơn. Menu và hướng panel đã được chấp nhận về phạm vi. Metadata hủy và tổng kết không được tạo run. Chủ nghiệm thu toàn bộ GUI.
 
-**Câu hỏi chặn theo mốc** · Không có câu hỏi bổ sung cho chủ trước khi đọc kiểm kê. Các mặc định sau là đề xuất để Muse chốt, không tự thực thi nếu chưa trả lời.
+**Ba quyết định đã duyệt** · Muse xác nhận cả ba đề xuất dưới đây.
 
-1. Trước P1, chuẩn so có phải nút Phân tích trên nguồn mới, workflow 3, một root mỗi J không? Đề xuất có, giữ khóa tay hợp lệ. Phân tích mới, Lọc lại, Thử/Áp/Lưu và cặp hai root chỉ là đường đối chứng trực tiếp. Không tự thay đổi mode của luồng cũ. Cần GO mới cho P1 ngay cả khi không còn vướng nghiệp vụ.
+1. Trước P1, chuẩn so có phải nút Phân tích trên nguồn mới, workflow 3, một root mỗi J không? Đề xuất có, giữ khóa tay hợp lệ. Phân tích mới, Lọc lại, Thử/Áp/Lưu và cặp hai root chỉ là đường đối chứng trực tiếp. Không tự thay đổi mode của luồng cũ.
 2. Trước P2/P3, có chấp nhận lỗi riêng nếu manifest thiếu do I/O cuối hoặc toàn bộ ảnh không đọc được, dù đường đơn có thể đi tới lưu khi nonempty? Đề xuất có theo yêu cầu lỗi, giữ ảnh lỗi lẻ tẻ và bộ hợp lệ có 0 Đạt. Không xác định được nguồn hoặc trạng thái ghi thì chặn thay vì đoán.
-3. Trước P2/P5, khi quên hoặc hết hạn có chấp nhận chỉ giữ dấu terminal tối thiểu và bỏ dữ liệu chi tiết hàng đợi không? Đề xuất có. Metadata hủy chỉ đọc nên theo cùng thời hạn 30 ngày, không tự mở rộng quyền xóa. Nếu chưa duyệt, chặn phần vòng đời này. Thông báo đã giao vẫn theo thao tác xóa riêng của chủ.
+3. Trước P2/P5, khi quên hoặc hết hạn có chấp nhận chỉ giữ dấu terminal tối thiểu và bỏ dữ liệu chi tiết hàng đợi không? Đề xuất có. Metadata hủy chỉ đọc nên theo cùng thời hạn 30 ngày, không tự mở rộng quyền xóa. Thông báo đã giao vẫn theo thao tác xóa riêng của chủ.
 
 UNKNOWN về chạy thật, log và bản cũ ghi cuối [kiểm kê](00-OUTPUT-INVENTORY.md). Chỉ GO từng mốc. Kết thúc P1 phải dừng chờ Muse.
+
+## Mốc sau P1 theo chỉ thị mới của chủ qua Muse
+
+- Dừng QC P1. Trước P2 phải lập Phase 0C riêng sau khi đọc brief xác thực ảnh. Kiểm kê công tắc dưới Boost, khóa general-settings, hai namespace cache, COPY Đạt khi tắt SHA và invalidation khi đổi Gu. Cần kế hoạch riêng, diff 0/576 bật và tắt, đo tốc độ, ask_muse đúng một lần rồi dừng QC phụ lục. Không triển khai trong P1.
+- Chỉ sau tất cả gate dev, chỉ thị mới cho phép merge vào v9/update và push private, kiểm tập trung, 576 RAW diff 0 và GUI cách ly flow chính sau merge. Nếu lỗi sửa trên v9/update hoặc revert merge an toàn. Trước đó cập nhật G4 với môi trường hợp lệ và giao thức G5, tôn trọng quyền chủ nghiệm thu GUI, không tự bật Qt automation. Không merge main, force push, công khai hoặc đè EXE gốc. NO_BUILD còn hiệu lực trong P1.
 
 ## Phạm vi và quyền
 
