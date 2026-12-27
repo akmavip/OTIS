@@ -20,3 +20,13 @@ G1 EDIT otis_profiles.saved_profile_title, desktop/profile_editor.py ProfileCont
 - Hướng sửa giới hạn ở alternate selector 4 đã tồn tại. Kiểm hợp lệ và dùng lại nguyên cấu hình đó. Các tham số chung của Gu vẫn đi theo bản nháp. Rủi ro gán nhầm thời gian V1 lên V10 hoặc vô tình bật ngân sách. Nếu không có alternate V10, giữ cách chuyển đổi V1 cũ. G3 pytest 90 giây test_restore_saved_v10_recipe, test_first_upgrade_imports_legacy_limits, test_switch_recipe_and_legacy_opt_in trong test_gu_copy.py và test_upgrade_keeps_history trong test_v10_gu_jpg.py. G5 chủ kiểm Cập nhật cách chọn ảnh, Nhân bản gu và Hủy trên bản thử.
 
 - Sau sửa, trả về bản V10 đã kiểm hợp lệ trước bước chuyển V1. Với V10 có sẵn, dùng thời gian và giới hạn đã lưu riêng của V10, kể cả khi V1 hiện tại khác. V1 vẫn được lưu riêng khi lưu lại hoặc nhân bản. Với V10 chưa từng lưu, chuyển các giới hạn từ V1 như cũ. q10-alternate-after/receipt.json exit 0, 6 qua trong 0,94 giây. AST và diff sạch. Chưa kiểm trực tiếp hộp thoại.
+
+## Q11 · Lỗi ghi giữa chừng và hai kết nối cùng sửa
+
+- G1 READ_ONLY ProfileEditor.persist → atomic_write, ProfileStore.save / save_factory_delivery / set_default / delete. G3 chỉ fixture SQLite riêng trên đĩa, 90 giây, test_profile_write_rollback và test_stale_profile_edit trong tests/unit/test_gu_copy.py. EDIT hai test và tài liệu. Buộc SQLite từ chối ghi bước cuối để kiểm rollback sau khi ghi dở, sau đó xác minh kết nối khác mở được, không còn giao dịch treo và bản cũ không ghi đè được bản mới. Không gọi Qt hoặc thay đổi app nếu chưa có lỗi.
+
+- q11-rollback/receipt.json exit 0, 2 qua trong 0,63 giây. Hai trigger TEMP từ chối ghi bảng budget sau cập nhật shoot_options và từ chối đặt mặc định sau khi tạo Gu. Mở lại vẫn đúng bản ban đầu, không có Gu lưu dở, có thể lưu lại thành công. Hai kết nối cùng mở bản 1, sau khi kết nối thứ nhất lưu bản 2 thì kết nối thứ hai không thể dùng bản 1 để ghi đè hoặc xóa. Không cần sửa đường giao dịch. Chưa mô phỏng mất điện hay hỏng tệp DB.
+
+## Kết luận
+
+Q9 `c133c19`, Q10 `d48c41e`. Các receipt bên dưới build/overnight-20261227/ ghi lệnh, HEAD nền trước commit, exit và kết quả. Các bản sửa hẹp, không đụng dữ liệu thật. 11 ca qua theo ba nhóm, kiểm AST, LF và git diff --check. CODE_COMPLETE · TARGETED_LOGIC_PASS · BUILD_NOT_REQUESTED · GUI_PENDING_OWNER · EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED. DEV 036014f trước đó chưa chứa hai sửa này. Chờ Muse QC.

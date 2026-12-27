@@ -11,6 +11,60 @@ from otis_culling.otis_profiles import (
     DELIVERY_FIELDS, FACTORY, ProfileStore, can_add_delivery, delivery_enabled,
     enable_raw_quality_revision, factory_snapshot, mode_key, saved_profile_title, snapshot_settings,
 )
+from otis_culling.storage.transactions import atomic_write
+
+
+def test_profile_write_rollback(tmp_path):
+    path = tmp_path / "rollback.db"
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        base = store.snapshot(FACTORY, "less_review")
+        old_default = store.default()
+        draft = deepcopy(base)
+        draft["shoot_options"]["solo_cap"] = 7
+        draft["keep_budget"]["pose_cap"] = 2
+        db.execute("""CREATE TEMP TRIGGER fail_budget BEFORE INSERT ON factory_keep_budget_v9
+                      BEGIN SELECT RAISE(ABORT, 'budget failed'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="budget failed"):
+            store.save_factory_delivery(draft, expected=base)
+        assert not db.in_transaction
+        assert store.snapshot(FACTORY, "less_review") == base
+
+        db.execute("""CREATE TEMP TRIGGER fail_default BEFORE INSERT ON decision_profile_default
+                      BEGIN SELECT RAISE(ABORT, 'default failed'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="default failed"):
+            with atomic_write(db):
+                key = store.save(base, "Partial", copy=True)
+                store.set_default(key, "cautious")
+        assert not db.in_transaction
+
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        assert store.choices() == [(FACTORY, base["name"])]
+        assert store.default() == old_default
+        assert store.snapshot(FACTORY, "less_review") == base
+        store.save_factory_delivery(draft, expected=base)
+        assert store.snapshot(FACTORY, "less_review") == draft
+
+
+def test_stale_profile_edit(tmp_path):
+    path = tmp_path / "concurrent.db"
+    with closing(sqlite3.connect(path)) as first, closing(sqlite3.connect(path)) as second:
+        writer = ProfileStore(first, CullingSettings(), enable_shoot_v4=True)
+        other = ProfileStore(second, CullingSettings(), enable_shoot_v4=True)
+        key = writer.save(writer.snapshot(FACTORY, "less_review"), "Before", copy=True)
+        writer.set_default(key, "cautious")
+        stale = other.snapshot(*other.default())
+        edited = writer.snapshot(*writer.default())
+        edited["shoot_options"]["solo_cap"] = 7
+        writer.save(edited, "After")
+        with pytest.raises(ValueError, match="Gu đã thay đổi"):
+            other.save(stale, "Stale")
+        with pytest.raises(ValueError, match="Gu đã thay đổi"):
+            other.delete(stale)
+        assert not second.in_transaction
+        assert other.default() == (key, "cautious")
+        assert other.snapshot(*other.default()) == dict(edited, name="After", version=2)
 
 
 @pytest.mark.parametrize("mode,label", [("cautious", "Thận trọng"), ("less_review", "Ít duyệt")])

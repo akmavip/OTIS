@@ -200,3 +200,9 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 - Sau Q9 c133c19. [Phase 4](PHASE-4-SETTINGS.md) ghi lỗi dựng lại cấu hình V10 có sẵn, gồm KeyError với bản cũ không có budget. Chỉ sửa nhánh phục hồi khi nâng cấp tường minh. NO_BUILD, GUI_PENDING_OWNER.
 
 - Q10 kiểm hai trường hợp có/không budget, nhân bản, lưu, mở lại và nâng cấp lần đầu. q10-alternate-after/receipt.json exit 0, 6/6 qua. Không ghi DB thật. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 08:06 +07 · Q11
+
+- Sau Q10 d48c41e. Kiểm giao dịch lưu Gu trên SQLite giả bằng lỗi ghi cưỡng bức và hai kết nối, phạm vi [Phase 4](PHASE-4-SETTINGS.md). NO_BUILD.
+
+- Q11 q11-rollback/receipt.json exit 0, 2/2 qua. Hai lỗi ghi giả lập đều rollback sạch, ngăn ghi và xóa bằng bản cũ. Tổng Q9–Q11 có 11 ca qua. [Phase 4](PHASE-4-SETTINGS.md) ghi Q9 c133c19 và Q10 d48c41e. Chưa build mới, GUI_PENDING_OWNER. Không chạy album hoặc đọc phiên TEST1. Chờ Muse QC.
