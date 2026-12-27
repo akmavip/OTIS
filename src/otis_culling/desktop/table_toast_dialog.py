@@ -236,8 +236,12 @@ class TableToastController(QObject):
         self._dialog.show()
         from .folder_queue_controller import start_worker
         from ..workflows.folder_scope import reserve_action
-        start_worker(worker, "table", reserve=lambda: reserve_action(
-            w.session_catalog.connection, self._scope[2:4], run_id=self._scope[0]))
+        def reserve():
+            if not self._unchanged() or w._settings_worker is not worker:
+                raise ValueError("QUEUE_STALE_SCOPE")
+            return reserve_action(w.session_catalog.connection, self._scope[2:4], run_id=self._scope[0])
+
+        start_worker(worker, "table", reserve=reserve)
         w.otis_actions._refresh_gates()
 
     @Slot()

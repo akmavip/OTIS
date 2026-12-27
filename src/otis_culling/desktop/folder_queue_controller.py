@@ -478,6 +478,11 @@ def run_command(parent, kind, action):
 def attach_queue(window, controller):
     """Opt-in startup hook, before accepting commands. No panel or auto-start."""
     from PySide6.QtWidgets import QMessageBox
+    controller.owner.check()
+    if (controller.work is not scheduler or controller.busy()
+            or not controller.owner.path.samefile(window.session_catalog.db_path)
+            or getattr(window, "_folder_queue_controller", None) is not None):
+        raise ValueError("QUEUE_OWNER_MISMATCH")
     window._folder_queue_controller = controller
 
     def decide(prompt):

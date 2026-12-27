@@ -458,7 +458,12 @@ class AnalysisWorker(QThread):
             self._failure_message = "ANALYSIS_BUSY"
             return
         try:
-            with _resources():
+            # The process census requires psutil. It is a hard gate for a
+            # queue-enabled window, not a dependency of standalone culling.
+            if getattr(self, "_queue_enabled", False):
+                with _resources():
+                    self._run_logged()
+            else:
                 self._run_logged()
         except TeardownError:
             self._completed_results = None
@@ -1405,7 +1410,7 @@ class MainWindow(QMainWindow):
     def _request_source_card(self, asset):
         # Paint supplies current viewport demand. Keep one decode in flight and
         # no backlog: the next repaint chooses from the then-visible cards.
-        if (self._close_pending or self._history_loading or self._history_active
+        if (scheduler.blocked or self._close_pending or self._history_loading or self._history_active
                 or self._card_worker is not None or self._card_generation != self._live_generation):
             return
         worker = SourceCardWorker(asset, self._live_generation, self._preview_worker.thumbnails)
@@ -1523,6 +1528,9 @@ class MainWindow(QMainWindow):
         return True
 
     def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False, fresh=False):
+        if scheduler.blocked:
+            self.status_label.setText("Chưa xác nhận được tác vụ trước đã dừng. Hãy đóng và mở lại ứng dụng.")
+            return
         clicked_at = time.monotonic()
         streaming = self.launch_workflow_version >= 3
         if (streaming and self._analysis_stopping and self._analysis_worker is not None
@@ -1652,6 +1660,8 @@ class MainWindow(QMainWindow):
         self._analysis_worker.failed.connect(self._worker_error)
         self._analysis_worker.clicked_at = clicked_at
         worker = self._analysis_worker
+        worker._queue_enabled = getattr(self, "_folder_queue_controller", None) is not None
+
         def admit_analysis():
             if worker is not self._analysis_worker or self._close_pending:
                 raise ValueError("QUEUE_STALE_ATTEMPT")
@@ -3136,7 +3146,7 @@ class MainWindow(QMainWindow):
             timing.mark("HISTORY_READY", run_id=self._active_catalog_run_id)
 
     def _start_history_batch(self, missing):
-        if self._close_pending or self._history_preview_worker is not None:
+        if scheduler.blocked or self._close_pending or self._history_preview_worker is not None:
             return
         # The verified reader starts a thread per row, so cap the batch
         # at one. Debounce changes of viewport, not each photo within it.
@@ -3304,6 +3314,22 @@ class MainWindow(QMainWindow):
     def _run_evidence_validation(self, worker, *, operation=None):
         from .desktop.evidence_validation_dialog import EvidenceValidationDialog
 
+        from copy import deepcopy
+
+        def identity():
+            return (self._active_catalog_run_id, self._live_generation, self.source_folder, self.raw_folder,
+                    self.settings, self.general_settings_dialog.verification_enabled()
+                    if self.launch_workflow_version >= 3 else None,
+                    tuple((row.asset.asset_id, row.decision.revision) for row in self.model.analyses))
+
+        expected = deepcopy(identity())
+
+        def reserve():
+            if (self._close_pending or self._settings_worker is not worker or identity() != expected
+                    or self.task_manager.conflicts_read(expected[2:4])):
+                raise ValueError("QUEUE_STALE_SCOPE")
+            return reserve_action(self.session_catalog.connection, expected[2:4], run_id=expected[0])
+
         self._settings_worker = worker
         dialog = EvidenceValidationDialog(worker, self)
         loop = QEventLoop(self)
@@ -3320,9 +3346,7 @@ class MainWindow(QMainWindow):
         worker.cancelled.connect(lambda: finish("cancelled"))
         dialog.show()
         op = operation or Foreground()
-        start_worker(worker, "verify", operation=op, reserve=lambda: reserve_action(
-            self.session_catalog.connection, (self.source_folder, self.raw_folder),
-            run_id=self._active_catalog_run_id))
+        start_worker(worker, "verify", operation=op, reserve=reserve)
         # A separate local event loop keeps Qt responsive but waits for the
         # terminal signal even when a parent window is hidden during shutdown.
         loop.exec()
@@ -3341,6 +3365,8 @@ class MainWindow(QMainWindow):
             raise ValueError("Ứng dụng đang đóng; chưa lưu thay đổi.")
         if "cancelled" in outcome:
             raise ValueError("Đã hủy kiểm tra dữ liệu; chưa lưu thay đổi.")
+        if identity() != expected:
+            raise ValueError("Phiên ảnh hoặc quyết định đã thay đổi. Hãy thử lại.")
         if evidence_unavailable:
             raise SavedEvidenceUnavailable(str(outcome["failed"]))
         if "failed" in outcome:
