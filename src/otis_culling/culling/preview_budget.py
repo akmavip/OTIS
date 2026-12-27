@@ -184,6 +184,7 @@ class PreviewBudget:
         self.draft = None
         self.key = None
         self.vector_config = None
+        self.budget_config = None
         self.vectors = {}
         self.markers = ()
         self.summary = {}
@@ -255,12 +256,17 @@ class PreviewBudget:
         self.quantity.resume = path == "quantity"
         self.validated_contexts = contexts if self.quantity_config else None
         self.evidence_stamp = stamp
+        result = None
+        if path == "quantity":
+            result = self.try_budget(records, settings, identity_path, cancel, metrics)
+            if result is not None:
+                path = "budget"
         if path == "fit":
             result = self._finish_from_base(self.base, settings, cancel, metrics)
             for row, current in zip(result, records, strict=True):
                 row.decision.revision = current.decision.revision
                 row.thumbnail_png = current.thumbnail_png
-        else:
+        elif result is None:
             self.base = None
             with preview_scope(self):
                 result = CachedReclassifier(replay_metrics=metrics).reclassify(
@@ -294,6 +300,64 @@ class PreviewBudget:
         indices = tuple(i for i, r in enumerate(rows) if id(r) in ids)
         key = fit_settings(settings)
         self.base = (key, tuple(map(detached, rows)), indices, summary.copy(), rank) if key else None
+        self.budget_config = (key, stage_key(settings, "budget"))
+
+    def try_budget(self, records, settings, identity_path, cancel, metrics):
+        """The verified pre-fit rows already contain delivery and table coverage.
+
+        Re-enter budget allocation only. It clears all previous budget markers
+        before selecting the pool. A missing input falls back to pre-cap replay.
+        """
+        from contextlib import ExitStack, closing
+        from pathlib import Path
+        import sqlite3
+        from types import SimpleNamespace
+        from .keep_budget import apply_keep_budget
+        from .lean_retrieval_v10 import check
+
+        base = self.base
+        if not base or not self.quantity.resume or not self.quantity.before_caps:
+            return None
+        key = stage_key(settings, "budget")
+        if (not key or self.budget_config != (base[0], key) or base[0] == fit_settings(settings)
+                or needs_publication(base[1], settings) or len(records) != len(base[1])):
+            return None
+        rows = []
+        options = settings.decision_policy["keep_budget"]
+        for current, original in zip(records, base[1]):
+            check(cancel)
+            aid = current.asset.asset_id
+            if aid != original.asset.asset_id:
+                return None
+            digest, image = self.quantity.images.get(aid, (None, None))
+            image = image or current.thumbnail_png
+            if original.status == "OK" and (not image or sha256(image).digest() != digest):
+                return None
+            row = detached(original)
+            row.decision.revision = current.decision.revision
+            row.thumbnail_png = image
+            set_profile(row, settings)
+            report = row.quality_evidence.get("delivery_summary_v9")
+            if report and report.get("selector_version") == 4:
+                report.update(target_min=options["target_min_percent"], target_max=options["target_max_percent"],
+                              elapsed_ms=0)
+            rows.append(row)
+
+        with ExitStack() as stack:
+            db = None
+            if identity_path and Path(identity_path).is_file():
+                try:
+                    uri = Path(identity_path).resolve().as_uri() + "?mode=ro"
+                    db = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=2)))
+                except (sqlite3.Error, OSError):
+                    return None
+            self.base = None
+            with preview_scope(self):
+                apply_keep_budget(rows, settings, cancel, rank=base[4], identity=SimpleNamespace(connection=db))
+        for row, current in zip(rows, records):
+            row.thumbnail_png = current.thumbnail_png
+        metrics.update(delivery_hit=True, v10_ms=0)
+        return rows
 
     def bind(self, rows, generation, *, preserve_quantity=False):
         self.draft = None

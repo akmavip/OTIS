@@ -143,6 +143,8 @@ def test_gu_stage_reuse(tmp_path, monkeypatch):
             assert updated[0].decision.override is True
             if expected == "fit":
                 assert not calls
+            elif expected == "budget":
+                assert not calls and metrics["delivery_hit"]
             elif expected == "quantity":
                 assert calls == ["apply_delivery_and_budget"] and metrics["pre_cap_hit"]
                 assert metrics["ranking_hit"]
@@ -168,7 +170,10 @@ def test_gu_stage_reuse(tmp_path, monkeypatch):
             policy["shoot_options"][key] = 2
             replay("quantity")
         policy["keep_budget"]["pose_cap"] = 2
-        replay("quantity")
+        replay("budget")
+        for key, value in (("moment_scope", "pose"), ("keep_orientations", False), ("decor_layout", False)):
+            policy["keep_budget"][key] = value
+            replay("budget")
         cache.base = None
         assert replay("quantity")["fallback"] == "missing_base"
         assert "BLUR_SUSPECTED_GLOBAL" in rows[1].decision.issues
@@ -204,6 +209,24 @@ def test_gu_stage_reuse(tmp_path, monkeypatch):
         empty.capture(missing, None)
         assert empty.before_caps is None
     db.close()
+
+    # Exercise the post-selector boundary on real pose groups and locked rows.
+    from otis_culling.culling.keep_budget import apply_keep_budget
+    from tests.test_keep_pose_logic import by_sharpness
+    from tests.unit.test_budget_preview import album
+    cache = pb.PreviewBudget("poses")
+    source = album()
+    cache.quantity.capture(source, None)
+    cfg = resolved(factory)
+    with pb.preview_scope(cache):
+        apply_keep_budget(deepcopy(source), cfg, rank=by_sharpness)
+    cache.quantity.resume = True
+    cfg.decision_policy["keep_budget"]["pose_cap"] = 2
+    reference = deepcopy(source)
+    apply_keep_budget(reference, cfg, rank=by_sharpness)
+    calls.clear()
+    actual = cache.try_budget(source, cfg, None, lambda: False, {})
+    assert actual and pb.choices(actual) == pb.choices(reference) and not calls
 
 
 def test_try_apply_guard(tmp_path, monkeypatch):

@@ -144,7 +144,6 @@ class ReclassificationWorker(QThread):
                 cache.scene_ms = 0
                 cache.ranking_hit = False
                 cache.vector_hits = cache.vector_misses = 0
-                self.budget_preview.base = None
                 self.budget_preview.binding = None
                 self.budget_preview.unavailable = "no_verified_baseline"
             started = perf_counter()
@@ -206,11 +205,16 @@ class ReclassificationWorker(QThread):
                 if self.budget_preview is not None:
                     from ..culling.preview_budget import quantity_settings
                     self.budget_preview.quantity_config = quantity_settings(self._settings)
-                with preview_scope(self.budget_preview):
-                    self.updated_records = CachedReclassifier(replay_metrics=metrics).reclassify(
-                        self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
-                        identity_cache_path=self._identity_cache_path
-                    )
+                    self.updated_records = self.budget_preview.try_budget(
+                        self._records, self._settings, self._identity_cache_path, self.is_cancelled, metrics)
+                    if self.updated_records is None:
+                        self.budget_preview.base = None
+                if self.updated_records is None:
+                    with preview_scope(self.budget_preview):
+                        self.updated_records = CachedReclassifier(replay_metrics=metrics).reclassify(
+                            self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
+                            identity_cache_path=self._identity_cache_path
+                        )
                 if metrics is not None:
                     from ..diagnostics.fit_preview import phase_times
                     from ..workflows.reclassify import require_replay_evidence

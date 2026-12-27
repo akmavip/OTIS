@@ -62,6 +62,12 @@ def stage_key(settings, stage):
             if budget.get("version") in (8, 9):
                 for key in GROUP:
                     budget.pop(key, None)
+        if stage == "budget":
+            if not budget.get("enabled") or budget.get("version") not in (8, 9):
+                return None
+            for key in GROUP:
+                if key != "enabled":
+                    budget.pop(key, None)
         if stage != "result" and budget.get("version") in (8, 9):
             for key in FIT:
                 budget.pop(key, None)
