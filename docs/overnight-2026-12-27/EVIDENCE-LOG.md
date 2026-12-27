@@ -214,3 +214,8 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 ## 2026-12-27 08:22 +07 · Setup một file cho Muse
 
 - [Bộ cài và SHA-256](SETUP.md) · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · HANDOFF_PORTABLE từ 100cede. OTIS_CULLING_Setup_v1.0.0_20261227_100cedea3900.exe · 325.443.363 byte · SHA-256 `1986911a1728b745caafeb25e272ca5732e884e6e2e32d1b4b227defbf9f9ca6`. Chạy Setup cách ly exit 0, 14/14 tệp khớp, gồm 12 tệp model và thông tin kèm theo. EXE cùng hash qua 11/11 bước, 6 JPG giả, 0 lỗi. Chưa ký, GUI_PENDING_OWNER. Chưa thử nâng cấp trên máy đích. Bản cũ nguyên vẹn. Drive do Muse xử lý.
+
+## 2026-12-27 08:42 +07 · Xác nhận Setup trên 576 RAW
+
+- [So với 09/12 và biên nhận](RAW-576-SETUP.md). PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. EXE 100cede, 542,578 giây tới kết quả. 172 Đạt, 240 Dự phòng, 68 Duyệt, 96 Bỏ. 0/576 sai khác với PO. 33 bước EXE và 92 kiểm thử đạt. Ảnh chụp cục bộ. Còn 11,81% Duyệt, bàn 17/26, A263 nhận nhầm, A572 phụ thuộc chế độ Fit. GUI_PENDING_OWNER.
+- Muse vui lòng gửi chủ đường dẫn Drive trực tiếp ngay khi upload Setup mới thành công và xác minh đúng tệp.
