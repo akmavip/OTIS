@@ -48,11 +48,14 @@ def severe_raw_motion_scope(record, settings):
     """Only the versioned RAW path and a measured scene without people."""
     from ..otis_profiles import raw_quality_revision_enabled
 
-    pose = record.quality_evidence.get("variant_observation", {})
     # v11.19 T4: revision 3 also measures the JPG that is primary in JPG + RAW / two folders.
     media = ("RAW", "JPG") if (settings.decision_policy or {}).get("raw_quality_version") in (3, 4) else ("RAW",)
-    return (settings.blur_sensitivity > 0 and raw_quality_revision_enabled(settings)
-            and record.status == "OK" and record.asset.media_type in media
+    return raw_quality_revision_enabled(settings) and _empty_motion_scene(record, settings, media)
+
+
+def _empty_motion_scene(record, settings, media):
+    pose = record.quality_evidence.get("variant_observation", {})
+    return (settings.blur_sensitivity > 0 and record.status == "OK" and record.asset.media_type in media
             and not record.asset.pair_conflict and record.eye_status == "NO_FACE"
             and record.face_count == 0 and not record.face_regions
             and not record.face_evidence.get("face_observations")
@@ -133,7 +136,19 @@ def confirm_severe_raw_motion(rgb, angle):
 
 def has_severe_raw_motion(record, settings):
     evidence = record.quality_evidence.get("severe_raw_motion")
-    return (isinstance(evidence, dict) and type(evidence.get("version")) is int
-            and evidence["version"] == {1: 1, 2: 2, 3: 2, 4: 2}.get((settings.decision_policy or {}).get("raw_quality_version"))
+    if not (isinstance(evidence, dict) and type(evidence.get("version")) is int
             and type(evidence.get("supporting_regions")) is int
-            and 4 <= evidence["supporting_regions"] <= 9 and severe_raw_motion_scope(record, settings))
+            and 4 <= evidence["supporting_regions"] <= 9):
+        return False
+    policy = settings.decision_policy or {}
+    if "raw_quality_version" not in policy:
+        # Changing Gu drops run-level revisions. Only v2 has corroboration at
+        # both source scales. Reuse that observation without enabling other rules.
+        from ..otis_profiles import delivery_selector_version
+
+        return (evidence["version"] == 2 and settings.workflow_version == 3
+                and policy.get("custom_delivery_version") == 1
+                and delivery_selector_version(policy) == 4
+                and _empty_motion_scene(record, settings, ("RAW",)))
+    return (evidence["version"] == {1: 1, 2: 2, 3: 2, 4: 2}.get(policy["raw_quality_version"])
+            and severe_raw_motion_scope(record, settings))
