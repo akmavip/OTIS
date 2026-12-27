@@ -210,3 +210,7 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 ## 2026-12-27 08:12 +07 · Đóng bản cho máy khác
 
 - [Bản DEV và bộ portable](FINAL-BUILD.md). PLAN_CONTRACT_ACK=v1.1, D001–D016. G4 DEV 5ab1269, 161,016 giây, kiểm nội dung và model đạt. EXE 163.732.096 byte, SHA-256 a900371bd43e1186877474bd5b894928c40c0646594af2f674ae3e1f856f5cf9. Smoke 11/11, 6 JPG giả, đóng sạch. G6 HANDOFF_PORTABLE tại OTIS_CULLING_20261227_5ab126928703_HANDOFF cạnh repo, 365.957.645 byte, 18/18 checksum và resolver khớp. Chép cả thư mục. Không cần bộ cài. Chưa ký, chưa chạy máy đích. Không thay EXE gốc. GUI_PENDING_OWNER.
+
+## 2026-12-27 08:22 +07 · Setup một file cho Muse
+
+- [Bộ cài và SHA-256](SETUP.md) · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · HANDOFF_PORTABLE từ 100cede. OTIS_CULLING_Setup_v1.0.0_20261227_100cedea3900.exe · 325.443.363 byte · SHA-256 `1986911a1728b745caafeb25e272ca5732e884e6e2e32d1b4b227defbf9f9ca6`. Chạy Setup cách ly exit 0, 14/14 tệp khớp, gồm 12 tệp model và thông tin kèm theo. EXE cùng hash qua 11/11 bước, 6 JPG giả, 0 lỗi. Chưa ký, GUI_PENDING_OWNER. Chưa thử nâng cấp trên máy đích. Bản cũ nguyên vẹn. Drive do Muse xử lý.
