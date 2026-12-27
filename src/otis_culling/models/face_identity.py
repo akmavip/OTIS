@@ -23,6 +23,23 @@ MAX_FACES = 32
 MAX_RUN_VECTORS = 20000
 MAX_SOURCE_PIXELS = 40_000_000
 MAX_SMALL_FACE_PX = 96
+_NO_MATCH = "sface_no_match_v1"
+
+
+def _attempt_key(record, keys):
+    # Both identity keys include the source, root, face ID, crop and model.
+    # Bind the JPEG fallback policy too. No vector or raw identifier is saved.
+    primary, fallback, _ = keys
+    return sha256(f"{primary}:{fallback}:{record.asset.media_type}".encode()).hexdigest()
+
+
+def _publish_attempt(record, no_match):
+    if record is None:
+        return
+    if no_match:
+        record.quality_evidence[_NO_MATCH] = sorted(no_match)
+    else:
+        record.quality_evidence.pop(_NO_MATCH, None)
 
 
 def valid_box(box):
@@ -63,6 +80,8 @@ class SFaceAdapter:
 
     @timed("SFACE_VECTOR")
     def vector(self, rgb, box):
+        # One adapter per worker. Only intentional abstentions can be replayed.
+        self.no_match = False
         if self.failure or not valid_box(box):
             return None
         try:
@@ -70,6 +89,7 @@ class SFaceAdapter:
             h,w = rgb.shape[:2]
             x,y,bw,bh = box
             if min(w*bw,h*bh) < 48:
+                self.no_match = True
                 return None
             left,top = max(0,int((x-.35*bw)*w)),max(0,int((y-.35*bh)*h))
             right,bottom = min(w,int((x+1.35*bw)*w)),min(h,int((y+1.35*bh)*h))
@@ -77,6 +97,7 @@ class SFaceAdapter:
             self.detector.setInputSize((crop.shape[1],crop.shape[0]))
             _, detections = self.detector.detect(crop)
             if detections is None:
+                self.no_match = True
                 return None
             matched=[]
             for det in detections[:MAX_FACES]:
@@ -93,6 +114,7 @@ class SFaceAdapter:
                     continue
                 matched.append(det)
             if len(matched)!=1:
+                self.no_match = True
                 return None
             aligned=self.recognizer.alignCrop(crop,matched[0])
             if aligned.shape!=(112,112,3):
@@ -179,12 +201,14 @@ class IdentityRun:
         while True:
             self.check()
             try:
-                result, pending = future.result(timeout=0.05)
+                result, pending, record, no_match = future.result(timeout=0.05)
                 break
             except TimeoutError:
                 if future.done():
-                    result, pending = future.result()
+                    result, pending, record, no_match = future.result()
                     break
+        self.check()
+        _publish_attempt(record, no_match)
         if pending and self.cache:
             try:
                 with self._lock:
@@ -239,9 +263,14 @@ class IdentityRun:
 
     def _collect(self, record, *, requested_face_ids=None, compatible_media=False, worker=False, lookup=None):
         self.check()
-        def done(result, pending=None):
+        # V10 collects a row's observed faces in one request. Never publish
+        # prefetched evidence until the coordinator consumes it in resolve().
+        publish = record if compatible_media and not self.cached_only else None
+
+        def done(result, pending=None, no_match=()):
             if worker:
-                return result, (pending or {})
+                return result, (pending or {}), publish, no_match
+            _publish_attempt(publish, no_match)
             if pending and self.cache:
                 try:
                     with self._lock:
@@ -256,7 +285,13 @@ class IdentityRun:
         audit = getattr(self, "replay_metrics", None)
         if audit is not None:
             audit["sface_hits"] = audit.get("sface_hits", 0) + len(result)
-            audit["missing_sface"] = audit.get("missing_sface", 0) + len(keys) - len(result)
+            saved = record.quality_evidence.get(_NO_MATCH) if compatible_media else None
+            known = 0
+            if isinstance(saved, list) and len(saved) <= MAX_FACES:
+                known = sum(_attempt_key(record, pair) in saved
+                            for fid, pair in keys.items() if fid not in result)
+            audit["sface_no_match"] = audit.get("sface_no_match", 0) + known
+            audit["missing_sface"] = audit.get("missing_sface", 0) + len(keys) - len(result) - known
         if self.cached_only or len(result)==len(keys):
             return done(result)
         if worker:
@@ -279,6 +314,7 @@ class IdentityRun:
         except (OSError,ValueError,RuntimeError,MemoryError):
             return done({})
         pending={}
+        no_match = []
         full=None
         attempted_full=False
         for fid,(key,fallback,box) in keys.items():
@@ -297,12 +333,14 @@ class IdentityRun:
                 if v is not None:
                     pending[used_key]=v
                     result[fid]=v
+                elif publish is not None and getattr(adapter, "no_match", False):
+                    no_match.append(_attempt_key(record, keys[fid]))
         if not measured("SHOOT_SFACE_SOURCE_VERIFY",source_matches_saved,record,should_cancel=self.should_cancel):
             return done({})
         self.check()
         from ..diagnostics import timing
         timing.mark("SFACE_COLLECT", candidates=len(keys), vectors=len(result), new_vectors=len(pending), source_fallback=attempted_full)
-        return done(result, pending)
+        return done(result, pending, no_match)
 
     @staticmethod
     def _full_jpeg(record, preview,*,compatible_media=False):

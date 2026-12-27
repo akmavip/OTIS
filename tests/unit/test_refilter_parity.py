@@ -253,3 +253,86 @@ def test_target_profile_matches_fresh_pipeline(tmp_path, monkeypatch, source):
     assert metrics["fallback"] == "decision_mismatch" and metrics["path"] == "full"
     assert decision_snapshot(recovered, cfg) == decision_snapshot(fresh, cfg)
     db.close()
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_sface_replay_distinguishes_no_match_from_missing(tmp_path, monkeypatch, parallel):
+    import json
+    from types import SimpleNamespace
+    import numpy as np
+    from otis_culling.models.face_identity import IdentityRun, SFaceAdapter
+    from otis_culling.workflows.reclassify import require_replay_evidence
+
+    row = photo(tmp_path, "pair.jpg")
+    faces = [dict(validity="VALID", face_id=f, face_region=[x, .1, .2, .2])
+             for f, x in (("known", .1), ("small", .5))]
+    row.face_evidence["face_observations"] = faces
+    cfg = CullingSettings(workflow_version=3, decision_policy={
+        "delivery_selector_version": 4, "raw_quality_version": 4})
+    request = dict(requested_face_ids=["known", "small"], compatible_media=True)
+    db = sqlite3.connect(":memory:")
+    store = SimpleNamespace(connection=db)
+    fresh = IdentityRun(store)
+    fresh.workers = 2 if parallel else 1
+    # Exercise the actual small-face abstention without loading native models.
+    adapter = SFaceAdapter.__new__(SFaceAdapter)
+    adapter.failure = None
+    fresh.adapter = adapter
+    monkeypatch.setattr(fresh, "_worker_adapter", lambda: adapter)
+    keys, _ = fresh._lookup(row, ["known"])
+    fresh.cache.put_many({keys["known"][0]: np.ones(128)})
+
+    def replay(record):
+        cached = IdentityRun(store, cached_only=True)
+        audit = cached.replay_metrics = {}
+        cached.collect(record, **request)
+        require_replay_evidence([record], cfg, audit)
+        return audit
+
+    try:
+        original = deepcopy(row)
+        if parallel:
+            future = fresh.prefetch(row, **request)
+            future.result(timeout=5)
+            assert row.quality_evidence == original.quality_evidence
+            result = fresh.resolve(future)
+        else:
+            result = fresh.collect(row, **request)
+        assert set(result) == {"known"}
+        row.quality_evidence = json.loads(json.dumps(row.quality_evidence))
+        audit = replay(row)
+        assert audit["sface_hits"] == 1 and audit["sface_no_match"] == 1
+        with pytest.raises(ValueError, match="SFace"):
+            replay(original)  # Historical session cannot prove a no-match.
+        changed = deepcopy(row)
+        changed.face_evidence["face_observations"][1]["face_region"][0] = .6
+        with pytest.raises(ValueError, match="SFace"):
+            replay(changed)
+        db.execute("DELETE FROM face_identity_v9_v1")
+        with pytest.raises(ValueError, match="SFace"):
+            replay(row)
+    finally:
+        fresh.close()
+        db.close()
+
+
+def test_sface_replay_rejects_unverified_attempt(tmp_path, monkeypatch):
+    from otis_culling.models.face_identity import IdentityRun, SFaceAdapter
+    from otis_culling.workflows import reclassification_evidence
+    row = photo(tmp_path, "one.jpg")
+    row.face_evidence["face_observations"] = [
+        dict(face_id="f", validity="VALID", face_region=[.1, .1, .2, .2])]
+    request = dict(requested_face_ids=["f"], compatible_media=True)
+    fresh = IdentityRun()
+    fresh.adapter = SFaceAdapter.__new__(SFaceAdapter)
+    fresh.adapter.failure = None
+    assert fresh.collect(row, **request) == {}
+    cached = IdentityRun(cached_only=True)
+    cached.replay_metrics = {}
+    cached.collect(row, **request)
+    assert cached.replay_metrics["missing_sface"] == 0
+    checks = iter([True, False])
+    monkeypatch.setattr(reclassification_evidence, "source_matches_saved", lambda *a, **k: next(checks))
+    assert fresh.collect(row, **request) == {}
+    cached.collect(row, **request)
+    assert cached.replay_metrics["missing_sface"] == 1

@@ -61,3 +61,7 @@
 - [x] G3 chạy đúng [manifest](QA-MANIFEST.md), tự rà phạm vi một lần. Nhánh nhanh sai thì vô hiệu hóa nhánh đó, giữ kiểm tra đầy đủ và lưu ca sai đầu tiên.
 - [ ] G4 đã được yêu cầu. Trước đợt nghiệm thu cần bản chạy chứa cả hai thay đổi. Đã duyệt triển khai, commit cục bộ phục vụ build và DEV_CANDIDATE theo hợp đồng 03. Xác nhận bằng build-report.json cạnh EXE mới. Không dùng EXE cũ làm bằng chứng cho tối ưu mới.
 - [ ] G5 kiểm chung Gu và Lọc lại trong một đợt 576 RAW sau khi hoàn tất triển khai. Chủ máy thao tác GUI, AI đối chiếu log và snapshot đúng phiên. G6 không có yêu cầu bàn giao.
+
+### Sửa lỗi SFace sau G5
+
+Chủ yêu cầu sửa, build DEV_CANDIDATE và test GUI lại trên bộ 576 RAW. Giữ mục tiêu tương đương ở trên. Chỉ chấp nhận trường hợp không có vector đã xác minh trong phiên, không nới ngưỡng hay suy diễn cho phiên cũ. Căn cứ, tệp và kiểm tra trong bản đồ, manifest và checkpoint cùng thư mục.
