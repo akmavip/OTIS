@@ -104,3 +104,31 @@ def test_focus():
     assert ambiguous_defect("EYES_CLOSED", [dict(yaw=32, pitch=-19, left_blink_score=-.7, right_blink_score=2)])
     rules = [dict(enabled=True, applies=True, action="reject", code=c) for c in ("BLUR", "MOTION_BLUR")]
     assert not reviewable_rejection(rules, {"BLUR"})
+
+
+def test_blur_review_does_not_assume_a_single_unconfirmed_face():
+    from otis_culling.desktop.detail_decision import detail_summary
+    from tests.test_table_coverage_logic import face, record
+
+    candidate = face("a", .35, .11, 299)
+    candidate["visibility"] = dict.fromkeys(("left_eye", "right_eye", "nose", "mouth"), "UNCERTAIN")
+    candidate["normalized_face_blur"] = .037
+    row = record("detail", 1, [candidate], winning="BLUR")
+    q = row.quality_evidence
+    q["subject_roles_v5"] = {"a": dict(role="PRIMARY", supporting_signals=["GEOMETRIC_PROMINENCE"])}
+    p = q["policy_result"]
+    p["profile"]["context_review_version"] = 2
+    p.update(context_review=["BLUR"], subject_regions=[dict(code="BLUR", face_id="a", box=candidate["face_region"])])
+    assert policy_disposition(row.status, row.decision, q) == ("review", "BLUR")
+    assert "có phải là khuôn mặt" in detail_summary(row, None)
+    assert policy_disposition(row.status, row.decision, q) == ("review", "BLUR")
+
+    for key in ("nose", "mouth", "left_eye", "right_eye"):
+        candidate["visibility"][key] = "CLEAR"
+        assert "đủ nét" in detail_summary(row, None)
+        candidate["visibility"][key] = "UNCERTAIN"
+    candidate["significance"] = "PINNED"
+    assert "đủ nét" in detail_summary(row, None)
+    candidate["significance"] = "SUBJECT"
+    row.face_evidence["face_observations"].append(face("b", .55, .42, 180))
+    assert "đủ nét" in detail_summary(row, None)

@@ -18,7 +18,9 @@ from ..media.full_preview import FullPreviewWorker, needs_full_frame, true_zoom_
 from ..media.thumbnail_service import ThumbnailService
 from ..sources.fingerprints import FingerprintCancelled
 from ..workflows.reclassification_evidence import verified_source_preview
-from .detail_decision import bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects
+from .detail_decision import (
+    bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects, uncertain_blur_region,
+)
 from .detail_overlay import DetailOverlay
 from .issue_presentation import (
     comparison_status_text, decision_label, displayed_outcome, issue_badges, measured_face_rectangles,
@@ -786,11 +788,14 @@ class PhotoDetailDialog(DetailOverlay):
                 regions = specific + regions if self.focus_issue is None else specific
                 relevant.update(rec.decision.issues.intersection(SCENE_CODES))
         expanded = self._show_results and self.evidence_button.isChecked()
-        evidence = (frozenset(relevant), tuple(regions), bool(eyes), expanded)
+        uncertain = evidence_code == "BLUR" and uncertain_blur_region(rec)
+        if uncertain:
+            regions = [("Vùng cần kiểm tra", rect) for _, rect in regions]
+        evidence = (frozenset(relevant), tuple(regions), bool(eyes), expanded, uncertain)
         if reuse_pixels and evidence == self._drawn_evidence:
             return
         self._drawn_evidence = evidence
-        self._set_evidence_regions(frame, regions, expected=bool(relevant), is_eye=bool(eyes))
+        self._set_evidence_regions(frame, regions, expected=bool(relevant), is_eye=bool(eyes), uncertain=uncertain)
         frame = frame.convertToFormat(QImage.Format.Format_ARGB32)
         if expanded and regions:
             annotated = frame.copy()
@@ -970,10 +975,11 @@ class PhotoDetailDialog(DetailOverlay):
                     regions.append((f"{label} · Khuôn mặt {face}", projected))
         return regions
 
-    def _set_evidence_regions(self, frame: QImage, regions: list, *, expected: bool, is_eye: bool):
+    def _set_evidence_regions(self, frame: QImage, regions: list, *, expected: bool, is_eye: bool, uncertain=False):
         self._evidence_regions = regions
         count = len(regions)
-        self.evidence_title.setText("Vùng mắt đã đo" if is_eye else "Vùng mặt đã đo")
+        title = "Vùng mắt đã đo" if is_eye else "Vùng mặt đã đo"
+        self.evidence_title.setText("Vùng nghi là khuôn mặt" if uncertain else title)
         self.evidence_selector.setAccessibleName("Chọn vùng mắt" if is_eye else "Chọn khuôn mặt")
         self.evidence_notice.setVisible(expected and count == 0)
         self.evidence_panel.setVisible(count > 0)

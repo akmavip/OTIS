@@ -1127,7 +1127,7 @@ class PhotoGrid(QListView):
         ids = frozenset(self.model().get(i).asset.asset_id for i in self.selectedIndexes())
         if len(ids) < 2:
             return False
-        menu.setStyleSheet("QMenu::item:disabled {color:#ffcf59;}")
+        menu.setStyleSheet("QMenu::item:disabled {color:#7f8999;}")
         header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
         header.setEnabled(False)
         menu.addSeparator()

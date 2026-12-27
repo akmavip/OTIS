@@ -134,6 +134,23 @@ def measured_subjects(record, code):
     return subjects
 
 
+def uncertain_blur_region(record):
+    """Qualify a lone geometric detection without reclassifying the photo."""
+    from ..culling.context_review import _uncertain_detection
+
+    quality = record.quality_evidence
+    faces = (getattr(record, "face_evidence", None) or {}).get("face_observations") or ()
+    if len(faces) != 1 or not isinstance(faces[0], dict):
+        return False
+    face = faces[0]
+    if face.get("significance") != "SUBJECT" or not face.get("face_id"):
+        return False
+    role = (quality.get("subject_roles_v5") or {}).get(face["face_id"]) or {}
+    regions = measured_subjects(record, "BLUR") or []
+    return (len(regions) == 1 and regions[0][1].face_id == face["face_id"]
+            and _uncertain_detection(face, role))
+
+
 def detail_summary(record, peer):
     if record.status == "PENDING":
         return {None: "Đang chờ phân tích.", True: "Giữ theo lựa chọn của bạn.",
@@ -159,6 +176,8 @@ def detail_summary(record, peer):
         return "Giữ làm nguồn ghép ảnh."
     if action == "review":
         question = _QUESTIONS.get(reason)
+        if reason == "BLUR" and uncertain_blur_region(record):
+            question = "Vùng được đánh dấu có phải là khuôn mặt không? Hãy kiểm tra độ nét của chủ thể."
         alternative = quality.get("subject_context", {}).get("eye_alternative") or {}
         if reason == "SIMILAR_REVIEW" and peer and peer.asset.asset_id == alternative.get("asset_id"):
             question = alternative.get("prompt")

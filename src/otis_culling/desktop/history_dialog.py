@@ -56,6 +56,12 @@ class HistoryDialog(DetailOverlay):
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.addWidget(QLabel("Lịch sử lọc ảnh"))
+        warning = QLabel(
+            "Khi đóng OTIS, các phiên lọc đã tạo quá 30 ngày sẽ tự động bị xóa vĩnh viễn. "
+            "Ảnh gốc, Gu đã lưu và dữ liệu học Gu vẫn được giữ lại.")
+        warning.setStyleSheet("color:#ffcf59; font:13px 'Segoe UI';")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
         self.runs_list = HistoryList()
         self.runs_list.setAccessibleName("Các phiên lọc ảnh đã lưu")
         self.runs_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
