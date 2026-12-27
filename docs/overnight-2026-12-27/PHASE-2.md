@@ -373,3 +373,58 @@ Khi nghiệm thu, mở EXE 036014f tại checkout. Kiểm logo và hai nút ở 
 - **Lệnh cục bộ** trong build/overnight-20261227, Python 3.12.10 -B. pp_probe.py replay qua table_sim.py fitPPcheck tái tạo A1 rồi khớp byte fitQ8, 576 ID gồm 77 mẫu, SHA-256 9b669a6150f98a67a7bab42e2fe8a8ec56060c7f83af0bc9f3529b378d12450c. Replay giữ dữ liệu nhóm, không đo lại toàn bộ _apply_v6 hay identity. Số liệu trong bảng lấy từ **fresh** qa_pp.py pp → pp_probe.py --automation pp.json tại 9a63ec4, source [private-id]. SHA probe [private-digest]. Không thay src hoặc build lại.
 - **Liên kết PP.** PID 15480, 06:50:48–06:59:02 +07, supervisor-pp/receipt.json 493,860 giây, exit 0, 22/22 bước, clean_close, 0 PID còn lại. Trace [private-id] generation 1, catalog [private-id]. 35.881 dòng JSON hợp lệ, errors=0, omitted rỗng. 576 INFERENCE và 576 final_verify OK, 576 store, selection và snapshot. Auto Boost C 70%, 2/2, CPU 576, 276/273 lần plan 8/6 worker. CPU trước 2%, trống 8,12 GiB, OTIS cũ nhàn rỗi. 229 mẫu TCP không thấy peer ngoài, 128 phản hồi 403 và 33 chưa tới hạn, không suy rộng ngoài mẫu.
 - **0 diff** với [PO]([private-table-removed]) trên 576 × 21 trường kể cả nhóm, lý do, neo, manual và merge. pp-field.json và po-field.json trùng byte, SHA-256 [private-digest]. Profile v2, kịch bản trừ run_id, manifest, fingerprint và model khớp. 172 Đạt, 240 Dự phòng, 68 Duyệt, 96 Bỏ, bàn 17/26. Rủi ro chất lượng và GUI_PENDING_OWNER giữ nguyên.
+
+## PRQ — G1 mô phỏng trần Duyệt sau PO
+
+- PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. HEAD 3acf9b2 sạch, trùng upstream trước mô phỏng. READ_ONLY SessionCatalog.load_run_snapshot_readonly, core.policy_disposition, otis_profiles.less_review_v7, culling/review_quota.quota_strategy, review_priority, protects_review và culling/groups.DuplicateService. EDIT chỉ báo cáo, diff đã lọc, checkpoint và script cục bộ mới trong build/overnight-20261227. Không sửa Gu, model, ảnh, cache, mã ứng dụng, snapshot hoặc EXE. Không chạy fresh.
+- Xác minh PO 576/576 bằng 21 trường, mẫu khóa 77, so nguyên trạng khi không cap. Sau fit mô phỏng trên bản đồ nhãn độc lập. Mỗi trần chỉ đổi Duyệt vượt suất sang Dự phòng với lý do riêng REVIEW_CAP. Khóa tập Đạt/Bỏ thật, liên kết, lý do gốc, manual, merge, lỗi kỹ thuật và quyết định được bảo vệ. Tính sàn trên 576 ảnh OK. Cùng thứ tự cho cả ba mức để so từng ID.
+- Trước khi tính kết quả, chốt ưu tiên lượt bàn theo audit A1, dấu vết chủ thể không có lựa chọn khác, khoảnh khắc A1 đề nghị Duyệt, đại diện cho dấu vết chỉ có ở nhiều ảnh Duyệt, rủi ro cao, lỗi kép, cảnh thiếu ảnh thay thế. Tách thêm đối chứng chỉ dùng metadata PO để không nhầm lợi ích từ nhãn QC với khả năng app tự phát hiện. Chỉ xét track cục bộ theo cảnh, dấu vết thiếu không chứng minh người đã có ảnh khác. Không ghi dữ liệu nhận diện. Báo cả series không Đạt và scene mất khung cuối còn trong Đạt hoặc Duyệt.
+
+### PRQ — chọn mức Duyệt cho Gu Ít duyệt
+
+**Đề xuất chủ và Muse cân nhắc 10% trước. Chưa áp dụng mức nào.** Ở 10% còn 57 Duyệt, giảm 11 thao tác so với PO và giữ đủ 37 khung duy nhất của cảnh theo cách xếp có QC. 7,5% giảm thêm 14 thao tác nhưng chuyển 6 khung như vậy sang Dự phòng. **Nếu chỉ dùng dữ liệu app, ngay cả mức 10% vẫn đưa A359, A438, A540 ra khỏi hàng Duyệt.** Cần xem ba ca đó trước khi chốt luật tự động.
+
+[Diff từng ảnh ở cả ba mức]([private-table-removed]) · [PO đủ 576 ID]([private-table-removed]) · [Nhận xét A1]([private-table-removed]). CSV có đúng 68 dòng thuộc Duyệt PO, kể cả các ảnh giữ nguyên ở cả ba mức. 508 ảnh ngoài hàng Duyệt không đổi. cap5/cap7_5/cap10 là mô phỏng có thông tin QC, auto5/auto7_5/auto10 chỉ dùng dữ liệu trong PO. RESERVE là Dự phòng do trần Duyệt, lý do mô phỏng REVIEW_CAP. Cột original_reason và context giữ nguyên cảnh báo gốc. Chưa tạo marker thật trong DB.
+
+| Trần | Đạt | Dự phòng | Duyệt | Bỏ thật | Sang Dự phòng | Bàn Đạt / Duyệt | Series trống |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| PO hiện tại | 172 | 240 | 68 (11,81%) | 96 | 0 | 17 / 9 | 42/212 |
+| 5% | 172 | 280 | 28 (4,86%) | 96 | 40 | 17 / 9 | 42/212 |
+| 7,5% | 172 | 265 | 43 (7,47%) | 96 | 25 | 17 / 9 | 42/212 |
+| 10% | 172 | 251 | 57 (9,90%) | 96 | 11 | 17 / 9 | 42/212 |
+
+- Cả hai cách xếp có cùng tổng bốn nhóm. Lấy phần nguyên của 576 × tỷ lệ, nên 28/576 thấp hơn 5% nếu hiểu 5% là sàn. Đạt giữ 29,86%. Bàn đo độc lập A551–A576, **17/26 Đạt (65,38%)** vẫn thiếu 7 lượt để đạt 24/26. A558/560/561/562/564/565/569/571/575 đều còn Duyệt, không tính Duyệt vào Đạt. Mọi ảnh tăng thêm ở Dự phòng nằm ngoài 195 RANGE, 27 MOMENT và 18 POSE có sẵn.
+- Kiểm mã [review_quota.py](../../src/otis_culling/culling/review_quota.py) và settings thực. Workflow 3, factory otis, less_review_v7 đúng, quota_strategy trả none dù params.review_quota_percent=10. Standard dùng _hard_quota với len(ok)//10, có bảo vệ và báo xung đột. Mốc 5% là cảnh báo QC. Mô phỏng đặt **sau** quyết định cuối của PO, không gọi lại _hard_quota hoặc fit, không ép sang Bỏ hay tự nâng Đạt.
+- **Series và cảnh khác nhau.** 68/68 ảnh Duyệt không có series_id trong keep_budget_v6. Bất kể cap, 42 series không có Đạt và cũng không có Duyệt. Để thấy phần có thể bị khuất, đếm thêm 397 scene_id ở burst_v3. PO có 232 cảnh không có Đạt, trong đó 176 không còn cả Đạt lẫn Duyệt. “Cảnh trống thêm” là cảnh vừa mất ảnh Duyệt cuối cùng khi không có Đạt. 37 ảnh sole_scene là khung duy nhất trong cảnh còn thuộc Đạt, Duyệt hoặc Dự phòng trước cap. Đây là cách nhóm của máy, không chứng minh khoảnh khắc thực bị mất.
+
+#### Thứ tự và chi phí khi có ghi chú QC
+
+Dùng một bảng xếp hạng lồng nhau, lấy 28, 43 hoặc 57 dòng đầu. Ưu tiên 9 lượt bàn đã quan sát, 2 ảnh có dấu vết chủ thể duy nhất A411/A391, rồi 17 ảnh ngoài bàn A1 đề nghị Duyệt. Tiếp đến chọn ảnh phủ nhiều dấu vết còn thiếu nhất (A240 và A400), ưu tiên cao, lỗi kép, khung duy nhất, cảnh không có Đạt, cuối cùng cảnh đã có Đạt. Trong mỗi tầng xếp giảm dần theo review_priority, photo_risk rồi mã A tăng dần. Điểm priority ≥80 là mốc báo cáo rủi ro của mô phỏng, không phải xác suất hoặc luật loại. Không dùng nhãn khóa mẫu để tăng thứ hạng.
+
+| Trần | Cảnh trống thêm / tổng trống | Khung duy nhất chuyển đi | Track mất Đạt + Duyệt | Giữ rủi ro cao | Giữ lỗi kép | Ảnh khóa chuyển đi |
+|---|---:|---:|---:|---:|---:|---:|
+| 5% | 30 / 206 | 16 | 13 | 5/6 | 3/5 | 12/16 |
+| 7,5% | 18 / 194 | 6 | 9 | 6/6 | 5/5 | 6/16 |
+| 10% | 5 / 181 | 0 | 3 | 6/6 | 5/5 | 2/16 |
+
+- **5%** hết chỗ sau đúng 28 ưu tiên đầu. A401 điểm 100, A372/A397 lỗi kép, cả A104/A105 cười với quạt xuống Dự phòng. Trong 40 ảnh chuyển có 25 mắt, 15 mờ. Còn A293/A332/A359/A471 ở Duyệt nhờ QC.
+- **7,5%** đưa 19 mắt và 6 mờ sang Dự phòng. Giữ A105, A240, A400, A401 và toàn bộ lỗi kép. Sáu khung duy nhất chuyển đi là A088, A263, A395, A452, A489, A527. A263 nghi nhận nhầm vùng mặt, A527 có A528–529 để so, nên không diễn giải cả sáu là mất người.
+- **10%** chuyển 10 mắt và 1 mờ. A125/A311/A378/A417/A448 tạo thêm 5 cảnh không có Đạt hoặc Duyệt nhưng đều có ảnh Dự phòng khác cùng cảnh. A129/A189/A241/A297/A371/A475 có Đạt cùng cảnh, chưa xác nhận tương đương biểu cảm. Hợp các ưu tiên qua lỗi kép và 37 khung duy nhất chiếm 49 suất (8,51%), vượt 43. Đây là lý do ưu tiên 10% trong ba lựa chọn.
+- **Độ tin cậy về người.** Chỉ dùng scene_person_id trong cùng scene, match_confidence HIGH, VALID, có trong subject_context và là SUBJECT hoặc PINNED. 22/68 ảnh Duyệt có ít nhất một dấu vết đủ điều kiện, 46 ảnh còn lại chưa xác định. 116 track trong PO, 61 đã không có Đạt hoặc Duyệt. Trong 6 track chỉ có ở Duyệt khi xét ba nhóm ngoài Bỏ, 5% đẩy 3 track xuống Dự phòng (hai ở cặp A240–241, một ở A399–400). Hai mức kia giữ ít nhất một ảnh cho cả 6. Cột track mất tính cả trường hợp đã có Dự phòng khác. Không đồng nhất track với số người duy nhất trong album, không đưa định danh lên Git.
+
+#### Đối chứng không dùng nhãn QC
+
+Thay 9 lượt đã kiểm bằng 11 marker table_coverage trong Duyệt (thêm A273/A401), bỏ tầng 17 đề xuất của A1. Các tầng còn lại như trên. Phần này là mô phỏng thứ tự bằng metadata, không chứng nhận luật đã triển khai.
+
+| Trần | Cảnh trống thêm | Khung duy nhất chuyển đi | Track mất Đạt + Duyệt | Đề xuất Duyệt ngoài bàn của A1 chuyển đi |
+|---|---:|---:|---:|---|
+| 5% | 32 | 16 | 11 | 9 gồm A218/A246/A293/A332/A359/A438/A471/A511/A540 |
+| 7,5% | 17 | 1 | 11 | 5 gồm A293/A359/A438/A471/A540 |
+| 10% | 4 | 0 | 2 | 3 gồm A359/A438/A540 |
+
+Cả ba mức tự động giữ 6/6 priority ≥80, 5/5 lỗi kép và đại diện cả 6 track chỉ có ở Duyệt. Tuy nhiên A359 có hành động trao nhận khác tư thế của ảnh Đạt cùng cảnh, A438 có A437 chỉ ở Dự phòng và A540 có biểu cảm khác A541–542. Nhãn QC được dùng để xếp ở bảng đầu, nên mức giữ 17/17 ở đó là do thiết kế. Nếu triển khai, cần phân biệt nhãn Dự phòng do trần và cảnh báo gốc trên gallery, lịch sử và phạm vi chuyển file. Chưa có quyết định đổi mặc định.
+
+#### Biên nhận
+
+- Python 3.12.10 -B, script cục bộ build/overnight-20261227/prq.py, timeout 90 giây, exit 0. Đọc duy nhất snapshot PO [private-id], trace [private-id]. 576 OK, 0 manual/merge, 0 Duyệt có protects_review. Không mô phỏng cưỡng ép trần nếu sau này xuất hiện xung đột bảo vệ.
+- Trước và sau so với po-field.json trên 576 × 21 trường, 0 diff khi không cap. Kiểm độc lập từ CSV với [PO]([private-table-removed]) đủ 576 ID, 77 mẫu khóa, 16 mẫu trong hàng Duyệt. Sáu phương án cùng bảo toàn chính xác tập Đạt và Bỏ, chỉ chuyển REVIEW → RESERVE, suất và bảng lồng nhau đúng. SHA-256 CSV [private-digest], script [private-digest]. Không chạy model hay ghi lại catalog.

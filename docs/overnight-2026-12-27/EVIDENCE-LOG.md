@@ -145,3 +145,7 @@
 ## 2026-12-27 07:00 +07 — PP kết quả thời gian bàn
 
 - [Phase 2 mục PP](PHASE-2.md) · [số đo]([private-table-removed]). 9a63ec4, fresh 576 ARW, 22/22. Coverage bàn trực tiếp 0,0286731 giây / 486,141 giây = 0,005898% wall. Tính rộng kể cả đổi suất chung 0,0343073 giây = 0,007057%. Riêng phần bàn trong budget 9,5704 ms / 16.909,36 ms = 0,0566%. Replay khớp Q8, fresh 0 diff PO trên 576 × 21 trường. Bàn 17/26, Duyệt 68. Không sửa sản phẩm, NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 07:05 +07 — PRQ mô phỏng trần Duyệt
+
+- [Phase 2 mục PRQ](PHASE-2.md) · [diff 68 ảnh]([private-table-removed]). PO 0 diff khi không cap. 5% / 7,5% / 10% còn 28 / 43 / 57 Duyệt, 280 / 265 / 251 Dự phòng. Đạt 172, Bỏ 96, bàn 17 Đạt + 9 Duyệt, 42/212 series trống đều không đổi. Theo thứ tự có QC, thêm 30 / 18 / 5 cảnh không còn Đạt hoặc Duyệt. Đề nghị cân nhắc 10%, metadata đơn thuần vẫn chuyển A359/A438/A540 sang Dự phòng. Chờ chủ và Muse chốt, không áp mặc định. NO_BUILD, GUI_PENDING_OWNER.
