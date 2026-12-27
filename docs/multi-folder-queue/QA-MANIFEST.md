@@ -1,6 +1,6 @@
 # G3–G6 · QA duy nhất
 
-[Hợp đồng](../engineering-contract/00-START-HERE.md) · [Plan](PLAN.md) · [Kiểm kê](00-OUTPUT-INVENTORY.md) · [Biên nhận](PROGRESS.md) · D004–D014. P0 theo yêu cầu test nền, chỉ hai node cũ ghi ở checkpoint. Phase 0B chỉ kiểm tài liệu, không chạy lại test nền. Các node Q dưới đây là **đề xuất sau GO, NOT_RUN**.
+[Hợp đồng](../engineering-contract/00-START-HERE.md) · [Plan](PLAN.md) · [Kiểm kê](00-OUTPUT-INVENTORY.md) · [Biên nhận](PROGRESS.md) · D004–D014. P0 theo yêu cầu test nền, chỉ hai node cũ ghi ở checkpoint. Phase 0B chỉ kiểm tài liệu, không chạy lại test nền. P1 Q1 đã qua trong phạm vi fixture tại 35a3e0d. Các phần còn lại chờ GO, NOT_RUN.
 
 ## G3 · Giới hạn
 
@@ -17,7 +17,7 @@ Python 3.12.10 của checkout chính, cwd dev, PYTHONPATH trỏ src dev, PYTEST_
 
 ## Truy vết 0B trong cùng node, chưa chạy
 
-S là rà caller và diff trong G3, không chạy Qt. Mỗi ID của [kiểm kê](00-OUTPUT-INVENTORY.md) có tình huống âm và gate ngay tại dòng. Gộp vào fixture của node tương ứng, không thêm chiến dịch theo số hàng. Phần UI chỉ do chủ xác nhận. Không chạy node chỉ vì thay tài liệu.
+S là rà caller và diff trong G3, không chạy Qt. Mỗi ID của [kiểm kê](00-OUTPUT-INVENTORY.md) có tình huống âm và gate ngay tại dòng. Gộp vào fixture của node tương ứng, không thêm chiến dịch theo số hàng. Chủ xác nhận UI cuối cùng, Muse bổ sung bằng chứng GUI cách ly. Không chạy node chỉ vì thay tài liệu.
 
 | Gate | Bằng chứng cần giữ và điều kiện loại |
 |---|---|
@@ -30,11 +30,62 @@ S là rà caller và diff trong G3, không chạy Qt. Mỗi ID của [kiểm kê
 
 P1 chỉ chạy Q1 trước/sau trong phạm vi tính lượt đơn có thật tại mốc đó. Các assertion liên quan job, persistence và scheduler bổ sung đúng P2–P5 khi có đường thực thi, không gắn PASS sớm hoặc bỏ qua bằng skip. Dừng sau mỗi mốc để Muse QC. P0B kiểm tĩnh UTF-8/LF, liên kết, 70 ID duy nhất có đủ cột và gate, diff --check, chỉ năm tài liệu, tối đa 30 giây mỗi lệnh.
 
+## 0C · Tiết kiệm lượt thử từ đây đến sau merge
+
+Áp dụng cho **mọi phase còn lại**. Đọc trước [bằng chứng 0B](00-OUTPUT-INVENTORY.md) và checkpoint. Dùng truy vấn chỉ đọc trên đúng R, trace, receipt, cache tương thích hoặc bản sao QA cách ly được phép. Không ghi vào DB thật, không xóa/đổi tên cache để giả lập lạnh. Lập bảng bằng chứng theo câu hỏi, build, manifest + thứ tự + F, cấu hình hiệu lực, initial ledger, model/provider, loại bằng chứng, tình trạng cache, R/generation/trace, kết quả và phần thiếu. Ưu tiên replay số đo tương thích qua đường tính đầy đủ làm đối chứng độc lập với đường tối ưu. Không dùng chính kết quả cache đang kiểm làm chuẩn.
+
+- Tận dụng 6 RUN_COMMITTED của 3 R, 576 RAW gồm fresh và thường, 1.689 JPG theo mode đã ghi. Dùng để kiểm shape, khóa, counts, Dự phòng, lịch sử và notice tại commit. R thường RAW có 362 → 250 → 365, JPG 561 → 564. Không suy snapshot trước từ R đã cập nhật, không suy Gu NEW, không lấy 543 s build cũ làm baseline tốc độ mới. Q1 cũ chỉ chứng minh fixture. Không chạy lại để lấy tổng đã có.
+- **Trước mỗi lượt thật**, ghi vào PROGRESS câu hỏi còn thiếu, vì sao log/cache không trả lời được, dữ liệu đầu vào và các gate dùng chung, bên chạy, thời gian tối đa, nơi lưu evidence và điều kiện dừng. Chưa có khoảng trống cụ thể thì không chạy. Gộp một lượt cho counts, diff từng ảnh, trace phase, hit/miss, inference, timing, lịch sử, notification, trạng thái GUI và screenshot. Chụp ngay trước refilter. Không lặp cùng một lượt để lấy lại số đã biết.
+- Phần thiếu dự kiến là OFF thực, cặp thời gian cùng điều kiện, queue chạy đồng thời foreground, quan sát GUI và xác minh sau merge. Replay trước cho cả hai bộ. Chỉ dùng lượt thật tương ứng nơi replay không chứng minh được. Lạnh/ấm cần chứng cứ từng tầng, fresh token chỉ cô lập checkpoint, thiếu chứng cứ ghi FRESH_ISOLATION_NOT_VERIFIED. Các cặp đủ bằng chứng được dùng chung cho nhiều gate khi điều kiện thực sự trùng. Không đồng nhất Phân tích mới với Phân tích thường.
+- G5 do Muse QC cách ly theo ủy quyền và chủ nghiệm thu, Codex đọc đúng log. Tách log/DB/thư mục xuất của QA, chỉ dùng ảnh thử được phép. Không commit ảnh, path riêng, DB, vector hoặc log thô. Cần chốt trước mọi mốc run thật, không mặc định có quyền chạy GUI, benchmark hoặc album.
+
+## Gate 0C sau GO · chưa chạy
+
+[Kiểm kê 0C](02-VERIFICATION-GU-CACHE.md) liên kết từng dòng với bảng sau. Dùng cùng giới hạn G3 ở trên. Tên node dự kiến, V = tests/unit/test_image_verification.py, G = tests/unit/test_gu_cache.py. Mỗi node dùng fixture tổng hợp, không import Qt. G1c–G3c là mã kiểm cache Gu. Tách rõ kết quả static, fixture và G5.
+
+| Gate · selector | Tiêu chí bắt buộc và ca âm |
+|---|---|
+| V1 · V::test_verification_settings | Thiếu key, sai kiểu, bool/chuỗi hợp lệ, Hủy, sync lỗi, mở lại, Boost độc lập, mode trực tiếp và retry. Rà tĩnh wiring. G5 xác nhận vị trí dưới Boost, chú thích, bàn phím, lưu qua restart. |
+| V2 · V::test_source_family_changes | Hai root trùng tên, file mới/mất, rename cả case, touch mtime, thay cùng size/mtime khác ID, chỉ RAW/XMP thuộc F đổi, root đổi, hard link, UNC/ổ map, 8.3, junction, thiếu ID/độ phân giải thấp. Đổi khi đang decode hoặc trước commit phải từ chối hit và không publish R. Fixture cùng ID + size + mtime nhưng bytes khác, kể cả ID tái dùng, phải ghi nhận giới hạn OFF và ON phát hiện khi xác minh mạnh. Không sửa ảnh thật. |
+| V3 · V::test_photo_hash_boundaries | Kiểm caller tĩnh và spy theo nguồn dữ liệu, kiểm dương ON thật sự phát hiện băm và thử cài một lần gọi sai phải đỏ. OFF bằng 0 lần và 0 byte SHA file nguồn, companion, temp, đích, ICC nguồn, raster gốc cho V04–V12, V15–V21, V23–V29, kể cả miss, lỗi, retry, callback nền, child. Kiểm model và checksum nội bộ vẫn chạy và phát hiện payload hỏng. |
+| V4 · V::test_evidence_namespaces | ON → OFF → ON qua mở lại, cache và checkpoint ON vẫn đọc được, không hit chéo ở RAM/SQL, không clear miền khác. Kiểm SFace hit/miss/fallback/no-match, DINO reader trực tiếp, V10, thumbnail, khóa tay, feedback, cache hỏng. Trùng từng byte khác tên/ngày, cùng JPEG khác RAW, cùng pixel khác ICC/hướng, cùng pHash khác ảnh, A≈B≈C song A khác C, thiếu proof không tự Bỏ. Đối chiếu nhóm và đại diện. |
+| V5 · V::test_copy_verification_modes | COPY đơn/hai root, mask Đạt, F/thành viên và tổng, sai tên/path/size/count, trùng đích, file dở, thay đích lúc publish, thiếu chỗ, hủy, journal lỗi. OFF không băm, không ghi đè, không COMMITTED khi thiếu, không dùng proof nhanh để move/xóa/recover. Kiểm âm cùng size sai bytes bằng đối chiếu độc lập ngoài app. ON vẫn phát hiện sai nội dung. |
+| V6 · U::test_job_verification_snapshot | P2–P5 tích hợp với Q2–Q6. J1 ON Gu A, J2 OFF Gu B, đổi setting/Gu lúc chờ và đang chạy, foreground sửa R khác, nhường, restart, retry, hủy. Kiểm revision, snapshot, khóa, lịch sử, notice độc lập, không ghi nhầm, R cũ mở không nâng cấp, không tự COPY. |
+| G1c · G::test_effective_gu_keys | Mutation từng trường sau kế thừa, kiểm tập dependency mỗi tầng. Đổi tên, clone, Save chỉ tăng revision vẫn hit phần tương đương, lưu phiên bản cũ bị từ chối. Đổi version thuật toán, model/preprocess, mode, workflow, studio, learning hoặc field lạ không hit sai. |
+| G2c · G::test_gu_stage_reuse | Bảng dưới, so từng A với đường đầy đủ độc lập trước/sau. Gắn bộ đếm tại bước thực thi. Ép thiếu thumbnail/base, cache cũ hoặc vector sai phải miss có lý do, không làm đổi quyết định. |
+| G3c · G::test_try_apply_guard | Thử → Hủy không ghi. Thử → Áp đúng proof chỉ kiểm và ghi một lần, không tính lại selection. Thay source, scope, generation, tập chọn, manual, revision, model, stamp, Gu, toggle, proof hết hạn/đã dùng phải loại đường tắt. Chỉ ghi nếu kiểm lại hợp lệ và đúng kết quả đã xem. Hết hạn phải nhả pin, không ghi sau cancel. |
+
+### Chứng minh 0 SHA và diff 0
+
+Tại HEAD, `engine.analyze_asset` ghi hash_calls cả cho final_stat_skip và các chỗ file_digest, SHA trực tiếp hay verified_handle có thể không đi qua sources/fingerprints. Không suy 0 từ thiếu log. Lập danh sách caller bằng rg và AST gồm alias, hash_fn, measured, hashlib.new, file_digest, update theo luồng và worker con. Phân loại đầu vào theo V01–V33, không whitelist cả module. Đo theo J/attempt hoặc thao tác trực tiếp, PID/lane, phase và loại đầu vào. Cộng riêng lượt, bytes SHA nội dung, kiểm stat, so byte trực tiếp, digest nội bộ, model và giao dịch mạnh. Kiểm có bản ghi khởi đầu/kết thúc từng worker kể cả hủy. Nếu không quan sát được thư viện native hoặc caller lạ thì UNKNOWN, không ký PASS. Giữ nguyên pHash phục vụ thuật toán. Không log dữ liệu ảnh.
+
+So **ON với chuẩn cũ tương thích**, **OFF với ON**, **mỗi J với lượt đơn đúng chế độ**, **Lọc lại/Áp với tính đầy đủ cùng Gu đích**. Lấy manifest độc lập trên nguồn QA cố định, cùng mode, thứ tự, F và ledger. Khóa so là root logic + vai + path tương đối và A, kiểm duy nhất và đối chiếu chính xác tập trước khi so. `diagnostics/refilter_parity.decision_snapshot` chứa source là digest của fingerprint. Giữ nguyên receipt gốc, kiểm proof của từng bên độc lập theo loại và đối chiếu về cùng thành viên manifest trước khi chuẩn hóa riêng trường source giữa hai loại. Trong cùng loại, so cả source nguyên bản. Không bỏ các trường lý do, stale, protected, pair conflict, manual, rank, nhóm theo thành viên, đại diện, witness, reserve, bàn, budget, mask COPY và toàn bộ yêu cầu Q1. Tráo hai nhãn giữ tổng, đổi một companion hoặc đại diện phải đỏ. **0/576 sai khác** mỗi đối chứng RAW đủ 576 khóa. Gate hàng đợi vẫn cần **0/1689** JPG. Thiếu receipt hoặc bằng chứng từng ảnh thì NOT_VERIFIED, không hạ thành so counts.
+
+### Ma trận Gu ưu tiên số lượng · kiểm cả ON và OFF
+
+Dùng Gu NEW khi xác nhận được đúng snapshot, so đường Thử → Áp và Lưu Gu → Lọc lại. Dùng lại replay từ cùng baseline. Không cần chạy album riêng mỗi hàng. Chỉ dùng kết quả fresh cùng Gu đích khi đúng cấu hình và trạng thái ban đầu. Nếu replay thiếu số đo cần thiết, ghi rõ trước khi bổ sung lượt thật.
+
+| Thay đổi | Phải thấy khi cache tương thích | Tính lại và bằng chứng |
+|---|---|---|
+| Số lượng tuyệt đối, tỷ lệ, khoảng min/max, đổi fit mode | Hit base/rank khi pool giữ nguyên, không inference lại | Fit và hậu xử lý, kiểm biên hard-fit, đại diện và bàn |
+| Cap đơn, đôi, nhóm, static và số ảnh mỗi tư thế | Giữ số đo, mặt, vector nền, pre-cap hợp lệ | Áp cap, tính lại từ bước phụ thuộc đầu tiên, kiểm rank khi pool đổi |
+| Đổi Gu, nhân bản, đổi tên, Save rồi Lọc lại | Giá trị hiệu lực giống thì giữ cache, revision ghi đúng | Đổi một trường phải miss đúng phần, đối chiếu phiên và Gu đã lưu |
+| Một spot chất lượng, đổi độ nhạy mờ mặt | Giữ số đo ảnh và vector hợp lệ | Chạy lại quy tắc chịu ảnh hưởng và phần sau. Diff 0 với đường đầy đủ ở ngưỡng đích, không ép bằng kết quả trước khi đổi |
+| Thử → Áp, Thử → Hủy, mở lại lịch sử | Hit hợp lệ có chứng cứ reuse, không chạy lại việc vừa Thử | G3c, số lần ghi, notice và snapshot đúng loại hành động theo 0B |
+
+### Đo tốc độ và bàn giao
+
+Cặp ON/OFF trên cùng máy, build, manifest, Gu, Boost, provider, model, lane, tải nền và trạng thái cache tương đương. Tách lạnh/ấm, thứ tự ON→OFF và đảo thứ tự trên cặp cần thiết kế tiếp để giảm thiên lệch, ghi tình trạng cache hệ điều hành. Gộp các phép đo từ cùng lượt. Ghi từng thao tác từ bấm tới kết quả nhìn thấy, đến commit và notice riêng, từng phase, lượng đọc, hit/miss và fallback, inference, CPU/RAM/GPU và số lần SHA. Báo giây, chênh lệch và % theo (ON−OFF)/ON khi ON > 0. Thử/Áp và Lưu/Lọc lại so thêm trước/sau G với cùng thay đổi thật. Không dùng bấm Lọc lại không đổi Gu làm thước đo chính.
+
+Đề xuất QC chốt trước đo, tiêu chí có tăng tốc là OFF nhanh hơn ON trên tổng thời gian các thao tác ghép cặp cùng điều kiện, từng thao tác chậm hơn 5% cần điều tra trước nghiệm thu. Không bù lỗi đúng sai bằng tăng tốc. Báo riêng mẫu đơn, nhiễu và số cặp, không suy ý nghĩa thống kê. Thiếu cặp hợp lệ thì PERFORMANCE_NOT_VERIFIED. Với COPY Đạt, đối chiếu độc lập từng byte nguồn thử và bản sao sau khi chốt thời gian, tách riêng log kiểm chứng khỏi tiến trình OFF.
+
+P6 rà một lần diff từ base. Bỏ nhánh chết, import thừa, phép tính lặp và helper trùng do chính thay đổi tạo ra. Giữ mã legacy/rollback và hợp đồng bên ngoài, không refactor ngoài phạm vi. Kiểm LF, whitespace và node bị tác động. P7 sau merge ghi hai parent, SHA remote, chạy đúng node tập trung theo diff, đối chiếu 576 RAW diff 0 trên bản sau merge và GUI cách ly flow chính của cả hai việc với screenshot, lịch sử và COPY. Tận dụng chuẩn đã chốt, chỉ bổ sung phần mà build/HEAD mới cần chứng minh. Không dùng log trước merge thay evidence sau merge.
+
 ## G4–G6
 
 G4 NO_BUILD. Nếu được yêu cầu thì đổi mode trong kế hoạch trước. Cần giải quyết môi trường và resolver theo 03, mã đã commit sạch, check trước, build có supervisor 900 giây, đường dist mới, xác minh PE/hash/commit/lock/report, lookup nhúng, shared pins/license, không sidecar. Không đi vòng khi bị chặn. G6 không handoff.
 
-G5 chủ thao tác trên dữ liệu thử biệt lập. AI chỉ đọc log đúng lượt. Chưa chạy GUI, album, benchmark, COPY hoặc nghiệm thu.
+G5 chủ nghiệm thu. Muse QC kiểm độc lập và chụp GUI cách ly ở mốc được giao. Codex chỉ đọc log đúng lượt. Chưa chạy GUI, album, benchmark, COPY hoặc nghiệm thu.
 
 - Kiểm 800×680 và 1440×900, DPI lớn, phím tắt, Tab, tooltip, scroll/collapse, toast, chọn nhiều và luồng một bộ/Hai thư mục cũ. Thử từng loại X, nhường lâu, tạm dừng riêng lượt đơn, đóng/mở, hủy khôi phục, lỗi đầu hàng, số tổng, click sau khi chuyển phiên. Kiểm chỉ xem cả lịch sử/merge/batch, Gu đổi sau khi thêm, bộ khác Giữ/Bỏ/undo/redo, Thử/Áp, lọc tay ưu tiên, số đếm và danh sách COPY Đạt, không chuyển nguồn.
 - Chủ kiểm thêm bước mở thẻ khi đang chọn nhiều ảnh ở GRID/LIST/LARGE, còn dialog sửa cảnh hoặc proof, đủ 4 nhóm và chưa phân loại, lỗi scan, nhãn đọc màn hình, badge và taskbar, xóa notice, hơn 20 mục, ẩn thẻ, mở R đã mất, so vùng mặt, Dự phòng, ghép, coverage tự động và xác nhận mời bàn. Thử riêng Lưu Gu, Thử rồi Hủy, Áp và Lọc lại, kiểm khác biệt thông báo. Không dùng catalog thật để thử phá hủy hay mô phỏng đầy đĩa.

@@ -1,7 +1,7 @@
-# Lọc nhiều thư mục · 28/12/2026 · P1 · WAIT_MUSE_QC
+# Lọc nhiều thư mục và Xác thực ảnh · 28/12/2026 · 0C · WAIT_MUSE_QC
 
 [Hợp đồng v1.1](../engineering-contract/00-START-HERE.md) · 01/02/03/06/07 · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · **NO_BUILD**
-[Kiểm kê 70 mục](00-OUTPUT-INVENTORY.md) · [Bản đồ tác động](01-SOURCE-IMPACT-MAP.md) · [QA duy nhất](QA-MANIFEST.md) · [Checkpoint và bằng chứng G0](PROGRESS.md)
+[Kiểm kê 70 mục](00-OUTPUT-INVENTORY.md) · [Phụ lục 0C](02-VERIFICATION-GU-CACHE.md) · [Bản đồ tác động](01-SOURCE-IMPACT-MAP.md) · [QA duy nhất](QA-MANIFEST.md) · [Checkpoint và bằng chứng G0](PROGRESS.md)
 
 ## Tóm tắt cho chủ
 
@@ -9,8 +9,8 @@
 - Thẻ góc phải dưới cho xem tiến độ, rút bộ chờ, xác nhận hủy bộ chạy, thu gọn và xem lý do chờ khi nhường việc nặng.
 - Vẫn duyệt bộ khác. Bộ đang chờ hoặc chạy chỉ xem. Việc nặng anh yêu cầu được ưu tiên sau khi worker nền nhả tài nguyên.
 - Rủi ro lớn nhất là ghi nhầm phiên, bỏ sót khóa tay hoặc chạy lại bộ đã lưu sau sự cố. Mỗi lần ghi phải kiểm đúng bộ, đúng lượt, đúng nguồn.
-- Không đổi thuật toán, model, ngưỡng, SHA-256 nguồn, UI ngoài phạm vi duyệt, bộ cài hay dữ liệu cũ. P1 chỉ tách tính toán lượt đơn, chưa bật hàng đợi.
-- Ước tính ban đầu 9–14 giờ làm source và kiểm tra tập trung sau GO, cần ước lượng lại P2–P5 sau khi QC các đường ghi bổ sung. Chưa gồm gián đoạn quota, build hay nghiệm thu GUI và ảnh thật của anh.
+- Xác thực ảnh dưới Boost mặc định bật như cũ. Tắt giảm đọc đĩa nhưng có thể bỏ sót thay đổi cùng thông tin tệp. Khi đổi Gu chỉ tính lại phần bị ảnh hưởng. Giữ thuật toán, model, ngưỡng, dữ liệu và UI ngoài phạm vi duyệt.
+- Ước tính ban đầu 9–14 giờ riêng hàng đợi sau GO, dự trù thêm 5–9 giờ cho xác thực và cache Gu, cần ước lượng lại P2–P5 sau khi QC các đường ghi bổ sung. Chưa gồm gián đoạn quota, build hay nghiệm thu GUI và ảnh thật của anh.
 - Đề xuất chia từng mốc có thể dừng an toàn. Chỉ bật trọn tính năng khi đủ bảo vệ, không coi bản đang làm dở là bản nghiệm thu.
 
 ## Quyết định sau QC vòng 2 và Phase 0B
@@ -23,12 +23,15 @@ Muse đã duyệt Phase 0B tại ddf8847 và cấp GO riêng P1, commit và push
 2. Trước P2/P3, có chấp nhận lỗi riêng nếu manifest thiếu do I/O cuối hoặc toàn bộ ảnh không đọc được, dù đường đơn có thể đi tới lưu khi nonempty? Đề xuất có theo yêu cầu lỗi, giữ ảnh lỗi lẻ tẻ và bộ hợp lệ có 0 Đạt. Không xác định được nguồn hoặc trạng thái ghi thì chặn thay vì đoán.
 3. Trước P2/P5, khi quên hoặc hết hạn có chấp nhận chỉ giữ dấu terminal tối thiểu và bỏ dữ liệu chi tiết hàng đợi không? Đề xuất có. Metadata hủy chỉ đọc nên theo cùng thời hạn 30 ngày, không tự mở rộng quyền xóa. Thông báo đã giao vẫn theo thao tác xóa riêng của chủ.
 
-UNKNOWN về chạy thật, log và bản cũ ghi cuối [kiểm kê](00-OUTPUT-INVENTORY.md). Chỉ GO từng mốc. Kết thúc P1 phải dừng chờ Muse.
+UNKNOWN về chạy thật, log và bản cũ ghi cuối [kiểm kê](00-OUTPUT-INVENTORY.md). Chỉ GO từng mốc. P1 đã qua QC trên fixture tổng hợp. Hiện dừng ở 0C.
 
-## Mốc sau P1 theo chỉ thị mới của chủ qua Muse
+## Hai việc đã chốt · QC 0C trước mọi triển khai tiếp
 
-- Dừng QC P1. Trước P2 phải lập Phase 0C riêng sau khi đọc brief xác thực ảnh. Kiểm kê công tắc dưới Boost, khóa general-settings, hai namespace cache, COPY Đạt khi tắt SHA và invalidation khi đổi Gu. Cần kế hoạch riêng, diff 0/576 bật và tắt, đo tốc độ, ask_muse đúng một lần rồi dừng QC phụ lục. Không triển khai trong P1.
-- Chỉ sau tất cả gate dev, chỉ thị mới cho phép merge vào v9/update và push private, kiểm tập trung, 576 RAW diff 0 và GUI cách ly flow chính sau merge. Nếu lỗi sửa trên v9/update hoặc revert merge an toàn. Trước đó cập nhật G4 với môi trường hợp lệ và giao thức G5, tôn trọng quyền chủ nghiệm thu GUI, không tự bật Qt automation. Không merge main, force push, công khai hoặc đè EXE gốc. NO_BUILD còn hiệu lực trong P1.
+P1 đã qua QC tại 35a3e0d. GO hiện tại chỉ cho kiểm kê, sửa tài liệu và push private trên nhánh dev. [Phụ lục 0C](02-VERIFICATION-GU-CACHE.md) bổ sung cho D02–D12, F01–F06, A10 và C01–C07 của 0B. Hai điểm cần chốt trước V là đổi loại bằng chứng/thiếu ID và phạm vi so trực tiếp/checksum nội bộ. Không có GO sản phẩm trong lượt này.
+
+Sau QC và GO từng mốc, đề xuất **V → G → P2 → P3 → P4 → P5 → P6 → P7**. Chốt kiểu chứng cứ, tương thích ON và namespace trước khi P2 lưu snapshot bền. Tách G để đo đúng tác động của đổi Gu trên cùng dữ liệu sau V, trước khi chia sẻ scheduler. Không sửa song song worker, cache và đời sống phiên. Kết quả Q1 của P1 là chuẩn tổng hợp, không thay gate thật. V và G kiểm logic có giới hạn, chỉ mở công tắc khi toàn bộ đường OFF đã có bảo vệ. P2–P5 kiểm lại giao điểm, gộp lượt thật ở G5 theo [QA](QA-MANIFEST.md).
+
+Sau khi **mọi gate dev của cả hai việc đạt**, chủ đã chỉ định merge riêng vào v9/update, push private rồi kiểm sau merge. Trước bước đó xác nhận lại HEAD hai nhánh và checkout đích an toàn, cây sạch, không đụng thay đổi của chủ. Không tự mở worktree mới. Chốt môi trường G4 hợp lệ trước build, worktree thiếu venv/SFace, không sao chép model hoặc lách kiểm tra. Muse kiểm GUI cách ly, ảnh chụp và log theo ủy quyền ở mốc sau, chủ nghiệm thu GUI, Codex không tự chạy Qt. Fail sau merge thì sửa có giới hạn và kiểm lại hoặc revert merge bằng commit thường rồi push và xác minh phục hồi. Không merge main, force push, công khai hoặc đè EXE gốc. Báo ngay khi hoàn tất.
 
 ## Phạm vi và quyền
 
@@ -42,7 +45,7 @@ Chỉ workflow 3. Mỗi mục là **một** thư mục vật lý. Giữ mode và
 
 `desktop/otis_shell.py:376` nối nút Phân tích trực tiếp tới start_analysis. `desktop/otis_actions.py:206,461` nối Lọc lại tới nhánh có thể cập nhật cùng run. Không dùng hai điểm vào thay thế nhau. `app.py:1606–1747` xóa model, đổi settings, active run, generation, nút và nối tín hiệu live. `_analysis_done:2002` đọc model đang xem và thay gallery. Tái dùng đường tính, tách phần phụ thuộc UI theo bản đồ. Controller nền giữ job, attempt, generation, trace, cancel token, progress và worker riêng. Không gán vào `_analysis_worker`, không đưa worker nền vào điều kiện idle toàn cục, có danh sách riêng khi đóng. Không đẩy photo/group/sample lớn qua Qt nền. Chỉ gộp cập nhật đếm, phase, lỗi và kết thúc, vẫn chuyển đúng tín hiệu cần cho pipeline.
 
-Đóng băng bản sao sâu đã giải quyết đầy đủ roots, mode, Gu ID/tên/version/policy, workflow, studio, learn, recursive, performance và revision đo lúc thêm. Lưu payload có phiên bản, chữ ký và kiểm round-trip trước chấp nhận, không tra lại Gu sống khi chạy. Dùng danh sách trường D02–D05 trong kiểm kê, gồm chiến lược Boost ngoài Gu và chứng cứ app/model. Đóng băng **danh sách thư mục** khi thêm. Định danh root lúc nhận, tập ảnh và họ tệp theo lần quét đầy đủ đầu tiên khi bộ đến lượt. Ảnh thêm trước lượt thuộc bộ đó. Thay ổ, root hay mode không tương thích thì báo lỗi. Chưa quét đủ khi gián đoạn thì ghi rõ chưa có manifest hoàn chỉnh, so phần đã ghi, quét lại và yêu cầu xác nhận nếu không đủ căn cứ.
+Đóng băng bản sao sâu đã giải quyết đầy đủ roots, mode, Gu ID/tên/version/policy, workflow, studio, learn, recursive, performance và revision đo lúc thêm. Lưu payload có phiên bản, chữ ký và kiểm round-trip trước chấp nhận, không tra lại Gu sống khi chạy. Dùng danh sách trường D02–D05 trong kiểm kê, gồm các giá trị ngoài Gu như Boost, Xác thực ảnh, phiên bản bằng chứng và định danh app/model. Đóng băng **danh sách thư mục** khi thêm. Định danh root lúc nhận, tập ảnh và họ tệp theo lần quét đầy đủ đầu tiên khi bộ đến lượt. Ảnh thêm trước lượt thuộc bộ đó. Thay ổ, root hay mode không tương thích thì báo lỗi. Chưa quét đủ khi gián đoạn thì ghi rõ chưa có manifest hoàn chỉnh, so phần đã ghi, quét lại và yêu cầu xác nhận nếu không đủ căn cứ.
 
 `AnalysisWorker._run_analysis` → `workflows/stream_analysis.analyze_stream` → `engine.analyze_asset/finalize_groups` → `DuplicateService.apply_groups`. Chỉ đưa records của một bộ vào từng lần gọi. Hậu xử lý chung theo đúng thứ tự hiện tại, khôi phục override theo nguồn đã chứng thực, revision, stage_review_plans, resolve_manual_choices, reconcile_delivery, record_run. Giữ thumbnail và chỉnh tay live riêng ở lượt đơn. Không chia sẻ scene, quota, hard-fit, bàn, grouping, quyết định hay PreviewBudget giữa bộ. Không tự chọn phiên mới khi xong.
 
@@ -63,8 +66,8 @@ Sau khi hết việc trực tiếp và yên 2 giây, thử lại cùng job với
 - Giữ chỗ từ khi thêm đến terminal, gồm yielded/interrupted/cancel_requested. So cả hai root, phạm vi đọc/ghi, cha/con theo thành phần, case Windows, đường tuyệt đối cuối và identity volume/file, alias 8.3, UNC/ổ ánh xạ. Bác reparse/symlink/junction không an toàn. Không xác minh được alias thì chặn thao tác xung đột. Cảnh báo và bỏ qua trùng/lồng trong lô, với hàng hiện hữu và công việc đang dùng, kể cả khác Gu. Cho thêm mới sau terminal, tạo run mới.
 - Một cổng áp dụng ở lệnh và trước ghi, không chỉ disable nút. Kiểm root được chọn riêng với root phiên đang xem. Khi mở bộ bị giữ chỉ đọc preview hoặc lịch sử đã lưu, không mở kết quả dở. Khóa Giữ/Bỏ, chọn đại diện, ghép, undo/redo, áp Gu, lọc lại, relink/forget, đích COPY nằm trong nguồn, recovery và đường tắt có thể sửa. Giữ chức năng độc lập ở bộ khác. Nếu dialog cũ mở từ trước thì kiểm lại trước commit.
 - Một chủ hàng đợi cho mỗi catalog bằng khóa OS theo đường canonical, không cướp quyền theo timeout. Bản có hỗ trợ hàng đợi thứ hai không được ghi chồng. Bản OTIS cũ và ứng dụng ngoài không biết khóa này. Không dùng chung catalog đang mở bởi bản cũ trong QA, kiểm lại bằng chứng nguồn, root và ledger. Không hứa khóa tuyệt đối chương trình khác.
-- Bảo toàn `AnalysisCheckpointStore` với khóa roots/settings/provider/model và measurement signature. Đổi key có thể xóa checkpoint cũ cùng root, nên cấm hai lượt chồng. Giữ namespace thường và fresh theo đúng lệnh, không dùng token fresh để giả lập cache thường. `resume_cached` thay đường pool. Chỉ bật nếu chứng minh tương đương, mặc định quét lại đường thường. Không công bố raw observation tạm chưa qua postflight. Không dùng quyết định cũ hoặc suy ra cache đầy đủ sau crash.
-- So manifest hai chiều, companion, nguồn và chứng cứ hiện có ở điểm cuối. Không viết lại cơ chế SHA hay lịch hash. Thay đổi phát hiện được hoặc thiếu bằng chứng thì dừng bộ, không ghi. Không coi size/mtime là bằng chứng nội dung. Ghi nhận giới hạn thay đổi ngoài app sau lần kiểm cuối. Nếu cần mở rộng xác thực phải xin QC riêng. Không giữ transaction khi quét, hash, đợi UI hay native.
+- Bảo toàn `AnalysisCheckpointStore` với khóa roots/settings/provider/model và measurement signature. Đổi key có thể xóa checkpoint cũ cùng root, nên cấm hai lượt chồng. Tách cả root_key và analysis_key theo loại bằng chứng trước P2 (V13). Giữ namespace thường và fresh theo đúng lệnh, không dùng token fresh để giả lập cache thường. `resume_cached` thay đường pool. Chỉ bật nếu chứng minh tương đương, mặc định quét lại đường thường. Không công bố raw observation tạm chưa qua postflight. Không dùng quyết định cũ hoặc suy ra cache đầy đủ sau crash.
+- So manifest hai chiều, companion, nguồn và chứng cứ hiện có ở điểm cuối. Giữ lịch SHA của ON. OFF theo V04–V10, không dùng khóa nhanh như chứng cứ đồng nhất. Thay đổi phát hiện được hoặc thiếu bằng chứng thì dừng bộ, không ghi. Không coi size/mtime là bằng chứng nội dung. Ghi nhận giới hạn thay đổi ngoài app sau lần kiểm cuối. Nếu cần mở rộng xác thực phải xin QC riêng. Không giữ transaction khi quét, hash, đợi UI hay native.
 
 ### D · Đồng ý lưu bền, phân biệt dứt khoát các kết thúc
 
@@ -96,17 +99,20 @@ Thêm bảng phụ có phiên bản ngay trong `sessions-v3.db`. Batch giữ th�
 
 ### F · Đồng ý diff 0 và tách bằng chứng
 
-[Manifest](QA-MANIFEST.md) chốt so từng ảnh lạnh/ấm, thao tác tay, lịch sử, COPY Đạt và số đo chờ. Không suy chất lượng từ tổng nhãn hoặc độ mượt từ thời gian worker. Chủ chạy GUI và album, AI chỉ đọc đúng log. Thiếu dữ liệu thì NOT_VERIFIED.
+[Manifest](QA-MANIFEST.md) chốt so từng ảnh lạnh/ấm, thao tác tay, lịch sử, COPY Đạt và số đo chờ. Không suy chất lượng từ tổng nhãn hoặc độ mượt từ thời gian worker. Chủ nghiệm thu, Muse QC cách ly theo phạm vi mới, Codex chỉ đọc đúng log của lượt thật. Thiếu dữ liệu thì NOT_VERIFIED.
 
 ### G · Không chốt giao đủ trong một đêm
 
 | Mốc bắt buộc, commit đề xuất sau GO | Thời gian | Phạm vi theo bản đồ và điều kiện ra |
 |---|---:|---|
 | P1 Chuẩn và tách lượt đơn | 1,5–2 h | M1–M2, Q1 trước/sau. Không đổi hành vi lượt đơn. |
-| P2 Trạng thái, giao dịch, khóa | 2–3 h | M3–M4, Q2–Q3. Không có half-run, guard và phục hồi hoạt động trên DB tạm. |
-| P3 Worker tuần tự độc lập | 1,5–2 h | M1–M5, Q4. Chạy nối tiếp, lỗi/hủy không tác động foreground, chưa bật UI. |
-| P4 Ưu tiên, nhường, đóng/mở | 2–3,5 h | M5–M7, Q5. Chỉ trao quyền sau teardown, thử crash tại các biên. |
-| P5 Panel, lịch sử, thông báo | 1,5–2,5 h | M6–M8, Q6 và wiring tĩnh. Bật entry cuối khi đủ bảo vệ. |
-| P6 Tự rà có giới hạn | 0,5–1 h | G3 theo manifest, checkpoint, ghi lỗ hổng và điều kiện G4/G5. |
+| V Xác thực ảnh | 3–5 h | V01–V33, tách commit nguồn/cache rồi COPY/UI, V1–V5 và phần V6 có thật. Giữ đường ON và giao dịch mạnh. |
+| G Cache đổi Gu | 2–4 h | G01–G07, G1c–G3c. Không dùng revision lưu Gu làm lý do duy nhất xóa cache. |
+| P2 Trạng thái, giao dịch, khóa | 2–3 h | M3–M4, Q2–Q3 và V6 round-trip toggle/Gu. Không có half-run, guard và phục hồi hoạt động trên DB tạm. |
+| P3 Worker tuần tự độc lập | 1,5–2 h | M1–M5, Q4 và V6 cách ly hai chế độ. Chạy nối tiếp, lỗi/hủy không tác động foreground, chưa bật UI. |
+| P4 Ưu tiên, nhường, đóng/mở | 2–3,5 h | M5–M7, Q5 và V6 nhường/resume. Chỉ trao quyền sau teardown, thử crash tại các biên. |
+| P5 Panel, lịch sử, thông báo | 1,5–2,5 h | M6–M8, Q6, V6 và wiring tĩnh. Bật entry cuối khi đủ bảo vệ. |
+| P6 Tự rà có giới hạn | 0,5–1 h | G3, dọn code chết/trùng mới phát sinh, kiểm diff, checkpoint và điều kiện G4/G5. |
+| P7 Nghiệm thu và tích hợp | Theo bằng chứng | G4 theo mode được duyệt, G5 cả hai việc. Khi dev đạt mới merge/push v9/update, kiểm tập trung + 0/576 RAW + GUI cách ly sau merge. |
 
-Nếu hết giờ, chốt mốc xanh gần nhất, tắt entry chưa đủ bảo vệ, bàn tiếp đúng checkpoint. Không cắt priority, proof, recovery hay diff 0 khỏi tiêu chí hoàn tất. Hoãn điều tiết động từng lane, phục hồi đúng từng ảnh giữa phase, ghép nhiều cặp root, kéo thả/sắp xếp, ETA nâng cao, build và handoff. Nếu chỉ phát hiện lỗi ở một mốc, dừng mốc đó theo D014. Rollback bằng dừng nhận job, chờ đóng an toàn, giữ nguyên DB mới, dùng bản cũ hoặc revert commit đã duyệt theo thứ tự P5 → P1 trên dev. Không reset, xóa bảng, xóa cache, đụng EXE cũ hay cố hoàn tất job bằng bản cũ. G6 không yêu cầu.
+Nếu hết giờ, chốt mốc xanh gần nhất, tắt entry chưa đủ bảo vệ, bàn tiếp đúng checkpoint. Không cắt priority, proof, recovery hay diff 0 khỏi tiêu chí hoàn tất. Hoãn điều tiết động từng lane, phục hồi đúng từng ảnh giữa phase, ghép nhiều cặp root, kéo thả/sắp xếp, ETA nâng cao và handoff. NO_BUILD trong 0C. Nếu chỉ phát hiện lỗi ở một mốc, dừng mốc đó theo D014. Rollback bằng dừng nhận job, chờ đóng an toàn, giữ nguyên DB mới, dùng bản cũ với dữ liệu tương thích hoặc revert commit đã duyệt theo thứ tự ngược P6 → P2 → G → V → P1 trên dev. Khi lùi V chỉ đọc R tương thích, giữ dữ liệu nhanh riêng, không mở bản cũ ghi vào schema chưa chứng minh tương thích. Không reset, xóa bảng, xóa cache, đụng EXE cũ hay cố hoàn tất job bằng bản cũ. G6 không yêu cầu.
