@@ -4,7 +4,7 @@
 
 PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · 27/12/2026 +07. Git trước Phase 7 sạch, HEAD và upstream cùng `60da014c71ff12e3782e2449c578a4c08dbefde4` trên `overnight/2026-12-27-quality-perf`. Đây cũng là HEAD mã sản phẩm được rà. Trước commit chỉ có hai tài liệu Phase 7 và EVIDENCE-LOG thay đổi. Hash commit tài liệu và trạng thái sau push được báo qua kênh chung.
 
-**Kết luận** — Lọc lại có dùng phép đo đã lưu. Hai lần lọc lại cùng phiên chênh **0,454 giây** ở khâu chọn theo hạn mức. Trace thiếu thời gian các khâu khác nên chưa xác định được nguyên nhân chậm. Giữ nguyên mã. Trong 9 lượt bàn còn Duyệt, A562 và A564 đủ điều kiện xét mờ ngoại vi nhưng không còn suất đổi phù hợp. Chỉ hướng thử cờ spin đạt dấu hiệu bão hòa cục bộ.
+**Đã xác minh thời gian** — TEST1 v9 mất **5 phút 15 giây**, lâu hơn TEST1 v6 **3 phút 05 giây** theo thông báo đã lưu. Hai lượt dùng phép đo đã lưu nhưng khác build và cách chọn số lượng. Bước chọn theo hạn mức chênh 0,454 giây. Chưa xác định nguyên nhân phần chênh còn lại. Giữ nguyên mã. A562 và A564 đủ điều kiện xét mờ ngoại vi nhưng không còn suất đổi phù hợp. Chỉ hướng thử cờ spin đạt dấu hiệu bão hòa cục bộ.
 
 ## 1. Lọc lại phiên thật trước overnight
 
@@ -15,13 +15,23 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · 27/12/2026 +07. Git trướ
 | Giờ kết thúc +07 | Build / gen | Thao tác, chế độ | Đạt / Duyệt / Bỏ | Tổng | Budget |
 |---|---|---|---|---|---|
 | 26/12 20:37:50 | fcc89a8 / 4 | Phân tích, content | 362 / 13 / 201 | 464,391 s từ bấm | 21,100 s |
-| 26/12 20:42:33 | fcc89a8 / 4 | Lọc lại, count 250 | 250 / 13 / 313 | 130 s theo ghi nhận GUI | 21,384 s |
-| 27/12 02:22:28 | f220b97 / 3 | Lọc lại, content | 365 / 13 / 198 | 315 s theo yêu cầu 11:29, xem giới hạn dưới | 21,837 s |
+| 26/12 20:42:33 | fcc89a8 / 4 | TEST1 v6 · Ít duyệt · count 250 | 250 / 13 / 313 | 130 s (2:10) | 21,384 s |
+| 27/12 02:22:28 | f220b97 / 3 | TEST1 v9 · Ít duyệt · content | 365 / 13 / 198 | 315 s (5:15) | 21,837 s |
 
 - Trace gốc `[private-id]` có 35.289 dòng JSON hợp lệ, policy SHA-256 `[private-digest]`. fresh, force_cold và resume_cached đều false. 278 sự kiện V11_CACHE_PROBE cộng được 0 hit, 576 miss, có 576 FACE_STACK và 576 RAW_OBSERVATION_STORE. Mốc gốc từ ANALYSIS_START đến FINAL_VERIFY_START 382,652 s, xác minh 18,364 s, FINALIZE 58,491 s gồm delivery 33,913 s và budget 21,100 s. Còn khoảng 4,884 s gồm khởi động trước ANALYSIS_START và đoạn sau FINALIZE đến DONE_SHOWN.
 - Trace lọc lại lần lượt `[private-id]` và `[private-id]`. SHA-256 JSONL lần lượt `[private-digest]` và `[private-digest]`. Cả hai chỉ có hai sự kiện kết thúc. Không có thời điểm bấm, tổng thời gian, tên hay hash Gu trong JSONL lọc lại. EXE theo receipt lần lượt `9ec7032f8e5c276784535ae22eb777ebfd65bac85045d285e53f4e63b63c026d` và `87135b042e441cbafd408859d1377b2c19245ba547eb895bc06e78e7093c0d3a`.
-- [Bàn giao 08:00](CHECKPOINT-0800.md) ghi TEST1 · Ít duyệt **15:15**, yêu cầu mới ghi **5:15**. Lần 1.689 ảnh kết thúc 02:15:54,790 ở trace `[private-id]`, khác run_id nhưng cùng build f220b97. Khoảng cách hai lần lưu 393,298 s tương thích 315 s nếu xử lý tuần tự. Không có PID chung để chứng minh tính tuần tự. Không dùng chênh lệch giờ lưu làm thời gian chạy. Tên v6/v8/v9 theo ghi nhận GUI không thay thế build_commit.
-- Theo giới hạn PLAN-V2 chưa mở DB thật để kiểm elapsed_s trong thông báo. Giữ cả hai mốc GUI ở trạng thái chưa xác minh. Không cần đọc DB để kết luận riêng về thời gian budget.
+
+### Xác minh thông báo sau commit 613de2e
+
+Chủ cho phép ngoại lệ PLAN-V2 để đọc riêng hai thông báo. **Đính chính số 15:15 ở [bàn giao 08:00](CHECKPOINT-0800.md) thành 5:15.** Các trường name, mode và version của cả hai thông báo xác nhận cùng tên TEST1 và cùng chế độ less_review. v6 và v9 là phiên bản Gu, tách biệt với build_commit và budget v8.
+
+| created_utc ngày 26/12/2026 | Sau RUN_COMMITTED | Phiên bản Gu | elapsed_s | Tổng / Đạt / Duyệt / Bỏ |
+|---|---:|---|---:|---|
+| 13:42:34.052931Z | 0,975 s | TEST1 v6 | 130 | 576 / 250 / 13 / 313 |
+| 19:22:29.146799Z | 1,059 s | TEST1 v9 | 315 | 576 / 365 / 13 / 198 |
+
+Thông báo ghi sau sự kiện lưu. Cả hai build dùng int(time.monotonic() - refilter_started) trong refilter_saved_run, bỏ phần lẻ giây. Chênh lệch hai số nguyên có sai số dưới một giây so với hiệu hai khoảng đo thực. Không lấy thời gian giữa hai lần lưu để suy ra thời lượng.
+Dùng Python sqlite3 mở sessions-v3.db bằng mode=ro, immutable=1 và PRAGMA query_only=ON. Chỉ SELECT created_utc và các trường kết quả trên từ otis_notifications, cùng run_id, kind=refilter, status=COMMITTED, tổng 576, số Đạt tương ứng, cửa sổ từ 2 giây trước đến 10 giây sau RUN_COMMITTED. Mỗi cửa sổ đúng một dòng, cả ba nhóm khớp log. total_changes=0, kích thước và mtime_ns giữ nguyên, không có WAL, SHM hoặc journal trước và sau. Không truy vấn dữ liệu phiên hoặc cài đặt.
 
 ### Phần đo được và tái sử dụng
 
@@ -38,7 +48,7 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · 27/12/2026 +07. Git trướ
 
 Hai lần đều mã hóa 211 chủ thể và 25 bố cục. Không cộng subject_ms vào series_ms. Cả hai có 37/290 khung tìm thấy ít nhất một vector khuôn mặt, 253 khung không lấy được vector qua `keep_series.collect_faces` trên nhóm có 1–2 mặt trong roster. Đây là số khung, không phải tỷ lệ tái sử dụng mọi phép đo. SFace chạy cached_only, thiếu vector không kích hoạt suy luận lại tại đây. DINO vẫn có chi phí. Không có chứng cứ 253 khung bị mất cache do thay bản. Lượt phân tích gốc cũng có cùng bộ đếm.
 
-**Khác biệt quan trọng** — Cùng phiên nhưng khác chế độ. Lần 250 loại thêm 114 theo SERIES. Lần 365 dùng content, nên trường limit 172 trong summary không áp trần khoảng. Không suy ra lỗi quota hay so như hai Gu giống nhau. Theo giả thiết 315 s và 130 s, ngoài budget còn 293,163 s và 108,616 s. Chênh ngoài budget khoảng 184,546 s. Đây là phép trừ có điều kiện, không phải kết quả đo riêng bước xác minh.
+**Khác biệt quan trọng** — Lượt v6 dùng count 250 và loại thêm 114 theo SERIES. Lượt v9 dùng content nên trường limit 172 trong summary không áp trần khoảng. Không thể quy chênh lệch cho riêng phiên bản Gu. Trừ budget khỏi tổng giây đã lưu cho ước lượng 108,6 s ở v6 và 293,2 s ở v9. Khoảng **184,5 trong 185 giây chênh lệch nằm ngoài budget**. Trace chưa tách các pha trong phần này.
 
 ### Truy mã đúng bản
 
