@@ -177,3 +177,8 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 - Nghi hồi quy ở đường lọc lại hoặc xem trước số lượng (refilter/quantity preview) trong v9/update. Chưa xác nhận nguyên nhân hoặc tính tương đương của phiên, cache và Gu giữa các lần đo. Không quy kết cho mã overnight.
 - Muse đọc log và chẩn đoán trước. Phase sau đo riêng từng bộ 576 và 1.689 trong môi trường cách ly. Ghi mốc fresh, rồi lọc lại trên chính phiên và cache vừa tạo, giữ nguyên Gu và cấu hình cho từng cặp. Tách thời gian từng khâu, kể cả xem trước số lượng nếu có, ghi tổng từ bấm đến hiện kết quả và đối chiếu quyết định với fresh. Không dùng DB hay cache thật của chủ.
 - Codex chỉ nhận lập kế hoạch và sửa mã khi Muse xác định nguyên nhân. Lượt này chỉ cập nhật bàn giao, chưa chạy phép đo mới.
+
+## 2026-12-27 · Checkpoint 08:00 +07
+
+- [Báo cáo](CHECKPOINT-0800.md) · [67 ảnh thay đổi]([private-table-removed]). Trước báo cáo c1377a2 sạch. Đọc lại riêng A1/PO, khớp 576 fingerprint, kiểm 21 trường, 62 đổi nhóm (17 mẫu khóa) và 5 chỉ đổi lý do/ngữ cảnh. Đối chiếu nhánh luật cho từng ca mơ hồ, hash hai EXE và DONE_SHOWN chín lượt. CSV SHA-256 bd8686d043efe7336c078f3fb419887351d1bebf5b0369625894ee3f320562a9. PO 508,172 giây, 172/240/68/96, 17/26 bàn. J1R 1.489,843 giây, 506/150/80/953.
+- Theo chỉ đạo checkpoint mới, tiếp tục QC. PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. Tiếp theo kiểm giới hạn non-Qt trên fixture lọc lại và preview số lượng, chú ý cache, kết quả cũ và sai quyết định sau áp dụng. Chỉ đọc mã và test, ghi log cách ly và tài liệu. Muse giữ phần chẩn đoán phiên chủ. Chưa sửa sản phẩm, chưa chạy lại album hoặc mô phỏng thêm trần.
