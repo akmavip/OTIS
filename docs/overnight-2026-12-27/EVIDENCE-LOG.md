@@ -149,3 +149,7 @@
 ## 2026-12-27 07:05 +07 — PRQ mô phỏng trần Duyệt
 
 - [Phase 2 mục PRQ](PHASE-2.md) · [diff 68 ảnh]([private-table-removed]). PO 0 diff khi không cap. 5% / 7,5% / 10% còn 28 / 43 / 57 Duyệt, 280 / 265 / 251 Dự phòng. Đạt 172, Bỏ 96, bàn 17 Đạt + 9 Duyệt, 42/212 series trống đều không đổi. Theo thứ tự có QC, thêm 30 / 18 / 5 cảnh không còn Đạt hoặc Duyệt. Đề nghị cân nhắc 10%, metadata đơn thuần vẫn chuyển A359/A438/A540 sang Dự phòng. Chờ chủ và Muse chốt, không áp mặc định. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 07:06 +07 — J1 theo yêu cầu chủ
+
+- [J1](JPG-1689.md). ddf41cb sạch, mở rộng riêng ngoại lệ D004/D005/D011 cho fresh 1.689 JPG cách ly. Không áp cap. NO_BUILD, GUI_PENDING_OWNER. Đo cả Đạt + Dự phòng và phân rã Duyệt. Có thêm phiên 036014f PID 15344/11712 bên cạnh 22040, cả ba CPU 0% trong 6 giây, I/O tăng tổng 581 byte đọc. Giữ nguyên phiên.
