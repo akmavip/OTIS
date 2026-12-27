@@ -455,3 +455,93 @@ def test_restart(tmp_path, monkeypatch):
             _, saved, _ = SessionCatalog.load_run_snapshot_readonly(path, old.run_id)
             assert saved[0].decision.override is True and saved[0].decision.revision == 1
     catalog.close()
+
+
+def test_history_outbox(tmp_path):
+    path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(path)
+    db = catalog.connection
+    ensure_schema(db)
+    base = CullingSettings(workflow_version=3)
+    policy = ProfileStore(db, base, enable_shoot_v4=True).snapshot(FACTORY, "less_review")
+    settings = enable_raw_quality_revision(snapshot_settings(base, policy))
+    albums = []
+    for i, name in enumerate(("Trùng", "Trùng", "Hủy", "Lỗi", "Rút")):
+        root = tmp_path / str(i)
+        root.mkdir()
+        albums.append(_album(root / name, settings, "Gu " + str(i), on=i != 1))
+    snaps = [s for s, _ in albums]
+    assert not list(storage.cancelled_history(db))
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        jobs = q.enqueue("batch", [*snaps, snaps[0]], start=True)
+        assert len(jobs) == 5 and q.enqueue("batch", [*snaps, snaps[0]], start=True) == jobs
+        cards = list(q.cards())
+        assert cards[0].percent is None and cards[0].intent == ("WAITING", "withdraw")
+        q.cancel(jobs[4], intent=cards[4].intent)
+        settings.decision_policy.clear()
+        entries = []
+        for i in range(2):
+            rows = albums[i][1]
+            t = q.claim(jobs[i])
+            with pytest.raises(ValueError, match="STALE"):
+                q.cancel(jobs[i], intent=cards[i].intent)
+            args = _ready(q, t, rows)
+            q.progress(t, "SAVING", 2, 2)
+            saving = list(q.cards())[i]
+            assert saving.percent == 99 and saving.intent == ("RUNNING", "cancel")
+            entries.append(q.commit(t, rows, **args))
+            with pytest.raises(ValueError, match="STALE_ACTION"):
+                q.cancel(t, intent=saving.intent)
+        a, b, *_ = q.cards()
+        assert a.folder == b.folder == "Trùng" and a.run_id != b.run_id
+        for i, card in enumerate((a, b)):
+            assert card.run_id == entries[i].run_id and card.percent == 100
+            assert card.gu == f"Gu {i}" and bool(card.verify) == (i == 0)
+            _, _, gu = catalog.load_run_snapshot(card.run_id)
+            assert gu.verify_images == (i == 0) and gu.decision_policy["name"] == card.gu
+        # A later manual edit changes R, never the pending notice.
+        changed = albums[0][1][0]
+        changed.decision.override = True
+        changed.decision.revision += 1
+        catalog.update_decisions(a.run_id, [changed], expected_revisions={"a": 0}, manual_review=True)
+        assert catalog._entry(a.run_id).kept != entries[0].kept
+        q.cancel(a.ticket, intent=a.intent)
+        t = q.claim(jobs[2])
+        q.progress(t, "VERIFY", 1, 2)
+        q.cancel(t, intent=("RUNNING", "cancel"))
+        assert list(q.cards())[1].intent == ("CANCEL_REQUESTED", None)
+        assert not list(storage.cancelled_history(db))
+        q.cancelled(t)
+        cancelled = list(q.cards())[1]
+        q.cancel(t, intent=cancelled.intent)
+        q.fail(jobs[3], "QUEUE_EMPTY_SOURCE")
+        assert [card.state for card in q.cards()] == ["DONE", "FAILED"]
+        assert len(catalog.list_runs()) == 2
+        (_, metadata, count, total), = storage.cancelled_history(db)
+        assert (metadata["folder"], metadata["gu"], count, total) == ("Hủy", "Gu 2", 1, 2)
+        assert not q.job(t.job_id)["snapshot"] and not q.job(t.job_id)["run_id"]
+        # Roll back a failed notice insertion without disabling the analysis owner.
+        q.db.execute("""CREATE TEMP TRIGGER fail_notice BEFORE INSERT ON otis_notifications
+                      BEGIN SELECT RAISE(ABORT,'notice failed'); END""")
+        with pytest.raises(sqlite3.Error, match="notice failed"):
+            q.deliver_next()
+        assert not owner.blocked and not read_notifications(db)
+        q.db.execute("DROP TRIGGER fail_notice")
+        notices = list(iter(q.deliver_next, None))
+        assert len(notices) == 5
+        for i, n in enumerate(notices[:2]):
+            assert n["run_id"] == entries[i].run_id and n["job_id"] == jobs[i].job_id
+            assert n["result"]["kept"] == entries[i].kept and n["result"]["name"] == f"Gu {i}"
+        assert [json.loads(n["diagnostic"])["folder"] for n in notices[2:4]] == ["Hủy", "Lỗi"]
+        assert json.loads(notices[-1]["diagnostic"]) == {"DONE": 2, "CANCELLED": 1, "FAILED": 1, "WITHDRAWN": 1}
+        db.execute("DELETE FROM otis_notifications WHERE id=?", (notices[0]["id"],))
+        assert catalog.forget(a.run_id)
+    for _ in range(2):
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            assert not q.pending_restart() and not q.next_ticket() and not q.deliver_next()
+            assert len(read_notifications(db)) == 4
+            assert [r.run_id for r in catalog.list_runs()] == [b.run_id]
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        fresh, = q.enqueue("again", snaps[:1], start=True)
+        assert fresh.job_id != a.ticket.job_id and q.next_ticket() == fresh
+    catalog.close()

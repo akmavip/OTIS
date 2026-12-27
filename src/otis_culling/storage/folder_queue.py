@@ -80,8 +80,8 @@ class Ticket:
 
 
 @contextmanager
-def own_queue(path, runtime):
-    """Acquire once per initialized catalog. Reopening always requires consent."""
+def lock_catalog(path, runtime=None):
+    """Acquire before opening a writable window. Hold through shutdown maintenance."""
     path = Path(path).resolve(strict=True)
     Folder.inspect(path.parent)
     if path.stat().st_nlink != 1:
@@ -89,11 +89,16 @@ def own_queue(path, runtime):
     with _exclusive(path.with_suffix(path.suffix + ".queue-lock")):
         owner = _Owner(path, runtime)
         try:
-            with owner.connect() as queue:
-                queue._recover()
             yield owner
         finally:
             owner.live = False
+
+
+@contextmanager
+def own_queue(path, runtime):
+    with lock_catalog(path, runtime) as owner:
+        owner.initialize()
+        yield owner
 
 
 class _Owner:
@@ -103,6 +108,10 @@ class _Owner:
         self.epoch = uuid4().hex
         self.live = True
         self.blocked = False
+
+    def initialize(self):
+        with self.connect() as queue:
+            queue._recover()
 
     def check(self):
         info = self.path.stat()
@@ -216,7 +225,7 @@ class FolderQueue:
                         raise ValueError("QUEUE_STALE_REVISION")
             yield self.db
 
-    def enqueue(self, batch_id, snapshots, *, occupied=()):
+    def enqueue(self, batch_id, snapshots, *, occupied=(), start=False):
         """Caller retains batch_id across acknowledgement loss. Return accepted jobs in order."""
         snapshots = tuple(snapshots)
         if not batch_id or not snapshots:
@@ -230,8 +239,8 @@ class FolderQueue:
                     raise ValueError("QUEUE_BATCH_REUSED")
                 return self.tickets(batch_id)
             reserved = [*self.reservations(), *occupied, *foreground_folders()]
-            self.db.execute("INSERT INTO folder_batches_v1(batch_id,request_hash,created) VALUES(?,?,?)",
-                            (batch_id, request, _now()))
+            self.db.execute("INSERT INTO folder_batches_v1(batch_id,request_hash,created,started) VALUES(?,?,?,?)",
+                            (batch_id, request, _now(), int(start)))
             for position, snapshot in enumerate(snapshots):
                 root = snapshot.open(self.owner.runtime).folder
                 if any(root.overlaps(other) for other in reserved):
@@ -339,10 +348,12 @@ class FolderQueue:
         self.db.execute("UPDATE folder_jobs_v1 SET state=?,reason=? WHERE job_id=?",
                         ("INTERRUPTED" if interrupted else "YIELDED", _code(reason), row["job_id"]))
 
-    def cancel(self, ticket):
+    def cancel(self, ticket, *, intent=None):
         with self._write():
             row = self.job(ticket.job_id)
             self._current(ticket, row["state"])
+            if intent is not None and intent != (row["state"], card_action(row["state"])):
+                raise ValueError("QUEUE_STALE_ACTION")
             if row["finished"]:
                 self.db.execute("UPDATE folder_jobs_v1 SET hidden=1 WHERE job_id=?", (ticket.job_id,))
             elif not ticket.attempt:
@@ -451,7 +462,8 @@ class FolderQueue:
             spec = json.loads(row["snapshot"])
             policy = spec["settings"]["decision_policy"]
             detail = encode(dict(json.loads(row["detail"] or "{}"), folder=Path(spec["root"]["path"]).name,
-                                 gu=policy["name"], version=policy["version"]))
+                                 gu=policy["name"], version=policy["version"],
+                                 mode=spec["settings"]["source_mode"], verify=spec["settings"]["verify_images"]))
         rid = entry.run_id if entry else None
         changed = self.db.execute("""UPDATE folder_jobs_v1 SET state=?,reason=?,finished=?,run_id=?,
             snapshot=NULL,checksum=NULL,manifest=NULL,detail=?,hidden=?,
@@ -462,8 +474,10 @@ class FolderQueue:
         if changed.rowcount != 1:
             raise ValueError("QUEUE_STALE_ATTEMPT")
         if state != "WITHDRAWN":
+            diagnostic = None if entry else encode(dict(folder=Path(spec["root"]["path"]).name,
+                                                         reason=reason, processed=row["processed"], total=row["total"]))
             self._event("job:" + job, job, "analysis", "COMMITTED" if entry else state,
-                        stamp, rid, reason, result)
+                        stamp, rid, diagnostic, result)
         counts = dict(self.db.execute("""SELECT state,count(*) FROM folder_jobs_v1
             WHERE batch_id=? GROUP BY state""", (batch,)))
         if counts.keys() <= {"DONE", "FAILED", "CANCELLED", "WITHDRAWN"}:
@@ -477,9 +491,30 @@ class FolderQueue:
                      diagnostic=diagnostic, copied=0, created_utc=stamp, result=result)
         self.db.execute("INSERT INTO folder_outbox_v1(event_key,payload) VALUES(?,?)", (key, encode(event)))
 
+    def cards(self):
+        rows = self.db.execute("""SELECT j.job_id,j.attempt,j.state,j.phase,j.processed,j.total,j.run_id,
+                j.reason,j.detail,b.paused,b.started,
+                json_extract(j.snapshot,'$.root.path') AS path,
+                json_extract(j.snapshot,'$.settings.decision_policy.name') AS gu,
+                json_extract(j.snapshot,'$.settings.source_mode') AS mode,
+                json_extract(j.snapshot,'$.settings.verify_images') AS verify
+            FROM folder_jobs_v1 j JOIN folder_batches_v1 b USING(batch_id)
+            WHERE j.hidden=0 ORDER BY b.rowid,j.position""")
+        for row in rows:
+            detail = json.loads(row["detail"] or "{}")
+            ticket = Ticket(row["job_id"], row["attempt"], self.owner.epoch)
+            yield Card(ticket, row["state"], row["phase"], row["processed"], row["total"],
+                       row["run_id"], row["reason"], bool(row["paused"]), bool(row["started"]),
+                       detail.get("folder") or Path(row["path"] or "").name, row["path"],
+                       detail.get("gu", row["gu"]), detail.get("mode", row["mode"]),
+                       detail.get("verify", row["verify"]), tuple(detail.get("scan_codes", ())))
+
     def deliver_next(self):
-        """DB only. The existing notification schema must already be installed."""
-        with self._write():
+        """A notice transaction never changes the outcome or poisons the analysis writer."""
+        self.owner.check()
+        if self.db.in_transaction:
+            raise RuntimeError("QUEUE_NESTED_WRITE")
+        with atomic_write(self.db):
             row = self.db.execute("""SELECT event_key,payload FROM folder_outbox_v1
                 WHERE delivered=0 AND payload IS NOT NULL ORDER BY rowid LIMIT 1""").fetchone()
             if row is None:
@@ -488,3 +523,52 @@ class FolderQueue:
             event["id"] = insert_notification(self.db, event)
             self.db.execute("UPDATE folder_outbox_v1 SET delivered=1,payload=NULL WHERE event_key=?", (row[0],))
             return event
+
+
+def card_action(state):
+    if state == "WAITING":
+        return "withdraw"
+    if state in ("RUNNING", "YIELDED", "INTERRUPTED"):
+        return "cancel"
+    if state in ("DONE", "FAILED", "CANCELLED"):
+        return "hide"
+    return None
+
+
+@dataclass(frozen=True)
+class Card:
+    ticket: Ticket
+    state: str
+    phase: str | None
+    processed: int
+    total: int | None
+    run_id: str | None
+    reason: str | None
+    paused: bool
+    started: bool
+    folder: str
+    path: str | None
+    gu: str
+    mode: str | None
+    verify: bool | None
+    scan_codes: tuple
+
+    @property
+    def intent(self):
+        return self.state, card_action(self.state)
+
+    @property
+    def percent(self):
+        if self.state == "DONE":
+            return 100
+        if self.total:
+            return min(99, 100 * self.processed // self.total)
+        return None
+
+
+def cancelled_history(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='folder_jobs_v1'").fetchone():
+        return
+    for stamp, detail, count, total in db.execute("""SELECT finished,detail,processed,total
+            FROM folder_jobs_v1 WHERE state='CANCELLED' AND detail IS NOT NULL ORDER BY finished DESC"""):
+        yield stamp, json.loads(detail), count, total

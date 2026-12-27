@@ -252,10 +252,10 @@ class FolderQueueController:
                 self._token.cancel()
         self.work.wake()
 
-    def cancel(self, ticket):
+    def cancel(self, ticket, *, intent=None):
         # SQLite decides the race, including a late X after a durable commit.
         with self.owner.connect() as queue:
-            queue.cancel(ticket)
+            queue.cancel(ticket, intent=intent)
             if queue.job(ticket.job_id)["state"] == "CANCEL_REQUESTED":
                 with self._lock:
                     if self._active and self._active[0] == ticket:
