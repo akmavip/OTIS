@@ -62,7 +62,13 @@ class SourceFamilyScope:
     recursive: bool
 
     def matches(self, records, *, cancel) -> bool:
-        """Discover current families once for the saved rows being accepted."""
+        """Manual pair validation intentionally accepts a subset."""
+        return self._matches(records, cancel, whole=False)
+
+    def matches_all(self, records, *, cancel) -> bool:
+        return self._matches(records, cancel, whole=True)
+
+    def _matches(self, records, cancel, *, whole):
         try:
             roots = source_roots(self.jpg_folder, self.raw_folder, self.mode)
             options = ScanOptions(recursive=self.recursive, exact_case_ids=True)
@@ -77,6 +83,10 @@ class SourceFamilyScope:
         # History can retain older asset IDs across a relink. Exact physical
         # paths identify the primary without folding case-sensitive NTFS names.
         current = {str(asset.path): asset for asset in to_legacy_assets(report, roots)}
+        if whole and (len(current) != len(records) or len(report.assets) != len(records)
+                      or len({str(r.asset.path) for r in records}) != len(records)
+                      or len({r.asset.asset_id for r in records}) != len(records)):
+            return False
         for record in records:
             saved = record.asset
             found = current.get(str(saved.path))

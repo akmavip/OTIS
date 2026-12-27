@@ -119,6 +119,7 @@ class QuantityPreview:
             if original.asset.asset_id != prior.asset.asset_id:
                 return None
             row = detached(prior)
+            row.decision.revision = original.decision.revision
             digest, image = self.images[prior.asset.asset_id]
             if image:
                 self.stats["ram_thumbnails"] += 1

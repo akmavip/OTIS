@@ -18,6 +18,11 @@ def preview_scope(cache):
         active_preview.reset(token)
 
 
+def _preview_sources(scope, records, cancel):
+    # Only whole-session scans may validate a draft.
+    return getattr(scope, "matches_all", scope.matches)(records, cancel=cancel)
+
+
 def _model_ready():
     from ..models.pilot_assets import pilot_path, verified_pilot_file
     return verified_pilot_file(pilot_path("dino"), "dino")
@@ -85,12 +90,25 @@ def quantity_settings(settings):
     return values
 
 
+def refilter_path(previous, target, *, verified):
+    """Only a committed, independently verified V10 run can skip stages."""
+    if not verified or previous is None:
+        return "full"
+    before, after = previous.decision_policy or {}, target.decision_policy or {}
+    if (before.get("name") != after.get("name") or after.get("raw_quality_version") != 4
+            or not quantity_settings(target) or quantity_settings(previous) != quantity_settings(target)):
+        return "full"
+    if fit_settings(target) and fit_settings(previous) == fit_settings(target):
+        return "fit"
+    return "quantity"
+
+
 def evidence_stamp(path):
     """Invalidate preview reuse if shared models or the read-only evidence DB change."""
     from pathlib import Path
     from ..models.installed import model_directory
     try:
-        paths = list(model_directory().glob("*.onnx"))
+        paths = [p for p in model_directory().iterdir() if p.is_file()]
         if path:
             paths.extend(Path(str(path) + suffix) for suffix in ("", "-wal"))
         return tuple((str(p), stat.st_size, stat.st_mtime_ns)
@@ -176,7 +194,7 @@ def detached(row):
     out.thumbnail_png = b''
     out.decision = deepcopy(row.decision)
     out.quality_evidence = row.quality_evidence.copy()
-    for key in ("policy_result", "keep_budget_v6", "delivery_summary_v9", "keep_budget_summary_v6"):
+    for key in ("policy_result", "keep_budget_v6", "delivery_v9", "delivery_summary_v9", "keep_budget_summary_v6"):
         if key in out.quality_evidence:
             out.quality_evidence[key] = out.quality_evidence[key].copy()
     return out
@@ -193,6 +211,7 @@ class PreviewBudget:
         from .quantity_preview import QuantityPreview
         self.quantity = QuantityPreview()
         self.run_id = run_id
+        self.committed = None
         self.key = None
         self.vectors = {}
         self.markers = ()
@@ -209,6 +228,72 @@ class PreviewBudget:
         self.evidence_stamp = None
         self.ranking_hit = False
         self.vector_hits = 0
+
+    def bound_to(self, rows, generation, stamp):
+        from .quantity_preview import thumbnail_limit
+        capacity = thumbnail_limit()
+        return (self.committed is not None and stamp is not None and stamp == self.evidence_stamp
+                and self.validated_contexts is not None and self.quantity.before_caps is not None
+                and capacity >= max(1, self.quantity.bytes, len(rows) * 24 * 1024)
+                and self.quantity.matches(rows)
+                and self.binding == (generation, session_key(rows)))
+
+    def verified_refilter(self, records, settings, generation, stamp, contexts,
+                          identity_path, cancel, metrics):
+        """Called after full family hashes, model validation and whole-set scan."""
+        from ..workflows.reclassify import CachedReclassifier, require_replay_evidence
+        from .quantity_preview import QuantityPreview
+        verified = (self.bound_to(records, generation, stamp)
+                    and contexts == self.validated_contexts and _model_ready())
+        path = refilter_path(self.committed, settings, verified=verified)
+        same_settings = verified and self.committed == settings
+        self.committed = None
+        self.binding = None
+        self.quantity.stats.clear()
+        self.scene_hit = self.ranking_hit = False
+        self.scene_ms = self.vector_hits = 0
+        if path == "fit" and (not self.base or self.base[0] != fit_settings(settings)):
+            path = "quantity"
+        if path == "full":
+            self.quantity = QuantityPreview()
+            self.key = self.scenes = self.ranking = None
+            self.vectors.clear()
+        self.quantity_config = quantity_settings(settings)
+        self.quantity.resume = path == "quantity"
+        self.validated_contexts = contexts if self.quantity_config else None
+        self.evidence_stamp = stamp
+        if path == "fit":
+            result = self._finish_from_base(self.base, settings, cancel, metrics)
+            for row, current in zip(result, records, strict=True):
+                row.decision.revision = current.decision.revision
+                row.thumbnail_png = current.thumbnail_png
+        else:
+            self.base = None
+            with preview_scope(self):
+                result = CachedReclassifier(replay_metrics=metrics).reclassify(
+                    records, settings, contexts=contexts, should_cancel=cancel,
+                    identity_cache_path=identity_path)
+            if path == "quantity" and not self.quantity.stats.get("pre_cap_hit"):
+                path = "full"
+                metrics["fallback"] = "thumbnail_refill"
+        require_replay_evidence(result, settings, metrics)
+        if same_settings and path != "full":
+            from ..diagnostics.refilter_parity import decision_snapshot
+            baseline = decision_snapshot(records, settings)
+            if decision_snapshot(result, settings) != baseline:
+                # The binding was consumed above. Retry once through the full
+                # classifier, never publishing an inconsistent warm result.
+                metrics["fallback"] = "decision_mismatch"
+                result = self.verified_refilter(records, settings, generation, stamp, contexts,
+                                                identity_path, cancel, metrics)
+                if decision_snapshot(result, settings) != baseline:
+                    raise ValueError("Kết quả cùng Gu đã thay đổi. Hãy chọn Phân tích mới.")
+                return result
+        metrics.update(self.quantity.stats)
+        metrics.update(path=path, hit=path != "full", vector_hits=self.vector_hits,
+                       thumbnail_bytes=self.quantity.bytes, scene_ms=self.scene_ms,
+                       ranking_hit=self.ranking_hit, scene_hit=self.scene_hit)
+        return result
 
     def capture(self, rows, candidates, summary, settings, rank):
         ids = {id(r) for r in candidates}
@@ -239,7 +324,7 @@ class PreviewBudget:
             metrics["reason"] = "session_changed"
             return None
         start = perf_counter()
-        if not scope.matches(records, cancel=cancel) or not all(
+        if not _preview_sources(scope, records, cancel) or not all(
                 not cancel.is_cancelled() and source_stat_matches_saved(r) for r in records):
             metrics["reason"] = "source_changed"
             return None
@@ -249,7 +334,6 @@ class PreviewBudget:
 
     def try_fit(self, records, generation, settings, scope, cancel, metrics):
         from ..workflows.reclassification_evidence import source_stat_matches_saved
-        from .keep_budget import finish_fit
         metrics["reason"] = self.unavailable
         if not self.binding:
             return None
@@ -271,7 +355,7 @@ class PreviewBudget:
             metrics['reason'] = 'model_unavailable'
             return None
         start = perf_counter()
-        valid = scope.matches(records, cancel=cancel) and all(
+        valid = _preview_sources(scope, records, cancel) and all(
             not cancel.is_cancelled() and source_stat_matches_saved(r) for r in records)
         metrics["metadata_ms"] = round((perf_counter() - start) * 1000, 2)
         if not valid:
@@ -282,6 +366,14 @@ class PreviewBudget:
             metrics.update(reason="recent_config", hit=True, source_sha_ms=0, v10_ms=0,
                            dino_ms=0, fit_ms=0, budget_ms=0, pre_cap_hit=False)
             return rows
+        rows = self._finish_from_base(base, settings, cancel.is_cancelled, metrics)
+        self.quantity.remember(settings, rows, base)
+        metrics.update(reason="fit_only", hit=True, source_sha_ms=0)
+        return rows
+
+    @staticmethod
+    def _finish_from_base(base, settings, should_cancel, metrics):
+        from .keep_budget import finish_fit
         _, original, indices, summary, rank = base
         start = perf_counter()
         rows = list(map(detached, original))
@@ -291,9 +383,8 @@ class PreviewBudget:
             if report and report.get("selector_version") == 4:
                 report.update(target_min=options["target_min_percent"], target_max=options["target_max_percent"])
         fresh = dict(summary, preview_reused=True, look_ms=0, series_ms=0, subject_ms=0, rep_ms=0)
-        finish_fit(rows, [rows[i] for i in indices], fresh, settings, rank, set(), start, cancel.is_cancelled)
-        self.quantity.remember(settings, rows, base)
-        metrics.update(reason="fit_only", hit=True, source_sha_ms=0, v10_ms=0, dino_ms=0,
+        finish_fit(rows, [rows[i] for i in indices], fresh, settings, rank, set(), start, should_cancel)
+        metrics.update(v10_ms=0, dino_ms=0,
                        fit_ms=fresh["fit_ms"], budget_ms=fresh["elapsed_ms"])
         return rows
 
@@ -320,7 +411,8 @@ class PreviewBudget:
             for local, box in ((id(row), subject_box(row)), (("layout", id(row)), (0., 0., 1., 1.))):
                 if box is None:
                     continue
-                key = (image, tuple(box))
+                key = ("dino-v1", "layout" if isinstance(local, tuple) else "subject",
+                       image, tuple(box))
                 mapping[local] = key
                 if key in self.vectors:
                     encoder.cache[local] = self.vectors[key]

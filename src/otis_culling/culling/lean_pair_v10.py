@@ -230,6 +230,10 @@ class LeanPairEvidence:
         if k not in self.stored:
             data=self.previews.get(preview_key(row)) if self.previews is not None else None
             self.preview_stats["hits" if data is not None else "misses"]+=1
+            audit = getattr(self.identity, "replay_metrics", None)
+            if audit is not None:
+                counter = "v10_hits" if data is not None else "missing_v10"
+                audit[counter] = audit.get(counter, 0) + 1
             self.stored[k]=data
         return self.stored[k]
 
@@ -297,6 +301,9 @@ class LeanPairEvidence:
         key=canonical(a.asset.asset_id,b.asset.asset_id)
         if key in self.geometry:return self.geometry[key]
         check(self.cancel)
+        # Fresh never asks for pixels beyond its pair budget.
+        if self.cached and self.attempts >= self.budget:
+            return BackgroundProof(reason="ORB_BUDGET", witness_ids=key)
         if self.identity is None or (self.cached and not all(self.replayable(r) for r in (a,b))):
             p=BackgroundProof(reason="FRESH_REQUIRED",witness_ids=key)
         elif not all(valid_source(r) for r in (a,b)):

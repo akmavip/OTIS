@@ -253,6 +253,10 @@ class IdentityRun:
             return result
         from ..diagnostics import timing
         keys, result = self._lookup(record, requested_face_ids) if lookup is None else lookup
+        audit = getattr(self, "replay_metrics", None)
+        if audit is not None:
+            audit["sface_hits"] = audit.get("sface_hits", 0) + len(result)
+            audit["missing_sface"] = audit.get("missing_sface", 0) + len(keys) - len(result)
         if self.cached_only or len(result)==len(keys):
             return done(result)
         if worker:

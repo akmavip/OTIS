@@ -3314,7 +3314,8 @@ class MainWindow(QMainWindow):
             "Bấm Phân tích để cập nhật kết quả."
         )
 
-    def _verified_reclassification(self, draft, *, require_current_evidence=False, budget_preview=False, preview_metrics=None):
+    def _verified_reclassification(self, draft, *, require_current_evidence=False, budget_preview=False,
+                                   preview_metrics=None, refilter=False):
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
@@ -3342,9 +3343,11 @@ class MainWindow(QMainWindow):
         if require_current_evidence and (budget_preview or
                 (draft.decision_policy or {}).get("delivery_selector_version") == 4):
             from .culling.preview_budget import PreviewBudget
-            # A refilter or Apply must always start empty. It may seed the next
-            # preview, but cannot read the preview it is meant to verify.
-            cache = getattr(self, "_budget_preview", None) if budget_preview else None
+            # Only a committed worker snapshot may accelerate a refilter.
+            # A draft cannot verify itself. Consume the binding even on cancel.
+            worker.refilter = refilter
+            cache = getattr(self, "_budget_preview", None) if budget_preview or refilter else None
+            self._budget_preview = None
             if cache is None or cache.run_id != self._active_catalog_run_id:
                 cache = PreviewBudget(self._active_catalog_run_id)
             worker.budget_preview = cache
@@ -3408,6 +3411,7 @@ class MainWindow(QMainWindow):
         if run_id is None or not self.analysis_finished or not self.model.analyses:
             return False
         refilter_started = time.monotonic()
+        metrics = {}
         preferences = self.session_store.load_settings()
         draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
                         destination_root=preferences.destination_root)
@@ -3417,10 +3421,11 @@ class MainWindow(QMainWindow):
             if saved_fresh_token(self.model.analyses):
                 draft=replace(draft,learn_preferences=False,studio_pitch_deg=None)
             draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
-            self._commit_settings(draft, reclassify=True, prior_settings=preferences, require_current_evidence=True)
+            self._commit_settings(draft, reclassify=True, prior_settings=preferences,
+                                  require_current_evidence=True, refilter_metrics=metrics)
         except SavedEvidenceUnavailable as exc:
-            self.status_label.setText(f"Cần phân tích lại. {exc}")
-            return False
+            self.status_label.setText(f"Chưa lưu. {exc} Hãy kiểm tra nguồn và chọn Phân tích mới.")
+            return None
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.status_label.setText(f"Chưa lưu kết quả lọc lại. {exc}")
             return None
@@ -3433,14 +3438,21 @@ class MainWindow(QMainWindow):
                 trace_id = uuid4().hex
                 folder = self.session_store.root / "diagnostics"
                 folder.mkdir(parents=True, exist_ok=True)
+                metrics["to_saved_ms"] = round((time.monotonic() - refilter_started) * 1000, 2)
                 timing.mark_committed(folder / ("v9-refilter-" + trace_id + ".jsonl"),
                     kind="refilter", run_id=run_id, generation=self._live_generation,
-                    trace_id=trace_id, records=self.model.analyses, settings=self.settings)
+                    trace_id=trace_id, records=self.model.analyses, settings=self.settings, metrics=metrics)
             except Exception:
                 pass
             self._notify_committed_result("refilter", run_id, self.settings,
                                           elapsed_s=max(0, int(time.monotonic() - refilter_started)),
                                           folder=self._run_folder_name())
+            try:
+                with timing.run_log(folder / ("v9-refilter-" + trace_id + ".jsonl")):
+                    timing.mark("REFILTER_NOTIFIED", run_id=run_id, trace_id=trace_id,
+                                to_notify_ms=round((time.monotonic() - refilter_started) * 1000, 2))
+            except Exception:
+                pass  # Diagnostics cannot roll back an already committed run.
         return True
 
     def _run_folder_name(self):
@@ -3461,7 +3473,7 @@ class MainWindow(QMainWindow):
         self._task_finished(self.task_manager.notify(kind=kind, status="COMMITTED", run_id=run_id, result=result))
 
     def _commit_settings(self, draft, *, reclassify: bool, prior_settings=None,
-                         require_current_evidence=False):
+                         require_current_evidence=False, refilter_metrics=None):
         scope_changed = draft.recursive_scan != self.settings.recursive_scan
         if scope_changed and require_current_evidence:
             raise SavedEvidenceUnavailable("Phạm vi quét đã thay đổi.")
@@ -3472,13 +3484,21 @@ class MainWindow(QMainWindow):
         updated = None
         revisions = {r.asset.asset_id: r.decision.revision for r in self.model.analyses}
         if reclassify and not scope_changed:
-            updated = (self._verified_reclassification(draft, require_current_evidence=True)
-                       if require_current_evidence else self._verified_reclassification(draft))
+            if require_current_evidence:
+                selected_profile = self.profiles.snapshot()
+                updated = self._verified_reclassification(
+                    draft, require_current_evidence=True, preview_metrics=refilter_metrics,
+                    refilter=refilter_metrics is not None)
+                if self.profiles.snapshot() != selected_profile:
+                    raise ValueError("Gu đã thay đổi. Hãy lọc lại.")
+            else:
+                updated = self._verified_reclassification(draft)
             for record in updated:
                 prior = self.model.find(record.asset.asset_id)
                 # A new verified policy/evidence snapshot invalidates concurrent
                 # old-window review commands even if the KEEP value is unchanged.
                 record.decision.revision = prior.decision.revision + 1
+        writing = time.monotonic()
         with atomic_write(self.session_catalog.connection):
             if prior_settings is not None and self.session_store.load_settings() != prior_settings:
                 raise ValueError("Cài đặt đã thay đổi. Hãy đóng và mở lại cài đặt.")
@@ -3502,6 +3522,8 @@ class MainWindow(QMainWindow):
                     self.session_catalog.update_decisions(self._active_catalog_run_id, updated,
                                                           expected_revisions=revisions, persist_analysis=True)
                 self.session_catalog.update_run_settings(self._active_catalog_run_id, draft)
+        if refilter_metrics is not None:
+            refilter_metrics["write_ms"] = round((time.monotonic() - writing) * 1000, 2)
         self.settings = draft
         if scope_changed:
             self._refresh_source_preview()
@@ -3512,6 +3534,9 @@ class MainWindow(QMainWindow):
             if require_current_evidence and cache is not None and cache.run_id == self._active_catalog_run_id:
                 from .desktop.reclassification_worker import _snapshot_record
                 cache.bind(map(_snapshot_record, self.model.analyses), self._live_generation)
+                if refilter_metrics is not None and cache.binding:
+                    from copy import deepcopy
+                    cache.committed = deepcopy(draft)
             else:
                 self._budget_preview = None
             if hasattr(self, "profiles") and self._active_catalog_run_id is not None:

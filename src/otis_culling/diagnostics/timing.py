@@ -219,7 +219,7 @@ def build_identity():
     return {"build_commit":"UNKNOWN"}
 
 
-def mark_committed(path, *, kind, run_id, generation, trace_id, records, settings):
+def mark_committed(path, *, kind, run_id, generation, trace_id, records, settings, metrics=None):
     """Emit the durable catalog linkage, only from a successful commit caller."""
     if path is None or not run_id or not trace_id:
         return
@@ -233,6 +233,8 @@ def mark_committed(path, *, kind, run_id, generation, trace_id, records, setting
                  trace_id=trace_id, counts=dict(counts), assets=len(records),
                  selector_version=policy.get("delivery_selector_version", 1),
                  workflow=settings.workflow_version, **build_identity())
+            if metrics:
+                mark("REFILTER_STAGES", trace_id=trace_id, run_id=run_id, metrics=metrics)
             if kind == "refilter":
                 # v11.16 PD-08: a refilter runs the keep budget outside any run log; replay its
                 # stored summary here so the refilter trace carries it.
@@ -241,6 +243,10 @@ def mark_committed(path, *, kind, run_id, generation, trace_id, records, setting
                                 for row in records if isinstance(row.quality_evidence.get(key), dict)), None)
                 if summary:
                     mark("KEEP_BUDGET_SUMMARY", trace_id=trace_id, generation=generation, **summary)
+            from pathlib import Path
+            from .refilter_parity import write_receipt
+            write_receipt(Path(path).parent, kind, run_id, generation, trace_id, records, settings, metrics)
+
     except Exception:
         # Optional diagnostics must not affect the existing transaction/signal path.
         pass

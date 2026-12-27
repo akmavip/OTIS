@@ -1142,7 +1142,7 @@ class ProfileEditor(QDialog):
     def preview(self):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
-        from ..culling.preview_budget import choices
+        from ..diagnostics.refilter_parity import decision_snapshot
         trace = PreviewLog(self.win.session_store.root, len(self.win.model.analyses))
         draft = self.draft()
         if draft != self.saved_profile:
@@ -1207,7 +1207,8 @@ class ProfileEditor(QDialog):
         fast = trace.data["hit"]
         cache = getattr(self.win, "_budget_preview", None)
         proof = None
-        if fast:
+        verify_apply = fast or (settings.decision_policy or {}).get("delivery_selector_version") == 4
+        if verify_apply:
             from ..workflows.verified_apply import start_proof
             from PySide6.QtCore import QTimer
             proof = start_proof(cache, settings, self.win.model.analyses)
@@ -1240,7 +1241,8 @@ class ProfileEditor(QDialog):
             if run_id != self.win._active_catalog_run_id:
                 raise ValueError("Phiên đang mở đã thay đổi.")
             reused = False
-            if fast:
+            if verify_apply:
+                # Even a cold preview can sit in the dialog while files change.
                 verified = None
                 if proof is not None and proof.state == "expired":
                     trace.data["proof_restarted"] = True
@@ -1253,7 +1255,7 @@ class ProfileEditor(QDialog):
                         proof.close()
                     verified = self.win._verified_reclassification(
                         settings, require_current_evidence=True, preview_metrics=trace.data)
-                if choices(verified) != choices(updated):
+                if decision_snapshot(verified, settings) != decision_snapshot(updated, settings):
                     self.win._budget_preview = None
                     trace.write("selection_mismatch")
                     QMessageBox.warning(self, "Kết quả đã thay đổi",
@@ -1281,6 +1283,10 @@ class ProfileEditor(QDialog):
         finally:
             if proof is not None:
                 proof.close()
+        from ..diagnostics import timing
+        timing.mark_committed(self.win.session_store.root / "diagnostics" / ("v9-refilter-" + trace.token + ".jsonl"),
+                              kind="apply", run_id=run_id, generation=self.win._live_generation,
+                              trace_id=trace.token, records=updated, settings=settings, metrics=trace.data)
         self.win.settings = settings
         self.win.model.replace(updated, reset_exclusions=True)
         cache = getattr(self.win, "_budget_preview", None)
