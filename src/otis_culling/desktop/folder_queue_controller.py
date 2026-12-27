@@ -1,0 +1,275 @@
+"""Opt-in background FIFO. No Qt signals, gallery references or automatic startup."""
+from contextlib import contextmanager
+import sqlite3
+from threading import Lock, Thread, current_thread, enumerate as threads
+from time import monotonic
+from uuid import uuid4
+
+from ..diagnostics import timing
+from ..diagnostics.delivery_patch import fresh_cache_path
+from ..diagnostics.shoot_trace_v3 import RunTraceV3
+from ..sources.fingerprints import FingerprintCancelled
+from ..storage.review_locks import ReviewLocks
+from ..workflows.adaptive_prefetch import RunStrategy
+from ..workflows.cancel import CancelToken
+from ..workflows.events import ActivePipelineClock
+from ..workflows.folder_queue import Runtime
+from ..workflows.folder_run import (TeardownError, analysis_slot, finalize_results, measure_folder,
+                                    probe_hardware, restore_choices)
+from ..workflows.stream_analysis import analyze_stream, source_roots
+
+
+class QueueBlocked(RuntimeError):
+    """The catalog owner must reconcile this attempt before any more dispatch."""
+
+
+def _children():
+    import psutil
+    return {(p.pid, p.create_time()) for p in psutil.Process().children(recursive=True)}
+
+
+def _pipeline_threads():
+    prefixes = ("OTIS analysis dispatcher", "OTIS source enumeration", "OTIS lane spawn",
+                "OTIS-prep", "otis-cache-probe")
+    return [t for t in threads() if t.name.startswith(prefixes)]
+
+
+@contextmanager
+def _resources():
+    # A timeout in pool.close or a dropped process reference is not proof
+    # of teardown. An unaccounted-for child is a stop, never a kill target.
+    before = _children()
+    if _pipeline_threads():
+        raise TeardownError("PIPELINE_ALREADY_ACTIVE")
+    try:
+        yield
+    finally:
+        try:
+            released = not _pipeline_threads() and not (_children() - before)
+        except Exception as exc:
+            raise TeardownError("TEARDOWN_UNVERIFIED") from exc
+        if not released:
+            raise TeardownError("TEARDOWN_INCOMPLETE")
+
+
+class _Attempt:
+    cpu_fallback = False
+    model_health_provider = None
+
+    def __init__(self, queue, ticket, token, job):
+        self.queue, self.ticket, self.cancel_token = queue, ticket, token
+        self.source_roots = job.roots
+        self.settings = job.worker_settings()
+        self.checkpoint_path = fresh_cache_path(queue.owner.path.parent)
+        self.progress_clock = ActivePipelineClock()
+        self.selector = self.settings.decision_policy.get("delivery_selector_version", 1)
+        self.strategy = (RunStrategy(job.auto, self.selector == 4, parallel_analysis=True,
+                                     max_resources=job.max_resources) if self.selector in (3, 4) else None)
+        self.trace_id = uuid4().hex
+        self.path = self.checkpoint_path.parent / "diagnostics" / ("v9-" + self.trace_id + ".jsonl")
+        self._phase = None
+        self._last_write = 0.
+        self._streaming = False
+        self._thread = current_thread()
+        self._manifest = None
+        self._codes = ()
+
+    def should_cancel(self):
+        return self.cancel_token.is_cancelled()
+
+    _cancel_requested = should_cancel
+
+    def _check(self):
+        if self.should_cancel():
+            raise FingerprintCancelled()
+
+    def _progress(self, phase, done=0, total=None):
+        if not self._streaming or current_thread() is not self._thread:
+            return
+        self._check()
+        now = monotonic()
+        if self._phase != phase or now - self._last_write >= .15:
+            self.queue.progress(self.ticket, phase, done, total)
+            self._phase, self._last_write = phase, now
+
+    def _scanned(self, assets, diagnostics):
+        if not self._streaming or current_thread() is not self._thread:
+            return
+        self._codes = tuple(dict.fromkeys(d.partition(":")[0] for d in diagnostics))
+        if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO", "SCAN_CANCELLED"}.intersection(self._codes):
+            raise ValueError("QUEUE_INCOMPLETE_SCAN")
+        self._manifest = tuple(a.asset_id for a in assets)
+        if not self._manifest:
+            raise ValueError("QUEUE_EMPTY_SOURCE")
+        self._progress("VERIFY", 0, len(assets))
+
+    def _analyze(self, analyzer, checkpoint):
+        roots = source_roots(*self.source_roots, self.settings.source_mode)
+        self._streaming = True
+        try:
+            self._progress("SCANNING")
+            # Never request the deep-copied provisional gallery or acquire
+            # foreground delivery credits. All photo data stays on this thread.
+            rows = analyze_stream(
+                roots, self.settings, face_analyzer=analyzer, checkpoint_store=checkpoint,
+                strategy=self.strategy, progress_clock=self.progress_clock, should_cancel=self.should_cancel,
+                on_manifest=self._scanned, on_progress=lambda i, n: self._progress("VERIFY", i, n),
+                on_phase=self._progress, on_group_progress=lambda i, n: self._progress("GROUPING", i, n))
+        finally:
+            self._streaming = False
+        self._check()
+        if self._manifest != tuple(row.asset.asset_id for row in rows):
+            raise ValueError("QUEUE_INCOMPLETE_SCAN")
+        self.queue.checkpoint(self.ticket, rows, scan_codes=self._codes)
+        self._check()
+        return rows
+
+    def _identity(self, health):
+        if Runtime.from_health(health) != self.queue.owner.runtime:
+            raise QueueBlocked("QUEUE_RUNTIME_CHANGED")
+
+    def run(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.touch(exist_ok=False)
+        t = self.ticket
+        trace = (RunTraceV3(self.trace_id, t.attempt, self.path, selector_version=self.selector)
+                 if self.selector in (3, 4) else None)
+        with (timing.run_log(self.path), timing.run_shoot_trace(trace), self.progress_clock.participant(),
+              timing.scoped_fields(job_id=t.job_id, attempt=t.attempt, trace_id=self.trace_id, generation=t.attempt)):
+            timing.mark("ANALYSIS_START", workflow=3, source_mode=self.settings.source_mode,
+                        selector_version=self.selector, verify_images=self.settings.verify_images,
+                        performance_auto=bool(self.strategy and self.strategy.auto), force_cold=False,
+                        resume_cached=False, cpu_fallback=False, fresh=False, **timing.build_identity())
+            measured = False
+            try:
+                self._check()
+                if trace:
+                    trace.resource_sample("START")
+                with _resources():
+                    probe_hardware(self)
+                    rows = measure_folder(self, self._analyze, check_identity=self._identity)
+                self._check()
+                measured = rows is not None
+            finally:
+                timing.mark("ANALYSIS_END", cancelled=self.should_cancel(), success=measured)
+                if trace:
+                    trace.resource_sample("END")
+                    trace.summary()
+            self._check()
+            ledger = self.queue.ledger(t, rows)
+            locks = ReviewLocks(self.queue.db, self.source_roots)
+
+            def choice(row):
+                self._check()
+                row.decision.override = locks.choice(row)
+                row.decision.restored_override = False
+                return row.decision.override
+
+            restore_choices(rows, choice=choice, lookup=lambda _: None)
+            self._check()
+            rows = finalize_results(rows, self.settings)
+            self._check()
+            self.queue.progress(t, "SAVING", len(rows), len(rows))
+            entry = self.queue.commit(t, rows, settings=self.settings, ledger=ledger, cancel=self.cancel_token,
+                                      elapsed_s=int(self.progress_clock.now()) if t.attempt == 1 else None)
+            timing.mark_committed(self.path, kind="analysis", run_id=entry.run_id, generation=t.attempt,
+                                  trace_id=self.trace_id, records=rows, settings=self.settings)
+
+
+class FolderQueueController:
+    """One drain per explicit start. Caller supplies the live foreground scopes."""
+
+    def __init__(self, owner, *, occupied):
+        self.owner, self.occupied = owner, occupied
+        self._lock = Lock()
+        self._active = None
+        self.blocker = None
+
+    def start(self):
+        thread = Thread(target=self.drain, name="OTIS folder queue")
+        thread.start()
+        return thread
+
+    def cancel(self, ticket):
+        # SQLite decides the race, including a late X after a durable commit.
+        with self.owner.connect() as queue:
+            queue.cancel(ticket)
+            if queue.job(ticket.job_id)["state"] == "CANCEL_REQUESTED":
+                with self._lock:
+                    if self._active and self._active[0] == ticket:
+                        self._active[1].cancel()
+
+    def drain(self):
+        try:
+            with self.owner.connect() as queue:
+                while analysis_slot.acquire(blocking=False):
+                    try:
+                        more = self._next(queue)
+                    except TeardownError:
+                        # Deliberately retain the shared slot: another worker
+                        # must never run alongside an unconfirmed native owner.
+                        self.blocker = "TEARDOWN_UNVERIFIED"
+                        self.owner.blocked = True
+                        return
+                    except BaseException:
+                        analysis_slot.release()
+                        raise
+                    analysis_slot.release()
+                    if not more:
+                        return
+        except Exception as exc:
+            self.blocker = str(exc) if isinstance(exc, QueueBlocked) else "QUEUE_INFRASTRUCTURE"
+            self.owner.blocked = True
+
+    def _next(self, queue):
+        expected = queue.next_ticket()
+        if expected is None:
+            return False
+        try:
+            ticket = queue.claim(expected, occupied=self.occupied())
+        except (OSError, ValueError) as exc:
+            if str(exc) == "QUEUE_FOLDER_RESERVED":
+                return False
+            if not isinstance(exc, OSError) and str(exc) not in {
+                "QUEUE_ROOT_CHANGED", "QUEUE_UNSAFE_ROOT", "QUEUE_UNVERIFIED_VOLUME"
+            }:
+                raise
+            queue.fail(expected, "QUEUE_ROOT_CHANGED")
+            return True
+        if ticket is None:
+            return queue.next_ticket() != expected
+        token = CancelToken()
+        with self._lock:
+            self._active = ticket, token
+        try:
+            self._execute(queue, ticket, token)
+        finally:
+            with self._lock:
+                self._active = None
+        return True
+
+    def _execute(self, queue, ticket, token):
+        problem = None
+        try:
+            if queue.job(ticket.job_id)["state"] == "CANCEL_REQUESTED":
+                token.cancel()
+                raise FingerprintCancelled()
+            job = queue.inputs(ticket)
+            if self.owner.path.is_relative_to(job.folder.path):
+                raise QueueBlocked("QUEUE_CATALOG_INSIDE_SOURCE")
+            _Attempt(queue, ticket, token, job).run()
+        except (TeardownError, QueueBlocked, sqlite3.Error):
+            raise
+        except (ValueError, OSError, RuntimeError, FingerprintCancelled) as exc:
+            code = str(exc).partition(":")[0]
+            if code in {"MODEL_HEALTH_BLOCKED", "QUEUE_RUNTIME_REQUIRED", "QUEUE_INCOMPATIBLE_SNAPSHOT"}:
+                raise QueueBlocked(code) from exc
+            if isinstance(exc, FileExistsError):
+                raise QueueBlocked("QUEUE_TRACE_COLLISION") from exc
+            problem = code if code in {
+                "QUEUE_INCOMPLETE_SCAN", "QUEUE_EMPTY_SOURCE", "QUEUE_NO_READABLE_PHOTOS",
+                "QUEUE_INVALID_FAMILY", "QUEUE_SOURCE_CHANGED", "QUEUE_LEDGER_CHANGED",
+                "QUEUE_ROOT_CHANGED", "QUEUE_FOLDER_RESERVED", "MODEL_RUNTIME_FAILED",
+            } else "ANALYSIS_WORKER_FAILED"
+        if problem:
+            queue.settle(ticket, problem)

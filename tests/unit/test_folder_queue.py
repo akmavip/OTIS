@@ -337,3 +337,180 @@ def _measurement_order(tmp_path, monkeypatch):
 def test_fifo_isolation(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         _measurement_order(tmp_path, patch)
+    _fifo(tmp_path, monkeypatch)
+
+
+def _fifo(tmp_path, monkeypatch):
+    import json
+    from threading import Lock
+    from PIL import Image
+    from otis_culling.desktop import folder_queue_controller as fifo
+    from otis_culling.diagnostics import timing
+    from otis_culling.models import health, isolated_face
+    from otis_culling.storage import observation_cache
+    from otis_culling.storage.folder_queue import own_queue
+    from otis_culling.workflows import stream_analysis
+    from otis_culling.workflows.folder_queue import Runtime, Snapshot
+    from otis_culling.workflows.folder_scope import Folder
+
+    db_path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(db_path)
+    db = catalog.connection
+    ReviewHistory(db_path, connection=db)
+    base = CullingSettings(workflow_version=3, recursive_scan=False)
+    store = ProfileStore(db, base, enable_shoot_v4=True)
+    policy = store.snapshot(FACTORY, "less_review")
+    monkeypatch.setattr(timing, "build_identity", lambda: {"build_commit": "qa"})
+    model = dict(name="test", path="fixture", sha256="b"*64, required=False, status="OK")
+    runtime = Runtime.from_health([model])
+    names = ["withdraw", "scan", "verify", "group", "finalize", "prepublish", "postpublish",
+             "empty", "io", "model", "unreadable", "A", "B"]
+    roots = {name: tmp_path / "albums" / name for name in names}
+    snapshots = {}
+    for name, root in roots.items():
+        root.mkdir(parents=True)
+        if name != "empty":
+            for k in range(6 if name in ("A", "B") else 1):
+                Image.new("RGB", (32, 32), (k*25, 100, 5)).save(root / f"{k}.jpg")
+        if name == "B":
+            (root / "0.xmp").write_bytes(b"companion")
+        settings = enable_raw_quality_revision(snapshot_settings(
+            replace(base, verify_images=name != "B"), dict(policy, name=name)))
+        snapshots[name] = Snapshot.freeze(root, settings, runtime, auto=False, max_resources=name=="B")
+        settings.decision_policy["name"] = "changed after enqueue"
+
+    active, closed, measured, published, late = [], [], [], [], []
+    foreground = catalog.record_run(roots["withdraw"], None, source_mode=base.source_mode,
+                                    records=_measurements(roots["withdraw"]), settings=base)
+    before = [tuple(r) for r in db.execute("SELECT * FROM run_photo_snapshots ORDER BY asset_id")]
+    def preflight(settings, **kw):
+        name = settings.decision_policy["name"]
+        assert not active and fifo.analysis_slot.locked()
+        active.append(name)
+        measured.append(name)
+        return [model]
+
+    def postflight(settings, **kw):
+        if active == ["prepublish"]:
+            cancel_active()
+        return [model]
+
+    def close():
+        closed.append(active.pop())
+
+    def cancel_active():
+        controller.cancel(controller._active[0])
+
+    def analyze(asset, settings, **kw):
+        name = settings.decision_policy["name"]
+        assert active == [name]
+        paths = (asset.path, *asset.companions)
+        row = PhotoAnalysis(asset, PhotoDecision(asset.asset_id, auto_keep=False), workflow_version=3,
+                            source_fingerprints=capture_source_fingerprints(paths, fast_roots=asset.fast_roots))
+        if name == "unreadable":
+            row.status = "UNREADABLE"
+        if name == "A" and asset.path.name == "0.jpg":
+            # Restored choice must come from this job's ledger, never cache.
+            row.decision.override = True
+        return row
+
+    def stream(roots, settings, **kw):
+        assert not any(kw.get(k) for k in ("on_live_groups", "on_photo", "on_sample"))
+        name = active[0]
+        if name == "scan":
+            cancel_active()
+        if name == "io":
+            kw["on_manifest"]([], ["SOURCE_SCAN_IO:OSError"])
+        if name == "model":
+            raise RuntimeError("MODEL_RUNTIME_FAILED:private")
+        if name == "B":
+            assert not settings.verify_images and kw["strategy"].max_resources
+            late[0](42, 42)
+        if name == "A":
+            assert settings.verify_images and not kw["strategy"].max_resources
+        progress = kw["on_progress"]
+        late.append(progress)
+
+        def verify(i, n):
+            progress(i, n)
+            if name == "verify":
+                cancel_active()
+
+        kw["on_progress"] = verify
+        return stream_analysis.analyze_stream(roots, settings, **kw)
+
+    def group(rows, settings, *args, **kw):
+        if active == ["group"]:
+            cancel_active()
+
+    finish = fifo.finalize_results
+    def finalize(rows, settings):
+        if settings.decision_policy["name"] == "finalize":
+            cancel_active()
+        return finish(rows, settings)
+
+    publish = AnalysisCheckpointStore.publish_observations
+    def publish_cache(store, **kw):
+        published.append(active[0])
+        result = publish(store, **kw)
+        if active == ["postpublish"]:
+            cancel_active()
+        return result
+
+    monkeypatch.setattr(health, "worker_health_provider", preflight)
+    monkeypatch.setattr(health, "check_model_health", postflight)
+    monkeypatch.setattr(isolated_face, "IsolatedFaceAnalyzer", lambda *a, **kw: SimpleNamespace(close=close))
+    monkeypatch.setattr(observation_cache, "production_measurement_signature", lambda *a, **kw: {"test": 1})
+    monkeypatch.setattr(AnalysisCheckpointStore, "publish_observations", publish_cache)
+    monkeypatch.setattr(stream_analysis, "analyze_asset", analyze)
+    monkeypatch.setattr(stream_analysis, "finalize_groups", group)
+    monkeypatch.setattr(fifo, "finalize_results", finalize)
+    monkeypatch.setattr(fifo, "analyze_stream", stream)
+    try:
+        with own_queue(db_path, runtime) as owner, owner.connect() as q:
+            jobs = q.enqueue("test", snapshots.values())
+            occupied = [Folder.inspect(roots["scan"])]
+            controller = fifo.FolderQueueController(owner, occupied=lambda: tuple(occupied))
+            controller.drain()
+            assert not measured
+            q.start("test")
+            with fifo.analysis_slot:
+                controller.drain()
+                controller.cancel(jobs[0])
+            controller.drain()
+            assert not measured and q.next_ticket() == jobs[1]
+            occupied.clear()
+            thread = controller.start()
+            thread.join(20)
+            assert not thread.is_alive()
+            state = [(name, q.job(j.job_id)["state"], q.job(j.job_id)["reason"]) for name,j in zip(names,jobs)]
+            assert controller.blocker is None, (controller.blocker, state)
+            assert measured == closed == names[1:] and not active and not fifo.analysis_slot.locked()
+            assert [s for _,s,_ in state] == ["WITHDRAWN"] + ["CANCELLED"]*6 + ["FAILED"]*4 + ["DONE"]*2, state
+            assert [r for _,_,r in state[7:11]] == ["QUEUE_EMPTY_SOURCE", "QUEUE_INCOMPLETE_SCAN",
+                                                   "MODEL_RUNTIME_FAILED", "QUEUE_NO_READABLE_PHOTOS"]
+            assert published == ["finalize", "postpublish", "A", "B"]
+            assert not q.reservations() and len(catalog.list_runs()) == 3
+            assert before == [tuple(r) for r in db.execute(
+                "SELECT * FROM run_photo_snapshots WHERE run_id=? ORDER BY asset_id", (foreground.run_id,))]
+            for name, j in zip(names[-2:], jobs[-2:]):
+                entry, rows, settings = catalog.load_run_snapshot(q.job(j.job_id)["run_id"])
+                assert len(rows) == 6 and entry.source_root == roots[name] and entry.kept == 0
+                assert settings.decision_policy["name"] == name and settings.verify_images == (name == "A")
+                assert all(bool(r.asset.fast_roots) == (name == "B") and r.decision.override is None for r in rows)
+            assert not list(tmp_path.rglob("transfer_journals"))
+            traces = list((tmp_path / "diagnostics").glob("v9-*.jsonl"))
+            assert len(traces) == len(measured)
+            linked = set()
+            for path in traces:
+                events = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
+                start, = [e for e in events if e["event"] == "ANALYSIS_START"]
+                assert start["trace_id"] == path.stem[3:] and start["attempt"] == 1
+                assert sum(e["event"] == "ANALYSIS_END" for e in events) == 1
+                committed = [e["run_id"] for e in events if e["event"] == "RUN_COMMITTED"]
+                rid = q.job(start["job_id"])["run_id"]
+                assert committed == ([rid] if rid else [])
+                linked.add(start["job_id"])
+            assert linked == {j.job_id for j in jobs[1:]}
+    finally:
+        catalog.close()

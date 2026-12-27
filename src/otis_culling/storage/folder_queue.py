@@ -10,7 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from ..workflows.folder_queue import Snapshot, digest, encode
-from ..workflows.folder_scope import Folder
+from ..workflows.folder_scope import Folder, require_free
 from .maintenance import expired_run
 from .notification_snapshot import insert_notification, result_snapshot
 from .session_catalog import SessionCatalog
@@ -255,14 +255,15 @@ class FolderQueue:
                     (batch_id, resume)).rowcount:
                 raise ValueError("QUEUE_REQUIRES_RESUME")
 
-    def claim(self, expected):
+    def claim(self, expected, *, occupied=()):
         with self._write():
             if self.db.execute("""SELECT 1 FROM folder_jobs_v1
                     WHERE state IN ('RUNNING','CANCEL_REQUESTED')""").fetchone():
                 return None
             if expected is None or expected != self.next_ticket():
                 return None
-            self._inputs(self.job(expected.job_id))
+            job = self._inputs(self.job(expected.job_id))
+            require_free([job.folder], occupied)
             changed = self.db.execute("""UPDATE folder_jobs_v1 SET state='RUNNING',attempt=attempt+1,
                 started=coalesce(started,?),phase='SCAN',reason=NULL,processed=0,detail=NULL
                 WHERE job_id=? AND attempt=? AND state IN ('WAITING','YIELDED')""",
@@ -326,6 +327,15 @@ class FolderQueue:
     def fail(self, ticket, code):
         with self._write():
             self._finish(self._current(ticket, "RUNNING", "WAITING", "YIELDED"), "FAILED", reason=_code(code))
+
+    def settle(self, ticket, problem):
+        """After confirmed teardown, reconcile a last-moment X with failure or DONE."""
+        with self._write():
+            row = self._current(ticket, "RUNNING", "CANCEL_REQUESTED", "DONE")
+            if row["state"] == "CANCEL_REQUESTED":
+                self._finish(row, "CANCELLED", reason="USER")
+            elif row["state"] == "RUNNING":
+                self._finish(row, "FAILED", reason=_code(problem))
 
     def ledger(self, ticket, records):
         """Read immediately before restoring manual choices, then fence publication."""
