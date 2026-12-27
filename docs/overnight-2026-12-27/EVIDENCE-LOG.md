@@ -188,3 +188,9 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 - [Mục 7 báo cáo](CHECKPOINT-0800.md). Python -B -m pytest -q -p no:cacheprovider, node chọn trong test_budget_preview, test_quantity_preview và test_v10_refilter_previews qua 11/11, test_verified_apply qua 5/5. Timeout từng lệnh 90 giây, exit 0. Biên nhận giữ cả lệnh và selector trong build/overnight-20261227/checkpoint-0800-logic/receipt.json và apply/receipt.json. SHA-256 lần lượt 4b48f4a6e5b00ad549af7b93a1b62744fb083220e11197146798fe7cc88e6b49 và [private-digest].
 - Cùng thư mục, fit-parity/check.py chỉ dựng lại phần trước fit từ snapshot cách ly, timeout 90 giây, exit 0. fit-parity/receipt.json SHA-256 [private-digest]. Generation đúng cho 0 diff trên PO và J1R, generation sai bị từ chối. Chưa đo lọc lại GUI. Không suy diễn TEST1 từ Gu mặc định.
 - Đối chiếu lại trace J1R trong khoảng hai lần đọc 99%. Hợp khoảng SFace 79,986/105,346 giây, đối chứng bằng timestamp dòng trace 79,751/105,305. Chuyển bằng chứng cho Muse, giữ xác minh nguồn. CODE_UNCHANGED · NO_BUILD · GUI_PENDING_OWNER.
+
+## 2026-12-27 08:02 +07 · QC lưu Gu
+
+- [Phase 4](PHASE-4-SETTINGS.md). PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. HEAD 2f6fd7b sạch. Q9 xác nhận hai nhãn lịch sử đọc sai Thận trọng trên SQLite giả, q9-history-before/receipt.json exit 1. Phạm vi sửa và test tại G1/G3 trong báo cáo. Không đụng phiên thật.
+
+- Q9 dùng cùng tên chế độ đã chọn cho tooltip và tiêu đề Chi tiết. q9-history-after/receipt.json exit 0, 3/3 qua. Không thay dữ liệu đã lưu. NO_BUILD, GUI_PENDING_OWNER.

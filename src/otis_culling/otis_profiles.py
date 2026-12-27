@@ -66,6 +66,11 @@ def mode_key(policy):
     return "cautious" if policy.get("cautious_review_version") == CAUTIOUS_REVIEW_VERSION else policy.get("mode")
 
 
+def saved_profile_title(policy):
+    mode = mode_key(policy)
+    return f"{policy['name']} · Bản lưu {policy['version']} · {MODE_LABELS.get(mode, mode)}"
+
+
 def compact_cap(policy):
     """Read a run/Gu/episode cap; old V9 snapshots without it mean two."""
     value = (policy or {}).get("compact_shoot_cap", 2)

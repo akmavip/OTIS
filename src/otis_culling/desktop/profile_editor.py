@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
-    factory_delivery_only, delivery_options, can_add_delivery, same_profile_selection,
+    factory_delivery_only, delivery_options, can_add_delivery, same_profile_selection, saved_profile_title,
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
@@ -393,7 +393,7 @@ class ProfileController:
         self._running_policy = None
         self._run_pending = False
         if saved:
-            detail = f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}"
+            detail = saved_profile_title(saved)
             if "moment_style" not in saved.get("params", {}):
                 detail += " · Chưa lọc theo khoảnh khắc"
             template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
@@ -430,7 +430,7 @@ class ProfileController:
             state = "Bật" if rule["enabled"] else "Tắt"
             lines.append(f"{RULES.get(key,key)} · {state} · Đủ: {ACTIONS[rule['action']]} · Thiếu: {ACTIONS[rule['fallback']]}")
         dialog = QDialog(self.window)
-        dialog.setWindowTitle(f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
+        dialog.setWindowTitle(saved_profile_title(saved))
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit("\n".join(lines))
         text.setReadOnly(True)

@@ -1,4 +1,5 @@
 """Detached custom delivery recipes, without Qt or owner data."""
+from contextlib import closing
 from copy import deepcopy
 import sqlite3
 
@@ -8,8 +9,31 @@ from otis_culling.core import CullingSettings, _v10_delivery_profile
 from otis_culling.domain.settings import DELIVERY_DEFAULTS, validate_decision_policy
 from otis_culling.otis_profiles import (
     DELIVERY_FIELDS, FACTORY, ProfileStore, can_add_delivery, delivery_enabled,
-    enable_raw_quality_revision, mode_key, snapshot_settings,
+    enable_raw_quality_revision, factory_snapshot, mode_key, saved_profile_title, snapshot_settings,
 )
+
+
+@pytest.mark.parametrize("mode,label", [("cautious", "Thận trọng"), ("less_review", "Ít duyệt")])
+def test_saved_profile_title_after_reopen(tmp_path, mode, label):
+    path = tmp_path / "profiles.db"
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        key = store.save(store.snapshot(FACTORY, mode), "Ảnh thử", copy=True)
+        store.set_default(key, mode)
+        frozen = store.snapshot(key, mode)
+
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        assert store.default() == (key, mode)
+        saved = store.snapshot(*store.default())
+        assert saved["mode"] == "less_review"
+        assert saved_profile_title(saved) == f"Ảnh thử · Bản lưu 1 · {label}"
+        assert saved == frozen
+
+
+def test_legacy_profile_titles():
+    for mode, label in (("automatic", "Tự động"), ("standard", "Lọc tiêu chuẩn"), ("cautious", "Thận trọng")):
+        assert saved_profile_title(factory_snapshot(mode)) == f"OTIS mặc định · Bản lưu 1 · {label}"
 
 
 @pytest.mark.parametrize("mode", ["less_review", "cautious"])
