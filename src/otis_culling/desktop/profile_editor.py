@@ -1111,7 +1111,7 @@ class ProfileEditor(QDialog):
         dialog.resize(680, 620)
         dialog.exec()
 
-    def _verified_draft(self, settings, updated, proof, cache, metrics):
+    def _verified_draft(self, settings, updated, proof, cache, metrics, operation):
         from .reclassification_worker import ReclassificationWorker
         from ..diagnostics.delivery_patch import fresh_cache_path, saved_fresh_token
         from ..culling.preview_budget import evidence_stamp
@@ -1132,7 +1132,7 @@ class ProfileEditor(QDialog):
         worker.preview_generation = win._live_generation
         worker.preview_metrics = metrics
         worker.apply_request = (cache, proof, updated)
-        _, checked = win._run_evidence_validation(worker)
+        _, checked = win._run_evidence_validation(worker, operation=operation)
         if (identity() != expected or cache is not win._budget_preview
                 or win.task_manager.conflicts_read((win.source_folder, win.raw_folder))
                 or (checked is not None and evidence_stamp(path) != cache.evidence_stamp)):
@@ -1149,6 +1149,17 @@ class ProfileEditor(QDialog):
                                   selected, win.model.analyses)
 
     def preview(self):
+        from ..workflows.work_scheduler import Foreground
+        from .folder_queue_controller import release_when_idle
+        operation = Foreground()
+        try:
+            self._preview(operation)
+        finally:
+            for proof in operation.proofs:
+                proof.close()
+            release_when_idle(operation)
+
+    def _preview(self, operation):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
         from ..diagnostics.refilter_parity import decision_snapshot
@@ -1168,7 +1179,8 @@ class ProfileEditor(QDialog):
                               percent=budget.get("fit_percent"), absolute=budget.get("fit_absolute"),
                               minimum=budget.get("target_min_percent"), maximum=budget.get("target_max_percent"))
             updated = self.win._verified_reclassification(
-                settings, require_current_evidence=True, budget_preview=True, preview_metrics=trace.data)
+                settings, require_current_evidence=True, budget_preview=True, preview_metrics=trace.data,
+                operation=operation)
         except (OSError, ValueError, sqlite3.Error) as exc:
             trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể thử", str(exc))
@@ -1221,6 +1233,7 @@ class ProfileEditor(QDialog):
             from ..workflows.verified_apply import start_proof
             from PySide6.QtCore import QTimer
             proof = start_proof(cache, settings, self.win.model.analyses)
+            operation.hold(proof)
             status = QLabel("Khi áp dụng, OTIS sẽ kiểm tra lại từng ảnh.")
             layout.insertWidget(1, status)
             if proof is not None:
@@ -1231,9 +1244,12 @@ class ProfileEditor(QDialog):
                 timer = QTimer(dialog)
                 def refresh():
                     status.setText(messages[proof.state])
+                    operation.release()
                 timer.timeout.connect(refresh)
                 refresh()
                 timer.start(250)
+        if proof is None:
+            operation.release()
         trace.data.update(kept=counts["keep"], changed=len(changes), background=proof is not None)
         trace.write("ready")
         try:
@@ -1256,15 +1272,17 @@ class ProfileEditor(QDialog):
                 verified = None
                 if proof is not None and proof.state == "expired":
                     trace.data["proof_restarted"] = True
-                    proof = start_proof(cache, settings, self.win.model.analyses)
-                if proof is not None:
-                    verified = self._verified_draft(settings, updated, proof, cache, trace.data)
+                    # After expiry the previous lease can belong to another
+                    # operation. Reacquire through the normal full verification.
+                    proof = None
+                if proof is not None and operation.ticket is not None:
+                    verified = self._verified_draft(settings, updated, proof, cache, trace.data, operation)
                     reused = verified is not None
                 if not reused:
                     if proof is not None:
                         proof.close()
                     verified = self.win._verified_reclassification(
-                        settings, require_current_evidence=True, preview_metrics=trace.data)
+                        settings, require_current_evidence=True, preview_metrics=trace.data, operation=operation)
                 if decision_snapshot(verified, settings) != decision_snapshot(updated, settings):
                     self.win._budget_preview = None
                     trace.write("selection_mismatch")

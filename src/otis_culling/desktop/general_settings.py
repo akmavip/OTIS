@@ -6,7 +6,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
@@ -189,7 +189,9 @@ class GeneralSettingsDialog(QDialog):
 
         def convert():
             try:
-                result = str(export_report(path, names))
+                with path.open(encoding="utf-8-sig", errors="replace") as trace:
+                    queued = any('"job_id"' in line for line in trace)
+                result = str(export_report(path, {} if queued else names))
             except (OSError, ValueError):
                 result = ""
             try:
@@ -197,7 +199,10 @@ class GeneralSettingsDialog(QDialog):
             except RuntimeError:
                 pass  # Window already closed.
 
-        QThreadPool.globalInstance().start(convert)
+        from .folder_queue_controller import pool_work
+        from ..workflows.folder_scope import reserve_action
+        pool_work("report", convert, reject=lambda: self.report_ready.emit(""),
+                  reserve=lambda: reserve_action(self.review.session_catalog.connection, targets=(path.parent,)))
 
     def _show_report(self, path):
         self.report_button.setEnabled(True)

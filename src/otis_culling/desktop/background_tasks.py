@@ -193,7 +193,8 @@ class TaskManager(QObject):
             self._locks[job_id] = paths
             self._jobs[job_id] = _Job(job_id, worker, snapshot, run_id, journal_root)
             worker.finished.connect(self._worker_finished, Qt.ConnectionType.QueuedConnection)
-            worker.start()
+            from .folder_queue_controller import start_worker
+            start_worker(worker, "copy")
             return job_id
         except Exception:
             LOG.exception("COPY worker launch failed")

@@ -1,4 +1,4 @@
-"""P1: exercise only the calculation boundary, without importing Qt."""
+"""Queue calculation, admission and lifecycle boundaries without Qt."""
 from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
@@ -626,7 +626,7 @@ def _fifo(tmp_path, monkeypatch):
         catalog.close()
 
 
-def test_foreground_lease():
+def test_foreground_lease(tmp_path):
     from threading import Event
     import pytest
     from otis_culling.workflows.work_scheduler import WorkScheduler
@@ -638,6 +638,7 @@ def test_foreground_lease():
     def background():
         return work.background(stop.set, closing, wait=False)
 
+    _proof_and_viewport(tmp_path)
     copy = work.request("copy")
     assert work.take(copy) and not background()
     manual = work.request("refilter")
@@ -681,3 +682,93 @@ def test_foreground_lease():
         work.release(stale)
     with pytest.raises(RuntimeError):
         background()
+
+
+def _proof_and_viewport(tmp_path):
+    from threading import Event
+    from otis_culling.workflows.verified_apply import SourceProof
+    from otis_culling.workflows.work_scheduler import Foreground, WorkScheduler
+
+    now, callbacks, log = [0.], [], []
+    work = WorkScheduler(lambda: now[0])
+
+    def later(ms, fn):
+        callbacks.append((ms, fn))
+
+    def step(ms):
+        delay, fn = callbacks.pop(0)
+        assert delay == ms
+        now[0] += ms / 1000
+        fn()
+
+    def launch(op, kind, **kw):
+        op.submit(kind, lambda: log.append(kind), lambda: log.append("skip:" + kind), later, **kw)
+
+    preview = Foreground(work)
+    launch(preview, "try")
+    pins = set()
+
+    def pin(path):
+        pins.add(path)
+        return lambda: pins.remove(path)
+
+    proof = SourceProof(_measurements(tmp_path), pin=pin, lifetime=600)
+    preview.hold(proof)
+    proof.start()
+    assert proof.done.wait(5)
+    try:
+        assert proof.state == "ready" and len(pins) == 4
+        assert not preview.release()
+        other = Foreground(work)
+        launch(other, "cleanup")
+        step(25)
+        assert log == ["try"]
+        proof.close(expired=True)
+        proof.timer.join(5)
+        assert not pins and preview.release()
+        step(25)
+        assert log[-1] == "cleanup"
+        # Late expiration cannot release cleanup. Apply needs a fresh grant.
+        assert preview.release()
+        launch(preview, "apply")
+        step(25)
+        assert log[-1] == "cleanup"
+        other.release()
+        step(25)
+        assert log[-1] == "apply"
+        # One operation across a second validation and commit.
+        launch(preview, "fallback")
+        assert log[-1] == "fallback" and not callbacks
+        closing = Event()
+        assert not work.background(lambda: None, closing, wait=False)
+        preview.release()
+    finally:
+        proof.close()
+
+    old, fresh = Foreground(work), Foreground(work)
+    launch(old, "old", latest="viewport")
+    launch(fresh, "fresh", latest="viewport")
+    assert not work.background(lambda: None, closing, wait=False)
+    step(150)
+    step(150)
+    assert log[-2:] == ["skip:old", "fresh"]
+    launch(old, "crop", cancelled=lambda: True)
+    assert log[-1] == "skip:crop"
+    fresh.release()
+    assert not work.busy()
+    # Simulate proof.close() returning before the verifier and Timer retire.
+    pending = SimpleNamespace(state="closed", done=Event(), timer=SimpleNamespace(is_alive=lambda: True))
+    launch(preview, "verify")
+    preview.hold(pending)
+    assert not preview.release()
+    pending.done.set()
+    assert not preview.release()
+    pending.timer.is_alive = lambda: False
+    assert preview.release() and not work.busy()
+    # A lost settle ACK never grants even after an arbitrary wait.
+    now[0] += 20
+    lease = work.background(lambda: None, closing, wait=False)
+    launch(other, "copy")
+    work.release(lease, confirmed=False)
+    step(25)
+    assert log[-1] == "skip:copy" and not callbacks

@@ -1,5 +1,7 @@
 """Cooperative foreground admission. Only the background thread may wait."""
 from collections import deque
+from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from threading import Condition
 from time import monotonic
@@ -8,8 +10,9 @@ from time import monotonic
 @dataclass(eq=False)
 class Request:
     kind: str
-    interrupt: object = None
+    interrupt: Callable[[], None] | None = None
     cancelled: bool = False
+    latest: object = None
 
 
 class WorkScheduler:
@@ -23,16 +26,24 @@ class WorkScheduler:
         self._job = None
         self.blocked = False
 
-    def request(self, kind):
+    def request(self, kind, *, latest=None):
         """Register before starting any work, including preflight and proof."""
         with self._changed:
-            ticket = Request(kind)
+            if latest is not None:
+                for prior in tuple(self._pending):
+                    if prior.latest == latest:
+                        self.withdraw(prior)
+            ticket = Request(kind, latest=latest)
             self._pending.append(ticket)
             if self._holder and self._holder.interrupt:
                 # Only signals CancelToken. No DB, GUI or join under this lock.
                 self._holder.interrupt()
             self._changed.notify_all()
             return ticket
+
+    def busy(self):
+        with self._changed:
+            return bool(self._pending or (self._holder and not self.blocked))
 
     def take(self, ticket):
         with self._changed:
@@ -100,3 +111,63 @@ class WorkScheduler:
 
 
 scheduler = WorkScheduler()
+
+
+class Foreground:
+    """One operation may include verification, a live proof and a write."""
+    def __init__(self, work=scheduler):
+        self.work = work
+        self.ticket = None
+        self.proofs = []
+        self.resources = ExitStack()
+        self.failed = False
+
+    def hold(self, proof):
+        if proof is not None:
+            self.proofs.append(proof)
+
+    def release(self):
+        # close() can precede pool shutdown. Expiry runs on a Timer which
+        # drops the pins *after* changing the state under its own lock.
+        for proof in self.proofs:
+            if (proof.state not in ("expired", "closed") or not proof.done.is_set()
+                    or proof.timer is not None and proof.timer.is_alive()):
+                return False
+        self.proofs.clear()
+        self.resources.close()
+        if self.ticket is not None:
+            self.work.release(self.ticket, confirmed=not self.failed)
+            self.ticket = None
+        return True
+
+    def submit(self, kind, start, reject, later, *, cancelled=lambda: False, latest=None):
+        """Nonblocking. The caller's event loop owns this operation."""
+        if self.ticket is not None:
+            if cancelled():
+                reject()
+            elif any(p.state in ("expired", "closed") and
+                     (not p.done.is_set() or p.timer is not None and p.timer.is_alive()) for p in self.proofs):
+                later(25, lambda: self.submit(kind, start, reject, later, cancelled=cancelled))
+            else:
+                start()
+            return
+        pending = self.work.request(kind, latest=latest)
+
+        def poll():
+            if pending.cancelled or self.work.blocked or cancelled():
+                self.work.withdraw(pending)
+                reject()
+            elif self.work.take(pending):
+                self.ticket = pending
+                try:
+                    start()
+                except BaseException:
+                    self.release()
+                    raise
+            else:
+                later(25, poll)
+
+        if latest is not None:
+            later(150, poll)
+        else:
+            poll()

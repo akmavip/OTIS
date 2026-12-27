@@ -42,7 +42,11 @@ from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWork
 from .workflows.events import ActivePipelineClock, RunPhase
 from .storage.session_catalog import SessionCatalog
 from .storage.transactions import atomic_write
-from .workflows.folder_scope import guard_catalog, guard_window, review_write
+from .workflows.folder_scope import guard_catalog, guard_window, reserve_action, review_write
+from .workflows.work_scheduler import Foreground, scheduler
+from .desktop.folder_queue_controller import (
+    _resources, interrupt_worker, later, release_when_idle, start_worker, worker_busy,
+)
 
 
 _FONT_READY = False
@@ -449,14 +453,20 @@ class AnalysisWorker(QThread):
         return False
 
     def run(self):
-        from .workflows.folder_run import analysis_slot
+        from .workflows.folder_run import TeardownError, analysis_slot
         if not analysis_slot.acquire(blocking=False):
             self._failure_message = "ANALYSIS_BUSY"
             return
         try:
-            self._run_logged()
+            with _resources():
+                self._run_logged()
+        except TeardownError:
+            self._completed_results = None
+            self._failure_message = "TEARDOWN_UNVERIFIED"
+            self._teardown_failed = True
         finally:
-            analysis_slot.release()
+            if not getattr(self, "_teardown_failed", False):
+                analysis_slot.release()
 
     def _run_logged(self):
         from .diagnostics import timing
@@ -500,6 +510,8 @@ class AnalysisWorker(QThread):
                     probe_hardware(self)
                     self._run_analysis()
                 except Exception as exc:
+                    from .workflows.folder_run import TeardownError
+                    self._teardown_failed = isinstance(exc, TeardownError)
                     self._completed_results = None
                     self._failure_message = f"ANALYSIS_WORKER_FAILED:{type(exc).__name__}:{exc}"
                 finally:
@@ -521,9 +533,11 @@ class AnalysisWorker(QThread):
             self._failure_message = f"ANALYSIS_START_FAILED:{type(exc).__name__}:{exc}"
 
     def _run_analysis(self):
-        from .workflows.folder_run import measure_folder
+        from .workflows.folder_run import TeardownError, measure_folder
         try:
             self._completed_results = measure_folder(self, self._analyze_with)
+        except TeardownError:
+            raise
         except Exception as exc:
             self._failure_message = str(exc)
 
@@ -1186,7 +1200,7 @@ class MainWindow(QMainWindow):
             self._selection_changed()
             return
         workers = (self._preview_worker, self._analysis_worker)
-        if any(worker is not None and worker.isRunning() for worker in workers):
+        if any(worker is not None and worker_busy(worker) for worker in workers):
             self.mode.blockSignals(True)
             try:
                 self.mode.setCurrentIndex(
@@ -1268,7 +1282,7 @@ class MainWindow(QMainWindow):
         self._start_after_stop = None  # v11.18 PD-12: a new source cancels a queued start.
         self._refresh_raw_source_label()
         self._refresh_counters()
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             return
         if self._has_selected_sources():
             try:
@@ -1285,7 +1299,7 @@ class MainWindow(QMainWindow):
     def set_source_folder(self, folder: Path):
         if self.launch_workflow_version >= 3:
             return self._confirm_source(folder, "JPG")
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             self.status_label.setText("Không thể thay nguồn khi đang phân tích ảnh.")
             return
         selected = Path(folder).resolve(strict=True)
@@ -1298,7 +1312,7 @@ class MainWindow(QMainWindow):
     def set_raw_folder(self, folder: Path):
         if self.launch_workflow_version >= 3:
             return self._confirm_source(folder, "RAW")
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             self.status_label.setText("Không thể thay RAW khi đang phân tích ảnh.")
             return
         selected = Path(folder).resolve(strict=True)
@@ -1330,11 +1344,11 @@ class MainWindow(QMainWindow):
             self._selection_changed()
             return
         self._history_active = False
-        if self._history_preview_worker is not None and self._history_preview_worker.isRunning():
-            self._history_preview_worker.requestInterruption()
+        if self._history_preview_worker is not None and worker_busy(self._history_preview_worker):
+            interrupt_worker(self._history_preview_worker)
         if self.source_folder is None and self.raw_folder is None:
             return
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             self.status_label.setText("Không thể đổi nguồn khi đang chạy.")
             return
         self._resume_available = False
@@ -1398,7 +1412,7 @@ class MainWindow(QMainWindow):
         self._card_worker = worker
         worker.finished.connect(self._source_card_finished, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater, Qt.ConnectionType.QueuedConnection)
-        worker.start()
+        start_worker(worker, "source-card", latest="viewport")
 
     @Slot()
     def _source_card_finished(self):
@@ -1424,7 +1438,7 @@ class MainWindow(QMainWindow):
     def _cancel_source_card(self):
         self._card_generation = None
         if self._card_worker is not None:
-            self._card_worker.requestInterruption()
+            interrupt_worker(self._card_worker)
 
     @Slot(object)
     def _preview_photo(self, record: PhotoAnalysis):
@@ -1512,7 +1526,7 @@ class MainWindow(QMainWindow):
         clicked_at = time.monotonic()
         streaming = self.launch_workflow_version >= 3
         if (streaming and self._analysis_stopping and self._analysis_worker is not None
-                and self._analysis_worker.isRunning()):
+                and worker_busy(self._analysis_worker)):
             if not self._close_pending and not self._history_loading and self._has_selected_sources():
                 self._start_after_stop = dict(resume_cached=resume_cached, force_cold=force_cold,
                                               cpu_fallback=cpu_fallback, retry_current=retry_current,
@@ -1525,7 +1539,7 @@ class MainWindow(QMainWindow):
             fresh_token = uuid4().hex
             force_cold = True
             resume_cached = False
-        if self._close_pending or (self._analysis_worker is not None and self._analysis_worker.isRunning()):
+        if self._close_pending or (self._analysis_worker is not None and worker_busy(self._analysis_worker)):
             return
         if not streaming and (self._active_source_folder() is None
                               or not self.preview_complete or not self._preview_assets):
@@ -1637,7 +1651,15 @@ class MainWindow(QMainWindow):
         self._analysis_worker.completed.connect(self._analysis_done)
         self._analysis_worker.failed.connect(self._worker_error)
         self._analysis_worker.clicked_at = clicked_at
-        self._analysis_worker.start()
+        worker = self._analysis_worker
+        def admit_analysis():
+            if worker is not self._analysis_worker or self._close_pending:
+                raise ValueError("QUEUE_STALE_ATTEMPT")
+            if streaming:
+                guard_catalog(self.session_catalog.connection, worker.source_roots)
+        start_worker(worker, "analysis", before=admit_analysis,
+                     reserve=(lambda: reserve_action(self.session_catalog.connection, worker.source_roots))
+                     if streaming else None)
         if fresh_token:
             self.status_label.setText("Phân tích mới độc lập · Không dùng lại dữ liệu phân tích hay lựa chọn trước đó.")
         self.pause_button.setEnabled(True)
@@ -1774,14 +1796,14 @@ class MainWindow(QMainWindow):
             return
         if isinstance(sender, QThread) and sender is not worker:
             return
-        if (not worker.isRunning() and self._resume_available
+        if (not worker_busy(worker) and self._resume_available
                 and (self.preview_complete or self.settings.workflow_version >= 3)
                 and worker.source_roots == (self.source_folder, self.raw_folder)):
             self.resume_button.setEnabled(True)
             self.analyze_button.setEnabled(True)
         if self.launch_workflow_version >= 3:
             self._refresh_counters()
-        if self._analysis_stopping and not worker.isRunning():
+        if self._analysis_stopping and not worker_busy(worker):
             self._stop_finished(worker)
 
     def _stop_finished(self, worker):
@@ -1848,7 +1870,7 @@ class MainWindow(QMainWindow):
     def _show_progress(self):
         progress = self.live_progress
         worker = self._analysis_worker
-        paused = worker is not None and worker.isRunning() and worker.is_paused
+        paused = worker is not None and worker_busy(worker) and worker.is_paused
         label = progress.label
         if (self._live_run_id is not None and progress.total is None
                 and progress.current_phase in (RunPhase.SCANNING, RunPhase.ANALYZING)):
@@ -2701,7 +2723,7 @@ class MainWindow(QMainWindow):
         worker = LivePhotoPreviewWorker(record, request_id, scope, self)
         self._live_preview_worker = worker
         worker.finished.connect(self._live_preview_ready, Qt.ConnectionType.QueuedConnection)
-        worker.start()
+        start_worker(worker, "live", latest="live")
 
     @Slot()
     def _live_preview_ready(self):
@@ -2981,7 +3003,7 @@ class MainWindow(QMainWindow):
             )
             return
         if (self.launch_workflow_version < 3 and self._history_preview_worker is not None
-                and self._history_preview_worker.isRunning()):
+                and worker_busy(self._history_preview_worker)):
             self.status_label.setText("Đang khôi phục ảnh trước đó.")
             return
         self._history_active = True
@@ -3018,7 +3040,7 @@ class MainWindow(QMainWindow):
         self._history_preview_worker.photo.connect(self._history_photo)
         self._history_preview_worker.stale.connect(self._history_stale)
         self._history_preview_worker.unavailable.connect(self._history_unavailable)
-        self._history_preview_worker.start()
+        start_worker(self._history_preview_worker, "history")
         if self.launch_workflow_version >= 3:
             self.otis_actions._refresh_gates()
 
@@ -3032,8 +3054,8 @@ class MainWindow(QMainWindow):
         self.grid.set_history_tracking(None)
         self.grid.set_history_loading(False)
         for worker in (self._history_load_worker, self._history_preview_worker):
-            if worker is not None and worker.isRunning():
-                worker.requestInterruption()
+            if worker is not None and worker_busy(worker):
+                interrupt_worker(worker)
 
     def _start_history_load(self):
         if self._close_pending or self._history_load_worker is not None:
@@ -3116,13 +3138,18 @@ class MainWindow(QMainWindow):
     def _start_history_batch(self, missing):
         if self._close_pending or self._history_preview_worker is not None:
             return
-        rows = [self.model.find(key) for key in missing[:HistoryThumbnailWorker.MAX_BATCH]]
+        # The verified reader starts a thread per row, so cap the batch
+        # at one. Debounce changes of viewport, not each photo within it.
+        demand = (self._history_generation, frozenset(self._history_demand))
+        latest = None if demand == getattr(self, "_last_viewport", None) else "history"
+        self._last_viewport = demand
+        rows = [self.model.find(key) for key in missing[:1]]
         worker = HistoryThumbnailWorker(self._active_catalog_run_id, self._history_generation,
                                         rows, self)
         self._history_preview_worker = worker
         worker.resultReady.connect(self._history_thumbnail_ready, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(self._history_batch_finished, Qt.ConnectionType.QueuedConnection)
-        worker.start()
+        start_worker(worker, "history", latest=latest)
 
     @Slot(str, str, bytes)
     def _history_thumbnail_ready(self, asset_id, status, png):
@@ -3220,7 +3247,7 @@ class MainWindow(QMainWindow):
             row.asset.preview_roots = roots
 
     def _verified_reclassification(self, draft, *, require_current_evidence=False, budget_preview=False,
-                                   preview_metrics=None, refilter=False):
+                                   preview_metrics=None, refilter=False, operation=None):
         if self.launch_workflow_version >= 3:
             from .sources.verification import require_same_mode
             require_same_mode(self.settings, self.general_settings_dialog.verification_enabled())
@@ -3265,7 +3292,7 @@ class MainWindow(QMainWindow):
                 worker.preview_metrics = {}
         else:
             cache = None
-        _, updated = self._run_evidence_validation(worker)
+        _, updated = self._run_evidence_validation(worker, operation=operation)
         if updated is None:
             raise ValueError("Không thể kiểm tra dữ liệu: Không có kết quả.")
         if identity() != expected:
@@ -3274,7 +3301,7 @@ class MainWindow(QMainWindow):
             self._budget_preview = cache
         return updated
 
-    def _run_evidence_validation(self, worker):
+    def _run_evidence_validation(self, worker, *, operation=None):
         from .desktop.evidence_validation_dialog import EvidenceValidationDialog
 
         self._settings_worker = worker
@@ -3292,10 +3319,16 @@ class MainWindow(QMainWindow):
         worker.failed.connect(lambda message: finish("failed", message))
         worker.cancelled.connect(lambda: finish("cancelled"))
         dialog.show()
-        worker.start()
+        op = operation or Foreground()
+        start_worker(worker, "verify", operation=op, reserve=lambda: reserve_action(
+            self.session_catalog.connection, (self.source_folder, self.raw_folder),
+            run_id=self._active_catalog_run_id))
         # A separate local event loop keeps Qt responsive but waits for the
         # terminal signal even when a parent window is hidden during shutdown.
         loop.exec()
+        if operation is None:
+            # The caller checks identity and commits on this same GUI turn.
+            later(0, lambda: release_when_idle(op))
         updated = worker.updated_records
         evidence_unavailable = worker.evidence_unavailable
         worker.updated_records = None
@@ -3645,7 +3678,7 @@ class MainWindow(QMainWindow):
         """Cancel without marking run as completed, even with queued signals."""
         self._notify_stopped()
         worker = self._analysis_worker
-        if worker is not None and worker.isRunning():
+        if worker is not None and worker_busy(worker):
             self._analysis_stopping = True
             self._stop_requested_at = time.monotonic()
             path = getattr(worker, "trace_path", None)
@@ -3679,7 +3712,7 @@ class MainWindow(QMainWindow):
     def _notify_stopped(self):
         """v11.18 PD-09: one bell entry per Stop, with run time and progress."""
         worker = self._analysis_worker
-        if (self.launch_workflow_version < 3 or worker is None or not worker.isRunning()
+        if (self.launch_workflow_version < 3 or worker is None or not worker_busy(worker)
                 or self._close_pending):
             return
         from .desktop.elapsed_text import format_elapsed
@@ -3694,7 +3727,7 @@ class MainWindow(QMainWindow):
                                                      diagnostic=" · ".join(parts)))
 
     def pause_analysis(self):
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             self._analysis_worker.pause()
             self._render_live_updates(force=True)
             self.pause_button.setEnabled(False)
@@ -3702,7 +3735,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Đã yêu cầu tạm dừng. Phép đo đang chạy sẽ được chốt trước khi dừng.")
 
     def resume_analysis(self):
-        if self._analysis_worker is not None and self._analysis_worker.isRunning():
+        if self._analysis_worker is not None and worker_busy(self._analysis_worker):
             self._analysis_worker.resume()
             self.resume_button.setEnabled(False)
             self.pause_button.setEnabled(True)
@@ -3714,16 +3747,16 @@ class MainWindow(QMainWindow):
     def _active_workers(self, *, include_source_card=False) -> list[QThread]:
         workers = [worker for worker in (self._preview_worker, self._analysis_worker, self._settings_worker,
                                          self._live_preview_worker)
-                   if worker is not None and (worker.isRunning() or getattr(worker, "awaiting_result", False))]
-        if include_source_card and self._card_worker is not None and self._card_worker.isRunning():
+                   if worker is not None and (worker_busy(worker) or getattr(worker, "awaiting_result", False))]
+        if include_source_card and self._card_worker is not None and worker_busy(self._card_worker):
             workers.append(self._card_worker)
         transfer = getattr(self._transfer_dialog, "copy_worker", None)
-        if transfer is not None and transfer.isRunning():
+        if transfer is not None and worker_busy(transfer):
             workers.append(transfer)
         if self._history_load_worker is not None:
             workers.append(self._history_load_worker)
         history = self._history_preview_worker
-        if history is not None and (isinstance(history, HistoryThumbnailWorker) or history.isRunning()):
+        if history is not None and (isinstance(history, HistoryThumbnailWorker) or worker_busy(history)):
             workers.append(history)
         # A dismissed viewer remains owned until its queued finish slots run.
         # isRunning() alone would miss a native return before GUI delivery.
@@ -3731,15 +3764,20 @@ class MainWindow(QMainWindow):
         dialogs = (self.findChildren(PhotoDetailDialog) if include_source_card
                    else [self._live_detail_dialog])
         for dialog in dialogs:
-            for name in ("_verified_worker", "_prefetch_worker"):
+            for name in ("_verified_worker", "_prefetch_worker", "_full_worker"):
                 worker = getattr(dialog, name, None)
                 if worker is not None and worker not in workers:
                     workers.append(worker)
         return workers
 
+    def _queue_busy(self):
+        controller = getattr(self, "_folder_queue_controller", None)
+        return controller is not None and controller.busy()
+
     def _complete_shutdown_if_idle(self):
         """Re-enter close only when every worker has finished in its own thread."""
-        if (self._close_pending and not self.task_manager.running()
+        if (self._close_pending and not self.task_manager.running() and not scheduler.busy()
+                and not self._queue_busy()
                 and not self._active_workers(include_source_card=True)):
             self._shutdown_poll.stop()
             self.close()
@@ -3756,6 +3794,9 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._close_pending = True
+        controller = getattr(self, "_folder_queue_controller", None)
+        if controller is not None:
+            controller.request_close()
         self.otis_actions.folders.shutdown()
         self._shell_state.shutdown()
         self.otis_actions.gate_timer.stop()
@@ -3774,7 +3815,7 @@ class MainWindow(QMainWindow):
         self._source_refresh_timer.stop()
         self._live_render_timer.stop()
         workers = self._active_workers(include_source_card=True)
-        if workers or copying:
+        if workers or copying or self._queue_busy() or scheduler.busy():
             # Closing while an image/model is being processed must not leave
             # the PyInstaller child running behind a blocking QMessageBox.
             self._close_pending = True
@@ -3785,7 +3826,7 @@ class MainWindow(QMainWindow):
                     continue
                 if hasattr(worker, "cancel_token"):
                     worker.cancel_token.cancel()
-                worker.requestInterruption()
+                interrupt_worker(worker)
             self.status_label.setText("Đang dừng xử lý để đóng ứng dụng…")
             if not self._shutdown_poll.isActive():
                 self._shutdown_poll.start()
@@ -3808,7 +3849,7 @@ def main():
     window = MainWindow(workflow_version=3)
     window.show()
     result = app.exec()
-    if result == 0 and window._review_history_closed:
+    if result == 0 and window._review_history_closed and not scheduler.blocked and not scheduler.busy():
         from .storage.maintenance import maintain
         try:
             maintain(window.session_store.root)

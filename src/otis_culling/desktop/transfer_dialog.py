@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .error_messages import transfer_message
+from .folder_queue_controller import start_worker, worker_busy
 from ..core import record_outcome
 from ..engine import PhotoAnalysis
 from ..transfers.plan import TransferPlan, prepare_copy_plan
@@ -577,7 +578,7 @@ class TransferPlanDialog(QDialog):
 
     def _recovery_selection(self, *_):
         current = self.recovery_selector.currentData()
-        busy = self.copy_worker is not None and self.copy_worker.isRunning()
+        busy = self.copy_worker is not None and worker_busy(self.copy_worker)
         plan, state = current if current else (None, None)
         self.resume_button.setText("Thử lại COPY" if state == "COPY_INTERRUPTED"
                                    else "Khôi phục ảnh nguồn")
@@ -607,7 +608,7 @@ class TransferPlanDialog(QDialog):
 
     def _confirm_recovery(self, resume):
         current = self.recovery_selector.currentData()
-        if not current or self.copy_worker is not None and self.copy_worker.isRunning():
+        if not current or self.copy_worker is not None and worker_busy(self.copy_worker):
             return False
         plan, state = current
         if plan is None or not self._in_recovery_scope(plan, state) or (resume and state not in RESUMABLE_STATES) or (
@@ -649,9 +650,9 @@ class TransferPlanDialog(QDialog):
             self.copy_worker = RecoveryWorker(self.move_service, plan, resume, self)
             self.copy_worker.completed.connect(self._recovery_done)
             self.copy_worker.finished.connect(self._recovery_finished, Qt.ConnectionType.QueuedConnection)
-            self.copy_worker.start()
+            start_worker(self.copy_worker, "recovery")
         except Exception as exc:
-            if self.copy_worker is None or not self.copy_worker.isRunning():
+            if self.copy_worker is None or not worker_busy(self.copy_worker):
                 self._release_recovery()
                 self._set_transfer_busy(False)
                 self.summary_label.setText(str(exc))
@@ -667,7 +668,7 @@ class TransferPlanDialog(QDialog):
 
     @Slot()
     def _recovery_finished(self):
-        if self.sender() is self.copy_worker and not self.copy_worker.isRunning():
+        if self.sender() is self.copy_worker and not worker_busy(self.copy_worker):
             self._release_recovery()
 
     @Slot(object)
@@ -714,7 +715,7 @@ class TransferPlanDialog(QDialog):
         return base / validate_output_name(self.folder_name.text())
 
     def preview_plan(self) -> bool:
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self.copy_worker is not None and worker_busy(self.copy_worker):
             self.summary_label.setText("Đang sao chép và xác minh tệp.")
             return False
         self.invalidate_plan()
@@ -740,7 +741,10 @@ class TransferPlanDialog(QDialog):
                 expected_keep=self.selection_box.currentData(), run_id=self.run_id,
             )
             worker.completed.connect(busy.accept)
-            worker.start()
+            from ..workflows.folder_scope import reserve_action
+            start_worker(worker, "copy-preview", reserve=(lambda: reserve_action(
+                self.task_manager.connection, worker.args[:2], targets=(worker.args[2],)))
+                if self.task_manager is not None else None)
             busy.exec()
             plan = worker.outcome
             if isinstance(plan, Exception):
@@ -779,7 +783,7 @@ class TransferPlanDialog(QDialog):
         mode = transfer_mode_for_new_job(getattr(self.output_settings, "transfer_mode", "COPY"))
         if plan is None or plan.mode != mode:
             return False
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self.copy_worker is not None and worker_busy(self.copy_worker):
             return False
         if not self._decision_matches(plan):
             return False
@@ -816,7 +820,7 @@ class TransferPlanDialog(QDialog):
         self.open_folder_button.setEnabled(False)
         self.copy_worker=CopyWorker(plan,self.app_data_dir/"transfer_journals",self)
         self.copy_worker.completed.connect(self._copy_done)
-        self.copy_worker.start()
+        start_worker(self.copy_worker, "copy")
         return True
 
     def open_destination(self) -> bool:
@@ -852,7 +856,7 @@ class TransferPlanDialog(QDialog):
         if getattr(self, "_preview_busy", False):
             event.ignore()
             return
-        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
+        if self._recovery_reservation is not None or (self.copy_worker is not None and worker_busy(self.copy_worker)):
             event.ignore()
             self.summary_label.setText(
                 "COPY đang chạy, cần hoàn tất hoặc dừng ở điểm an toàn."
@@ -863,7 +867,7 @@ class TransferPlanDialog(QDialog):
     def reject(self):
         if getattr(self, "_preview_busy", False):
             return
-        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
+        if self._recovery_reservation is not None or (self.copy_worker is not None and worker_busy(self.copy_worker)):
             return
         self.plan=None
         super().reject()

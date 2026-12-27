@@ -21,7 +21,7 @@ from ..workflows.folder_queue import Runtime
 from ..workflows.folder_run import (TeardownError, analysis_slot, finalize_results, measure_folder,
                                     probe_hardware, restore_choices)
 from ..workflows.folder_scope import require_free
-from ..workflows.work_scheduler import WorkScheduler, scheduler
+from ..workflows.work_scheduler import Foreground, WorkScheduler, scheduler
 from ..workflows.stream_analysis import analyze_stream, source_roots
 
 
@@ -231,6 +231,7 @@ class FolderQueueController:
                     queue.decide_restart(prompt, resume=answer)
             while queue.deliver_next() is not None:
                 pass
+            return queue.next_ticket() is not None
 
     def start(self):
         with self._lock:
@@ -345,3 +346,152 @@ class FolderQueueController:
             if token.is_cancelled() and problem in ("ANALYSIS_WORKER_FAILED", "QUEUE_INCOMPLETE_SCAN"):
                 stop = "CLOSING" if self._closing.is_set() else "FOREGROUND"
             return queue.settle(ticket, problem, stop=stop)
+
+
+# Qt imports stay at the GUI boundary. In particular, a queued command does
+# not occupy a pool thread or block the event loop waiting for the drain.
+def later(ms, callback):
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(ms, callback)
+
+
+def release_when_idle(operation):
+    if not operation.release():
+        later(25, lambda: release_when_idle(operation))
+
+
+def worker_busy(worker):
+    return getattr(worker, "_waiting_for_lease", False) or worker.isRunning()
+
+
+def interrupt_worker(worker):
+    worker._withdraw_work = True
+    worker.requestInterruption()
+
+
+def start_worker(worker, kind, *, operation=None, latest=None, priority=None, before=None, reserve=None):
+    from PySide6.QtCore import Qt
+    from shiboken6 import isValid
+
+    own = operation is None
+    op = operation or Foreground()
+    worker._waiting_for_lease = True
+
+    def cancelled():
+        if not isValid(worker) or getattr(worker, "_withdraw_work", False):
+            return True
+        token = getattr(worker, "cancel_token", None)
+        return ((token and token.is_cancelled())
+                or getattr(worker, "is_cancelled", lambda: False)())
+
+    def rejected():
+        if not isValid(worker):
+            return
+        worker._waiting_for_lease = False
+        if kind == "verify":
+            worker.cancel()
+        elif kind == "analysis":
+            worker._failure_message = "TEARDOWN_UNVERIFIED"
+        elif kind == "copy-preview":
+            worker.outcome = ValueError("QUEUE_WORK_UNAVAILABLE")
+        elif kind == "copy":
+            from ..transfers.copy_transaction import CopyOutcome
+            worker.outcome = CopyOutcome(worker.plan.tx_id, "PARTIAL", (), "QUEUE_WORK_UNAVAILABLE")
+        elif kind == "recovery":
+            from ..transfers.move_transaction import MoveOutcome
+            worker.outcome = MoveOutcome("CONFLICT_NEEDS_USER", "QUEUE_WORK_UNAVAILABLE", worker.plan.tx_id)
+        elif kind == "table":
+            worker.cancel()
+        # Existing slots retire their own references, reservations and
+        # dialogs. There is no native thread to join for a withdrawn ticket.
+        worker.finished.emit()
+
+    def granted():
+        worker._waiting_for_lease = False
+        if before or reserve:
+            try:
+                if before:
+                    before()
+                if reserve:
+                    op.resources.enter_context(reserve())
+            except (OSError, ValueError, sqlite3.Error):
+                if own:
+                    op.release()
+                rejected()
+                return
+        if own:
+            # Install last, after the worker's outcome, DB and cleanup slots.
+            def finished():
+                op.failed = getattr(worker, "_teardown_failed", False)
+                release_when_idle(op)
+            worker.finished.connect(finished, Qt.ConnectionType.QueuedConnection)
+        try:
+            if priority is None:
+                worker.start()
+            else:
+                worker.start(priority)
+        except RuntimeError:
+            if not worker.isRunning():
+                rejected()
+
+    op.submit(kind, granted, rejected, later, cancelled=cancelled, latest=latest)
+
+
+def pool_work(kind, function, *, cancelled=lambda: False, reject=lambda: None, reserve=None):
+    from PySide6.QtCore import QThreadPool
+    op = Foreground()
+
+    def run():
+        try:
+            if not cancelled():
+                function()
+        finally:
+            op.release()
+
+    def granted():
+        try:
+            if reserve:
+                op.resources.enter_context(reserve())
+            QThreadPool.globalInstance().start(run)
+        except (OSError, ValueError, sqlite3.Error, RuntimeError):
+            op.release()
+            reject()
+
+    op.submit(kind, granted, reject, later, cancelled=cancelled)
+
+
+def run_command(parent, kind, action):
+    """Defer synchronous button commands and abandon a dismissed dialog."""
+    from shiboken6 import isValid
+    op = Foreground()
+
+    def granted():
+        try:
+            action()
+        finally:
+            op.release()
+
+    op.submit(kind, granted, lambda: None, later,
+              cancelled=lambda: not isValid(parent) or not parent.isVisible())
+
+
+def attach_queue(window, controller):
+    """Opt-in startup hook, before accepting commands. No panel or auto-start."""
+    from PySide6.QtWidgets import QMessageBox
+    window._folder_queue_controller = controller
+
+    def decide(prompt):
+        box = QMessageBox(window)
+        box.setWindowTitle("Hàng đợi lọc ảnh")
+        box.setText("Đợt lọc trước còn thư mục chưa xong. Tiếp tục hay hủy phần còn lại?")
+        resume = box.addButton("Tiếp tục", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("Hủy", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is resume:
+            return True
+        if box.clickedButton() is cancel:
+            return False
+        return None
+
+    if controller.recover(decide) and not window._close_pending:
+        controller.start()

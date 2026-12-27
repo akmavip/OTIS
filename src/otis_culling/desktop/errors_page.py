@@ -75,11 +75,16 @@ class ErrorDialog(QDialog):
             if isinstance(linked_id, str) and linked_id.strip():
                 run_id = linked_id
         try:
-            export(
-                path, run_id=run_id,
-                details={"code": self.code, "message": self.message, **self.details},
-            )
-        except (OSError, ValueError):
+            from contextlib import nullcontext
+            import sqlite3
+            from ..workflows.folder_scope import reserve_action
+            catalog = getattr(self.parent(), "session_catalog", None)
+            with (reserve_action(catalog.connection, targets=(path.parent,)) if catalog else nullcontext()):
+                export(
+                    path, run_id=run_id,
+                    details={"code": self.code, "message": self.message, **self.details},
+                )
+        except (OSError, ValueError, sqlite3.Error):
             return False
         return True
 
@@ -93,10 +98,13 @@ class ErrorDialog(QDialog):
             path = Path(target)
             if not path.suffix:
                 path = path.with_suffix(".csv" if selected_filter.startswith("CSV") else ".json")
-            if self.export_to(path):
-                self.export_error.hide()
-            else:
-                self.export_error.setText(
-                    "Không thể lưu báo cáo. Hãy chọn tên tệp mới trong thư mục có quyền ghi."
-                )
-                self.export_error.show()
+            from .folder_queue_controller import run_command
+            def save():
+                if self.export_to(path):
+                    self.export_error.hide()
+                else:
+                    self.export_error.setText(
+                        "Không thể lưu báo cáo. Hãy chọn tên tệp mới trong thư mục có quyền ghi."
+                    )
+                    self.export_error.show()
+            run_command(self, "report", save)

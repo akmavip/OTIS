@@ -162,11 +162,13 @@ class HistoryDialog(DetailOverlay):
             return
         missing = self._missing_roots(entry, check_access=True)
         if missing:
-            if not self.relink_selected(entry, missing):
-                return
-            entry = self.current_entry()
-            if entry is None:
-                return
+            from .folder_queue_controller import run_command
+            def relink():
+                if self.current_entry() == entry and self.relink_selected(entry, missing):
+                    self.selected_entry = self.catalog._entry(entry.run_id)
+                    self.accept()
+            run_command(self, "relink", relink)
+            return
         self.selected_entry = entry
         self.accept()
 

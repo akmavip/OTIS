@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from io import BytesIO
 from threading import Event
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, Signal
+from PySide6.QtCore import QObject, QRunnable, QTimer, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QComboBox,QDialog,QHBoxLayout,QLabel,QListWidget,QPushButton,QVBoxLayout)
 from PIL import Image
@@ -300,7 +300,10 @@ class SceneReviewDialog(QDialog):
                 self.photos[i].setText('Chưa định vị được vùng tương ứng.'); continue
             if high:
                 self.photos[i].setText('Đang đọc file gốc…')
-                QThreadPool.globalInstance().start(_CropJob(r,box,self.results,self.generation,i,self.cancelled)); continue
+                from .folder_queue_controller import pool_work
+                crop = _CropJob(r, box, self.results, self.generation, i, self.cancelled)
+                pool_work("crop", crop.run, cancelled=self.cancelled.is_set)
+                continue
             pic=QPixmap(); pic.loadFromData(r.thumbnail_png)
             if pic.isNull():
                 self.photos[i].setText('Bấm Xem cận cảnh từ ảnh gốc.'); continue

@@ -31,6 +31,7 @@ class TableToastWorker(QThread):
         self.awaiting_result = True
 
     def cancel(self):
+        self._withdraw_work = True
         self.requestInterruption()
 
     def is_cancelled(self):
@@ -233,7 +234,10 @@ class TableToastController(QObject):
                                      else "Đang đối chiếu đôi chính và xác minh ảnh nguồn…")
         worker.finished.connect(self._finished, Qt.ConnectionType.QueuedConnection)
         self._dialog.show()
-        worker.start()
+        from .folder_queue_controller import start_worker
+        from ..workflows.folder_scope import reserve_action
+        start_worker(worker, "table", reserve=lambda: reserve_action(
+            w.session_catalog.connection, self._scope[2:4], run_id=self._scope[0]))
         w.otis_actions._refresh_gates()
 
     @Slot()

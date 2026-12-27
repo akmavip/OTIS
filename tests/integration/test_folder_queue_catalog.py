@@ -347,9 +347,16 @@ def test_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(fifo._Attempt, "run", attempt)
     with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
         first, second, third = q.enqueue("run", [sa, sb, sc])
-        settings.decision_policy["name"] = "edited after enqueue"
         q.start("run")
+        partial = q.claim(first)
+        q.progress(partial, "SCANNING", 1)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
         controller = fifo.FolderQueueController(owner, occupied=tuple, work=work)
+        assert not controller.recover(lambda prompt: None)
+        assert not q.next_ticket() and q.job(first.job_id)["manifest"] is None
+        assert controller.recover(lambda prompt: True)
+        assert not controller.busy() and q.next_ticket().attempt == 1
+        settings.decision_policy["name"] = "edited after enqueue"
         thread = controller.start()
         assert slow.wait(5) and controller.start() is thread
         settings.verify_images = False
@@ -367,7 +374,7 @@ def test_restart(tmp_path, monkeypatch):
         finish.set()
         with work._changed:
             assert work._changed.wait_for(lambda: work.take(fg), timeout=5)
-        assert q.job(first.job_id)["state"] == "YIELDED" and q.next_ticket().attempt == 1
+        assert q.job(first.job_id)["state"] == "YIELDED" and q.next_ticket().attempt == 2
         work.release(fg)
         now[0] += 2
         work.wake()
@@ -437,7 +444,14 @@ def test_restart(tmp_path, monkeypatch):
             assert not q.pending_restart() and not q.next_ticket() and not q.deliver_next()
             assert [q.job(t.job_id)["state"] for t in q.tickets("run")] == ["DONE", "CANCELLED", "WITHDRAWN"]
             assert _counts(q.db)[:3] == (2, 4, 3)
-            assert len(read_notifications(db)) == 3 and len(catalog.list_runs()) == 2
+            notices = read_notifications(db)
+            assert len(notices) == 3 and len(catalog.list_runs()) == 2
+            assert [(n["job_id"], n["status"]) for n in notices] == [
+                ("run", "SUMMARY"), (second.job_id, "CANCELLED"), (first.job_id, "COMMITTED")]
+            assert notices[-1]["run_id"] == q.job(first.job_id)["run_id"]
+            assert notices[-1]["result"]["name"] == "Gu A"
+            assert not notices[1]["run_id"] and not notices[0]["run_id"]
+            assert not (tmp_path / "transfer_journals").exists()
             _, saved, _ = SessionCatalog.load_run_snapshot_readonly(path, old.run_id)
             assert saved[0].decision.override is True and saved[0].decision.revision == 1
     catalog.close()

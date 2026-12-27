@@ -352,7 +352,8 @@ class LargeReview(QWidget):
             parent=self, size=1600)
         self._large_worker = worker
         worker.finished.connect(self._large_preview_ready, Qt.ConnectionType.QueuedConnection)
-        worker.start()
+        from .folder_queue_controller import start_worker
+        start_worker(worker, "large", latest="large")
 
     def _cancel_large_worker(self):
         worker = self._large_worker
