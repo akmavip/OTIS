@@ -368,6 +368,7 @@ class QueueSession(QObject):
         self.panel.opened.connect(self.open_result)
         self.panel.pending.clicked.connect(self._retry_open)
         self.requested = None
+        self.build = None
         self.worker = None
         self._stamp = None
         self._cards = ()
@@ -447,8 +448,18 @@ class QueueSession(QObject):
             self.window.status_label.setText("Chưa xác nhận được yêu cầu. Hãy kiểm tra lại hàng đợi.")
         self.refresh(force=True)
 
+    def _build_ready(self):
+        if self.build is None or not self.timer.isActive():
+            return False
+        if not self.build.current():
+            from .folder_queue_controller import disable_queue
+            disable_queue(self.window, "Bản dựng hoặc biên nhận đã thay đổi. Hãy mở lại OTIS.")
+            self.build = None
+            return False
+        return True
+
     def enqueue(self, batch_id, snapshots):
-        if self.window._close_pending or not self.queue.owner.runtime or not self.timer.isActive():
+        if self.window._close_pending or not self.queue.owner.runtime or not self._build_ready():
             raise RuntimeError("QUEUE_UNAVAILABLE")
         jobs = self.queue.enqueue(batch_id, snapshots, start=True)
         if len(jobs) != len(snapshots):
@@ -483,7 +494,7 @@ class QueueSession(QObject):
 
     def prepare(self, *, pick=False):
         w = self.window
-        if w._close_pending or self.worker is not None:
+        if w._close_pending or self.worker is not None or not self._build_ready():
             return
         if self.queue.owner.runtime:
             self._resume_or_pick(pick)
@@ -498,9 +509,9 @@ class QueueSession(QObject):
         w = self.window
         worker, self.worker = self.worker, None
         worker.deleteLater()
-        if w._close_pending:
+        if w._close_pending or not self._build_ready():
             return
-        if worker.runtime is None:
+        if worker.runtime is None or worker.runtime.build != self.build.commit:
             w.status_label.setText("Chưa xác minh được mô hình. Không thể bắt đầu hàng đợi.")
             return
         if w.status_label.text() == "Đang kiểm tra mô hình cho hàng đợi…":
@@ -532,42 +543,46 @@ class QueueSession(QObject):
             dialog.deleteLater()
 
 
+class BuildCheck(QThread):
+    build = None
+
+    def run(self):
+        from ..workflows.queue_receipt import verify_queue_build
+        self.build = verify_queue_build()
+
+
 def install_queue(window, owner, lifetime):
-    """Only main owns the catalog. Standalone and legacy windows never start a queue."""
-    from ..diagnostics.timing import build_identity
+    """Check the running executable under a lease before offering Start or Resume."""
     from ..workflows.folder_scope import foreground_folders
-    from .folder_queue_controller import FolderQueueController, attach_queue
+    from .folder_queue_controller import FolderQueueController, disable_queue, enable_queue
 
     action = window.otis_actions.menu_actions["queue"]
-    ready = build_identity()["build_commit"] != "UNKNOWN"
-    if ready:
-        try:
-            import psutil
-        except ImportError:
-            ready = False
-        else:
-            try:
-                psutil.Process().children(recursive=True)
-            except (psutil.Error, OSError):
-                ready = False
-    exists = window.session_catalog.connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE name='folder_jobs_v1'").fetchone()
-    if not ready:
-        action.setToolTip("Cần bản OTIS có biên nhận và khả năng kiểm tra tiến trình.")
-        if not exists:
+    action.setEnabled(False)
+    action.setToolTip("Đang xác minh bản dựng cho hàng đợi…")
+    check = BuildCheck(window)
+
+    def finished():
+        build = check.build
+        check.deleteLater()
+        if window._close_pending:
             return
-    owner.initialize()
-    queue = lifetime.enter_context(owner.connect())
-    pending = queue.pending_restart()
-    controller = FolderQueueController(owner, occupied=foreground_folders)
-    if ready:
-        attach_queue(window, controller)
-    session = window.folder_queue_session = QueueSession(window, queue, controller)
-    session.refresh(force=True)
-    if not ready:
-        if pending:
-            window.status_label.setText("Chưa thể tiếp tục hàng đợi trên bản này. Hãy mở bản OTIS đã xác minh.")
-        return
-    action.setEnabled(session.timer.isActive())
-    if pending:
-        QTimer.singleShot(0, session.prepare)
+        try:
+            # Keep previous cards and undelivered notices accessible even
+            # when this build cannot start or resume an analysis.
+            session = None
+            pending = ()
+            if build or window.session_catalog.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='folder_jobs_v1'").fetchone():
+                owner.initialize()
+                queue = lifetime.enter_context(owner.connect())
+                pending = queue.pending_restart()
+                controller = FolderQueueController(owner, occupied=foreground_folders)
+                session = window.folder_queue_session = QueueSession(window, queue, controller)
+                session.refresh(force=True)
+            if enable_queue(window, session, build) and pending:
+                QTimer.singleShot(0, session.prepare)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            disable_queue(window, "Không thể mở hàng đợi. Hãy kiểm tra lịch sử và mở lại OTIS.")
+
+    check.finished.connect(finished, Qt.ConnectionType.QueuedConnection)
+    start_worker(check, "queue-build")

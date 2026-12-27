@@ -1665,11 +1665,12 @@ class MainWindow(QMainWindow):
         self._analysis_worker.failed.connect(self._worker_error)
         self._analysis_worker.clicked_at = clicked_at
         worker = self._analysis_worker
-        worker._queue_enabled = getattr(self, "_folder_queue_controller", None) is not None
 
         def admit_analysis():
             if worker is not self._analysis_worker or self._close_pending:
                 raise ValueError("QUEUE_STALE_ATTEMPT")
+            # A foreground click may have queued behind the startup receipt check.
+            worker._queue_enabled = getattr(self, "_folder_queue_controller", None) is not None
             if streaming:
                 guard_catalog(self.session_catalog.connection, worker.source_roots)
         start_worker(worker, "analysis", before=admit_analysis,

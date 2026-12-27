@@ -545,3 +545,118 @@ def test_history_outbox(tmp_path):
         fresh, = q.enqueue("again", snaps[:1], start=True)
         assert fresh.job_id != a.ticket.job_id and q.next_ticket() == fresh
     catalog.close()
+
+
+def test_queue_receipt(tmp_path, monkeypatch):
+    """No Qt. Only the executable, catalog and checkout inside tmp_path are used."""
+    from hashlib import sha256
+    import sys
+    from unittest.mock import Mock
+    import psutil
+    from otis_culling import __version__
+    from otis_culling.desktop.folder_queue_controller import FolderQueueController, enable_queue
+    from otis_culling.diagnostics import timing
+    from otis_culling.workflows.queue_receipt import verify_queue_build
+
+    folder = tmp_path / "dist" / "dev-candidate-abcdef012345-1-2"
+    folder.mkdir(parents=True)
+    (tmp_path / "models").mkdir()
+    (tmp_path / "pyproject.toml").touch()
+    resolver = tmp_path / "src/otis_culling/models/installed.py"
+    resolver.parent.mkdir(parents=True)
+    resolver.touch()
+    exe = folder / "OTIS_CULLING.exe"
+    exe.write_bytes(b"MZ" + b"fixture" * 100)
+    report = folder / "build-report.json"
+    (tmp_path / "OTIS_CULLING.spec").write_bytes(b"spec")
+    (tmp_path / "requirements-windows-build.txt").write_bytes(b"psutil==7.2.2\n")
+    fields = dict(
+        status="PACKAGE_CONTENTS_VERIFIED", version=__version__, build_mode="DEV_CANDIDATE",
+        runtime_model_layout="SHARED_CHECKOUT", runtime_model_relative_path="../../models",
+        source_git_commit="abcdef012345" + "1"*28, source_date_epoch="1798393570",
+        started_at_utc="2026-12-27T17:46:35+00:00", finished_at_utc="2026-12-27T17:48:55+00:00",
+        python="3.12.10", platform="Windows-10", native_gui_smoke="NOT_RUN", authenticode_status="NotSigned",
+        exe=exe.name, exe_size_bytes=exe.stat().st_size, exe_sha256=sha256(exe.read_bytes()).hexdigest(),
+        spec_sha256=sha256(b"spec").hexdigest(), dependency_lock_sha256=sha256(b"psutil==7.2.2\n").hexdigest(),
+        dependency_versions={"psutil": "7.2.2"}, runtime_model_sha256={"model": "b"*64},
+        model_asset_sha256={"asset": "c"*64},
+        archive_native_entries={k: [k] for k in ("rawpy_extension", "libraw", "onnxruntime", "mediapipe")},
+        runtime_backend=dict(distribution="onnxruntime", providers=["CPUExecutionProvider"], native_sha256={}))
+    monkeypatch.delenv("OTIS_CULLING_MODELS", raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(path)
+    action = Mock()
+    window = SimpleNamespace(session_catalog=catalog, _close_pending=False, status_label=Mock(),
+                             otis_actions=SimpleNamespace(menu_actions={"queue": action}))
+
+    def denied():
+        action.reset_mock()
+        build = verify_queue_build()
+        assert build is None
+        assert not enable_queue(window, None, build)
+        action.setEnabled.assert_called_once_with(False)
+        assert "biên nhận" in action.setToolTip.call_args.args[0].lower()
+        assert not hasattr(window, "_folder_queue_controller")
+
+    try:
+        with storage.lock_catalog(path) as owner:
+            owner.initialize()
+            controller = FolderQueueController(owner, occupied=tuple)
+            session = SimpleNamespace(controller=controller, timer=SimpleNamespace(isActive=lambda: True))
+            denied()  # missing
+            report.mkdir()
+            denied()  # unreadable as a file
+            report.rmdir()
+            for raw in (b"[]", b"null", b"{}", b'"text"', b"1", b"{", b"\xff", b"["*2000 + b"]"*2000):
+                report.write_bytes(raw)
+                denied()
+                assert timing.build_identity() == {"build_commit": "UNKNOWN"}
+            for missing in fields:
+                report.write_text(json.dumps({k: v for k, v in fields.items() if k != missing}))
+                denied()
+            for bad in (
+                dict(source_git_commit="qa", exe_sha256=""), dict(source_git_commit="UNKNOWN"),
+                dict(source_git_commit=""), dict(source_git_commit="a"*39+"g"), dict(source_git_commit=123),
+                dict(exe_sha256="a"*64), dict(exe_sha256="z"*64), dict(exe_sha256=[]),
+                dict(exe="wrong.exe"), dict(exe_size_bytes=True), dict(exe_size_bytes=123),
+                dict(schema_version=2), dict(version="0.0"), dict(build_mode="HANDOFF_PORTABLE"),
+                dict(runtime_model_layout="LOCAL"), dict(runtime_model_relative_path="models"),
+                dict(status="FAILED"), dict(python=None), dict(archive_native_entries=[]),
+                dict(runtime_backend=None), dict(dependency_versions={}), dict(runtime_model_sha256=[]),
+                dict(spec_sha256="b"*64), dict(dependency_lock_sha256="c"*64),
+            ):
+                report.write_text(json.dumps(dict(fields, **bad)))
+                denied()
+            good = json.dumps(fields)
+            report.write_text('{"status":"FAILED",' + good[1:])
+            denied()
+            report.write_text(good)
+            with monkeypatch.context() as change:
+                change.setattr(sys, "frozen", False)
+                denied()
+            original = exe.read_bytes()
+            exe.write_bytes(original[::-1])
+            denied()  # equal length, different bytes
+            exe.write_bytes(original)
+            verified = verify_queue_build()
+            assert verified and verified.commit == fields["source_git_commit"]
+            report.write_text("[]")
+            assert not enable_queue(window, session, verified)
+            report.write_text(good)
+            verified = verify_queue_build()
+            with monkeypatch.context() as change:
+                change.setattr(psutil.Process, "children", Mock(side_effect=psutil.AccessDenied()))
+                assert not enable_queue(window, session, verified)
+            with monkeypatch.context() as change:
+                change.setattr(session.timer, "isActive", lambda: False)
+                assert not enable_queue(window, session, verified)
+            assert not hasattr(window, "_folder_queue_controller")
+            action.reset_mock()
+            assert enable_queue(window, session, verified)
+            action.setEnabled.assert_called_once_with(True)
+            assert window._folder_queue_controller is controller and session.build is verified
+            assert owner.runtime is None and not controller.busy()
+    finally:
+        catalog.close()

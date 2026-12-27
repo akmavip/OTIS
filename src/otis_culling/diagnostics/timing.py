@@ -210,11 +210,17 @@ def build_identity():
     try:
         if getattr(sys,"frozen",False):
             exe=Path(sys.executable)
-            report=json.loads((exe.parent/"build-report.json").read_text(encoding="utf-8"))
-            if (report.get("status")=="PACKAGE_CONTENTS_VERIFIED" and report.get("exe")==exe.name
+            with (exe.parent/"build-report.json").open("rb") as stream:
+                data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                return {"build_commit":"UNKNOWN"}
+            report = json.loads(data.decode("utf-8"))
+            if (isinstance(report, dict) and isinstance(report.get("source_git_commit"), str)
+                    and isinstance(report.get("exe_sha256"), str)
+                    and report.get("status")=="PACKAGE_CONTENTS_VERIFIED" and report.get("exe")==exe.name
                     and report.get("exe_size_bytes")==exe.stat().st_size):
                 return {"build_commit":report["source_git_commit"],"receipt_exe_sha256":report["exe_sha256"]}
-    except (OSError,ValueError,KeyError,TypeError):
+    except (OSError,ValueError,KeyError,TypeError,RecursionError):
         pass
     return {"build_commit":"UNKNOWN"}
 

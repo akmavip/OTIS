@@ -95,3 +95,7 @@ G5 chủ nghiệm thu. Muse QC kiểm độc lập và chụp GUI cách ly ở m
 G2c bao gồm đối chứng sẵn có tests/unit/test_refilter_parity.py::test_target_profile_matches_fresh_pipeline (RAW_ONLY/JPG_PLUS_RAW tổng hợp, cùng giới hạn 120 s). Kiểm đường hit mới khi nhân bản và giữ kiểm hỏng base, so oracle fresh, không chạy album.
 
 G2c bổ sung tests/unit/test_cap_preview.py::test_cached_v10_reselects_and_resigns, 4 trường hợp bộ chọn V10 có ảnh thay thế và nhân chứng, chỉ số đo giả, cùng timeout.
+
+### P6b · Gate biên nhận trước khi bật hàng đợi
+
+G3 như trên. I::test_queue_receipt với report/bytes tạm kiểm mẫu hợp lệ, 3 ca lỗi P6, cấu trúc/kiểu/phiên bản, chế độ, layout, thiếu, lỗi đọc, thay file và trường hợp thiếu bảo vệ. Q6 I::test_history_outbox, Q5 I::test_restart và U::test_foreground_lease, Q4 U::test_fifo_isolation và Q1 U::test_single_parity. Chạy non-Qt trên DB tạm, 120 s. Đối chứng dương đọc EXE dev 46d0179 hiện hữu như dữ liệu với cùng validator và menu giả, không khởi chạy, không build. Ghi riêng giới hạn của biên nhận không ký. GUI và kiểm trên bản mới chờ G4/G5.

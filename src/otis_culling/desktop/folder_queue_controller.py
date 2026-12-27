@@ -489,6 +489,41 @@ def attach_queue(window, controller):
     window._folder_queue_controller = controller
 
 
+def disable_queue(window, message):
+    action = window.otis_actions.menu_actions["queue"]
+    action.setEnabled(False)
+    action.setToolTip(message)
+    if not window._close_pending:
+        window.status_label.setText(message)
+
+
+def enable_queue(window, session, build):
+    """Only the first, verified GUI admission may offer Start or Resume."""
+    if window._close_pending:
+        return False
+    if build is None or not build.current():
+        disable_queue(window, "Không thể lọc nhiều thư mục. Biên nhận bản dựng thiếu, lỗi hoặc không khớp EXE.")
+        return False
+    controller = session.controller
+    if not session.timer.isActive() or controller.work.blocked:
+        return False
+    try:
+        import psutil
+        psutil.Process().children(recursive=True)
+    except (ImportError, OSError):
+        disable_queue(window, "Không thể lọc nhiều thư mục vì không kiểm tra được tiến trình.")
+        return False
+    except psutil.Error:
+        disable_queue(window, "Không thể lọc nhiều thư mục vì không kiểm tra được tiến trình.")
+        return False
+    attach_queue(window, controller)
+    session.build = build
+    action = window.otis_actions.menu_actions["queue"]
+    action.setToolTip("")
+    action.setEnabled(True)
+    return True
+
+
 def prompt_restart(window, controller):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
