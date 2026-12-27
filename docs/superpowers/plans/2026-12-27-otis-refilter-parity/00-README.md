@@ -65,3 +65,7 @@
 ### Sửa lỗi SFace sau G5
 
 Chủ yêu cầu sửa, build DEV_CANDIDATE và test GUI lại trên bộ 576 RAW. Giữ mục tiêu tương đương ở trên. Chỉ chấp nhận trường hợp không có vector đã xác minh trong phiên, không nới ngưỡng hay suy diễn cho phiên cũ. Căn cứ, tệp và kiểm tra trong bản đồ, manifest và checkpoint cùng thư mục.
+
+### Tối ưu xác minh nguồn sau G5 SFace
+
+Yêu cầu mới của chủ máy chỉ thay lịch đọc SHA-256 khi Lọc lại. Giữ SHA-256 đầy đủ từng tệp trong từng lượt và giữ kiểm tra danh tính, tệp đi kèm, mô hình, thứ tự, hủy và giao dịch. Mốc 809e79a. Chủ duyệt commit cục bộ, DEV_CANDIDATE và GUI 576 RAW trong phiên riêng. Bản đồ và manifest bổ sung dưới mã T2H.

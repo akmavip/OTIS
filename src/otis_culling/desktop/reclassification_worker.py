@@ -170,9 +170,10 @@ class ReclassificationWorker(QThread):
                     face_path, blink_path = default_model_paths()
                 else:
                     face_path, blink_path = self._model_paths
+                hash_options = {"hash_metrics": metrics} if metrics is not None else {}
                 self.contexts = build_reclassification_contexts(
                     self._records, face_path=face_path, blink_path=blink_path,
-                    should_cancel=self.is_cancelled,
+                    should_cancel=self.is_cancelled, **hash_options,
                 )
                 if metrics is not None:
                     metrics["source_sha_ms"] = round((perf_counter() - started) * 1000, 2)

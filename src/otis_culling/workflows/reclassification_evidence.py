@@ -1,9 +1,11 @@
 """Read-only validation of the source and model inputs behind saved metrics."""
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from ..core import CullingSettings
@@ -143,14 +145,16 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
     return True, png
 
 
-def _verified_sources(records, source_proof, should_cancel):
-    """Keep proofs on the caller and bound RAW reads to one pair at a time."""
+def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None):
+    """Verify whole families in parallel, returning them in the saved order."""
     def check_cancel():
         if should_cancel is not None and should_cancel():
             raise FingerprintCancelled()
 
     if (source_proof is not None or len(records) < 2
             or not all(record.asset.media_type == "RAW" for record in records)):
+        if hash_metrics is not None:
+            hash_metrics["hash_workers"] = 0 if source_proof is not None or not records else 1
         for record in records:
             check_cancel()
             valid = (source_proof.covers(record) if source_proof is not None
@@ -158,22 +162,47 @@ def _verified_sources(records, source_proof, should_cancel):
             yield record, valid
         return
 
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="raw-verify") as pool:
-        for start in range(0, len(records), 2):
+    # Keep small selections at two outstanding reads. For longer RAW runs,
+    # queue at most one additional family per reader to absorb uneven I/O.
+    workers = window = 2
+    if len(records) >= 8:
+        from ..performance.perf_planner import io_workers_for
+        from .adaptive_prefetch import hardware_budget
+        hardware = hardware_budget()
+        workers = min(4, io_workers_for(hardware.physical_cores if hardware else None))
+        window = 2 * workers
+    if hash_metrics is not None:
+        hash_metrics["hash_workers"] = workers
+
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="raw-verify") as pool:
+        def submit(record):
             check_cancel()
-            pair = records[start:start + 2]
-            # Each task needs its own Context, sharing this run's locked perf counters.
-            jobs = [pool.submit(copy_context().run, source_matches_saved, record,
-                                should_cancel=should_cancel) for record in pair]
-            for record, job in zip(pair, jobs):
+            # Each job has its own Context and shares the run's locked counters.
+            job = pool.submit(copy_context().run, source_matches_saved, record,
+                              should_cancel=should_cancel)
+            pending.append((record, job))
+
+        remaining = iter(records)
+        try:
+            for record in islice(remaining, window):
+                submit(record)
+            while pending:
+                record, job = pending.popleft()
                 valid = job.result()
                 check_cancel()
                 yield record, valid
+                following = next(remaining, None)
+                if following is not None:
+                    submit(following)
+        finally:
+            for _, job in pending:
+                job.cancel()
 
 
 def build_reclassification_contexts(
     records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
-    source_proof=None,
+    source_proof=None, hash_metrics=None,
 ) -> dict[str, EvidenceContext]:
     """Hash complete source families and verify manifests without decoding images.
 
@@ -210,7 +239,8 @@ def build_reclassification_contexts(
         from ..models.face_parsing import model_fingerprint
         parser_digest = model_fingerprint()
     contexts = {}
-    for record, source_valid in _verified_sources(records, source_proof, should_cancel):
+    for record, source_valid in _verified_sources(records, source_proof, should_cancel,
+                                                  hash_metrics=hash_metrics):
         mask = body_mask(record)
         mask_matches = (mask is None or (isinstance(mask, dict) and parser_digest is not None
                                          and type(mask.get("version")) is int
