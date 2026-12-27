@@ -216,8 +216,8 @@ def test_target_profile_matches_fresh_pipeline(tmp_path, monkeypatch, source):
             (FACTORY, "less_review", 1, 1, "fit"), (FACTORY, "less_review", 2, 1, "fit"),
             (FACTORY, "less_review", "range", 1, "fit"),
             (FACTORY, "less_review", "percent", 1, "fit"),
-            (FACTORY, "less_review", 2, 2, "quantity"), (new, "less_review", 2, 2, "full"),
-            (copy_id, "less_review", 2, 2, "full"), (copy_id, "cautious", 2, 2, "full"),
+            (FACTORY, "less_review", 2, 2, "quantity"), (new, "less_review", 2, 2, "fit"),
+            (copy_id, "less_review", 2, 2, "fit"), (copy_id, "cautious", 2, 2, "full"),
             (copy_id, "cautious", 2, 2, "full")):
         policy = store.snapshot(key, mode)
         policy["keep_budget"] = dict(KEEP_BUDGET_DEFAULTS_V9, enabled=True, fit_mode="count", fit_count=target)
@@ -240,6 +240,9 @@ def test_target_profile_matches_fresh_pipeline(tmp_path, monkeypatch, source):
             assert calls == []
         assert decision_snapshot(result, cfg) == decision_snapshot(fresh, cfg)
         for old, updated in zip(current, result):
+            profile = updated.quality_evidence["policy_result"]["profile"]
+            assert profile["id"] == key and profile["name"] == policy["name"]
+            assert profile["version"] == policy["version"]
             updated.decision.revision = old.decision.revision + 1
         current = result
         cache.bind(current, 1)

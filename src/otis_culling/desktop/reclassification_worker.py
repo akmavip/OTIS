@@ -147,19 +147,16 @@ class ReclassificationWorker(QThread):
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
                 if self.contexts is None:
-                    from ..culling.quantity_preview import QuantityPreview
-                    cache.quantity = QuantityPreview()
-                    cache.key = None
-                    cache.vectors.clear()
-                    cache.scenes = None
-                    cache.ranking = None
-                    cache.validated_contexts = None
+                    from ..culling.preview_budget import session_key
+                    same_input = (cache.binding == (self.preview_generation, session_key(self._records))
+                                  and metrics.get("reason") == "non_quantity_change")
+                    cache.reset_stages(self._settings, same_input, metrics)
                 cache.quantity.resume = self.contexts is not None
                 cache.quantity.stats.clear()
                 cache.scene_hit = False
                 cache.scene_ms = 0
                 cache.ranking_hit = False
-                cache.vector_hits = 0
+                cache.vector_hits = cache.vector_misses = 0
                 self.budget_preview.base = None
                 self.budget_preview.binding = None
                 self.budget_preview.unavailable = "no_verified_baseline"
@@ -238,6 +235,7 @@ class ReclassificationWorker(QThread):
                         cache.bind(self._records, self.preview_generation)
                         metrics.update(scene_hit=cache.scene_hit, scene_ms=cache.scene_ms,
                                        v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
+                                       invalid_vectors=cache.vector_misses,
                                        quantity_ready=bool(cache.binding and cache.validated_contexts))
                         if cache.binding and (cache.base or not (
                                 self._settings.decision_policy or {}).get("keep_budget", {}).get("enabled")):
