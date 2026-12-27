@@ -1,7 +1,7 @@
 """Source-aware display thumbnails shared by RAW, JPG and analysis."""
 from __future__ import annotations
 
-from ..sources.verification import member_key
+from ..sources.verification import member_key, pinned, saved_roots
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -125,6 +125,12 @@ class ThumbnailService:
         """Verify bytes for the saved family. Run entirely on a worker."""
         if size not in self.SIZES:
             return ThumbnailResult(None, None, False, "INVALID_THUMBNAIL_SIZE")
+        if record.asset.preview_roots:
+            from ..sources.verification import preview_record
+            try:
+                record = preview_record(record, cancel.is_cancelled if cancel else None)
+            except OSError:
+                return ThumbnailResult(None, None, False, "SOURCE_STALE")
         asset = record.asset
         paths = (asset.path, *asset.companions)
         saved = record.source_fingerprints
@@ -157,7 +163,8 @@ class ThumbnailService:
             return ThumbnailResult(key, png, True)
         started = perf_counter()
         try:
-            png, pixels = _decode_display(Path(asset.path), size)
+            with pinned(paths, saved_roots(saved), saved, should_cancel):
+                png, pixels = _decode_display(Path(asset.path), size)
         except _PREVIEW_ERRORS as exc:
             failure = _unavailable(key, exc)
         else:
@@ -183,7 +190,7 @@ class ThumbnailService:
         if _cancelled(cancel):
             return ThumbnailResult(None, None, False, "CANCELLED")
         source = Path(getattr(asset, "source_path", getattr(asset, "path", "")))
-        fast = getattr(asset, "fast_roots", ())
+        fast = getattr(asset, "fast_roots", ()) or getattr(asset, "preview_roots", ())
         key = None
         started = perf_counter()
         try:

@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 
+VERIFY_KEY = "verification/verify_images"
 FAST = "fast-v1"
 UNSUPPORTED = "Không xác minh được mã tệp hoặc ổ đĩa. Hãy bật Xác thực ảnh rồi phân tích lại."
 CHANGED = "Ảnh nguồn hoặc tệp đi kèm đã thay đổi. Hãy phân tích lại."
@@ -13,6 +14,12 @@ CHANGED = "Ảnh nguồn hoặc tệp đi kèm đã thay đổi. Hãy phân tíc
 def enabled(value):
     return not (value is False or type(value) is int and value == 0
                 or isinstance(value, str) and value.strip().lower() in ("0", "false"))
+
+
+def require_same_mode(settings, requested):
+    if settings.verify_images != requested:
+        raise ValueError("Chế độ Xác thực ảnh đã đổi. Hãy chọn Phân tích để tạo phiên mới. "
+                         "Phiên cũ vẫn còn trong lịch sử.")
 
 
 def is_fast(fp):
@@ -43,13 +50,14 @@ def primary_key(row):
 
 
 def saved_roots(saved):
-    if saved and any(isinstance(fp, dict) and ("kind" in fp or "cache_key" in fp)
-                     and not is_fast(fp) for fp in saved.values()):
+    if saved and any(not isinstance(fp, dict) or
+                     (("kind" in fp or "cache_key" in fp) and not is_fast(fp))
+                     for fp in saved.values()):
         raise OSError(UNSUPPORTED)
     if not saved or not any(is_fast(fp) for fp in saved.values()):
         return ()
-    roots = tuple(next(iter(saved.values())).get("roots", ()))
-    if len(roots) != 2 or any(not is_fast(fp) or tuple(fp.get("roots", ())) != roots
+    roots = tuple(next(iter(saved.values())).get("roots") or ())
+    if len(roots) != 2 or any(not is_fast(fp) or tuple(fp.get("roots") or ()) != roots
                               or "sha256" in fp or not member_key(fp) for fp in saved.values()):
         raise OSError(UNSUPPORTED)
     return roots
@@ -238,3 +246,20 @@ class ExactFamilies:
             return (FAST, row.asset.asset_id)
         except (KeyError, ValueError, OSError):
             return None
+
+
+def preview_record(row, cancel):
+    """Ephemeral, view-only evidence when browsing a strong session with hashing off."""
+    from dataclasses import replace
+    roots = row.asset.preview_roots
+    if not roots:
+        return row
+    paths = (row.asset.path, *row.asset.companions)
+    current = capture_fast(paths, roots, cancel)
+    saved = row.source_fingerprints
+    if (saved.keys() != current.keys() or any(
+            not saved[name].get("sha256") or saved[name].get("size_bytes") != fp["size_bytes"]
+            or saved[name].get("mtime_ns") != fp["mtime_ns"] for name, fp in current.items())):
+        raise OSError(CHANGED)
+    return replace(row, asset=replace(row.asset, fast_roots=roots, preview_roots=()),
+                   source_fingerprints=current)

@@ -1238,6 +1238,8 @@ class ProfileEditor(QDialog):
             return
         trace.start("apply")
         try:
+            from ..sources.verification import require_same_mode
+            require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
             if run_id != self.win._active_catalog_run_id:
                 raise ValueError("Phiên đang mở đã thay đổi.")
             reused = False

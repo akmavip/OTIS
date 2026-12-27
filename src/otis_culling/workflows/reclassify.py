@@ -1,7 +1,7 @@
 """CM10: reclassify measured cached inputs without decoding or model reload."""
 from __future__ import annotations
 
-from ..sources.verification import member_key
+from ..sources.verification import member_key, pinned, saved_roots
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -98,7 +98,8 @@ class CachedReclassifier:
         try:
             if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
-            png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
+            with pinned(family, saved_roots(saved), saved, should_cancel):
+                png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
             if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
         except FingerprintCancelled:

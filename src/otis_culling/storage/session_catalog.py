@@ -4,6 +4,7 @@ SQLite is private app data. All source file operations are read-only.
 """
 from __future__ import annotations
 
+from ..sources.verification import is_fast
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from .review_locks import applied_run_choices
@@ -228,11 +229,18 @@ class SessionCatalog:
         return _review_settings(row[0] if row is not None else None)
 
     @staticmethod
-    def _physical(path: Path, jpg_root:Path|None, raw_root:Path|None)->dict:
+    def _physical(path: Path, jpg_root:Path|None, raw_root:Path|None, fast=None)->dict:
         candidate=Path(path).resolve(strict=True)
         for role,root in (("JPG",jpg_root),("RAW",raw_root)):
             if root is not None and candidate.is_relative_to(root):
                 stat=candidate.stat()
+                if fast is not None:
+                    from ..sources.fingerprints import _identity
+                    from ..sources.verification import CHANGED
+                    if (str(candidate) != fast["path"] or
+                            _identity(stat) != (fast["volume"], fast["file_id"],
+                                                fast["size_bytes"], fast["mtime_ns"])):
+                        raise ValueError(CHANGED)
                 return {
                     "role":role,
                     "relative":candidate.relative_to(root).as_posix(),
@@ -244,11 +252,12 @@ class SessionCatalog:
     def _serialize_photo(self, record:PhotoAnalysis, jpg_root:Path|None,
                          raw_root:Path|None, workflow_version:int|None)->str:
         asset=record.asset
-        primary=self._physical(asset.path,jpg_root,raw_root)
-        companions=[
-            self._physical(member,jpg_root,raw_root)
-            for member in asset.companions
-        ]
+        def describe_member(path):
+            fp = record.source_fingerprints.get(str(path))
+            return self._physical(path, jpg_root, raw_root, fp if is_fast(fp) else None)
+
+        primary = describe_member(asset.path)
+        companions = [describe_member(member) for member in asset.companions]
         for path, physical in zip((asset.path, *asset.companions),
                                   (primary, *companions)):
             fingerprint = record.source_fingerprints.get(str(path))
@@ -319,10 +328,10 @@ class SessionCatalog:
         created=datetime.now(timezone.utc).isoformat()
         if settings is not None and not settings.verify_images:
             from ..sources.verification import saved_roots, CHANGED
-            from ..sources.fingerprints import preview_metadata_matches
             for item in records:
-                if (not saved_roots(item.source_fingerprints) or not preview_metadata_matches(
-                        (item.asset.path, *item.asset.companions), item.source_fingerprints)):
+                members = (item.asset.path, *item.asset.companions)
+                if (not saved_roots(item.source_fingerprints)
+                        or set(map(str, members)) != item.source_fingerprints.keys()):
                     raise ValueError(CHANGED)
         snapshot=[
             (run_id,item.asset.asset_id,self._serialize_photo(item,jpg,raw,version))
@@ -365,10 +374,13 @@ class SessionCatalog:
         db = self.connection
         with atomic_write(db):
             row = db.execute(
-                "SELECT source_mode FROM session_catalog WHERE run_id=?", (run_id,)
+                "SELECT source_mode,settings_json FROM session_catalog WHERE run_id=?", (run_id,)
             ).fetchone()
             if row is None:
                 raise ValueError("RUN_NOT_FOUND")
+            previous = json.loads(row["settings_json"] or "{}")
+            if previous.get("verify_images", True) != settings.verify_images:
+                raise ValueError("Chế độ Xác thực ảnh đã đổi. Hãy chọn Phân tích để tạo phiên mới.")
             db.execute(
                 "UPDATE session_catalog SET settings_json=? WHERE run_id=?",
                 (self._encode_settings(settings, row["source_mode"]), run_id),

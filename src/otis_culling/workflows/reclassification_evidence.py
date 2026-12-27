@@ -100,12 +100,17 @@ class SourceFamilyScope:
 
 
 def source_matches_saved(record, *, should_cancel=None, purpose="verify") -> bool:
-    """Verify the saved SHA-256 and metadata for every recorded physical member."""
+    """Recheck every physical member according to its recorded evidence type."""
+    if record.asset.preview_roots:
+        return False
     paths = (record.asset.path, *record.asset.companions)
     saved = record.source_fingerprints
     if not saved or set(saved) != {str(path) for path in paths}:
         return False
     try:
+        from ..sources.verification import saved_roots
+        if tuple(record.asset.fast_roots) != saved_roots(saved):
+            return False
         current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose, saved=saved)
     except OSError:
         # Missing, replaced or reparse source paths need new analysis.
@@ -129,9 +134,15 @@ def source_stat_matches_saved(record) -> bool:
 def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool, bytes | None]:
     """Decode identity-verified source and recheck its full family after decoding.
 
-    The decoder receives the saved primary SHA-256 for its cache key.
+    The decoder receives a mode-specific primary cache key.
     This function performs file IO and belongs on a worker thread.
     """
+    if record.asset.preview_roots:
+        from ..sources.verification import preview_record
+        try:
+            record = preview_record(record, should_cancel)
+        except OSError:
+            return False, None
     if not source_matches_saved(record, should_cancel=should_cancel):
         return False, None
     path = record.asset.path
@@ -151,10 +162,11 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
 
 def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None, refilter=False):
     """Verify whole families in parallel, returning them in the saved order."""
+    fast = bool(records) and all(r.asset.fast_roots for r in records)
     if (source_proof is not None or len(records) < 2
             or not all(record.asset.media_type == "RAW" for record in records)):
         if hash_metrics is not None:
-            hash_metrics["hash_workers"] = 0 if source_proof is not None or not records else 1
+            hash_metrics["hash_workers"] = 0 if fast or source_proof is not None or not records else 1
         for record in records:
             if should_cancel is not None and should_cancel():
                 raise FingerprintCancelled()
@@ -175,7 +187,7 @@ def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None
         workers = min(4, io_workers_for(cores))
         # Observe disjoint prefixes of the required reads. Never repeat a hash
         # to time it, or use throughput to decide whether a source is valid.
-        if refilter and len(records) >= 128 and (cores or 0) >= 12:
+        if not fast and refilter and len(records) >= 128 and (cores or 0) >= 12:
             base = yield from _sample_rate(remaining, workers, should_cancel)
             if hash_metrics is not None:
                 hash_metrics["hash_base_mib_s"] = round(base, 2)
@@ -189,7 +201,7 @@ def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None
                     workers = 8
         window = 2 * workers
     if hash_metrics is not None:
-        hash_metrics["hash_workers"] = workers
+        hash_metrics["hash_workers"] = 0 if fast else workers
     yield from _verify_batch(remaining, workers, window, should_cancel)
 
 

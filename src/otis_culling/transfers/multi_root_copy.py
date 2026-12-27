@@ -41,7 +41,7 @@ class MultiRootTransferPlan:
 
 def prepare_dual_root_copy(
     jpg_root: Path, raw_root: Path, dest_root: Path,
-    selected_records: Sequence[PhotoAnalysis], *, expected_keep: bool = True
+    selected_records: Sequence[PhotoAnalysis], *, expected_keep: bool = True, verify_images=True
 ) -> MultiRootTransferPlan:
     for root in (jpg_root, raw_root, dest_root):
         _reject_reparse(Path(root))
@@ -84,11 +84,11 @@ def prepare_dual_root_copy(
     plans=[]
     if selected_by_root[source]:
         plans.append(prepare_copy_plan(
-            source,dest/"JPG",sorted(selected_by_root[source])
+            source,dest/"JPG",sorted(selected_by_root[source]), verify_images=verify_images
         ))
     if selected_by_root[raw]:
         plans.append(prepare_copy_plan(
-            raw,dest/"RAW",sorted(selected_by_root[raw])
+            raw,dest/"RAW",sorted(selected_by_root[raw]), verify_images=verify_images
         ))
     members=tuple(member for plan in plans for member in plan.members)
     if not members:
@@ -114,6 +114,9 @@ class VerifiedMultiRootCopyService:
                 raise TransferPreflightError("JOURNAL_INSIDE_SOURCE")
         # RAW pairing uses the same root-relative directory and case-folded stem
         # even when one of the roots contained no selected member at preview.
+        from .plan import MetadataCopyPlan
+        if len({isinstance(p, MetadataCopyPlan) for p in plan.plans}) != 1:
+            raise TransferPreflightError("MIXED_COPY_EVIDENCE")
         expected = {m.source_path for m in plan.members}
         families = {}
         for member in plan.members:

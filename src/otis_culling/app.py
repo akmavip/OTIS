@@ -1663,6 +1663,7 @@ class MainWindow(QMainWindow):
                     studio=self.session_catalog.preferences.studio.for_new_analysis,
                     fresh=bool(fresh_token), resume_cached=resume_cached,
                 )
+                run_settings = replace(run_settings, verify_images=self.general_settings_dialog.verification_enabled())
             self.settings = run_settings
             self.profiles.set_running_policy(run_settings)
             self.model.replace([], reset_filters=True)
@@ -2084,6 +2085,7 @@ class MainWindow(QMainWindow):
         self._show_progress()
         self._resume_available = False
         self.analysis_finished = True
+        self._set_preview_mode(self.model.analyses)
         self.live_lanes.setVisible(False)
         self.last_error = None
         self.transfer_button.setEnabled(self._active_catalog_run_id is not None)
@@ -3080,6 +3082,7 @@ class MainWindow(QMainWindow):
         self._preview_assets = [record.asset for record in records]
         self.preview_complete = True
         self.analysis_finished = True
+        self._set_preview_mode(self.model.analyses)
         self.live_analyzed_count = len(records)
         self.progress_bar.setValue(progress_value(100.))
         self.transfer_button.setEnabled(True)
@@ -3290,8 +3293,25 @@ class MainWindow(QMainWindow):
             "Bấm Phân tích để cập nhật kết quả."
         )
 
+    def _verification_changed(self):
+        self._budget_preview = None
+        if self.analysis_finished:
+            self._set_preview_mode(self.model.analyses)
+
+    def _set_preview_mode(self, records):
+        # Old verified sessions remain readable. Never rewrite their saved fingerprints.
+        roots = ()
+        if (self.launch_workflow_version >= 3 and self.settings.verify_images
+                and not self.general_settings_dialog.verification_enabled()):
+            roots = tuple(str(p) if p else None for p in (self.source_folder, self.raw_folder))
+        for row in records:
+            row.asset.preview_roots = roots
+
     def _verified_reclassification(self, draft, *, require_current_evidence=False, budget_preview=False,
                                    preview_metrics=None, refilter=False):
+        if self.launch_workflow_version >= 3:
+            from .sources.verification import require_same_mode
+            require_same_mode(self.settings, self.general_settings_dialog.verification_enabled())
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         if self.task_manager.conflicts_read((self.source_folder, self.raw_folder)):
@@ -3600,6 +3620,10 @@ class MainWindow(QMainWindow):
                    for collection in (records, self.model.analyses) for row in collection):
                 raise ValueError("Có ảnh Đạt đã thay đổi. Hãy phân tích lại trước khi chuyển.")
 
+        verify = self.launch_workflow_version < 3 or self.general_settings_dialog.verification_enabled()
+        if verify and not self.settings.verify_images:
+            self.status_label.setText("Hãy chọn Phân tích để xác thực nguồn trước khi sao chép có SHA-256.")
+            return
         dialog = TransferPlanDialog(
             source_root=self.source_folder or self.raw_folder,
             raw_root=self.raw_folder if self.source_folder is not None else None,
@@ -3609,7 +3633,7 @@ class MainWindow(QMainWindow):
             records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
             keep_excluded_keys=excluded, expected_keep_ids=expected_ids,
             keep_scope_validator=validate_keep_scope if excluded else None,
-            settings=replace(self.settings, destination_root=destination),
+            settings=replace(self.settings, destination_root=destination, verify_images=verify),
             parent=self,
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,
         )

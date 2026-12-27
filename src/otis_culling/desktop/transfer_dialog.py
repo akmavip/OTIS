@@ -155,6 +155,10 @@ def bind_decisions(plan, selected, run_id=None):
         raise TransferPreflightError("FAMILY_CHANGED_REANALYZE")
     for member in plan.members:
         expected = evidence[str(member.source_path)]
+        if member.sha256_hex is None:
+            if not isinstance(expected, dict) or expected.get("size_bytes") != member.size_bytes:
+                raise TransferPreflightError("SOURCE_CHANGED_REANALYZE")
+            continue
         if not isinstance(expected, dict) or (
             expected.get("size_bytes"), expected.get("mtime_ns"), expected.get("sha256")
         ) != (member.size_bytes, member.mtime_ns, member.sha256_hex):
@@ -171,10 +175,11 @@ def transfer_mode_for_new_job(stored_mode: str) -> str:
 
 
 def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, selected, *,
-                                      stored_mode, expected_keep, run_id=None):
+                                      stored_mode, expected_keep, run_id=None, verify_images=True):
     mode = transfer_mode_for_new_job(stored_mode)
     if raw_root is not None and raw_root.resolve(strict=False) != source_root.resolve(strict=False):
-        plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep)
+        plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep,
+                                      verify_images=verify_images)
     else:
         rels = []
         canonical_root = source_root.resolve(strict=True)
@@ -186,7 +191,7 @@ def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, select
                 if not physical.is_relative_to(canonical_root):
                     raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
                 rels.append(physical.relative_to(canonical_root).as_posix())
-        plan = prepare_copy_plan(source_root, destination, rels)
+        plan = prepare_copy_plan(source_root, destination, rels, verify_images=verify_images)
     if plan.mode != mode:
         raise TransferPreflightError("TRANSFER_MODE_UNAVAILABLE")
     if not plan.members:
@@ -546,7 +551,7 @@ class TransferPlanDialog(QDialog):
         for row, member in enumerate(plan.members):
             for column, value in enumerate((
                 str(member.source_path), str(member.destination_path),
-                str(member.size_bytes), member.sha256_hex,
+                str(member.size_bytes), member.sha256_hex or "Tắt xác thực",
             )):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
@@ -726,6 +731,7 @@ class TransferPlanDialog(QDialog):
             worker = PreviewWorker(busy,
                 self.source_root, self.raw_root, self._destination(), selected,
                 stored_mode=getattr(self.output_settings, "transfer_mode", "COPY"),
+                verify_images=getattr(self.output_settings, "verify_images", True),
                 expected_keep=self.selection_box.currentData(), run_id=self.run_id,
             )
             worker.completed.connect(busy.accept)
@@ -775,10 +781,13 @@ class TransferPlanDialog(QDialog):
         logical = (f"{len(self.expected_keep_ids)} ảnh · "
                    if self.selection_box.currentData() is True and self.keep_excluded_keys
                    and self.expected_keep_ids is not None else "")
+        strong = all(m.sha256_hex for m in plan.members)
+        verification = ("sau khi xác minh SHA-256" if strong else
+                        "và chỉ kiểm tra tên, đường dẫn, dung lượng và số lượng")
         answer=QMessageBox.question(
             self,"Xác nhận COPY",
             f"{self.selection_box.currentText()}: sao chép {logical}{len(plan.members)} tệp tới "
-            f"{plan.dest_root} sau khi xác minh SHA-256? "
+            f"{plan.dest_root} {verification}? "
             "Ảnh gốc sẽ không bị xóa. Nếu lỗi, kiểm tra journal trước khi thử lại.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
@@ -796,7 +805,7 @@ class TransferPlanDialog(QDialog):
             return True
         self.confirm_button.setEnabled(False)
         self._set_transfer_busy(True)
-        self.summary_label.setText("Đang sao chép và xác minh SHA-256…")
+        self.summary_label.setText("Đang sao chép và xác minh SHA-256…" if strong else "Đang sao chép và kiểm tra tệp…")
         self.transfer_result=None
         self._verified_destination=None
         self.open_folder_button.setEnabled(False)

@@ -60,6 +60,7 @@ class PhotoAsset:
     pair_conflict: bool = False
     capture_clock: dict | None = None
     fast_roots: tuple[str | None, ...] = ()
+    preview_roots: tuple[str | None, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass

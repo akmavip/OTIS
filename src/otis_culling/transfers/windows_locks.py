@@ -50,6 +50,8 @@ def parents_of(paths):
 
 @contextmanager
 def verified_handle(path, member, *, remove=False, expected_id=None, expected_mtime=None):
+    if not member.sha256_hex:
+        raise TransferPreflightError("STRONG_EVIDENCE_REQUIRED")
     if os.name != "nt":
         raise TransferPreflightError("WINDOWS_HANDLE_VERIFICATION_REQUIRED")
     # GENERIC_READ, optionally DELETE. Deny external writes and deletes.

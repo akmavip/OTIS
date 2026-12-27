@@ -199,17 +199,20 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 
 def analyze_asset(asset, opts, **kwargs):
     if opts.verify_images:
+        if asset.fast_roots:
+            asset = replace(asset, fast_roots=())
         return _analyze_asset(asset, opts, **kwargs)
     from .sources.verification import CHANGED, UNSUPPORTED, pinned
     if not asset.fast_roots:
         asset.fast_roots = (str(asset.root), None)
     prior = kwargs.get("prior")
     paths = (asset.path, *asset.companions)
+    names = set(map(str, paths))
     try:
         with pinned(paths, asset.fast_roots, cancel=kwargs.get("should_cancel")):
             row = _analyze_asset(asset, opts, **kwargs)
             if prior and any(row.source_fingerprints.get(k) != fp
-                             for k, fp in prior.source_fingerprints.items() if k in map(str, paths)):
+                             for k, fp in prior.source_fingerprints.items() if k in names):
                 raise ValueError(CHANGED)
             return row
     except OSError as exc:
@@ -275,7 +278,8 @@ def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, check
                 # are unchanged; reuse instead of re-reading ~40MB per photo.
                 from copy import deepcopy as _deepcopy
                 record.source_fingerprints = _deepcopy(prior.source_fingerprints)
-                timing.perf_count("hash_calls", purpose="final_stat_skip")
+                timing.perf_count("hash_calls" if opts.verify_images else "metadata_checks",
+                                  purpose="final_stat_skip")
             else:
                 record.source_fingerprints = measured(
                     "ASSET_SOURCE_HASH", capture,

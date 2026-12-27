@@ -45,6 +45,7 @@ def _encode(record):
     data = asdict(record)
     # Previews use the bounded thumbnail cache; never duplicate photo bytes here.
     data.pop("thumbnail_png")
+    data["asset"].pop("preview_roots", None)
     if not record.asset.fast_roots:
         data["asset"].pop("fast_roots", None)
     data["phash"] = record.phash.hex() if record.phash is not None else None

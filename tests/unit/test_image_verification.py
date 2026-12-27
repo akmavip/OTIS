@@ -17,9 +17,24 @@ def test_verification_settings():
     from otis_culling.sources.verification import enabled
     assert all(enabled(x) for x in (None, True, "true", "bad", [], 2))
     assert not any(enabled(x) for x in (False, "false", "0", 0))
+    from otis_culling.sources import verification
+    assert verification.VERIFY_KEY == "verification/verify_images"
+    from dataclasses import replace
+    old = CullingSettings()
+    new = replace(old, verify_images=False)
+    for session, requested in ((old, False), (new, True)):
+        with pytest.raises(ValueError, match="Phân tích"):
+            verification.require_same_mode(session, requested)
+        verification.require_same_mode(session, not requested)
+    assert old.verify_images and not new.verify_images
+    from otis_culling.workflows.folder_run import prepare_settings
+    for fresh in (False, True):
+        run = prepare_settings(new, old, configure=lambda s: s, studio=lambda s: s,
+                               fresh=fresh, resume_cached=False)
+        assert not run.verify_images and run is not new
 
 
-def test_source_family_changes(tmp_path):
+def test_source_family_changes(tmp_path, monkeypatch):
     source = tmp_path / "a.jpg"
     source.write_bytes(b"abcd")
     strong = capture_source_fingerprints([source])
@@ -50,6 +65,13 @@ def test_source_family_changes(tmp_path):
     assert not preview_metadata_matches([renamed], saved)
     with pytest.raises(OSError):
         capture_source_fingerprints([renamed], fast_roots=(str(tmp_path / "wrong"), None))
+    from otis_culling.sources import verification
+    unsupported = OSError(verification.UNSUPPORTED)
+    def unsupported_volume(path):
+        raise unsupported
+    monkeypatch.setattr(verification, "_check_volume", unsupported_volume)
+    with pytest.raises(OSError, match="Xác thực ảnh"):
+        capture_source_fingerprints([renamed], fast_roots=roots)
 
 
 def _photo(path):
@@ -72,6 +94,16 @@ def test_photo_hash_boundaries(tmp_path, monkeypatch):
     row = _photo(tmp_path / "source.jpg")
     other = _photo(tmp_path / "other.jpg")
     calls = []
+    from dataclasses import replace
+    old = replace(row, asset=replace(row.asset, fast_roots=(), preview_roots=(str(tmp_path), None)),
+                  source_fingerprints=capture_source_fingerprints([row.asset.path]))
+    from otis_culling.workflows.stream_analysis import analyze_stream, source_roots
+    from otis_culling.diagnostics.refilter_parity import decision_snapshot
+    service = ThumbnailService(ThumbnailCache(tmp_path / "thumb"))
+    monkeypatch.setattr("otis_culling.engine.ThumbnailService", lambda: service)
+    on = CullingSettings(workflow_version=3, recursive_scan=False)
+    roots = source_roots(tmp_path, None, on.source_mode)
+    reference = decision_snapshot(analyze_stream(roots, on), on)
     original = fingerprints.sha256
 
     def spy(*args):
@@ -103,16 +135,27 @@ def test_photo_hash_boundaries(tmp_path, monkeypatch):
         assert proof.claim(lambda: False, {}) and proof.covers(row)
     finally:
         proof.close()
-    service = ThumbnailService(ThumbnailCache(tmp_path / "thumb"))
     assert service.get_verified(row).png
     assert service.get_verified(row).cache_hit
-    monkeypatch.setattr("otis_culling.engine.ThumbnailService", lambda: service)
+    # Try a same-size write during a path-reopening decode. Windows must deny it.
+    if os.name == "nt":
+        from otis_culling.media import thumbnail_service
+        decode = thumbnail_service._decode_display
+        def attempt_write(path, size):
+            with pytest.raises(PermissionError):
+                with path.open("r+b"):
+                    pass
+            return decode(path, size)
+        with monkeypatch.context() as guard:
+            guard.setattr(thumbnail_service, "_decode_display", attempt_write)
+            assert service.get_verified(row, size=512).png
+    assert service.get_verified(old).png and "sha256" in old.source_fingerprints[str(old.asset.path)]
+    assert not source_matches_saved(old)
     result = analyze_asset(row.asset, CullingSettings(workflow_version=3, verify_images=False))
     assert result.source_fingerprints == row.source_fingerprints and result.status == "OK"
     from otis_culling.performance.cache_probe import CacheProbe
     from otis_culling.workflows.adaptive_prefetch import prepare_input
     from otis_culling.workflows.reclassify import CachedReclassifier
-    from otis_culling.workflows.stream_analysis import analyze_stream, source_roots
     from otis_culling.workflows.reclassification_evidence import verified_source_preview
     settings = CullingSettings(workflow_version=3, verify_images=False, recursive_scan=False)
     probe = CacheProbe(None, settings, lambda: False)
@@ -122,12 +165,20 @@ def test_photo_hash_boundaries(tmp_path, monkeypatch):
     assert verified_source_preview(row, lambda key: key.encode())[1].startswith(b"fast-v1:")
     rows = analyze_stream(source_roots(tmp_path, None, settings.source_mode), settings)
     assert len(rows) == 2 and all(r.status == "OK" for r in rows)
+    actual = decision_snapshot(rows, settings)
+    assert reference.keys() == actual.keys() and len(actual) == 2
+    for key in actual:
+        assert actual[key].pop("source") != reference[key].pop("source")
+        assert actual[key] == reference[key]
     from otis_culling.storage.session_catalog import SessionCatalog
     catalog = SessionCatalog(tmp_path / "sessions.db")
     try:
         entry = catalog.record_run(tmp_path, None, source_mode=settings.source_mode, records=rows, settings=settings)
         _, restored, snapshot = catalog.load_run_snapshot(entry.run_id)
         assert not snapshot.verify_images
+        with pytest.raises(ValueError, match="Phân tích"):
+            catalog.update_run_settings(entry.run_id, on)
+        assert not catalog.load_run_snapshot(entry.run_id)[2].verify_images
         assert all(source_matches_saved(r) for r in restored)
         CachedReclassifier(service)._hydrate_analysis_thumbnails(restored, {}, None)
         assert all(r.thumbnail_png for r in restored)
@@ -209,3 +260,83 @@ def test_evidence_namespaces(tmp_path):
                 assert store.connection.execute("SELECT count(*) FROM v3_verified_review_locks").fetchone()[0] == 2
         finally:
             store.connection.close()
+
+
+def test_copy_verification_modes(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from otis_culling.transfers import plan, copy_transaction, windows_locks, copy_manifest
+    from otis_culling.transfers.move_transaction import MoveService
+    from otis_culling.transfers.recovery import inspect_interrupted_transfer
+    from otis_culling.transfers.multi_root_copy import prepare_dual_root_copy, VerifiedMultiRootCopyService
+    from otis_culling.transfers.preflight import TransferPreflightError
+
+    source, journal = tmp_path / "in", tmp_path / "journal"
+    source.mkdir()
+    journal.mkdir()
+    row = _photo(source / "a.jpg")
+    side = source / "a.xmp"
+    side.write_bytes(b"test")
+    original = row.asset.path.read_bytes()
+    strong = plan.prepare_copy_plan(source, tmp_path / "on", ["a.jpg"])
+    assert strong.members[0].sha256_hex == hashlib.sha256(original).hexdigest()
+    service = copy_transaction.VerifiedCopyService(journal)
+    assert service.commit(strong).status == "COMMITTED"
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected COPY content hash")
+
+    for module in (plan, copy_transaction, windows_locks):
+        monkeypatch.setattr(module, "sha256", forbidden)
+    with pytest.raises(AssertionError, match="unexpected COPY"):
+        plan.prepare_copy_plan(source, tmp_path / "wrong", ["a.jpg"])
+
+    def prepare(dest):
+        return plan.prepare_copy_plan(source, tmp_path / dest, ["a.jpg"], verify_images=False)
+
+    fast = prepare("off")
+    assert all(m.sha256_hex is None for m in fast.members)
+    outcome = service.commit(fast)
+    assert outcome.status == "COMMITTED" and len(outcome.copied) == 2
+    assert (fast.dest_root / "a.jpg").read_bytes() == original
+    assert (fast.dest_root / "a.xmp").read_bytes() == b"test"
+    assert copy_manifest.load(journal, fast.tx_id) == fast
+    assert service.commit(fast).status != "COMMITTED"
+    with pytest.raises(TransferPreflightError):
+        MoveService(journal, tmp_path / "vault")._validate(replace(fast, mode="MOVE"))
+    with pytest.raises(TransferPreflightError):
+        inspect_interrupted_transfer(fast, journal)
+    with pytest.raises(TransferPreflightError):
+        with windows_locks.verified_handle(row.asset.path, fast.members[0], remove=True):
+            pytest.fail("fast evidence permitted deletion")
+    conflict = prepare("conflict")
+    conflict.dest_root.mkdir(exist_ok=True)
+    target = conflict.dest_root / "a.xmp"
+    target.write_bytes(b"evil")
+    assert service.commit(conflict).status != "COMMITTED" and target.read_bytes() == b"evil"
+
+    def fail_second(stage, member):
+        if stage == "TEMP_WRITTEN" and member.relative_path == "a.xmp":
+            raise OSError("simulated interruption")
+
+    partial = prepare("partial")
+    broken = copy_transaction.VerifiedCopyService(journal, fault_hook=fail_second)
+    assert broken.commit(partial).status == "PARTIAL"
+    assert service.commit(partial).status != "COMMITTED"
+    assert not (partial.dest_root / "a.xmp").exists()
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    companion = raw / "a.cr2"
+    companion.write_bytes(b"raw")
+    row.asset.companions = (side, companion)
+    dual = prepare_dual_root_copy(source, raw, tmp_path / "dual", [row], verify_images=False)
+    result = VerifiedMultiRootCopyService(journal).commit(dual)
+    assert result.status == "COMMITTED" and len(result.copied) == 3
+    assert (dual.dest_root / "RAW" / "a.cr2").read_bytes() == b"raw"
+    assert row.asset.path.read_bytes() == original
+    assert MoveService(journal, tmp_path / "vault").inventory()[partial.tx_id][1] == "CONFLICT_NEEDS_USER"
+    lost = prepare("lost")
+    def drop_published(stage, member):
+        if stage == "ITEM_VERIFIED" and member.relative_path == "a.xmp":
+            (lost.dest_root / "a.jpg").write_bytes(b"truncated")
+    # Only a disposable fixture destination is truncated, never an input.
+    assert copy_transaction.VerifiedCopyService(journal, fault_hook=drop_published).commit(lost).status != "COMMITTED"

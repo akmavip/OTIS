@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .plan import TransferPlan, file_sha256
+from .plan import TransferPlan, file_sha256, require_strong
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,7 @@ class RecoveryInspection:
 
 
 def inspect_interrupted_transfer(plan:TransferPlan,journal_root:Path)->RecoveryInspection:
+    require_strong(plan)
     verified=[]
     problems=[]
     for member in plan.members:

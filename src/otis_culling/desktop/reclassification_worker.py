@@ -178,9 +178,13 @@ class ReclassificationWorker(QThread):
                     should_cancel=self.is_cancelled, **hash_options,
                 )
                 if metrics is not None:
-                    metrics["source_sha_ms"] = round((perf_counter() - started) * 1000, 2)
+                    elapsed = round((perf_counter() - started) * 1000, 2)
                     files = [fp for row in self._records for fp in row.source_fingerprints.values()]
-                    metrics.update(hash_files=len(files), hash_bytes=sum(fp["size_bytes"] for fp in files))
+                    strong = [fp for fp in files if fp.get("sha256")]
+                    if len(strong) != len(files):
+                        metrics.update(metadata_files=len(files)-len(strong), metadata_ms=elapsed)
+                    metrics.update(source_sha_ms=elapsed if strong else 0, hash_files=len(strong),
+                                   hash_bytes=sum(fp["size_bytes"] for fp in strong))
             if self._require_current_evidence and not self.is_cancelled():
                 self._check_current_evidence()
             if ((self._source_scope is not None or self._require_current_evidence)

@@ -458,6 +458,8 @@ def read_upright(record, rects=()):
 
 
 def verify_family(record):
+    if record.asset.preview_roots:
+        raise ValueError("Hãy bật Xác thực ảnh để xác minh phiên này.")
     paths = (record.asset.path, *record.asset.companions)
     from ..sources.verification import saved_roots
     saved = record.source_fingerprints

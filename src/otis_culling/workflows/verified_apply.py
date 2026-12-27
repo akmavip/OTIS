@@ -1,5 +1,5 @@
 """One short-lived source proof per fast preview. No Qt or DB access in hash threads."""
-from ..sources.verification import member_key
+from ..sources.verification import member_key, saved_roots
 from concurrent.futures import ThreadPoolExecutor
 import os
 from threading import Event, Lock, Thread, Timer
@@ -39,6 +39,8 @@ class SourceProof:
         self.files = {}
         self.changed = False
         for row in rows:
+            if row.asset.preview_roots or bool(row.asset.fast_roots) != bool(saved_roots(row.source_fingerprints)):
+                raise ValueError("incompatible source proof")
             if set(map(str, _family(row))) != set(row.source_fingerprints):
                 raise ValueError("missing source")
             for path in _family(row):
@@ -129,8 +131,11 @@ class SourceProof:
             if cancel():
                 self.close()
                 raise FingerprintCancelled()
-        metrics.update(hash_workers=self.workers, hash_files=sum("sha256" in fp for fp in self.files.values()),
-                       background_hash_ms=self.elapsed,
+        strong = sum("sha256" in fp for fp in self.files.values())
+        if not strong:
+            metrics.update(metadata_files=len(self.files), metadata_ms=self.elapsed)
+        metrics.update(hash_workers=self.workers if strong else 0, hash_files=strong,
+                       background_hash_ms=self.elapsed if strong else 0,
                        hash_wait_ms=round((perf_counter() - start) * 1000, 2))
         if self.changed:
             raise ValueError("Nội dung ảnh nguồn đã thay đổi. Chưa lưu kết quả.")

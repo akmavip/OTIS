@@ -178,6 +178,11 @@ class HistoryDialog(DetailOverlay):
             missing = self._missing_roots(entry, check_access=True)
         if not missing:
             return False
+        general = getattr(self.parent(), "general_settings_dialog", None)
+        if general is not None and not general.verification_enabled():
+            QMessageBox.warning(self, "Chưa xác minh nguồn",
+                                "Hãy bật Xác thực ảnh để nối lại phiên có bằng chứng SHA-256.")
+            return False
         replacements = {}
         for role, parameter, _ in missing:
             selected = QFileDialog.getExistingDirectory(self, f"Nối lại nguồn {role}", str(Path.home()))
