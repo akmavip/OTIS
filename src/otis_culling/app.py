@@ -66,13 +66,16 @@ def ensure_windows_fonts():
     _FONT_READY = True
 
 
+def default_data_dir():
+    return Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "OTIS_CULLING"
+
+
 class SessionStore:
     """Local manual decision history; never writes inside the customer image tree."""
 
     def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2):
         if data_dir is None:
-            base = Path(os.getenv("LOCALAPPDATA", str(Path.home())))
-            data_dir = base / "OTIS_CULLING"
+            data_dir = default_data_dir()
         self.root = Path(data_dir)
         self.root.mkdir(parents=True, exist_ok=True)
         from .storage.workflow_catalog import manual_mirror_for_workflow
@@ -3644,7 +3647,7 @@ class MainWindow(QMainWindow):
     def _task_finished(self, event):
         from .desktop.background_tasks import notification_text
         self.notification_bell.refresh()
-        if not self._close_pending and event.get("kind") == "analysis" and event.get("job_id"):
+        if not self._close_pending and event.get("kind") == "analysis" and event.get("queue_event"):
             self.otis_actions.refresh_history()
             from .desktop.history_dialog import HistoryDialog
             for history in self.findChildren(HistoryDialog):
@@ -3892,16 +3895,43 @@ def main():
     from .desktop.brand import install_application_icon
     install_application_icon(app)
     app.setStyle("Fusion")
-    window = MainWindow(workflow_version=3)
-    window.show()
-    result = app.exec()
-    if result == 0 and window._review_history_closed and not scheduler.blocked and not scheduler.busy():
-        from .storage.maintenance import maintain
+    from contextlib import ExitStack
+    from .desktop.folder_queue_panel import install_queue
+    from .storage.folder_queue import lock_catalog
+    from .storage.workflow_catalog import catalog_for_workflow
+
+    # The OS handle protects startup migrations and shutdown maintenance as
+    # well as dispatch. It is independent of SQLite's short writer lock.
+    with ExitStack() as lifetime:
         try:
-            maintain(window.session_store.root)
-        except (OSError, sqlite3.Error):
-            pass  # Maintenance is optional on unavailable or read-only drives.
-    return result
+            root = default_data_dir()
+            root.mkdir(parents=True, exist_ok=True)
+            owner = lifetime.enter_context(lock_catalog(catalog_for_workflow(root, 3)))
+        except (OSError, ValueError, sqlite3.Error):
+            QMessageBox.warning(None, APP_NAME, "Không thể giữ quyền ghi lịch sử. Kiểm tra cửa sổ OTIS khác và ổ đĩa.")
+            return 1
+        window = MainWindow(root, workflow_version=3)
+        try:
+            install_queue(window, owner, lifetime)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            QMessageBox.warning(window, APP_NAME, "Không xác minh được hàng đợi. Chưa mở phiên để ghi.")
+            return 1
+        window.show()
+        result = app.exec()
+        controller = getattr(window, "_folder_queue_controller", None)
+        if controller and controller.busy():
+            # An external quit can skip closeEvent. Never release ownership
+            # while a worker could still publish. The GUI loop has ended.
+            controller.request_close()
+            controller.join()
+        if (result == 0 and window._review_history_closed and not owner.blocked
+                and not scheduler.blocked and not scheduler.busy()):
+            from .storage.maintenance import maintain
+            try:
+                maintain(root)
+            except (OSError, sqlite3.Error):
+                pass  # Maintenance is optional on unavailable or read-only drives.
+        return result
 
 
 if __name__ == "__main__":

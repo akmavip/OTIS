@@ -137,6 +137,9 @@ class FolderPicker(QDialog):
         for row in rows:
             path = Path(self.files.filePath(row))
             try:
+                if w.session_catalog.db_path.is_relative_to(path):
+                    skipped.append(f"{path} · chứa dữ liệu ứng dụng")
+                    continue
                 snap = Snapshot.freeze(path, settings, self.runtime, auto=general.performance_auto(),
                                        max_resources=general.performance_max_resources())
                 folder = snap.folder()
@@ -368,6 +371,8 @@ class QueueSession(QObject):
         self.worker = None
         self._stamp = None
         self._cards = ()
+        self._notice_failed = False
+        self._recovering = False
         self.timer = QTimer(self)
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.refresh)
@@ -401,15 +406,27 @@ class QueueSession(QObject):
                 self.panel.render(self._cards, message)
             # Only committed notifications enter the existing UI signal path.
             # Never call TaskManager.notify here: it would insert a second row.
-            if q.db.execute("SELECT 1 FROM folder_outbox_v1 WHERE delivered=0 AND payload IS NOT NULL LIMIT 1").fetchone():
-                event = q.deliver_next()
-                if event:
-                    w.task_manager.taskFinished.emit(event)
+            if not self._notice_failed and q.db.execute(
+                    "SELECT 1 FROM folder_outbox_v1 WHERE delivered=0 AND payload IS NOT NULL LIMIT 1").fetchone():
+                try:
+                    event = q.deliver_next()
+                except sqlite3.Error:
+                    # Leave the outbox intact for recovery, without freezing
+                    # progress, the writer, or the independent history view.
+                    self._notice_failed = True
+                    w.task_manager.notificationWarning.emit("Mở lại OTIS để kiểm tra thông báo hàng đợi.")
+                else:
+                    if event:
+                        w.task_manager.taskFinished.emit(dict(event, queue_event=True))
+            if self._notice_failed and self._stamp != getattr(self, "_last_history_check", None):
+                self._last_history_check = self._stamp
+                w.otis_actions.refresh_history()
             # Catch an enqueue concurrent with the preceding drain's last read.
-            if q.owner.runtime and not self.controller.busy() and q.next_ticket():
+            if q.owner.runtime and not self._recovering and not self.controller.busy() and q.next_ticket():
                 self.controller.start()
         except (ValueError, RuntimeError, sqlite3.Error, OSError):
             self.timer.stop()
+            w.otis_actions.menu_actions["queue"].setEnabled(False)
             self.panel.render(self._cards, "Không cập nhật được hàng đợi. Hãy mở lại để kiểm tra.")
 
     def act(self, card):
@@ -469,9 +486,9 @@ class QueueSession(QObject):
         if w._close_pending or self.worker is not None:
             return
         if self.queue.owner.runtime:
-            if pick:
-                self._pick()
+            self._resume_or_pick(pick)
             return
+        self._previous_status = w.status_label.text()
         w.status_label.setText("Đang kiểm tra mô hình cho hàng đợi…")
         self.worker = RuntimeCheck(w)
         self.worker.finished.connect(lambda: self._ready(pick), Qt.ConnectionType.QueuedConnection)
@@ -486,10 +503,21 @@ class QueueSession(QObject):
         if worker.runtime is None:
             w.status_label.setText("Chưa xác minh được mô hình. Không thể bắt đầu hàng đợi.")
             return
+        if w.status_label.text() == "Đang kiểm tra mô hình cho hàng đợi…":
+            w.status_label.setText(self._previous_status)
         self.queue.owner.runtime = worker.runtime
+        self._resume_or_pick(pick)
+
+    def _resume_or_pick(self, pick):
+        w = self.window
         try:
             from .folder_queue_controller import prompt_restart
-            prompt_restart(w, self.controller)
+            if any(c.paused and c.intent[1] != "hide" for c in self.queue.cards()):
+                self._recovering = True
+                try:
+                    prompt_restart(w, self.controller)
+                finally:
+                    self._recovering = False
         except (ValueError, OSError, RuntimeError, sqlite3.Error):
             self.queue.owner.blocked = True
         self.refresh(force=True)
@@ -502,3 +530,44 @@ class QueueSession(QObject):
             dialog.exec()
         finally:
             dialog.deleteLater()
+
+
+def install_queue(window, owner, lifetime):
+    """Only main owns the catalog. Standalone and legacy windows never start a queue."""
+    from ..diagnostics.timing import build_identity
+    from ..workflows.folder_scope import foreground_folders
+    from .folder_queue_controller import FolderQueueController, attach_queue
+
+    action = window.otis_actions.menu_actions["queue"]
+    ready = build_identity()["build_commit"] != "UNKNOWN"
+    if ready:
+        try:
+            import psutil
+        except ImportError:
+            ready = False
+        else:
+            try:
+                psutil.Process().children(recursive=True)
+            except (psutil.Error, OSError):
+                ready = False
+    exists = window.session_catalog.connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='folder_jobs_v1'").fetchone()
+    if not ready:
+        action.setToolTip("Cần bản OTIS có biên nhận và khả năng kiểm tra tiến trình.")
+        if not exists:
+            return
+    owner.initialize()
+    queue = lifetime.enter_context(owner.connect())
+    pending = queue.pending_restart()
+    controller = FolderQueueController(owner, occupied=foreground_folders)
+    if ready:
+        attach_queue(window, controller)
+    session = window.folder_queue_session = QueueSession(window, queue, controller)
+    session.refresh(force=True)
+    if not ready:
+        if pending:
+            window.status_label.setText("Chưa thể tiếp tục hàng đợi trên bản này. Hãy mở bản OTIS đã xác minh.")
+        return
+    action.setEnabled(session.timer.isActive())
+    if pending:
+        QTimer.singleShot(0, session.prepare)

@@ -245,6 +245,10 @@ class FolderQueueController:
     def busy(self):
         return bool(self._thread and self._thread.is_alive())
 
+    def join(self):
+        if self._thread is not None:
+            self._thread.join()
+
     def request_close(self):
         with self._lock:
             self._closing.set()
@@ -476,7 +480,7 @@ def run_command(parent, kind, action):
 
 
 def attach_queue(window, controller):
-    """Opt-in startup hook, before accepting commands. No panel or auto-start."""
+    """Bind one checked owner before accepting window commands."""
     controller.owner.check()
     if (controller.work is not scheduler or controller.busy()
             or not controller.owner.path.samefile(window.session_catalog.db_path)
@@ -486,20 +490,39 @@ def attach_queue(window, controller):
 
 
 def prompt_restart(window, controller):
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
 
     def decide(prompt):
+        if window._close_pending:
+            return None
+        _, tickets = prompt
+        with controller.owner.connect() as queue:
+            jobs = [queue.job(t.job_id) for t in tickets]
+            pending = [json.loads(j["snapshot"]) for j in jobs if not j["finished"]]
+        if not pending:
+            return None
+        from dataclasses import asdict
+        from pathlib import Path
+        compatible = all(spec["runtime"] == asdict(controller.owner.runtime) for spec in pending)
         box = QMessageBox(window)
         box.setWindowTitle("Hàng đợi lọc ảnh")
-        box.setText("Đợt lọc trước còn thư mục chưa xong. Tiếp tục hay hủy phần còn lại?")
+        first = Path(pending[0]["root"]["path"]).name
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(f"Còn {len(pending)} thư mục chưa lọc xong, bắt đầu từ {first}.")
+        box.setInformativeText("Tiếp tục sẽ quét lại thư mục dở dang. Các phiên đã lưu được giữ nguyên."
+                               if compatible else "Phiên bản hoặc mô hình đã đổi. Hãy hủy và thêm lại.")
         resume = box.addButton("Tiếp tục", QMessageBox.ButtonRole.AcceptRole)
+        resume.setEnabled(compatible)
         cancel = box.addButton("Hủy", QMessageBox.ButtonRole.DestructiveRole)
+        later_button = box.addButton("Để sau", QMessageBox.ButtonRole.RejectRole)
+        box.setEscapeButton(later_button)
         box.exec()
-        if box.clickedButton() is resume:
+        if compatible and box.clickedButton() is resume:
             return True
         if box.clickedButton() is cancel:
             return False
         return None
 
-    if controller.recover(decide, deliver=False) and not window._close_pending:
-        controller.start()
+    # QueueSession is the sole dispatcher, also after a restart decision.
+    controller.recover(decide, deliver=False)

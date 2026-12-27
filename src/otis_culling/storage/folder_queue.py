@@ -243,7 +243,7 @@ class FolderQueue:
                             (batch_id, request, _now(), int(start)))
             for position, snapshot in enumerate(snapshots):
                 root = snapshot.open(self.owner.runtime).folder
-                if any(root.overlaps(other) for other in reserved):
+                if self.owner.path.is_relative_to(root.path) or any(root.overlaps(other) for other in reserved):
                     continue
                 self.db.execute("""INSERT INTO folder_jobs_v1
                     (job_id,batch_id,position,snapshot,checksum,state) VALUES(?,?,?,?,?,'WAITING')""",
@@ -493,7 +493,7 @@ class FolderQueue:
 
     def cards(self):
         rows = self.db.execute("""SELECT j.job_id,j.attempt,j.state,j.phase,j.processed,j.total,j.run_id,
-                j.reason,j.detail,b.paused,b.started,
+                j.reason,j.detail,b.paused,
                 coalesce(json_extract(j.snapshot,'$.root.path'),r.source_root,r.raw_root) AS path,
                 json_extract(j.snapshot,'$.settings.decision_policy.name') AS gu,
                 json_extract(j.snapshot,'$.settings.source_mode') AS mode,
@@ -505,7 +505,7 @@ class FolderQueue:
             detail = json.loads(row["detail"] or "{}")
             ticket = Ticket(row["job_id"], row["attempt"], self.owner.epoch)
             yield Card(ticket, row["state"], row["phase"], row["processed"], row["total"],
-                       row["run_id"], row["reason"], bool(row["paused"]), bool(row["started"]),
+                       row["run_id"], row["reason"], bool(row["paused"]),
                        detail.get("folder") or Path(row["path"] or "").name, row["path"],
                        detail.get("gu", row["gu"]), detail.get("mode", row["mode"]),
                        detail.get("verify", row["verify"]), tuple(detail.get("scan_codes", ())))
@@ -546,7 +546,6 @@ class Card:
     run_id: str | None
     reason: str | None
     paused: bool
-    started: bool
     folder: str
     path: str | None
     gu: str
