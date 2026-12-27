@@ -245,6 +245,34 @@ class FolderQueue:
                 raise ValueError("QUEUE_FOLDER_RESERVED")
             return accepted
 
+    def pending_restart(self):
+        """Only the new OS owner may finish an abandoned cancellation."""
+        with self._write():
+            for row in self.db.execute("""SELECT j.* FROM folder_jobs_v1 j
+                    JOIN folder_batches_v1 b USING(batch_id)
+                    WHERE b.paused AND j.state='CANCEL_REQUESTED'""").fetchall():
+                self._finish(row, "CANCELLED", reason="USER")
+            return tuple((batch, self.tickets(batch)) for batch, in self.db.execute(
+                "SELECT batch_id FROM folder_batches_v1 WHERE paused AND summary IS NULL ORDER BY rowid"))
+
+    def decide_restart(self, prompt, *, resume):
+        batch, tickets = prompt
+        with self._write():
+            if (not tickets or tickets != self.tickets(batch) or not self.db.execute(
+                    """UPDATE folder_batches_v1 SET paused=0
+                    WHERE batch_id=? AND paused AND summary IS NULL""", (batch,)).rowcount):
+                raise ValueError("QUEUE_STALE_PROMPT")
+            for ticket in tickets:
+                row = self.job(ticket.job_id)
+                if row["finished"]:
+                    continue
+                if row["state"] == "CANCEL_REQUESTED" or not resume:
+                    self._finish(row, "CANCELLED" if row["attempt"] else "WITHDRAWN",
+                                 reason="USER" if row["attempt"] else None)
+                elif row["state"] == "INTERRUPTED":
+                    self.db.execute("UPDATE folder_jobs_v1 SET state='YIELDED' WHERE job_id=?",
+                                    (ticket.job_id,))
+
     def start(self, batch_id, *, resume=False):
         with self._write():
             if resume:
@@ -303,10 +331,13 @@ class FolderQueue:
         """Call only after teardown. Neither yield nor close is a cancellation."""
         with self._write():
             row = self._current(ticket, "RUNNING")
-            if interrupted:
-                self.db.execute("UPDATE folder_batches_v1 SET paused=1 WHERE batch_id=?", (row["batch_id"],))
-            self.db.execute("UPDATE folder_jobs_v1 SET state=?,reason=? WHERE job_id=?",
-                            ("INTERRUPTED" if interrupted else "YIELDED", _code(reason), ticket.job_id))
+            self._stop(row, reason, interrupted)
+
+    def _stop(self, row, reason, interrupted):
+        if interrupted:
+            self.db.execute("UPDATE folder_batches_v1 SET paused=1 WHERE batch_id=?", (row["batch_id"],))
+        self.db.execute("UPDATE folder_jobs_v1 SET state=?,reason=? WHERE job_id=?",
+                        ("INTERRUPTED" if interrupted else "YIELDED", _code(reason), row["job_id"]))
 
     def cancel(self, ticket):
         with self._write():
@@ -316,6 +347,9 @@ class FolderQueue:
                 self.db.execute("UPDATE folder_jobs_v1 SET hidden=1 WHERE job_id=?", (ticket.job_id,))
             elif not ticket.attempt:
                 self._finish(row, "WITHDRAWN")
+            elif row["state"] in ("YIELDED", "INTERRUPTED"):
+                # These states certify teardown. No active worker will ACK X.
+                self._finish(row, "CANCELLED", reason="USER")
             else:
                 self.db.execute("UPDATE folder_jobs_v1 SET state='CANCEL_REQUESTED' WHERE job_id=?",
                                 (ticket.job_id,))
@@ -328,13 +362,16 @@ class FolderQueue:
         with self._write():
             self._finish(self._current(ticket, "RUNNING", "WAITING", "YIELDED"), "FAILED", reason=_code(code))
 
-    def settle(self, ticket, problem):
+    def settle(self, ticket, problem, *, stop=None):
         """After confirmed teardown, reconcile a last-moment X with failure or DONE."""
         with self._write():
             row = self._current(ticket, "RUNNING", "CANCEL_REQUESTED", "DONE")
             if row["state"] == "CANCEL_REQUESTED":
                 self._finish(row, "CANCELLED", reason="USER")
             elif row["state"] == "RUNNING":
+                if stop:
+                    self._stop(row, stop, interrupted=stop == "CLOSING")
+                    return ticket.job_id, row["processed"]
                 self._finish(row, "FAILED", reason=_code(problem))
 
     def ledger(self, ticket, records):

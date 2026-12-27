@@ -1,4 +1,4 @@
-"""P2 only: no scheduler, Qt, models, real albums or user databases."""
+"""Queue boundaries: no GUI, Qt, models, real albums or user databases."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -305,3 +305,139 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             assert q.deliver_next() is None
     finally:
         catalog.close()
+
+
+def test_restart(tmp_path, monkeypatch):
+    from threading import Event
+    from otis_culling.desktop import folder_queue_controller as fifo
+    from otis_culling.workflows.work_scheduler import WorkScheduler
+
+    path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(path)
+    db = catalog.connection
+    ReviewHistory(path, connection=db)
+    ensure_schema(db)
+    base = CullingSettings(workflow_version=3)
+    policy = ProfileStore(db, base, enable_shoot_v4=True).snapshot(FACTORY, "less_review")
+    settings = enable_raw_quality_revision(snapshot_settings(base, policy))
+    a, b, c, d = (tmp_path / name for name in "ABCD")
+    sa, ra = _album(a, settings, "Gu A")
+    sb, rb = _album(b, settings, "Gu B", False)
+    sc, rc = _album(c, settings, "Gu C")
+    sd, rd = _album(d, settings, "Gu D")
+    old = catalog.record_run(d, None, source_mode="JPG_PLUS_RAW", records=rd, settings=settings)
+    now = [0.]
+    work = WorkScheduler(lambda: now[0])
+    slow, finish, retried = Event(), Event(), Event()
+    calls = []
+
+    def attempt(self):
+        t, q = self.ticket, self.queue
+        calls.append((self.settings.verify_images, self.settings.decision_policy["name"]))
+        if len(calls) == 1:
+            q.checkpoint(t, ra)
+            slow.set()
+            assert finish.wait(5)
+            self._check()
+        else:
+            retried.set()
+            assert self.cancel_token._stop.wait(5)
+            self._check()
+
+    monkeypatch.setattr(fifo._Attempt, "run", attempt)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        first, second, third = q.enqueue("run", [sa, sb, sc])
+        settings.decision_policy["name"] = "edited after enqueue"
+        q.start("run")
+        controller = fifo.FolderQueueController(owner, occupied=tuple, work=work)
+        thread = controller.start()
+        assert slow.wait(5) and controller.start() is thread
+        settings.verify_images = False
+        settings.decision_policy.clear()
+        # A foreground writer on another run needs no heavy ticket.
+        scope = WriteScope.capture((d, None), q.reservations(), run_id=old.run_id)
+        with storage.atomic_write(db):
+            scope.check((d, None), q.reservations(), run_id=old.run_id)
+            rd[0].decision.override = True
+            rd[0].decision.revision += 1
+            catalog.update_decisions(old.run_id, rd[:1], expected_revisions={"a": 0}, manual_review=True)
+        fg = work.request("full")
+        now[0] += 150
+        assert not work.take(fg)
+        finish.set()
+        with work._changed:
+            assert work._changed.wait_for(lambda: work.take(fg), timeout=5)
+        assert q.job(first.job_id)["state"] == "YIELDED" and q.next_ticket().attempt == 1
+        work.release(fg)
+        now[0] += 2
+        work.wake()
+        assert retried.wait(5)
+        controller.request_close()
+        thread.join(5)
+        assert not controller.busy() and not controller.blocker
+        assert q.job(first.job_id)["state"] == "INTERRUPTED" and not q.next_ticket()
+        assert calls == [(True, "Gu A")] * 2
+
+    # Reopen at increasingly late boundaries. No attempt may publish a partial R.
+    for cut in ("claim", "scan", "manifest", "postflight", "before_commit", "lost_ack"):
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            assert not q.next_ticket() and _counts(q.db)[:3] == (1, 2, 0)
+            prompt, = q.pending_restart()
+            q.decide_restart(prompt, resume=True)
+            with pytest.raises(ValueError, match="STALE"):
+                q.decide_restart(prompt, resume=False)
+            t = q.claim(q.next_ticket())
+            assert t.job_id == first.job_id
+            if cut == "claim":
+                continue
+            q.progress(t, "SCANNING", 1)
+            if cut == "scan":
+                continue
+            args = _ready(q, t, ra)
+            if cut == "manifest":
+                continue
+            q.inputs(t).verify(ra, q.job(t.job_id)["manifest"], CANCEL)
+            if cut == "postflight":
+                continue
+            atomic = storage.atomic_write
+
+            @contextmanager
+            def fault(conn):
+                with atomic(conn):
+                    yield
+                    if cut == "before_commit":
+                        raise sqlite3.OperationalError(cut)
+                raise sqlite3.OperationalError(cut)
+
+            with monkeypatch.context() as patch, pytest.raises(sqlite3.Error, match=cut):
+                patch.setattr(storage, "atomic_write", fault)
+                q.commit(t, ra, **args)
+            assert owner.blocked
+
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        assert _counts(q.db)[:3] == (2, 4, 1)
+        assert not q.next_ticket() and not q.claim(q.tickets("run")[0])
+        prompt, = q.pending_restart()
+        q.decide_restart(prompt, resume=True)
+        t = q.claim(q.next_ticket())
+        assert t.job_id == second.job_id and not q.inputs(t).settings.verify_images
+        q.stop(t, "FOREGROUND")
+        t = q.claim(q.next_ticket())
+        assert not q.inputs(t).settings.verify_images and q.inputs(t).settings.decision_policy["name"] == "Gu B"
+        q.checkpoint(t, rb)
+        q.cancel(t)
+        with monkeypatch.context() as patch, pytest.raises(sqlite3.Error, match="lost_ack"):
+            patch.setattr(storage, "atomic_write", fault)
+            q.deliver_next()
+
+    for _ in range(2):
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            controller = fifo.FolderQueueController(owner, occupied=tuple, work=work)
+            controller.recover(lambda prompt: False)
+            assert not q.pending_restart() and not q.next_ticket() and not q.deliver_next()
+            assert [q.job(t.job_id)["state"] for t in q.tickets("run")] == ["DONE", "CANCELLED", "WITHDRAWN"]
+            assert _counts(q.db)[:3] == (2, 4, 3)
+            assert len(read_notifications(db)) == 3 and len(catalog.list_runs()) == 2
+            _, saved, _ = SessionCatalog.load_run_snapshot_readonly(path, old.run_id)
+            assert saved[0].decision.override is True and saved[0].decision.revision == 1
+    catalog.close()

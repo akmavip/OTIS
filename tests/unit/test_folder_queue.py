@@ -562,7 +562,7 @@ def _fifo(tmp_path, monkeypatch):
                         raise RuntimeError("teardown failed")
                     patch.setattr(isolated_face, "IsolatedFaceAnalyzer",
                                   lambda *a, **kw: SimpleNamespace(close=bad_close))
-                controller = fifo.FolderQueueController(owner, occupied=lambda: ())
+                controller = fifo.FolderQueueController(owner, occupied=lambda: (), work=fifo.WorkScheduler())
                 controller.drain()
                 assert owner.blocked and not active
                 expected = {"provider": "QUEUE_RUNTIME_REQUIRED", "postflight": "QUEUE_RUNTIME_CHANGED"}
@@ -573,3 +573,60 @@ def _fifo(tmp_path, monkeypatch):
                 assert not q.db.execute("SELECT 1 FROM folder_outbox_v1").fetchone()
     finally:
         catalog.close()
+
+
+def test_foreground_lease():
+    from threading import Event
+    import pytest
+    from otis_culling.workflows.work_scheduler import WorkScheduler
+
+    now = [0.]
+    work = WorkScheduler(lambda: now[0])
+    stop, closing = Event(), Event()
+
+    def background():
+        return work.background(stop.set, closing, wait=False)
+
+    copy = work.request("copy")
+    assert work.take(copy) and not background()
+    manual = work.request("refilter")
+    assert not work.take(manual) and not stop.is_set()
+    work.release(copy)
+    assert work.take(manual)
+    work.release(manual)
+    now[0] += 1.99
+    assert not background()
+    now[0] += .01
+    for i in range(2):
+        stop.clear()
+        job = background()
+        assert job and not background()
+        pending = [work.request(k) for k in ("proof", "gu", "full", "crop", "cleanup", "recovery")]
+        assert stop.is_set()
+        now[0] += 135
+        assert not any(map(work.take, pending))
+        assert work.withdraw(pending.pop(2))
+        assert not work.take(pending[-1])
+        work.release(job, yielded=("job", 0))
+        for ticket in pending:
+            assert work.take(ticket) and not background()
+            with pytest.raises(RuntimeError, match="STALE"):
+                work.release(job)
+            assert not work.withdraw(ticket)
+            work.release(ticket)
+        assert work.delay == (2, 10)[i]
+        now[0] += work.delay - .1
+        assert not background()
+        now[0] += .11
+    job = background()
+    work.release(job, yielded=("job", 1))
+    assert work.delay == 2
+    stale = background()
+    waiting = work.request("analysis")
+    work.release(stale, confirmed=False)
+    now[0] += 10000
+    assert work.blocked and not work.take(waiting)
+    with pytest.raises(RuntimeError):
+        work.release(stale)
+    with pytest.raises(RuntimeError):
+        background()

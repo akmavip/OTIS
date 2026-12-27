@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from multiprocessing import active_children
 import sqlite3
-from threading import Lock, Thread, current_thread, enumerate as threads
+from threading import Event, Lock, Thread, current_thread, enumerate as threads
 from time import monotonic
 from uuid import uuid4
 
@@ -21,6 +21,7 @@ from ..workflows.folder_queue import Runtime
 from ..workflows.folder_run import (TeardownError, analysis_slot, finalize_results, measure_folder,
                                     probe_hardware, restore_choices)
 from ..workflows.folder_scope import require_free
+from ..workflows.work_scheduler import WorkScheduler, scheduler
 from ..workflows.stream_analysis import analyze_stream, source_roots
 
 
@@ -214,16 +215,41 @@ class _Attempt:
 class FolderQueueController:
     """One drain per explicit start. Caller supplies the live foreground scopes."""
 
-    def __init__(self, owner, *, occupied):
-        self.owner, self.occupied = owner, occupied
+    def __init__(self, owner, *, occupied, work: WorkScheduler = scheduler):
+        self.owner, self.occupied, self.work = owner, occupied, work
         self._lock = Lock()
-        self._active = None
+        self._active = self._thread = self._token = None
+        self._closing = Event()
         self.blocker = None
 
+    def recover(self, decide):
+        """Before Start. Prompt without a writer. None defers the decision."""
+        with self.owner.connect() as queue:
+            for prompt in queue.pending_restart():
+                answer = decide(prompt)
+                if answer is True or answer is False:
+                    queue.decide_restart(prompt, resume=answer)
+            while queue.deliver_next() is not None:
+                pass
+
     def start(self):
-        thread = Thread(target=self.drain, name="OTIS folder queue")
-        thread.start()
-        return thread
+        with self._lock:
+            if self._closing.is_set():
+                raise RuntimeError("QUEUE_CLOSING")
+            if not self.busy():
+                self._thread = Thread(target=self.drain, name="OTIS folder queue")
+                self._thread.start()
+            return self._thread
+
+    def busy(self):
+        return bool(self._thread and self._thread.is_alive())
+
+    def request_close(self):
+        with self._lock:
+            self._closing.set()
+            if self._token:
+                self._token.cancel()
+        self.work.wake()
 
     def cancel(self, ticket):
         # SQLite decides the race, including a late X after a durable commit.
@@ -237,51 +263,59 @@ class FolderQueueController:
     def drain(self):
         try:
             with self.owner.connect() as queue:
-                while analysis_slot.acquire(blocking=False):
-                    try:
-                        more = self._next(queue)
-                    except TeardownError:
-                        # Deliberately retain the shared slot: another worker
-                        # must never run alongside an unconfirmed native owner.
-                        self.blocker = "TEARDOWN_UNVERIFIED"
-                        self.owner.blocked = True
+                while queue.next_ticket() and not self._closing.is_set():
+                    token = CancelToken()
+                    lease = self.work.background(token.cancel, self._closing)
+                    if lease is None:
                         return
-                    except BaseException:
-                        analysis_slot.release()
+                    if not analysis_slot.acquire(blocking=False):
+                        self.work.release(lease)
+                        return
+                    try:
+                        with self._lock:
+                            self._token = token
+                        more, yielded = (False, None) if self._closing.is_set() else self._next(queue, token)
+                    except BaseException as exc:
+                        if not isinstance(exc, TeardownError):
+                            analysis_slot.release()
+                        self.work.release(lease, confirmed=False)
                         raise
+                    finally:
+                        with self._lock:
+                            self._token = None
                     analysis_slot.release()
+                    self.work.release(lease, yielded=yielded)
                     if not more:
                         return
         except Exception as exc:
-            self.blocker = str(exc) if isinstance(exc, QueueBlocked) else "QUEUE_INFRASTRUCTURE"
+            self.blocker = ("TEARDOWN_UNVERIFIED" if isinstance(exc, TeardownError) else
+                            str(exc) if isinstance(exc, QueueBlocked) else "QUEUE_INFRASTRUCTURE")
             self.owner.blocked = True
 
-    def _next(self, queue):
+    def _next(self, queue, token):
         expected = queue.next_ticket()
         if expected is None:
-            return False
+            return False, None
         try:
             ticket = queue.claim(expected, occupied=self.occupied())
         except (OSError, ValueError) as exc:
             if str(exc) == "QUEUE_FOLDER_RESERVED":
-                return False
+                return False, None
             if not isinstance(exc, OSError) and str(exc) not in {
                 "QUEUE_ROOT_CHANGED", "QUEUE_UNSAFE_ROOT", "QUEUE_UNVERIFIED_VOLUME"
             }:
                 raise
             queue.fail(expected, "QUEUE_ROOT_CHANGED")
-            return True
+            return True, None
         if ticket is None:
-            return queue.next_ticket() != expected
-        token = CancelToken()
+            return queue.next_ticket() != expected, None
         with self._lock:
             self._active = ticket, token
         try:
-            self._execute(queue, ticket, token)
+            return True, self._execute(queue, ticket, token)
         finally:
             with self._lock:
                 self._active = None
-        return True
 
     def _execute(self, queue, ticket, token):
         problem = None
@@ -307,4 +341,7 @@ class FolderQueueController:
                 "QUEUE_ROOT_CHANGED", "QUEUE_FOLDER_RESERVED", "MODEL_RUNTIME_FAILED",
             } else "ANALYSIS_WORKER_FAILED"
         if problem:
-            queue.settle(ticket, problem)
+            stop = None
+            if token.is_cancelled() and problem in ("ANALYSIS_WORKER_FAILED", "QUEUE_INCOMPLETE_SCAN"):
+                stop = "CLOSING" if self._closing.is_set() else "FOREGROUND"
+            return queue.settle(ticket, problem, stop=stop)
