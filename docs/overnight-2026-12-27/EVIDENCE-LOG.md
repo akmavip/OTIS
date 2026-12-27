@@ -141,3 +141,7 @@
 ## 2026-12-27 06:49 +07 — PP đo thời gian bàn
 
 - [G1](PHASE-2.md) tại 265f4d1, NO_BUILD. PO không ghi elapsed riêng của TABLE_COVERAGE. Dùng instrumentation riêng trong RAM và replay 0 diff trước một lượt fresh PP cách ly. Không thay mã sản phẩm hay EXE.
+
+## 2026-12-27 07:00 +07 — PP kết quả thời gian bàn
+
+- [Phase 2 mục PP](PHASE-2.md) · [số đo]([private-table-removed]). 9a63ec4, fresh 576 ARW, 22/22. Coverage bàn trực tiếp 0,0286731 giây / 486,141 giây = 0,005898% wall. Tính rộng kể cả đổi suất chung 0,0343073 giây = 0,007057%. Riêng phần bàn trong budget 9,5704 ms / 16.909,36 ms = 0,0566%. Replay khớp Q8, fresh 0 diff PO trên 576 × 21 trường. Bàn 17/26, Duyệt 68. Không sửa sản phẩm, NO_BUILD, GUI_PENDING_OWNER.
