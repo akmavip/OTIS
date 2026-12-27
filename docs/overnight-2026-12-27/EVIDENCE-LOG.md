@@ -194,3 +194,9 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 - [Phase 4](PHASE-4-SETTINGS.md). PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · GUI_PENDING_OWNER. HEAD 2f6fd7b sạch. Q9 xác nhận hai nhãn lịch sử đọc sai Thận trọng trên SQLite giả, q9-history-before/receipt.json exit 1. Phạm vi sửa và test tại G1/G3 trong báo cáo. Không đụng phiên thật.
 
 - Q9 dùng cùng tên chế độ đã chọn cho tooltip và tiêu đề Chi tiết. q9-history-after/receipt.json exit 0, 3/3 qua. Không thay dữ liệu đã lưu. NO_BUILD, GUI_PENDING_OWNER.
+
+## 2026-12-27 08:04 +07 · Q10
+
+- Sau Q9 c133c19. [Phase 4](PHASE-4-SETTINGS.md) ghi lỗi dựng lại cấu hình V10 có sẵn, gồm KeyError với bản cũ không có budget. Chỉ sửa nhánh phục hồi khi nâng cấp tường minh. NO_BUILD, GUI_PENDING_OWNER.
+
+- Q10 kiểm hai trường hợp có/không budget, nhân bản, lưu, mở lại và nâng cấp lần đầu. q10-alternate-after/receipt.json exit 0, 6/6 qua. Không ghi DB thật. NO_BUILD, GUI_PENDING_OWNER.

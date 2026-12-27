@@ -486,13 +486,16 @@ class ProfileStore:
         if not (can_add_delivery(policy) or policy.get("custom_delivery_version")):
             raise ValueError("Gu này không hỗ trợ nâng cấp cụm.")
         result = deepcopy(policy)
+        result["custom_delivery_version"] = 1
         previous = self.alternate_delivery(policy)
         if previous and previous.get("delivery_selector_version") == 4:
+            # A saved V10 recipe is independent of V1, including older recipes without a budget.
             result.update(previous)
-        else:
-            source = self.snapshot(FACTORY, "less_review", selector_version=4)
-            result.update({k: source[k] for k in DELIVERY_FIELDS if k in source})
-        result["custom_delivery_version"] = 1
+            validate_decision_policy(result)
+            return result
+
+        source = self.snapshot(FACTORY, "less_review", selector_version=4)
+        result.update({k: source[k] for k in DELIVERY_FIELDS if k in source})
         old = policy.get("delivery_options")
         if old and "shoot_options" not in policy:
             shoot = result["shoot_options"]

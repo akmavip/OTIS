@@ -36,6 +36,56 @@ def test_legacy_profile_titles():
         assert saved_profile_title(factory_snapshot(mode)) == f"OTIS mặc định · Bản lưu 1 · {label}"
 
 
+@pytest.mark.parametrize("has_budget", [True, False])
+def test_restore_saved_v10_recipe(tmp_path, has_budget):
+    path = tmp_path / "recipes.db"
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        base = store.snapshot(FACTORY, "less_review")
+        recipe = deepcopy(base)
+        recipe["shoot_options"].update(solo_cap=8, duo_cap=2, group_cap=3, static_cap=4,
+                                       context_gap_s=15, limit_context_time=False)
+        if has_budget:
+            recipe["keep_budget"].update(target_min_percent=35, target_max_percent=40)
+        else:
+            del recipe["keep_budget"]
+        key = store.save(recipe, "Original", copy=True)
+        draft = store.snapshot(key, "less_review")
+        legacy = store.alternate_delivery(draft)
+        backup = {k: draft.pop(k) for k in DELIVERY_FIELDS if k in draft}
+        legacy["delivery_options"].update(solo_cap=6, context_gap_s=45)
+        draft.update(legacy)
+        store.save(draft, "Original", alternate=backup)
+
+    with closing(sqlite3.connect(path)) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        original = store.snapshot(key, "less_review")
+        upgraded = store.upgrade_delivery(original)
+        assert {k: upgraded[k] for k in DELIVERY_FIELDS if k in upgraded} == backup
+        assert store.snapshot(key, "less_review") == original
+        copied = store.save(upgraded, "Copy", copy=True)
+        assert store.alternate_delivery(store.snapshot(copied, "less_review")) == legacy
+        assert store.snapshot(key, "less_review") == original
+        store.save(upgraded, "Original")
+        current = store.snapshot(key, "less_review")
+        assert {k: current[k] for k in DELIVERY_FIELDS if k in current} == backup
+        assert store.alternate_delivery(current) == legacy
+        assert store.snapshot(FACTORY, "less_review") == base
+
+
+def test_first_upgrade_imports_legacy_limits():
+    with closing(sqlite3.connect(":memory:")) as db:
+        store = ProfileStore(db, CullingSettings(), enable_shoot_v4=True)
+        legacy = factory_snapshot("less_review")
+        legacy["delivery_options"].update(solo_cap=6, context_gap_s=45, target_max_percent=42)
+        key = store.save(legacy, "First", copy=True)
+        draft = store.upgrade_delivery(store.snapshot(key, "less_review"))
+        assert draft["shoot_options"]["solo_cap"] == 6
+        assert draft["shoot_options"]["context_gap_s"] == 45
+        assert draft["shoot_options"]["limit_context_time"] is True
+        assert draft["keep_budget"]["target_max_percent"] == 42
+
+
 @pytest.mark.parametrize("mode", ["less_review", "cautious"])
 def test_independent_copy(mode):
     db = sqlite3.connect(":memory:")
