@@ -150,3 +150,9 @@ PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. Đọc lại AGENTS, 00–04/
 
 - PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD · base 885f580 sạch. Cockpit CLI xác nhận provider T3 codex vẫn gắn số 3, còn 5% cửa sổ 5 giờ và 85% tuần (đã dùng 95% và 15%), reset ngắn 06:46:40 +07. Số 4 là mặc định Cockpit, trạng thái từ waiting sang restartRequired, appliedLive=false. Chưa áp dụng cho lượt này.
 - Chỉ cập nhật PROGRESS.md, kiểm diff. Không đăng nhập, chuyển lại hay restart. M3–M4 chưa triển khai, Q2–Q3 và V6 round-trip NOT_RUN, GUI_PENDING_OWNER. Chưa gọi ask_muse P2. Giữ điều kiện tiếp tục của checkpoint 03:44.
+
+### P2 · WAIT_QUOTA · 2026-12-28 04:07 +07
+
+- PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. Đã đọc AGENTS, 00–04/06/07, master, impact, QA và checkpoint. Worktree dev đã duyệt, feature/2026-12-28-multi-folder-queue sạch, không upstream, HEAD và ref origin cùng e10b22d323867b73ca56b7cd6f0649213f7ec7db. Chỉ sửa PROGRESS.md, kiểm UTF-8/LF và diff trước commit.
+- Phiên mới lúc 04:03 dùng codex, cùng định danh tài khoản và người dùng với phiên trước trong worktree. Cockpit CLI lúc 04:06:36 xác nhận số 3 còn 1% ngắn / 85% tuần, reset ngắn 06:46:41. Log provider 04:06:38 khớp. Số 4 còn 99% / 100% lúc 04:06:37, vẫn restartRequired, appliedLive=false. Metadata 04:06:49 ghi tổng tokens_used của hai phiên cùng worktree là 57.169.421, trong đó phiên mới 946.455. Chưa xác minh usage tính phí toàn workspace.
+- Dừng theo ngưỡng Muse. CODE P2 NOT_STARTED, Q2/Q3 và V6 round-trip NOT_RUN. Chưa gọi ask_muse P2. Không chạy lại V/G. GUI_PENDING_OWNER, đối chiếu 576 RAW/1.689 JPG và hiệu năng NOT_TESTED, chờ log G5. Giữ điều kiện tiếp tục 03:44, xác minh chuyển thực tế và quota trên 10%/5% trước M3–M4 để kiểm soát rủi ro ghi nhầm phiên hoặc lưu dở.
