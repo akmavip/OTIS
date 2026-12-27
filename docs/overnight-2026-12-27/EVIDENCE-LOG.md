@@ -206,3 +206,7 @@ Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ
 - Sau Q10 d48c41e. Kiểm giao dịch lưu Gu trên SQLite giả bằng lỗi ghi cưỡng bức và hai kết nối, phạm vi [Phase 4](PHASE-4-SETTINGS.md). NO_BUILD.
 
 - Q11 q11-rollback/receipt.json exit 0, 2/2 qua. Hai lỗi ghi giả lập đều rollback sạch, ngăn ghi và xóa bằng bản cũ. Tổng Q9–Q11 có 11 ca qua. [Phase 4](PHASE-4-SETTINGS.md) ghi Q9 c133c19 và Q10 d48c41e. Chưa build mới, GUI_PENDING_OWNER. Không chạy album hoặc đọc phiên TEST1. Chờ Muse QC.
+
+## 2026-12-27 08:12 +07 · Đóng bản cho máy khác
+
+- [Bản DEV và bộ portable](FINAL-BUILD.md). PLAN_CONTRACT_ACK=v1.1, D001–D016. G4 DEV 5ab1269, 161,016 giây, kiểm nội dung và model đạt. EXE 163.732.096 byte, SHA-256 a900371bd43e1186877474bd5b894928c40c0646594af2f674ae3e1f856f5cf9. Smoke 11/11, 6 JPG giả, đóng sạch. G6 HANDOFF_PORTABLE tại OTIS_CULLING_20261227_5ab126928703_HANDOFF cạnh repo, 365.957.645 byte, 18/18 checksum và resolver khớp. Chép cả thư mục. Không cần bộ cài. Chưa ký, chưa chạy máy đích. Không thay EXE gốc. GUI_PENDING_OWNER.
