@@ -94,15 +94,20 @@ def observation_key(
     if any(measurement_signature.get(field) is None for field in _SIGNATURE_FIELDS):
         raise ValueError("Incomplete measurement signature")
 
+    from ..sources.verification import saved_roots, member_key
+    fast = bool(saved_roots(fingerprints))
     digests = []
     for path in members:
+        if fast:
+            digests.append(member_key(fingerprints[path]))
+            continue
         digest = fingerprints[path].get("sha256")
         if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
             raise ValueError(f"Invalid SHA-256 for source family member: {path}")
         digests.append(digest.lower())
 
     payload = {
-        "key_schema": "otis-raw-observation-key-v1",
+        "key_schema": "otis-raw-fast-v1" if fast else "otis-raw-observation-key-v1",
         "primary": digests[0],
         "companions": sorted(digests[1:]),
         "measurement": dict(measurement_signature),

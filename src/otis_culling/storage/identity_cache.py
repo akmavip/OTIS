@@ -1,6 +1,7 @@
 """Private per-face evidence, separate from all raw and grouping caches."""
 from __future__ import annotations
 
+from ..sources.verification import fast_key
 from hashlib import sha256
 import json
 from time import time_ns
@@ -26,7 +27,7 @@ def normalize_vector(vector):
 
 
 def identity_key(source_sha, scope, face_id, box, *, model_sha=MODEL_SHA, preprocess=PREPROCESS):
-    if not isinstance(source_sha, str) or len(source_sha) != 64 or not scope or not face_id:
+    if not isinstance(source_sha, str) or (len(source_sha) != 64 and not fast_key(source_sha)) or not scope or not face_id:
         return None
     try:
         encoded = json.dumps([source_sha, model_sha, preprocess, scope, face_id, list(box)],

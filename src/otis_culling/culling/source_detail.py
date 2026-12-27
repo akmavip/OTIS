@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import lru_cache
-from hashlib import file_digest
+from ..sources.verification import stream_matches, stream_key
 from math import isfinite
 from pathlib import Path
 
@@ -123,7 +123,7 @@ def check_source_detail(first, second):
     keys = []
     for record in (first, second):
         path = record.asset.path
-        expected = record.source_fingerprints.get(str(path), {}).get('sha256')
+        expected = stream_key(record)
         if record.asset.media_type == 'RAW' or not expected:
             return None
         try:
@@ -141,7 +141,7 @@ def _check(left: tuple, right: tuple):
             images = []
             for path, digest, _, _ in (left, right):
                 fh = stack.enter_context(Path(path).open('rb'))
-                if file_digest(fh, 'sha256').hexdigest() != digest:
+                if not stream_matches(fh, digest):
                     return None
                 fh.seek(0)
                 image = stack.enter_context(Image.open(fh))

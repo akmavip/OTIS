@@ -459,7 +459,13 @@ def read_upright(record, rects=()):
 
 def verify_family(record):
     paths = (record.asset.path, *record.asset.companions)
-    now = capture_source_fingerprints(paths)
+    from ..sources.verification import saved_roots
+    saved = record.source_fingerprints
+    now = capture_source_fingerprints(paths, saved=saved)
+    if saved_roots(saved):
+        if now != saved:
+            raise ValueError("Nguồn thiếu đối chứng hoặc đã đổi. Hãy phân tích lại.")
+        return now
     if any(not record.source_fingerprints.get(str(p), {}).get("sha256") or
            now[str(p)]["sha256"] != record.source_fingerprints[str(p)]["sha256"] for p in paths):
         raise ValueError("Nguồn thiếu đối chứng hoặc đã đổi. Hãy phân tích lại.")

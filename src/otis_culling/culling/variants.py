@@ -1,6 +1,7 @@
 """Pairwise evidence for deciding whether two frames can replace each other."""
 from __future__ import annotations
 
+from ..sources.verification import is_fast, member_key
 from base64 import b64decode
 from dataclasses import dataclass
 from math import isfinite
@@ -21,6 +22,10 @@ def family_digest(record):
     members = [record.asset.path, *record.asset.companions]
     values = []
     for path in members:
+        fp = record.source_fingerprints.get(str(path))
+        if is_fast(fp):
+            values.append((path.suffix.lower(), member_key(fp)))
+            continue
         digest = record.source_fingerprints.get(str(path), {}).get('sha256')
         if not isinstance(digest, str) or len(digest) != 64:
             return None
@@ -164,13 +169,18 @@ def _compare_people(a, b, people_a, people_b):
 
 def compare_variants(a, b):
     digest = family_digest(a)
-    if digest is not None and digest == family_digest(b):
+    from ..sources.verification import compare_fast
+    fast = any(is_fast(r.source_fingerprints.get(str(r.asset.path))) for r in (a, b))
+    status = compare_fast(a, b) if fast else None
+    if status == "UNVERIFIED":
+        return PairFinding('REVIEW', 'Chưa đủ bằng chứng xác minh nguồn.')
+    if status == "EXACT" or (not fast and digest is not None and digest == family_digest(b)):
         return PairFinding('CONFIRMED', 'Các tệp nguồn giống từng byte.', basis='source')
     has_companions = bool(a.asset.companions or b.asset.companions)
     primary_a = a.source_fingerprints.get(str(a.asset.path), {}).get('sha256')
     primary_b = b.source_fingerprints.get(str(b.asset.path), {}).get('sha256')
     mixed_family = 'Ảnh chính giống nhau nhưng tệp RAW hoặc tệp đi kèm khác nhau. Cần so bộ nguồn.'
-    if has_companions and primary_a and primary_a == primary_b:
+    if status == "SOURCE_CONFLICT" or (has_companions and primary_a and primary_a == primary_b):
         return PairFinding('REVIEW', mixed_family, basis='source_conflict')
     from .pixel_identity import exact_primary_rasters
     identical = exact_primary_rasters(a, b)

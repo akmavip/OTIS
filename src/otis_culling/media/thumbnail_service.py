@@ -1,6 +1,7 @@
 """Source-aware display thumbnails shared by RAW, JPG and analysis."""
 from __future__ import annotations
 
+from ..sources.verification import member_key
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -41,7 +42,7 @@ def _source_key(asset, fingerprint, size, version):
 
 
 def _verified_key(asset, fingerprint, size, version):
-    return _source_key(asset, fingerprint, size, f"{version}:{fingerprint['sha256']}")
+    return _source_key(asset, fingerprint, size, f"{version}:{member_key(fingerprint)}")
 
 
 def _encode(image, size):
@@ -146,7 +147,7 @@ class ThumbnailService:
             png = self.cache.get(key)
         should_cancel = cancel.is_cancelled if cancel is not None else None
         try:
-            if capture_source_fingerprints(paths, should_cancel) != saved:
+            if capture_source_fingerprints(paths, should_cancel, saved=saved) != saved:
                 return stale
         except OSError:
             return stale
@@ -162,7 +163,7 @@ class ThumbnailService:
         else:
             failure = None
         try:
-            if capture_source_fingerprints(paths, should_cancel) != saved:
+            if capture_source_fingerprints(paths, should_cancel, saved=saved) != saved:
                 return stale
         except OSError:
             return stale
@@ -182,10 +183,14 @@ class ThumbnailService:
         if _cancelled(cancel):
             return ThumbnailResult(None, None, False, "CANCELLED")
         source = Path(getattr(asset, "source_path", getattr(asset, "path", "")))
+        fast = getattr(asset, "fast_roots", ())
         key = None
         started = perf_counter()
         try:
             stat = source.stat()
+            if fast:
+                fp = capture_source_fingerprints((source,), fast_roots=fast)[str(source)]
+                decoder_version += ":" + member_key(fp)
             if source.suffix.lower() in RAW_EXTENSIONS:
                 key = _source_key(asset, {"size_bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns},
                                   size, f"{decoder_version}:raw-display-v11.2")
@@ -201,10 +206,10 @@ class ThumbnailService:
                     version = "preview-decode-v3" if scaled and image.format == "MPO" else "preview-decode-v2"
                     key = CacheKey(
                         str(asset.asset_id), str(source.resolve()), stat.st_size, stat.st_mtime_ns,
-                        size, orientation, sha256(icc).hexdigest() if icc else "",
+                        size, orientation, sha256(icc).hexdigest() if icc and not fast else "",
                         f"{decoder_version}:{version}",
                     )
-                    cached = self.cache.get(key, legacy=True)
+                    cached = self.cache.get(key, legacy=not fast)
                     if cached is not None:
                         return ThumbnailResult(key, cached, True)
                     if _cancelled(cancel):

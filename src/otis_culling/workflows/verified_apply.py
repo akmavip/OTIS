@@ -1,4 +1,5 @@
 """One short-lived source proof per fast preview. No Qt or DB access in hash threads."""
+from ..sources.verification import member_key
 from concurrent.futures import ThreadPoolExecutor
 import os
 from threading import Event, Lock, Thread, Timer
@@ -42,7 +43,7 @@ class SourceProof:
                 raise ValueError("missing source")
             for path in _family(row):
                 fp = row.source_fingerprints[str(path)]
-                if not fp.get("sha256") or self.files.setdefault(path, dict(fp)) != fp:
+                if not member_key(fp) or self.files.setdefault(path, dict(fp)) != fp:
                     raise ValueError("ambiguous source")
         if not self.files or len(self.files) > 8192:
             raise ValueError("source count")
@@ -67,7 +68,8 @@ class SourceProof:
         before = _identity(_safe_stat(path))
         release = self.pin(path)
         try:
-            actual = capture_source_fingerprints([path], should_cancel=self.stop.is_set)
+            actual = capture_source_fingerprints([path], should_cancel=self.stop.is_set,
+                                                 saved={str(path): self.files[path]})
             if actual[str(path)] != self.files[path] or before != _identity(_safe_stat(path)):
                 self.changed = True
                 raise ValueError("source changed")
@@ -127,7 +129,7 @@ class SourceProof:
             if cancel():
                 self.close()
                 raise FingerprintCancelled()
-        metrics.update(hash_workers=self.workers, hash_files=len(self.files),
+        metrics.update(hash_workers=self.workers, hash_files=sum("sha256" in fp for fp in self.files.values()),
                        background_hash_ms=self.elapsed,
                        hash_wait_ms=round((perf_counter() - start) * 1000, 2))
         if self.changed:

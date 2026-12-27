@@ -1,6 +1,7 @@
 """Optional local SFace evidence. No enrollment, named identity or exported vectors."""
 from __future__ import annotations
 
+from ..sources.verification import primary_key, fast_key
 from contextvars import copy_context
 from hashlib import sha256
 import json
@@ -159,9 +160,9 @@ class IdentityRun:
         if self.workers <= 1 or self.cached_only or self.count + 2 * MAX_FACES > MAX_RUN_VECTORS:
             return False
         # Same content could produce a cache hit on the second lookup.
-        a, b = (row.source_fingerprints.get(str(row.asset.path), {}).get("sha256")
+        a, b = (primary_key(row)
                 for row in (first, second))
-        return bool(a and b and a != b)
+        return bool(a and b and a != b and not fast_key(a) and not fast_key(b))
 
     def close(self):
         if self._pool is not None:
@@ -230,7 +231,7 @@ class IdentityRun:
         faces=record.face_evidence.get("face_observations", ())
         if not faces or len(faces)>MAX_FACES or self.count+len(faces)>MAX_RUN_VECTORS:
             return {}, {}
-        digest=record.source_fingerprints.get(str(record.asset.path),{}).get("sha256")
+        digest=primary_key(record)
         scope=sha256(str(record.asset.root).encode()).hexdigest()
         keys={}
         requested = None if requested_face_ids is None else frozenset(requested_face_ids)
@@ -380,8 +381,8 @@ class IdentityRun:
         if not self._visual_models or any(m.failure or not m.identity for m in self._visual_models):
             return False
         def get(row,model):
-            digest=row.source_fingerprints.get(str(row.asset.path),{}).get("sha256")
-            if not isinstance(digest,str) or len(digest)!=64:
+            digest=primary_key(row)
+            if not isinstance(digest,str) or (len(digest)!=64 and not fast_key(digest)):
                 return None
             try:
                 hit=self.connection.execute("SELECT vector FROM group_vectors WHERE source_sha=? AND model=?",(digest,model.identity)).fetchone()

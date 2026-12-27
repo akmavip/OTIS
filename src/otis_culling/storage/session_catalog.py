@@ -317,6 +317,13 @@ class SessionCatalog:
             review += q
         run_id=str(uuid4())
         created=datetime.now(timezone.utc).isoformat()
+        if settings is not None and not settings.verify_images:
+            from ..sources.verification import saved_roots, CHANGED
+            from ..sources.fingerprints import preview_metadata_matches
+            for item in records:
+                if (not saved_roots(item.source_fingerprints) or not preview_metadata_matches(
+                        (item.asset.path, *item.asset.companions), item.source_fingerprints)):
+                    raise ValueError(CHANGED)
         snapshot=[
             (run_id,item.asset.asset_id,self._serialize_photo(item,jpg,raw,version))
             for item in records
@@ -643,6 +650,7 @@ class SessionCatalog:
                 capture_clock=obj.get("capture_clock"),
                 is_readable=bool(obj["is_readable"]),
                 pair_conflict=obj.get("pair_conflict") is True,
+                fast_roots=tuple((primary.get("analysis_fingerprint") or {}).get("roots", ())),
                 media_type=obj["media_type"],companions=companions
             )
             dec=obj["decision"]
@@ -713,6 +721,8 @@ class SessionCatalog:
                 if not path.resolve(strict=True).is_relative_to(root):
                     raise ValueError("RELINK_MEMBER_OUTSIDE_ROOT:" + relative)
                 fingerprint = member.get("analysis_fingerprint")
+                if isinstance(fingerprint, dict) and fingerprint.get("kind") == "fast-v1":
+                    raise ValueError("Không thể xác minh liên kết nhanh. Hãy bật Xác thực ảnh và phân tích lại.")
                 expected = fingerprint if isinstance(fingerprint, dict) else member
                 info = path.stat()
                 if info.st_size != expected["size_bytes"] or info.st_mtime_ns != expected["mtime_ns"]:

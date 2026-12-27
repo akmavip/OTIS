@@ -1,6 +1,7 @@
 """CPU embeddings for ambiguous pairs in the versioned OTIS group pilot."""
 from __future__ import annotations
 
+from ..sources.verification import primary_key
 from io import BytesIO
 from pathlib import Path
 
@@ -161,7 +162,7 @@ class CandidateVerifier:
     def _vector(self, rec, model):
         if self.should_cancel and self.should_cancel():
             return None
-        digest = rec.source_fingerprints.get(str(rec.asset.path), {}).get("sha256")
+        digest = primary_key(rec)
         evidence = rec.quality_evidence.setdefault("group_embedding", {})
         if model.identity and model.identity in evidence:
             return evidence[model.identity]

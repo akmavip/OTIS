@@ -1,4 +1,5 @@
 """Volatile preview data for a single verified session and policy family."""
+from ..sources.verification import member_key
 from collections import Counter, OrderedDict
 from copy import deepcopy
 from hashlib import sha256
@@ -74,8 +75,8 @@ class QuantityPreview:
             path = str(row.asset.path)
             image = self.images[row.asset.asset_id][1]
             fp = getattr(row, "source_fingerprints", {}).get(path)
-            if image and fp and fp.get("sha256"):
-                new.published_images[row.asset.asset_id] = (path, fp["sha256"], image)
+            if image and fp and member_key(fp):
+                new.published_images[row.asset.asset_id] = (path, member_key(fp), image)
                 new.bytes += len(image)
         return new
 
@@ -91,7 +92,7 @@ class QuantityPreview:
                 continue
             path, digest, image = item
             if (path == str(row.asset.path) and contexts.get(aid) and contexts[aid].source_matches(row)
-                    and row.source_fingerprints.get(path, {}).get("sha256") == digest):
+                    and member_key(row.source_fingerprints.get(path)) == digest):
                 row.thumbnail_png = image
                 filled.add(aid)
         self.published_images.clear()

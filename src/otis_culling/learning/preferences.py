@@ -1,6 +1,7 @@
 """Project-local aggregates of committed manual choices. Never used by the ranking engine."""
 from __future__ import annotations
 
+from ..sources.verification import member_key
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -121,7 +122,7 @@ class PreferenceService:
                 choice = None
             primary = photo["primary"]
             identity = (primary["role"], primary["relative"],
-                        (primary.get("analysis_fingerprint") or {}).get("sha256"))
+                        member_key(primary.get("analysis_fingerprint")))
             asset_key = sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
             # Replacing the contribution gives a real new user action a strictly
             # increasing sequence, even when older runs are reopened and reviewed.

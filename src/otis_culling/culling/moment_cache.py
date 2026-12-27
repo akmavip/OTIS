@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from hashlib import file_digest
+from ..sources.verification import stream_matches, stream_key
 import os
 
 from ..sources.fingerprints import _identity, _safe_stat
@@ -14,15 +14,15 @@ class _Unavailable(Exception):
 
 def _source_key(record):
     path = record.asset.path
-    expected = record.source_fingerprints.get(str(path), {}).get("sha256")
-    if record.asset.media_type == "RAW" or not isinstance(expected, str) or len(expected) != 64:
+    expected = stream_key(record)
+    if record.asset.media_type == "RAW" or not (isinstance(expected, tuple) or isinstance(expected, str) and len(expected) == 64):
         raise _Unavailable
     # A replacement can preserve size and mtime. Windows ctime is also not a
     # reliable content version. Check actual bytes and read access even on hits.
     identity = _identity(_safe_stat(path))
     with path.open("rb") as stream:
         if (_identity(os.fstat(stream.fileno())) != identity
-                or file_digest(stream, "sha256").hexdigest() != expected
+                or not stream_matches(stream, expected)
                 or _identity(os.fstat(stream.fileno())) != identity):
             raise _Unavailable
     if _identity(_safe_stat(path)) != identity:

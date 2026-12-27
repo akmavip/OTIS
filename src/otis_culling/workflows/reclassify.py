@@ -1,6 +1,7 @@
 """CM10: reclassify measured cached inputs without decoding or model reload."""
 from __future__ import annotations
 
+from ..sources.verification import member_key
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -95,10 +96,10 @@ class CachedReclassifier:
         family = (record.asset.path, *record.asset.companions)
         saved = record.source_fingerprints
         try:
-            if capture_source_fingerprints(family, should_cancel) != saved:
+            if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
             png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
-            if capture_source_fingerprints(family, should_cancel) != saved:
+            if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
         except FingerprintCancelled:
             raise
@@ -127,7 +128,7 @@ class CachedReclassifier:
             if context is not None and not context.source_matches(record):
                 continue
             fingerprint = record.source_fingerprints.get(str(record.asset.path))
-            if not isinstance(fingerprint, dict) or not fingerprint.get("sha256"):
+            if not isinstance(fingerprint, dict) or not member_key(fingerprint):
                 if "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" not in record.diagnostics:
                     record.diagnostics.append("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
                 continue

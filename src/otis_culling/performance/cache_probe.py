@@ -51,7 +51,7 @@ class CacheProbe:
         try:
             if self.hash_fn is capture_source_fingerprints:
                 return self.hash_fn((asset.path, *asset.companions),
-                                    should_cancel=self.cancel, purpose="probe")
+                                    should_cancel=self.cancel, purpose="probe", fast_roots=asset.fast_roots)
             return self.hash_fn((asset.path, *asset.companions),
                                 should_cancel=self.cancel)
         except (FingerprintCancelled, OSError, ValueError):

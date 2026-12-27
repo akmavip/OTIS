@@ -106,7 +106,7 @@ def source_matches_saved(record, *, should_cancel=None, purpose="verify") -> boo
     if not saved or set(saved) != {str(path) for path in paths}:
         return False
     try:
-        current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose)
+        current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose, saved=saved)
     except OSError:
         # Missing, replaced or reparse source paths need new analysis.
         return False
@@ -138,7 +138,10 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
     original = record.source_fingerprints[str(path)]
     if should_cancel is not None and should_cancel():
         raise FingerprintCancelled()
-    png = decode(original["sha256"])
+    from ..sources.verification import member_key, pinned, saved_roots
+    saved = record.source_fingerprints
+    with pinned((path, *record.asset.companions), saved_roots(saved), saved, should_cancel):
+        png = decode(member_key(original))
     if not png:
         return True, None
     if not source_matches_saved(record, should_cancel=should_cancel):

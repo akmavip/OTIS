@@ -40,6 +40,7 @@ class CullingSettings:
     minimum_eye_openness: float = .13
     studio_pitch_deg: float | None = None
     decision_policy: dict | None = None
+    verify_images: bool = True
 
 
 @dataclass
@@ -58,6 +59,7 @@ class PhotoAsset:
     timestamp_confidence: str = "PROVIDED"  # Explicit timestamps supplied by API callers.
     pair_conflict: bool = False
     capture_clock: dict | None = None
+    fast_roots: tuple[str | None, ...] = ()
 
 
 @dataclass
