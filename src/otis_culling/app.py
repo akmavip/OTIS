@@ -448,6 +448,16 @@ class AnalysisWorker(QThread):
         return False
 
     def run(self):
+        from .workflows.folder_run import analysis_slot
+        if not analysis_slot.acquire(blocking=False):
+            self._failure_message = "ANALYSIS_BUSY"
+            return
+        try:
+            self._run_logged()
+        finally:
+            analysis_slot.release()
+
+    def _run_logged(self):
         from .diagnostics import timing
         from .otis_profiles import delivery_enabled
         from uuid import uuid4
@@ -485,18 +495,8 @@ class AnalysisWorker(QThread):
                 if trace is not None:
                     trace.resource_sample("START")
                 try:
-                    if self.strategy and self.strategy.auto:
-                        try:
-                            from .performance.perf_probe import probe
-                            hardware=probe()
-                            timing.mark("V11_HARDWARE_PROBE",**hardware)
-                            if self.checkpoint_path is not None and not self._cancel_requested():
-                                from .performance.gpu_service import calibrate_once
-                                profile=calibrate_once(hardware,self.checkpoint_path.parent/"perf-profile.json",
-                                                       cancel=self._cancel_requested)
-                                timing.mark("V11_GPU_CALIBRATION",**profile,production_provider="CPUExecutionProvider")
-                        except Exception as exc:
-                            timing.mark("V11_HARDWARE_PROBE_FAILED",reason=type(exc).__name__)
+                    from .workflows.folder_run import probe_hardware
+                    probe_hardware(self)
                     self._run_analysis()
                 except Exception as exc:
                     self._completed_results = None
@@ -520,147 +520,46 @@ class AnalysisWorker(QThread):
             self._failure_message = f"ANALYSIS_START_FAILED:{type(exc).__name__}:{exc}"
 
     def _run_analysis(self):
-        analyzer = None
-        checkpoint = None
-        raw_signature = None
+        from .workflows.folder_run import measure_folder
         try:
-            # The bounded child process owns native inference. Both parent and
-            # child verify the model manifest before loading external weights.
-            from .face import default_model_paths
-            from .models.isolated_face import IsolatedFaceAnalyzer
-            face_path, blink_path = default_model_paths()
-            from .models.manifest import verify_model_manifest
-            def signature(path):
-                authorization = verify_model_manifest(path) if path else None
-                if authorization and authorization.approved:
-                    manifest = authorization.manifest
-                    return manifest.sha256 + ":" + manifest.preprocess_version
-                return "unavailable:" + str(path or "")
-            # Retry preserves valid per-photo evidence from the configured
-            # providers. The fallback identity remains in each new observation.
-            from .models.pilot_assets import blink_signature, pilot_path, verified_pilot_file, REFERENCE_FILES
-            locator = REFERENCE_FILES["yunet"][1] if verified_pilot_file(pilot_path("yunet"), "yunet") else None
-            face_identity = signature(face_path)
-            blink_identity = blink_signature(blink_path)
-            provider_id = json.dumps((face_identity, blink_identity, locator))
-            if self.cpu_fallback:
-                from .models.bundled import bundled_face_model
-                face_path, blink_path = bundled_face_model(), None
-                if face_path is None:
-                    raise RuntimeError("CPU_FALLBACK_UNAVAILABLE: không có mô hình CPU đã xác minh")
-            # The analysis worker owns the preflight phase and all native
-            # resources. No discovery, checkpoint or image inference starts
-            # until the required models have passed.
-            from .models.health import (worker_health_provider, blocking_problems, runtime_problems,
-                                        check_model_health, identity_problems)
-            provider = self.model_health_provider or worker_health_provider
-            self.model_health = provider(self.settings, cpu_fallback=self.cpu_fallback,
-                                         should_cancel=self.should_cancel)
-            from .diagnostics import timing
-            trace=timing.current_shoot_trace()
-            if trace is not None:
-                trace.model_health(self.model_health)
-            failures = blocking_problems(self.model_health)
-            if failures:
-                raise RuntimeError("MODEL_HEALTH_BLOCKED:" + json.dumps(failures, ensure_ascii=False))
-            if self.should_cancel():
-                return
-            if self.checkpoint_path is not None:
-                from .storage.analysis_checkpoints import AnalysisCheckpointStore
-                from .storage.observation_cache import SAVED_MEASUREMENT_SIGNATURE, production_measurement_signature
-
-                roots = self.source_roots or (self.folder, None)
-                raw_signature = (
-                    production_measurement_signature(self.model_health, face_identity=face_identity,
-                                                     blink_identity=blink_identity)
-                    if self.settings.workflow_version == 3 and not self.cpu_fallback else None
-                )
-                checkpoint = AnalysisCheckpointStore(
-                    self.checkpoint_path, *roots, self.settings, provider_id,
-                    measurement_signature=raw_signature, defer_observations=raw_signature is not None)
-            analyzer = IsolatedFaceAnalyzer(
-                face_path, blink_path, self.settings,
-                # Its native child can still be measuring. Cooperatively pause
-                # at the pipeline gates once that measurement has returned.
-                should_cancel=self._cancel_requested,
-            )
-            self.phase_changed.emit(RunPhase.SCANNING)
-            cold = (self.force_cold or checkpoint is None
-                    or (not self.resume_cached and not checkpoint.raw_observations_configured))
-            self.remaining_origin.emit("INFERENCE" if cold else "UNKNOWN")
-            callbacks = dict(
-                on_progress=self.progress.emit,
-                on_photo=lambda record, i, n: self.photo.emit(record),
-                should_cancel=self.should_cancel, face_analyzer=analyzer,
-                checkpoint_store=checkpoint, resume_cached=self.resume_cached, force_cold=self.force_cold,
-                on_live_groups=self.groups.emit, on_group_progress=self.grouping.emit,
-                on_sample=self.sample.emit, on_phase=self.phase_changed.emit,
-            )
-            if self.settings.workflow_version >= 3 and self.assets_override is None:
-                from .workflows.stream_analysis import analyze_stream, source_roots
-                from .desktop.progress_page import verification_progress
-                roots = source_roots(*self.source_roots, self.settings.source_mode)
-                # Live counts come from samples. Final verification only refreshes the total.
-                callbacks["on_progress"] = verification_progress(self.progress.emit)
-                callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
-                callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
-                callbacks["on_sample"] = lambda sample: self._deliver(self.sample, sample)
-                on_discovery_complete = (
-                    self.discovery_complete.emit if not (self.resume_cached or self.cpu_fallback) else None
-                )
-                results = analyze_stream(roots, self.settings, on_found=self.found.emit,
-                                         on_manifest=self.manifest.emit, progress_clock=self.progress_clock,
-                                         on_discovery_complete=on_discovery_complete,
-                                         **({"strategy":self.strategy} if self.strategy is not None else {}), **callbacks)
-            else:
-                results = analyze_folder(self.folder, self.settings,
-                                         assets_override=self.assets_override,
-                                         active_time=self.progress_clock.now, **callbacks)
-            self.runtime_model_problems = runtime_problems(results, self.model_health)
-            if self.model_health and not self.should_cancel():
-                current = check_model_health(self.settings, probe=False, cpu_fallback=self.cpu_fallback)
-                self.runtime_model_problems.extend(identity_problems(self.model_health, current))
-                if raw_signature is not None:
-                    current_signature = production_measurement_signature(
-                        current, face_identity=face_identity, blink_identity=blink_identity, require_probe=False,
-                    )
-                    if current_signature != raw_signature:
-                        self.runtime_model_problems.append({"reason": "RAW_MEASUREMENT_IDENTITY_CHANGED"})
-            if self.runtime_model_problems and not self.should_cancel():
-                raise RuntimeError("MODEL_RUNTIME_FAILED:" + json.dumps(self.runtime_model_problems[:20], ensure_ascii=False))
-            if not self.should_cancel():
-                from .diagnostics import timing
-                if raw_signature is not None:
-                    from copy import deepcopy
-
-                    try:
-                        published = checkpoint.publish_observations(
-                            should_cancel=lambda: self.isInterruptionRequested() or self.cancel_token.is_cancelled(),
-                        )
-                        timing.mark("RAW_OBSERVATIONS_POSTFLIGHT", published=published)
-                    except sqlite3.Error as exc:
-                        timing.mark("RAW_OBSERVATIONS_POSTFLIGHT", published=False, error=type(exc).__name__)
-                    if self.should_cancel():
-                        return
-                    for result in results:
-                        if result.status == "OK" and not result.asset.pair_conflict:
-                            result.quality_evidence[SAVED_MEASUREMENT_SIGNATURE] = deepcopy(raw_signature)
-                timing.mark("WORKER_RESULTS", photos=len(results))
-                self._completed_results = results
+            self._completed_results = measure_folder(self, self._analyze_with)
         except Exception as exc:
             self._failure_message = str(exc)
-        finally:
-            if analyzer is not None:
-                try:
-                    analyzer.close()
-                except Exception as exc:
-                    self._completed_results = None
-                    self._failure_message = f"MODEL_CLOSE_FAILED:{type(exc).__name__}"
-            if checkpoint is not None:
-                checkpoint.close()
-            if getattr(self.settings, 'workflow_version', 2) >= 3:
-                from .models.variant_landmarks import close_variant_worker
-                close_variant_worker()
+
+    def _analyze_with(self, analyzer, checkpoint):
+        self.phase_changed.emit(RunPhase.SCANNING)
+        cold = (self.force_cold or checkpoint is None
+                or (not self.resume_cached and not checkpoint.raw_observations_configured))
+        self.remaining_origin.emit("INFERENCE" if cold else "UNKNOWN")
+        callbacks = dict(
+            on_progress=self.progress.emit,
+            on_photo=lambda record, i, n: self.photo.emit(record),
+            should_cancel=self.should_cancel, face_analyzer=analyzer,
+            checkpoint_store=checkpoint, resume_cached=self.resume_cached, force_cold=self.force_cold,
+            on_live_groups=self.groups.emit, on_group_progress=self.grouping.emit,
+            on_sample=self.sample.emit, on_phase=self.phase_changed.emit,
+        )
+        if self.settings.workflow_version >= 3 and self.assets_override is None:
+            from .workflows.stream_analysis import analyze_stream, source_roots
+            from .desktop.progress_page import verification_progress
+            roots = source_roots(*self.source_roots, self.settings.source_mode)
+            # Live counts come from samples. Final verification only refreshes the total.
+            callbacks["on_progress"] = verification_progress(self.progress.emit)
+            callbacks["on_photo"] = lambda r, i, n: self._deliver(self.photo, r)
+            callbacks["on_live_groups"] = lambda rows: self._deliver(self.groups, rows)
+            callbacks["on_sample"] = lambda sample: self._deliver(self.sample, sample)
+            on_discovery_complete = (
+                self.discovery_complete.emit if not (self.resume_cached or self.cpu_fallback) else None
+            )
+            results = analyze_stream(roots, self.settings, on_found=self.found.emit,
+                                     on_manifest=self.manifest.emit, progress_clock=self.progress_clock,
+                                     on_discovery_complete=on_discovery_complete,
+                                     **({"strategy":self.strategy} if self.strategy is not None else {}), **callbacks)
+        else:
+            results = analyze_folder(self.folder, self.settings,
+                                     assets_override=self.assets_override,
+                                     active_time=self.progress_clock.now, **callbacks)
+        return results
 
 
 def _button(text: str, on_click=None, secondary=False):

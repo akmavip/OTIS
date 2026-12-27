@@ -26,6 +26,19 @@ class Runtime:
     models: str
     provider: str
 
+    @classmethod
+    def from_health(cls, entries):
+        """Same identity for probed and hash-only reports, no raw model paths in J."""
+        from .. import __version__
+        from ..diagnostics.timing import build_identity
+        from ..models.pilot_assets import configured_group_mode
+
+        build = build_identity()["build_commit"]
+        if build == "UNKNOWN" or not entries:
+            raise ValueError("QUEUE_RUNTIME_REQUIRED")
+        models = sorted((e["name"], e["path"], e["sha256"]) for e in entries)
+        return cls(__version__, build, digest((configured_group_mode(), models)), "CPUExecutionProvider")
+
     def __post_init__(self):
         if not all(isinstance(v, str) and v.strip() for v in asdict(self).values()):
             raise ValueError("QUEUE_RUNTIME_REQUIRED")
@@ -85,6 +98,14 @@ class JobInputs:
     settings: CullingSettings
     auto: bool
     max_resources: bool
+
+    def worker_settings(self):
+        # The direct worker uses core.CullingSettings. Extra domain defaults
+        # would change AnalysisCheckpointStore's asdict-based settings key.
+        from ..core import CullingSettings as WorkerSettings
+        values = serialize_settings(self.settings)
+        values["destination_root"] = self.settings.destination_root
+        return WorkerSettings(**{key: values[key] for key in WorkerSettings.__dataclass_fields__})
 
     @property
     def roots(self):

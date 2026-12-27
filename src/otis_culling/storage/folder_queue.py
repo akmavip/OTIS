@@ -179,6 +179,14 @@ class FolderQueue:
         return tuple(Ticket(job, attempt, self.owner.epoch) for job, attempt in self.db.execute(
             "SELECT job_id,attempt FROM folder_jobs_v1 WHERE batch_id=? ORDER BY position", (batch_id,)))
 
+    def next_ticket(self):
+        """Return a candidate only. claim() repeats the FIFO check under the writer."""
+        row = self.db.execute("""SELECT j.job_id,j.attempt FROM folder_jobs_v1 j
+            JOIN folder_batches_v1 b USING(batch_id)
+            WHERE j.finished IS NULL AND b.started=1 AND b.paused=0
+            ORDER BY b.rowid,j.position LIMIT 1""").fetchone()
+        return Ticket(*row, self.owner.epoch) if row else None
+
     def _current(self, ticket, *states):
         row = self.job(ticket.job_id)
         if (ticket.owner != self.owner.epoch or row["attempt"] != ticket.attempt
@@ -252,12 +260,9 @@ class FolderQueue:
             if self.db.execute("""SELECT 1 FROM folder_jobs_v1
                     WHERE state IN ('RUNNING','CANCEL_REQUESTED')""").fetchone():
                 return None
-            first = self.db.execute("""SELECT j.* FROM folder_jobs_v1 j JOIN folder_batches_v1 b USING(batch_id)
-                WHERE j.finished IS NULL AND b.started=1 AND b.paused=0
-                ORDER BY b.rowid,j.position LIMIT 1""").fetchone()
-            if not first or expected != Ticket(first["job_id"], first["attempt"], self.owner.epoch):
+            if expected is None or expected != self.next_ticket():
                 return None
-            self._inputs(first)
+            self._inputs(self.job(expected.job_id))
             changed = self.db.execute("""UPDATE folder_jobs_v1 SET state='RUNNING',attempt=attempt+1,
                 started=coalesce(started,?),phase='SCAN',reason=NULL,processed=0,detail=NULL
                 WHERE job_id=? AND attempt=? AND state IN ('WAITING','YIELDED')""",

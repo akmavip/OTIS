@@ -267,6 +267,9 @@ def test_job_verification_snapshot(tmp_path):
         for job, expected in frozen:
             loaded = job.open(runtime)
             assert serialize_settings(loaded.settings) == expected
+            worker = loaded.worker_settings()
+            assert type(worker) is CullingSettings
+            assert json.loads(catalog._encode_settings(worker, worker.source_mode)) == expected
             assert loaded.auto == loaded.settings.verify_images != loaded.max_resources
             assert bool(loaded.roots[1]) == loaded.auto
             loaded.settings.decision_policy.clear()
@@ -281,3 +284,56 @@ def test_job_verification_snapshot(tmp_path):
                     Snapshot(encode(spec), digest(spec)).open(runtime)
     finally:
         catalog.close()
+
+
+def _measurement_order(tmp_path, monkeypatch):
+    """Exercise the shared lifecycle without constructing a QThread or native model."""
+    import pytest
+    from otis_culling.models import health, isolated_face, variant_landmarks
+    from otis_culling.storage import observation_cache
+    from otis_culling.workflows.folder_run import measure_folder, TeardownError
+
+    events = []
+    entry = dict(name="face", status="OK", required=True, sha256="a"*64, path="fixture")
+    (tmp_path / "source").mkdir()
+    worker = SimpleNamespace(
+        settings=CullingSettings(workflow_version=3), source_roots=(tmp_path / "source", None),
+        checkpoint_path=tmp_path/"cache.db", cpu_fallback=False,
+        model_health_provider=lambda *a, **kw: events.append("probe") or [entry],
+        _cancel_requested=lambda: False, should_cancel=lambda: False)
+    monkeypatch.setattr(health, "check_model_health", lambda *a, **kw: events.append("postflight") or [entry])
+    monkeypatch.setattr(observation_cache, "production_measurement_signature", lambda *a, **kw: {"test": 1})
+    monkeypatch.setattr(variant_landmarks, "close_variant_worker", lambda: events.append("variant_close"))
+    monkeypatch.setattr(AnalysisCheckpointStore, "publish_observations",
+                        lambda *a, **kw: events.append("publish") or True)
+    close = AnalysisCheckpointStore.close
+
+    def close_db(store):
+        events.append("db_close")
+        close(store)
+
+    def close_face():
+        events.append("face_close")
+        if fault == "close":
+            raise RuntimeError("fixture")
+
+    monkeypatch.setattr(AnalysisCheckpointStore, "close", close_db)
+    monkeypatch.setattr(isolated_face, "IsolatedFaceAnalyzer", lambda *a, **kw: SimpleNamespace(close=close_face))
+    for fault in ("normal", "before_publish", "after_publish", "close"):
+        events.clear()
+        worker.should_cancel = lambda: ((fault == "before_publish" and "postflight" in events)
+                                        or (fault == "after_publish" and "publish" in events))
+        analyze = lambda *_: events.append("measure") or []
+        if fault == "close":
+            with pytest.raises(TeardownError):
+                measure_folder(worker, analyze)
+        else:
+            assert measure_folder(worker, analyze) == ([] if fault == "normal" else None)
+        assert events == (["probe", "measure", "postflight"]
+                          + ([] if fault == "before_publish" else ["publish"])
+                          + ["face_close", "db_close", "variant_close"])
+
+
+def test_fifo_isolation(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        _measurement_order(tmp_path, patch)
