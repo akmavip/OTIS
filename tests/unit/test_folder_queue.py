@@ -163,3 +163,112 @@ def test_single_parity(tmp_path, monkeypatch):
         assert {key for key in before if before[key]["action"] != after[key]["action"]} == {"0", "1"}
     finally:
         catalog.close()
+
+
+def test_scope_guard(tmp_path, monkeypatch):
+    from pathlib import Path
+    import pytest
+    from otis_culling.workflows.folder_scope import Folder, WriteScope, require_free
+    from otis_culling.workflows.folder_queue import JobInputs
+
+    a, b = tmp_path / "album", tmp_path / "album2"
+    child = a / "raw"
+    child.mkdir(parents=True)
+    b.mkdir()
+    held = (Folder.inspect(a),)
+    assert held[0].overlaps(Folder.inspect(child))
+    assert Folder.inspect(child).overlaps(held[0])
+    assert not Folder.inspect(b).overlaps(held[0])
+    for alias in (r"C:\album\raw", r"C:\ALBUM", r"C:\ALBUM~1", r"\\server\share\mapped"):
+        physical = Folder(r"C:\Album", ((1, 7), (1, 1)))
+        other = Folder(alias, ((1, 7 if alias.endswith(("~1", "mapped")) else 8),))
+        with pytest.raises(ValueError, match="RESERVED"):
+            require_free([other], [physical])
+    with pytest.raises(OSError):
+        Folder.inspect(tmp_path / "missing")
+    original = Path.lstat
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", lambda p: SimpleNamespace(
+            st_mode=original(p).st_mode, st_file_attributes=0x400) if p == a else original(p))
+        with pytest.raises(ValueError, match="UNSAFE"):
+            Folder.inspect(child)
+
+    for roots in ((a, None), (b, a), (child, b), (tmp_path, None)):
+        with pytest.raises(ValueError, match="RESERVED"):
+            WriteScope.capture(roots, held)
+    # Selected A never substitutes for open B. A stale editor / merge dialog
+    # or a previously free relink, COPY, recovery or export target must recheck.
+    args = dict(run_id="B", revisions={"same": 2})
+    scope = WriteScope.capture((b, None), held, **args)
+    scope.check((b, None), held, **args)
+    for stale in (dict(args, run_id="A"), dict(args, revisions={"same": 3})):
+        with pytest.raises(ValueError, match="STALE"):
+            scope.check((b, None), held, **stale)
+    with pytest.raises(ValueError, match="RESERVED"):
+        scope.check((b, None), (Folder.inspect(b),), **args)
+    for target in (child, a, tmp_path):
+        operation = WriteScope.capture((b, None), (), targets=[target], **args)
+        with pytest.raises(ValueError, match="RESERVED"):
+            operation.check((b, None), held, targets=[target], **args)
+
+    rows = _measurements(b)
+    job = JobInputs(Folder.inspect(b), CullingSettings(workflow_version=3), False, False)
+    cancel = SimpleNamespace(is_cancelled=lambda: False)
+    mark = job.manifest(rows)
+    job.verify(rows, mark, cancel)
+    with pytest.raises(ValueError):
+        job.manifest([rows[0], rows[0]])
+    with pytest.raises(ValueError):
+        job.verify(rows[::-1], mark, cancel)
+    xmp = b / "0.xmp"
+    xmp.write_bytes(b"new")
+    with pytest.raises(ValueError):
+        job.verify(rows, mark, cancel)
+    xmp.unlink()
+    rows[0].asset.path.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        job.verify(rows, mark, cancel)
+    b.rename(tmp_path / "old")
+    b.mkdir()
+    with pytest.raises(ValueError):
+        scope.check((b, None), held, **args)
+
+
+def test_job_verification_snapshot(tmp_path):
+    import json
+    import pytest
+    from otis_culling.workflows.folder_queue import Runtime, Snapshot, digest, encode
+    from otis_culling.domain.settings import serialize_settings
+
+    runtime = Runtime("v11", "build1", "manifest1", "CPU")
+    catalog = SessionCatalog(tmp_path / "sessions-v3.db")
+    try:
+        base = CullingSettings(workflow_version=3, studio_pitch_deg=12.0)
+        store = ProfileStore(catalog.connection, base, enable_shoot_v4=True)
+        frozen = []
+        for name, on in (("A", True), ("B", False)):
+            root = tmp_path / name
+            root.mkdir()
+            policy = dict(store.snapshot(FACTORY, "less_review"), name=name)
+            settings = enable_raw_quality_revision(snapshot_settings(
+                replace(base, verify_images=on, source_mode="RAW_ONLY" if on else "JPG_PLUS_RAW"), policy))
+            job = Snapshot.freeze(root, settings, runtime, auto=on, max_resources=not on)
+            frozen.append((job, json.loads(catalog._encode_settings(settings, settings.source_mode))))
+            settings.decision_policy["name"] = "edited"
+        for job, expected in frozen:
+            loaded = job.open(runtime)
+            assert serialize_settings(loaded.settings) == expected
+            assert loaded.auto == loaded.settings.verify_images != loaded.max_resources
+            assert bool(loaded.roots[1]) == loaded.auto
+            loaded.settings.decision_policy.clear()
+            assert serialize_settings(job.open(runtime).settings) == expected
+            with pytest.raises(ValueError):
+                job.open(replace(runtime, models="drift"))
+            with pytest.raises(ValueError):
+                replace(job, checksum="bad").open(runtime)
+            for change in ({"version": 2}, {"new": True}, {"auto": 1}, {"evidence": "unknown"}):
+                spec = dict(json.loads(job.payload), **change)
+                with pytest.raises(ValueError):
+                    Snapshot(encode(spec), digest(spec)).open(runtime)
+    finally:
+        catalog.close()
