@@ -20,7 +20,7 @@ from otis_culling.storage.maintenance import _expire_history
 from otis_culling.storage.notification_snapshot import ensure_schema, read_notifications
 from otis_culling.storage.review_locks import remember_review_lock
 from otis_culling.storage.session_catalog import SessionCatalog
-from otis_culling.workflows.folder_queue import Runtime, Snapshot
+from otis_culling.workflows.folder_queue import JobInputs, Runtime, Snapshot
 from otis_culling.workflows.folder_scope import WriteScope
 from tests.test_keep_pose_logic import png
 
@@ -136,7 +136,7 @@ def test_atomic_outcome(tmp_path, monkeypatch):
     sc, rc = _album(c, settings, "Gu C")
     # Existing catalog and legacy API before queue schema installation.
     old = catalog.record_run(a, None, source_mode="JPG_PLUS_RAW", records=ra, settings=settings)
-    original = [tuple(r) for r in db.execute("SELECT * FROM run_photo_snapshots")]
+    original = [tuple(r) for r in db.execute("SELECT * FROM run_photo_snapshots ORDER BY asset_id")]
     assert not db.execute("SELECT 1 FROM sqlite_master WHERE name LIKE 'folder_%'").fetchone()
     catalog.close()
     catalog = SessionCatalog(path)
@@ -181,6 +181,9 @@ def test_atomic_outcome(tmp_path, monkeypatch):
                 winners = [t for t in pool.map(race, range(2)) if t]
             assert len(winners) == 1
             first = winners[0]
+            with pytest.raises(ValueError, match="INCOMPLETE"):
+                q.checkpoint(first, ra, scan_codes=["SOURCE_ENTRY_IO"])
+            assert not q.job(first.job_id)["manifest"]
             q.checkpoint(first, ra)
             q.stop(first, "FOREGROUND")
             active = other.claim(first)
@@ -188,22 +191,42 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="STALE"):
                 q.cancel(first)
             args = _ready(q, active, ra)
+            # A revision-only foreground update can bypass the manual ledger.
+            db.execute("""UPDATE run_photo_snapshots SET payload_json=json_set(payload_json,'$.decision.revision',1)
+                WHERE run_id=? AND asset_id='a'""", (old.run_id,))
+            with pytest.raises(ValueError, match="LEDGER"):
+                q.commit(active, ra, **args)
+            db.execute("UPDATE run_photo_snapshots SET payload_json=? WHERE run_id=? AND asset_id='a'",
+                       (original[0][2], old.run_id))
+            args = _ready(q, active, ra)
             with pytest.raises(ValueError, match="STALE"):
                 q.commit(first, ra, **args)
             with pytest.raises(ValueError, match="INPUT"):
                 q.commit(active, ra, **dict(args, settings=sb.open(RUNTIME).settings))
-            remember_review_lock(db, ra[0], (a, None))
-            with pytest.raises(ValueError, match="LEDGER"):
-                q.commit(active, ra, **args)
+            # A second connection commits after the optimistic ledger read,
+            # while the final source check runs outside the writer transaction.
+            verify = JobInputs.verify
+
+            def change_lock(job, records, mark, cancel):
+                verify(job, records, mark, cancel)
+                assert not q.db.in_transaction
+                remember_review_lock(db, ra[0], (a, None))
+
+            with monkeypatch.context() as patch:
+                patch.setattr(JobInputs, "verify", change_lock)
+                with pytest.raises(ValueError, match="LEDGER"):
+                    q.commit(active, ra, **args)
             args = _ready(q, active, ra)
+            q.checkpoint(active, ra, scan_codes=["SOURCE_SCAN_RETRY"])
             result = q.commit(active, ra, **args, elapsed_s=5)
+            assert json.loads(q.job(active.job_id)["detail"])["scan_codes"] == ["SOURCE_SCAN_RETRY"]
             other.cancel(active)
             assert q.job(active.job_id)["hidden"] and q.job(active.job_id)["state"] == "DONE"
             assert result.run_id != old.run_id and result.kept == 0
             assert db.execute("SELECT project_id,review_dirty FROM session_catalog WHERE run_id=?",
                               (result.run_id,)).fetchone()[:] == (old.run_id, 0)
             assert original == [tuple(r) for r in db.execute(
-                "SELECT * FROM run_photo_snapshots WHERE run_id=?", (old.run_id,))]
+                "SELECT * FROM run_photo_snapshots WHERE run_id=? ORDER BY asset_id", (old.run_id,))]
             assert _counts(db) == (2, 4, 1, 0, 0, 0)
             saved, photos, gu = SessionCatalog.load_run_snapshot_readonly(path, result.run_id)
             assert saved == result and gu.verify_images and gu.decision_policy["name"] == "Gu A"
@@ -236,6 +259,8 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             assert catalog.forget(result.run_id)
             assert q.job(j1.job_id)["detail"] is None and q.claim(j1) is None
             assert len(read_notifications(db)) == 3
+            db.execute("UPDATE folder_jobs_v1 SET finished=? WHERE job_id=?",
+                       ((datetime.now(timezone.utc) - timedelta(days=31)).isoformat(), j2.job_id))
 
         _faults(path, sb, rb, monkeypatch)
         with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
@@ -265,5 +290,18 @@ def test_atomic_outcome(tmp_path, monkeypatch):
         with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
             assert q.claim(q.tickets("fault")[0]) is None
             assert q.claim(q.tickets("main")[0]) is None
+            assert q.job(j2.job_id)["detail"] is None and q.job(j2.job_id)["hidden"]
+            (pending,) = q.enqueue("bad", [sc])
+            q.start("bad")
+            bad = q.claim(pending)
+            with pytest.raises(ValueError, match="NO_READABLE"):
+                q.checkpoint(bad, [replace(r, status="UNREADABLE") for r in rc])
+            with pytest.raises(ValueError, match="EXPECTED_CODE"):
+                q.fail(bad, "raw failure with private path")
+            q.fail(bad, "NO_READABLE_PHOTOS")
+            assert q.job(bad.job_id)["run_id"] is None and not q.reservations()
+            assert q.deliver_next()["status"] == "FAILED"
+            assert q.deliver_next()["status"] == "SUMMARY"
+            assert q.deliver_next() is None
     finally:
         catalog.close()

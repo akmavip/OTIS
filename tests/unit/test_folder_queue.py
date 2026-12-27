@@ -166,6 +166,7 @@ def test_single_parity(tmp_path, monkeypatch):
 
 
 def test_scope_guard(tmp_path, monkeypatch):
+    import os
     from pathlib import Path
     import pytest
     from otis_culling.workflows.folder_scope import Folder, WriteScope, require_free
@@ -225,6 +226,14 @@ def test_scope_guard(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         job.verify(rows, mark, cancel)
     xmp.unlink()
+    path = rows[0].asset.path
+    old = path.stat()
+    path.rename(tmp_path / "still-open.jpg")
+    path.write_bytes(b"x" * old.st_size)
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert path.stat().st_ino != old.st_ino and path.stat().st_mtime_ns == old.st_mtime_ns
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        job.verify(rows, mark, cancel)
     rows[0].asset.path.write_bytes(b"changed")
     with pytest.raises(ValueError):
         job.verify(rows, mark, cancel)

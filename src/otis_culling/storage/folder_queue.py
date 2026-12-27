@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from uuid import uuid4
 
@@ -49,6 +50,12 @@ _SCHEMA = (
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _code(value):
+    if not isinstance(value, str) or not re.fullmatch("[A-Z][A-Z0-9_]{0,63}", value):
+        raise ValueError("QUEUE_EXPECTED_CODE")
+    return value
 
 
 @contextmanager
@@ -252,7 +259,7 @@ class FolderQueue:
                 return None
             self._inputs(first)
             changed = self.db.execute("""UPDATE folder_jobs_v1 SET state='RUNNING',attempt=attempt+1,
-                started=coalesce(started,?),phase='SCAN',reason=NULL,processed=0
+                started=coalesce(started,?),phase='SCAN',reason=NULL,processed=0,detail=NULL
                 WHERE job_id=? AND attempt=? AND state IN ('WAITING','YIELDED')""",
                 (_now(), expected.job_id, expected.attempt))
             if changed.rowcount:
@@ -271,17 +278,20 @@ class FolderQueue:
         with self._write():
             self._current(ticket, "RUNNING")
             self.db.execute("UPDATE folder_jobs_v1 SET phase=?,processed=?,total=? WHERE job_id=?",
-                            (phase, processed, total, ticket.job_id))
+                            (_code(phase), processed, total, ticket.job_id))
 
-    def checkpoint(self, ticket, records):
+    def checkpoint(self, ticket, records, *, scan_codes=()):
         """First complete manifest wins, including across retries and restarts."""
+        codes = sorted({_code(code) for code in scan_codes})
+        if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(codes):
+            raise ValueError("QUEUE_INCOMPLETE_SCAN")
         mark = self.inputs(ticket).manifest(records)
         with self._write():
             row = self._current(ticket, "RUNNING")
             if row["manifest"] not in (None, mark):
                 raise ValueError("QUEUE_SOURCE_CHANGED")
-            self.db.execute("UPDATE folder_jobs_v1 SET manifest=?,total=? WHERE job_id=?",
-                            (mark, len(records), ticket.job_id))
+            self.db.execute("UPDATE folder_jobs_v1 SET manifest=?,total=?,detail=? WHERE job_id=?",
+                            (mark, len(records), encode({"scan_codes": codes}), ticket.job_id))
 
     def stop(self, ticket, reason, *, interrupted=False):
         """Call only after teardown. Neither yield nor close is a cancellation."""
@@ -290,7 +300,7 @@ class FolderQueue:
             if interrupted:
                 self.db.execute("UPDATE folder_batches_v1 SET paused=1 WHERE batch_id=?", (row["batch_id"],))
             self.db.execute("UPDATE folder_jobs_v1 SET state=?,reason=? WHERE job_id=?",
-                            ("INTERRUPTED" if interrupted else "YIELDED", reason, ticket.job_id))
+                            ("INTERRUPTED" if interrupted else "YIELDED", _code(reason), ticket.job_id))
 
     def cancel(self, ticket):
         with self._write():
@@ -310,7 +320,7 @@ class FolderQueue:
 
     def fail(self, ticket, code):
         with self._write():
-            self._finish(self._current(ticket, "RUNNING", "WAITING", "YIELDED"), "FAILED", reason=code)
+            self._finish(self._current(ticket, "RUNNING", "WAITING", "YIELDED"), "FAILED", reason=_code(code))
 
     def ledger(self, ticket, records):
         """Read immediately before restoring manual choices, then fence publication."""
@@ -325,7 +335,14 @@ class FolderQueue:
         root = job.folder.path
         runs = [tuple(r) for r in self.db.execute("""SELECT run_id,source_root,raw_root,created_at_utc
             FROM session_catalog WHERE source_root=? OR raw_root=? ORDER BY run_id""", (root, root))]
+        # Scene/merge edits can advance a revision without a manual click.
+        # Read only decisions for these roots, including historical asset IDs.
+        revisions = [tuple(r) for r in self.db.execute("""SELECT p.run_id,p.asset_id,
+                json_extract(p.payload_json,'$.decision.revision','$.decision.override')
+            FROM run_photo_snapshots p WHERE p.run_id IN (SELECT value FROM json_each(?))
+            ORDER BY p.run_id,p.asset_id""", (encode([r[0] for r in runs]),))]
         keys = set(ids)
+        keys.update(r[1] for r in revisions)
         history = []
         if "ui_review_history" in tables:
             history = [tuple(r) for r in self.db.execute("""SELECT h.id,h.run_id,h.asset_id,h.applied,h.after_json
@@ -341,7 +358,7 @@ class FolderQueue:
             locks = [tuple(r) for r in self.db.execute("""SELECT asset_id,family_json,choice
                 FROM v3_verified_review_locks WHERE asset_id IN (SELECT value FROM json_each(?))
                 ORDER BY asset_id""", (encode([prefix + key for key in ids]),))]
-        return digest((runs, history, current, locks))
+        return digest((runs, revisions, history, current, locks))
 
     def commit(self, ticket, records, *, settings, ledger, cancel, elapsed_s=None):
         """Publish only a complete, finalized ordinary run for the claimed inputs."""
@@ -353,15 +370,21 @@ class FolderQueue:
             raise ValueError("QUEUE_INPUT_MISMATCH")
         prepared = SessionCatalog._prepare_run(*job.roots, source_mode=job.settings.source_mode,
                                                records=records, settings=job.settings)
-        job.verify(records, row["manifest"], cancel)
         ids = [asset_id for _, asset_id, _ in prepared.photos]
+        version = self.db.execute("PRAGMA data_version").fetchone()[0]
+        if self._ledger(job, ids) != ledger:
+            raise ValueError("QUEUE_LEDGER_CHANGED")
+        job.verify(records, row["manifest"], cancel)
         with self._write():
             latest = self._current(ticket, "RUNNING")
             if (latest["manifest"] != row["manifest"] or latest["checksum"] != row["checksum"]
                     or latest["snapshot"] != row["snapshot"] or cancel.is_cancelled()):
                 raise ValueError("QUEUE_STALE_ATTEMPT")
             job.folder.check()
-            if self._ledger(job, ids) != ledger:
+            # Same connection, no intervening local writes. Reconcile a
+            # concurrent writer only if SQLite saw another commit in the gap.
+            if (self.db.execute("PRAGMA data_version").fetchone()[0] != version
+                    and self._ledger(job, ids) != ledger):
                 raise ValueError("QUEUE_LEDGER_CHANGED")
             SessionCatalog._insert_run(self.db, prepared)
             result = result_snapshot(prepared.entry, job.settings, elapsed_s=elapsed_s,
@@ -375,7 +398,7 @@ class FolderQueue:
         if state != "WITHDRAWN":
             spec = json.loads(row["snapshot"])
             policy = spec["settings"]["decision_policy"]
-            detail = encode(dict(folder=Path(spec["root"]["path"]).name,
+            detail = encode(dict(json.loads(row["detail"] or "{}"), folder=Path(spec["root"]["path"]).name,
                                  gu=policy["name"], version=policy["version"]))
         rid = entry.run_id if entry else None
         changed = self.db.execute("""UPDATE folder_jobs_v1 SET state=?,reason=?,finished=?,run_id=?,

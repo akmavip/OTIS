@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from ..domain.settings import CullingSettings, serialize_settings, validate_settings
+from ..sources.fingerprints import _safe_stat
 from ..sources.verification import FAST, saved_roots
 from .reclassification_evidence import SourceFamilyScope, source_stat_matches_saved
 from .folder_scope import Folder
@@ -59,7 +60,7 @@ class Snapshot:
                 or encode(serialize_settings(settings)) != encode(spec["settings"])
                 or spec["evidence"] != ("sha256" if settings.verify_images else FAST)):
             raise ValueError("QUEUE_INVALID_SETTINGS")
-        root = self.folder()
+        root = self._folder(spec)
         root.check()
         return JobInputs(root, settings, spec["auto"], spec["max_resources"])
 
@@ -67,6 +68,10 @@ class Snapshot:
         spec = json.loads(self.payload)
         if digest(spec) != self.checksum:
             raise ValueError("QUEUE_CORRUPT_SNAPSHOT")
+        return self._folder(spec)
+
+    @staticmethod
+    def _folder(spec):
         root = spec["root"]
         folder = Folder(root["path"], tuple(map(tuple, root["lineage"])))
         if encode(asdict(folder)) != encode(root) or not folder.lineage:
@@ -92,6 +97,7 @@ class JobInputs:
             raise ValueError("QUEUE_NO_READABLE_PHOTOS")
         expected = () if self.settings.verify_images else tuple(str(p) if p else None for p in self.roots)
         ids, names, families = set(), set(), []
+        root = Path(self.folder.path)
         for row in records:
             asset = row.asset
             paths = [str(asset.path), *sorted(map(str, asset.companions))]
@@ -100,11 +106,29 @@ class JobInputs:
                     or row.workflow_version not in (None, 3) or asset.preview_roots
                     or tuple(asset.fast_roots) != expected or saved_roots(fingerprints) != expected
                     or set(paths) != fingerprints.keys() or len(set(paths)) != len(paths)
-                    or names.intersection(paths) or not source_stat_matches_saved(row)):
+                    or names.intersection(paths) or asset.root != root
+                    or any(not Path(p).is_relative_to(root) or ".." in Path(p).parts for p in paths)):
                 raise ValueError("QUEUE_INVALID_FAMILY")
+            identities = []
+            if expected:
+                # Fast fingerprints already bind volume, file and root IDs.
+                if not source_stat_matches_saved(row):
+                    raise ValueError("QUEUE_SOURCE_CHANGED")
+            else:
+                # Keep the stream's SHA schedule, but fence a replacement
+                # retaining both size and timestamp across queue attempts.
+                for path in paths:
+                    fp = fingerprints[path]
+                    info = _safe_stat(Path(path))
+                    sha = fp.get("sha256")
+                    if (not info.st_dev or not info.st_ino or not isinstance(sha, str)
+                            or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha)
+                            or (info.st_size, info.st_mtime_ns) != (fp.get("size_bytes"), fp.get("mtime_ns"))):
+                        raise ValueError("QUEUE_SOURCE_CHANGED")
+                    identities.append((info.st_dev, info.st_ino))
             ids.add(asset.asset_id)
             names.update(paths)
-            families.append((asset.asset_id, asset.pair_conflict, paths, fingerprints))
+            families.append((asset.asset_id, asset.pair_conflict, paths, fingerprints, identities))
         return digest(families)
 
     def verify(self, records, manifest, cancel):
