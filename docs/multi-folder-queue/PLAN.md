@@ -1,39 +1,43 @@
-# Lọc nhiều thư mục · 28/12/2026 · Phase 0
+# Lọc nhiều thư mục · 28/12/2026 · Phase 0B · WAIT_MUSE_QC
 
 [Hợp đồng v1.1](../engineering-contract/00-START-HERE.md) · 01/02/03/06/07 · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · **NO_BUILD**
-[Bản đồ tác động](01-SOURCE-IMPACT-MAP.md) · [QA duy nhất](QA-MANIFEST.md) · [Checkpoint và bằng chứng G0](PROGRESS.md)
+[Kiểm kê 70 mục](00-OUTPUT-INVENTORY.md) · [Bản đồ tác động](01-SOURCE-IMPACT-MAP.md) · [QA duy nhất](QA-MANIFEST.md) · [Checkpoint và bằng chứng G0](PROGRESS.md)
 
 ## Tóm tắt cho chủ
 
 - Chọn nhiều thư mục một lần, bấm Lọc một lần. Mỗi bộ dùng Gu đã chốt khi thêm, có kết quả, lịch sử và thông báo riêng. Cuối hàng đợi có tổng kết.
-- Thẻ góc phải dưới cho xem tiến độ, rút bộ chờ, xác nhận hủy bộ chạy, thu gọn và tạm dừng toàn hàng.
+- Thẻ góc phải dưới cho xem tiến độ, rút bộ chờ, xác nhận hủy bộ chạy, thu gọn và xem lý do chờ khi nhường việc nặng.
 - Vẫn duyệt bộ khác. Bộ đang chờ hoặc chạy chỉ xem. Việc nặng anh yêu cầu được ưu tiên sau khi worker nền nhả tài nguyên.
 - Rủi ro lớn nhất là ghi nhầm phiên, bỏ sót khóa tay hoặc chạy lại bộ đã lưu sau sự cố. Mỗi lần ghi phải kiểm đúng bộ, đúng lượt, đúng nguồn.
-- Không đổi thuật toán, model, ngưỡng, SHA-256 nguồn, UI ngoài phạm vi duyệt, bộ cài hay dữ liệu cũ. Phase 0 chỉ có tài liệu, chờ GO của Muse.
-- Dự trù 9–14 giờ làm source và kiểm tra tập trung sau GO, có thể qua sáng. Chưa gồm gián đoạn quota, build hay nghiệm thu GUI và ảnh thật của anh.
+- Không đổi thuật toán, model, ngưỡng, SHA-256 nguồn, UI ngoài phạm vi duyệt, bộ cài hay dữ liệu cũ. Phase 0B chỉ có tài liệu, chờ Muse duyệt kiểm kê và cấp GO mới.
+- Ước tính ban đầu 9–14 giờ làm source và kiểm tra tập trung sau GO, cần ước lượng lại P2–P5 sau khi QC các đường ghi bổ sung. Chưa gồm gián đoạn quota, build hay nghiệm thu GUI và ảnh thật của anh.
 - Đề xuất chia từng mốc có thể dừng an toàn. Chỉ bật trọn tính năng khi đủ bảo vệ, không coi bản đang làm dở là bản nghiệm thu.
 
-## Câu hỏi cho chủ trước khi ngủ
+## Quyết định sau QC vòng 2 và Phase 0B
 
-1. Khi Lọc lại, Thử/Áp Gu hoặc Tạm dừng, anh có chấp nhận bộ nền nhường ở điểm an toàn rồi quét lại, có thể lùi tiến độ không? Mặc định nếu chưa trả lời là có. OTIS chỉ dùng lại dữ liệu đã xác minh, có thể tốn thêm thời gian để gom nhóm lại.
-2. Mở lại app sau khi đóng hoặc mất điện, anh muốn hỏi trước hay tự tiếp tục? Mặc định nếu chưa trả lời là hỏi Tiếp tục hoặc Hủy, nên hàng đợi sẽ chờ anh. Nếu phát hiện nguồn đổi từ lúc bắt đầu bộ đó, đánh lỗi riêng và yêu cầu thêm lại.
-3. Đêm nay anh có cần EXE để thử ngay sáng mai không? Mặc định nếu chưa trả lời là làm source và test theo từng giai đoạn sau GO, chưa build. Nếu cần EXE, Muse phải duyệt riêng cách dùng chung model và môi trường build vì worktree thiếu SFace và venv.
+Chỉ thị Phase 0B mới hơn thay lệnh bắt đầu P1. **Chưa GO code**. Giữ quyết định nhường an toàn rồi quét lại, cho phép lùi tiến độ có giải thích, mở lại hỏi Tiếp tục/Hủy, nguồn đổi báo lỗi và thêm lại, NO_BUILD. Bỏ Pause toàn hàng theo điều chỉnh rõ của Muse, giữ nút tạm dừng lượt đơn. Menu và hướng panel đã được chấp nhận về phạm vi. Metadata hủy và tổng kết không được tạo run. Chủ nghiệm thu toàn bộ GUI.
 
-Không có câu hỏi chặn để QC kế hoạch. **GO của Muse vẫn bắt buộc** trước G2. Câu 1 và 2 là mặc định đề xuất cần Muse xác nhận trong GO. Câu 3 chỉ ảnh hưởng G4.
+**Câu hỏi chặn theo mốc** · Không có câu hỏi bổ sung cho chủ trước khi đọc kiểm kê. Các mặc định sau là đề xuất để Muse chốt, không tự thực thi nếu chưa trả lời.
+
+1. Trước P1, chuẩn so có phải nút Phân tích trên nguồn mới, workflow 3, một root mỗi J không? Đề xuất có, giữ khóa tay hợp lệ. Phân tích mới, Lọc lại, Thử/Áp/Lưu và cặp hai root chỉ là đường đối chứng trực tiếp. Không tự thay đổi mode của luồng cũ. Cần GO mới cho P1 ngay cả khi không còn vướng nghiệp vụ.
+2. Trước P2/P3, có chấp nhận lỗi riêng nếu manifest thiếu do I/O cuối hoặc toàn bộ ảnh không đọc được, dù đường đơn có thể đi tới lưu khi nonempty? Đề xuất có theo yêu cầu lỗi, giữ ảnh lỗi lẻ tẻ và bộ hợp lệ có 0 Đạt. Không xác định được nguồn hoặc trạng thái ghi thì chặn thay vì đoán.
+3. Trước P2/P5, khi quên hoặc hết hạn có chấp nhận chỉ giữ dấu terminal tối thiểu và bỏ dữ liệu chi tiết hàng đợi không? Đề xuất có. Metadata hủy chỉ đọc nên theo cùng thời hạn 30 ngày, không tự mở rộng quyền xóa. Nếu chưa duyệt, chặn phần vòng đời này. Thông báo đã giao vẫn theo thao tác xóa riêng của chủ.
+
+UNKNOWN về chạy thật, log và bản cũ ghi cuối [kiểm kê](00-OUTPUT-INVENTORY.md). Chỉ GO từng mốc. Kết thúc P1 phải dừng chờ Muse.
 
 ## Phạm vi và quyền
 
-Mốc kiểm tra tại hai checkout cùng HEAD `46d01793ac2e039d3466e67e478a25e5b0481ea7`, sạch. Nhánh `feature/2026-12-28-multi-folder-queue` chưa có upstream. [Chi tiết môi trường, lệnh, quota, Muse](PROGRESS.md). D001 ngoại lệ theo chỉ định mới của chủ qua Muse chỉ dùng worktree dev T3 đã tạo, checkout chính chỉ đọc. 04 dùng tên master và đường dẫn chủ yêu cầu, giữ đủ bản đồ, manifest và một checkpoint. Không kế thừa quyền Qt/build từ kế hoạch trước. Một người làm lần lượt. Không thay config Cockpit, cài gói, sửa nguồn ảnh, tự chuyển ảnh, phát hành, ghi Drive, merge, push hoặc chi tiền. Chỉ commit tài liệu được phép trong Phase 0. Sau GO, commit từng mốc khi được duyệt. Push riêng phải đủ điều kiện tại checkpoint.
+G0B bắt đầu tại `14321948b2e60ded067e505e43c0f8aa583b268e` khớp private origin trên `feature/2026-12-28-multi-folder-queue`, chưa đặt upstream. Checkout chính vẫn `46d01793ac2e039d3466e67e478a25e5b0481ea7`. Cả hai sạch trước sửa tài liệu. [Chi tiết môi trường, lệnh, quota, Muse](PROGRESS.md). D001 ngoại lệ theo chỉ định mới của chủ qua Muse chỉ dùng worktree dev T3 đã tạo, checkout chính chỉ đọc. 04 dùng tên master và đường dẫn chủ yêu cầu, giữ đủ bản đồ, manifest và một checkpoint. Không kế thừa quyền Qt/build từ kế hoạch trước. Một người làm lần lượt. Không thay config Cockpit, cài gói, sửa nguồn ảnh, tự chuyển ảnh, phát hành, ghi Drive, merge hoặc chi tiền. Phase 0B được commit và push riêng năm tài liệu trong thư mục này lên đúng nhánh dev private. Các mốc sau cần GO riêng.
 
-Chỉ workflow 3. Mỗi mục là **một** thư mục vật lý. Dùng cùng cách nhận diện Chỉ RAW hay JPG + RAW và recursive như lượt đơn, cho kiểm tra mode từng mục trước khi thêm. Giữ lựa chọn RAW tường minh. Khi không xác định được, hiện mode cần chọn, không đoán. Không tự ghép hai thư mục JPG và RAW thành một việc. Luồng Hai thư mục cũ giữ nguyên và phải qua điều phối khi dùng trực tiếp. Mặc định so với **Phân tích thường trên nguồn vừa chọn**, gồm khôi phục lựa chọn hợp lệ. Lọc lại cập nhật phiên đang mở và Phân tích mới bỏ lựa chọn cũ là hai lệnh riêng hiện có. Không đổi ngầm sang một trong hai.
+Chỉ workflow 3. Mỗi mục là **một** thư mục vật lý. Giữ mode và recursive như lượt đơn. Đính chính Phase 0 theo E02, chưa thấy caller tự đổi mode trong src. Đề xuất chỉ dùng detect_source_kind làm gợi ý trên màn hình mới, cho kiểm tra mode từng mục trước khi thêm. Giữ lựa chọn RAW tường minh. Khi không xác định được, hiện mode cần chọn, không đoán. Không tự ghép hai thư mục JPG và RAW thành một việc. Luồng Hai thư mục cũ giữ nguyên và phải qua điều phối khi dùng trực tiếp. Mặc định so với **Phân tích thường trên nguồn vừa chọn**, gồm khôi phục lựa chọn hợp lệ. Lọc lại cập nhật phiên đang mở và Phân tích mới bỏ lựa chọn cũ là hai lệnh riêng hiện có. Không đổi ngầm sang một trong hai.
 
 ## Phản biện A–G và thiết kế cần duyệt
 
 ### A · Đồng ý tái dùng từng phiên, bác bỏ gọi vòng lặp trên cửa sổ
 
-`desktop/otis_actions.py:461` có nhánh cập nhật cùng run. `app.py:1606–1747` xóa model, đổi settings, active run, generation, nút và nối tín hiệu live. `_analysis_done:2002` đọc model đang xem và thay gallery. Tái dùng đường tính, tách phần phụ thuộc UI theo bản đồ. Controller nền giữ job, attempt, generation, trace, cancel token, progress và worker riêng. Không gán vào `_analysis_worker`, không đưa worker nền vào điều kiện idle toàn cục, có danh sách riêng khi đóng. Không đẩy photo/group/sample lớn qua Qt nền. Chỉ gộp cập nhật đếm, phase, lỗi và kết thúc, vẫn chuyển đúng tín hiệu cần cho pipeline.
+`desktop/otis_shell.py:376` nối nút Phân tích trực tiếp tới start_analysis. `desktop/otis_actions.py:206,461` nối Lọc lại tới nhánh có thể cập nhật cùng run. Không dùng hai điểm vào thay thế nhau. `app.py:1606–1747` xóa model, đổi settings, active run, generation, nút và nối tín hiệu live. `_analysis_done:2002` đọc model đang xem và thay gallery. Tái dùng đường tính, tách phần phụ thuộc UI theo bản đồ. Controller nền giữ job, attempt, generation, trace, cancel token, progress và worker riêng. Không gán vào `_analysis_worker`, không đưa worker nền vào điều kiện idle toàn cục, có danh sách riêng khi đóng. Không đẩy photo/group/sample lớn qua Qt nền. Chỉ gộp cập nhật đếm, phase, lỗi và kết thúc, vẫn chuyển đúng tín hiệu cần cho pipeline.
 
-Đóng băng bản sao sâu đã giải quyết đầy đủ roots, mode, Gu ID/tên/version/policy, workflow, studio, learn, recursive, performance và revision đo lúc thêm. Lưu payload có phiên bản, chữ ký và kiểm round-trip trước chấp nhận, không tra lại Gu sống khi chạy. Đóng băng **danh sách thư mục** khi thêm. Định danh root lúc nhận, tập ảnh và họ tệp theo lần quét đầy đủ đầu tiên khi bộ đến lượt. Ảnh thêm trước lượt thuộc bộ đó. Thay ổ, root hay mode không tương thích thì báo lỗi. Chưa quét đủ khi gián đoạn thì ghi rõ chưa có manifest hoàn chỉnh, so phần đã ghi, quét lại và yêu cầu xác nhận nếu không đủ căn cứ.
+Đóng băng bản sao sâu đã giải quyết đầy đủ roots, mode, Gu ID/tên/version/policy, workflow, studio, learn, recursive, performance và revision đo lúc thêm. Lưu payload có phiên bản, chữ ký và kiểm round-trip trước chấp nhận, không tra lại Gu sống khi chạy. Dùng danh sách trường D02–D05 trong kiểm kê, gồm chiến lược Boost ngoài Gu và chứng cứ app/model. Đóng băng **danh sách thư mục** khi thêm. Định danh root lúc nhận, tập ảnh và họ tệp theo lần quét đầy đủ đầu tiên khi bộ đến lượt. Ảnh thêm trước lượt thuộc bộ đó. Thay ổ, root hay mode không tương thích thì báo lỗi. Chưa quét đủ khi gián đoạn thì ghi rõ chưa có manifest hoàn chỉnh, so phần đã ghi, quét lại và yêu cầu xác nhận nếu không đủ căn cứ.
 
 `AnalysisWorker._run_analysis` → `workflows/stream_analysis.analyze_stream` → `engine.analyze_asset/finalize_groups` → `DuplicateService.apply_groups`. Chỉ đưa records của một bộ vào từng lần gọi. Hậu xử lý chung theo đúng thứ tự hiện tại, khôi phục override theo nguồn đã chứng thực, revision, stage_review_plans, resolve_manual_choices, reconcile_delivery, record_run. Giữ thumbnail và chỉnh tay live riêng ở lượt đơn. Không chia sẻ scene, quota, hard-fit, bàn, grouping, quyết định hay PreviewBudget giữa bộ. Không tự chọn phiên mới khi xong.
 
@@ -51,7 +55,7 @@ Sau khi hết việc trực tiếp và yên 2 giây, thử lại cùng job với
 
 ### C · Đồng ý khóa tập trung, WAL chưa đủ
 
-- Giữ chỗ từ khi thêm đến terminal, gồm paused/yielded/interrupted. So cả hai root, phạm vi đọc/ghi, cha/con theo thành phần, case Windows, đường tuyệt đối cuối và identity volume/file, alias 8.3, UNC/ổ ánh xạ. Bác reparse/symlink/junction không an toàn. Không xác minh được alias thì chặn thao tác xung đột. Cảnh báo và bỏ qua trùng/lồng trong lô, với hàng hiện hữu và công việc đang dùng, kể cả khác Gu. Cho thêm mới sau terminal, tạo run mới.
+- Giữ chỗ từ khi thêm đến terminal, gồm yielded/interrupted/cancel_requested. So cả hai root, phạm vi đọc/ghi, cha/con theo thành phần, case Windows, đường tuyệt đối cuối và identity volume/file, alias 8.3, UNC/ổ ánh xạ. Bác reparse/symlink/junction không an toàn. Không xác minh được alias thì chặn thao tác xung đột. Cảnh báo và bỏ qua trùng/lồng trong lô, với hàng hiện hữu và công việc đang dùng, kể cả khác Gu. Cho thêm mới sau terminal, tạo run mới.
 - Một cổng áp dụng ở lệnh và trước ghi, không chỉ disable nút. Kiểm root được chọn riêng với root phiên đang xem. Khi mở bộ bị giữ chỉ đọc preview hoặc lịch sử đã lưu, không mở kết quả dở. Khóa Giữ/Bỏ, chọn đại diện, ghép, undo/redo, áp Gu, lọc lại, relink/forget, đích COPY nằm trong nguồn, recovery và đường tắt có thể sửa. Giữ chức năng độc lập ở bộ khác. Nếu dialog cũ mở từ trước thì kiểm lại trước commit.
 - Một chủ hàng đợi cho mỗi catalog bằng khóa OS theo đường canonical, không cướp quyền theo timeout. Bản có hỗ trợ hàng đợi thứ hai không được ghi chồng. Bản OTIS cũ và ứng dụng ngoài không biết khóa này. Không dùng chung catalog đang mở bởi bản cũ trong QA, kiểm lại bằng chứng nguồn, root và ledger. Không hứa khóa tuyệt đối chương trình khác.
 - Bảo toàn `AnalysisCheckpointStore` với khóa roots/settings/provider/model và measurement signature. Đổi key có thể xóa checkpoint cũ cùng root, nên cấm hai lượt chồng. Giữ namespace thường và fresh theo đúng lệnh, không dùng token fresh để giả lập cache thường. `resume_cached` thay đường pool. Chỉ bật nếu chứng minh tương đương, mặc định quét lại đường thường. Không công bố raw observation tạm chưa qua postflight. Không dùng quyết định cũ hoặc suy ra cache đầy đủ sau crash.
@@ -59,24 +63,31 @@ Sau khi hết việc trực tiếp và yên 2 giây, thử lại cùng job với
 
 ### D · Đồng ý lưu bền, phân biệt dứt khoát các kết thúc
 
-Thêm bảng phụ có phiên bản ngay trong `sessions-v3.db`. Batch giữ thứ tự, pause và tổng kết. Job giữ ID, batch/thứ tự, root identity, snapshot, mốc manifest, trạng thái, attempt, lý do dừng, phase, counts, thời gian, lỗi rút gọn, run_id duy nhất nếu xong và cờ ẩn. Outbox khóa duy nhất theo job + loại hoặc batch + tổng kết. Không lưu thêm ảnh, vector hay kết quả song song. Không sửa bảng, row hay định dạng phiên cũ. Không dùng cascade xóa trạng thái đã xong khi người dùng quên run.
+Thêm bảng phụ có phiên bản ngay trong `sessions-v3.db`. Batch giữ thứ tự, cờ đã bấm Lọc và tổng kết. Job giữ ID, batch/thứ tự, root identity, snapshot, mốc manifest, trạng thái, attempt, lý do dừng, phase, counts, thời gian, lỗi rút gọn, run_id duy nhất nếu xong và cờ ẩn. Outbox khóa duy nhất theo (job, terminal) hoặc (batch, tổng kết), không theo attempt. Không lưu thêm ảnh, vector hay kết quả song song. Không sửa bảng, row hay định dạng phiên cũ. Không dùng cascade xóa trạng thái đã xong khi người dùng quên run.
 
 | Sự kiện | Quy tắc bền vững |
 |---|---|
 | Thêm, bấm Lọc | Lưu danh sách có thứ tự trước khi báo nhận. Chỉ dispatch sau Start. Một claim có điều kiện trên trạng thái, attempt và chủ hợp lệ. |
 | X khi chờ | Rút khỏi đợt, nhả khóa, không tạo run hay lịch sử hủy. X khi đang nhường bộ đã chạy vẫn hỏi hủy. |
-| X đang chạy | Hỏi tên bộ, ghi yêu cầu hủy nếu còn quyền trước ghi cuối, báo Đang hủy. Thu hồi xong mới ghi Đã hủy một lần, lịch sử metadata có tên, Gu, mốc, số đã xử lý và lý do. Không có snapshot, mở kết quả hay COPY. Sau đó chạy bộ sau nếu không pause. |
-| Pause, nhường, đóng | Pause lưu cờ toàn hàng, không tự tiếp khi foreground kết thúc. Nhường tự tiếp, đóng lưu interrupted. Không biến ba trạng thái thành hủy. Cancel khi pause phải đánh thức worker. Không nhận thêm việc khi đóng. |
+| X đang chạy | Hỏi tên bộ, ghi yêu cầu hủy nếu còn quyền trước ghi cuối, báo Đang hủy. Thu hồi xong mới ghi Đã hủy một lần, lịch sử metadata có tên, Gu, mốc, số đã xử lý và lý do. Không có snapshot, mở kết quả hay COPY. Sau đó chạy bộ sau khi đã nhả quyền. |
+| Nhường, đóng | Nhường hiển thị lý do, tự tiếp khi an toàn. Đóng lưu interrupted và ngừng nhận việc. Cả hai giữ J, không tạo hủy. |
 | Hoàn tất | Kết quả tạm tách khỏi UI. Chuẩn bị snapshot ngoài transaction. Một giao dịch ngắn kiểm job/attempt, cancel, root và phiên bản lựa chọn, ghi catalog + toàn bộ photo + DONE/run_id + outbox. Nếu hủy thắng thì không ghi run. Khi đã chiếm quyền ghi cuối, hiện Đang lưu, khóa hủy. Commit thắng thì X chỉ ẩn. Rollback nếu lỗi, tra lại job trước mọi retry khi mất ack. |
 | Lỗi | Rỗng, mất ổ, quét thiếu do I/O, không ảnh nào đọc được thì lỗi riêng, không lưu run thành công, tiếp bộ sau. Ảnh lỗi riêng lẻ trong tập đủ manifest giữ chẩn đoán và quy tắc lượt đơn. Disk full/catalog lỗi chung thì dừng phát việc và báo, không giả lưu hay bỏ bộ. |
 | Mở lại | Hỏi tiếp/hủy cho phần chưa xong. Terminal không chạy lại kể cả mất thông báo hoặc run đã bị quên. Running không có commit chuyển interrupted sau khi lấy khóa. Tôn trọng yêu cầu hủy đã lưu. Bất nhất run và job thì cách ly kiểm tra. Replay outbox chưa giao, insert thông báo và đánh dấu cùng transaction, không hồi sinh thông báo đã xóa. |
+
+**Ràng buộc bổ sung từ kiểm kê** · Áp dụng bảng điểm ngắt và E01–C07. Đề xuất chuyển WAITING → RUNNING → SAVING → DONE, nhánh YIELDED → RUNNING có attempt mới, INTERRUPTED chờ quyết định, CANCEL_REQUESTED → CANCELLED, FAILED riêng, WITHDRAWN chỉ khi chưa chạy. SAVING hiển thị không tự quyết thắng thua, kiểm điều kiện cuối trong DB. Tách ý định hủy bền khỏi việc worker đã dừng. Chỉ một chủ catalog ghi. Không ghép lệnh tạo session với thao tác học, log, cache, COPY hay alert thành lời hứa giao dịch chung.
+
+- Phân biệt cặp root có vai trò dùng cho P với tập đường dẫn vật lý dùng giữ chỗ. Kiểm cả nguồn và đích dialog đã mở, kể cả sửa vai trò cảnh qua subject_controls, dọn cache thủ công, báo cáo và xuất retouch. Đối chiếu revision và family sau khi chờ cấp quyền, ngay trước ghi. Không thêm cache quyết định.
+- Lưu run_id dạng liên kết logic, không FK tới session_catalog. storage/maintenance._expire_history kiểm danh sách FK, chuyển chứng cứ học sang LEARNING_ONLY khi đủ điều kiện. Giữ tương thích mở DB cũ và dọn sau đóng, không sửa chính sách xóa cũ. DONE mất R do quên hoặc hết hạn vẫn không dispatch. Bất nhất khác chưa có bằng chứng thì cách ly. Không thêm bản sao dữ liệu ảnh để phục dựng.
+- Chụp D10 trong outbox ngay lúc lưu, không đọc lại R khi giao. Một R thật có 362 → 250 → 365 Đạt trên 576 ảnh. Click mở phiên hiện tại, notice giữ số của từng lần. Giữ kind analysis COMMITTED cho bộ xong, error/cancel và summary không có kết quả giả. Không gọi đồng thời notify và insert_notification. Thời lượng đề xuất cộng các đoạn xử lý của J, loại thời gian chờ, thiếu mốc thì bỏ trường. Refresh latest tường minh, không kích hoạt lại phiên, không giành focus. Giữ cảnh báo scan theo J vì mở history xóa _scan_diagnostics.
+- Lỗi SQLite chung giữ hàng, kiểm lại sau giải phóng writer. Lỗi model riêng đi tiếp nếu teardown và preflight bộ sau an toàn. Nếu thiếu model chung thì chặn dispatch cho tới khi có bằng chứng an toàn, không tự đổi model. Dọn cache và đọc log khi queue hoạt động cần kiểm quyền tách khỏi điều kiện idle của gallery.
 
 ### E · Đồng ý hướng UI, các thay đổi cũ chờ QC riêng
 
 1. Thêm “Lọc nhiều thư mục…” vào nhóm phân tích trong menu hiện hữu. Hộp chọn nhiều bằng cây thư mục, Ctrl/Shift, thêm từ vị trí khác, xem danh sách và mode, một nút Lọc. Không đổi nút Lọc lại hoặc luồng một thư mục.
 2. Panel trong layout góc dưới phải, có phần trống dành riêng khi mở, giới hạn chiều cao, cuộn, thu gọn và trở về layout cũ khi trống. Tên, Gu, trạng thái, phase, đã xử lý/tổng, %, ETA chỉ khi đủ dữ kiện, chưa biết tổng thì không bịa. Chưa hiện 100% trước COMMIT. Giải thích khi quét lại. Tab, Enter, nhãn truy cập và tooltip X “Rút khỏi hàng đợi”, “Hủy lọc…” hoặc “Đóng thẻ”. Không giành focus. Toast hiện cũng ở dưới phải, cần tránh panel khi mở.
 3. Thêm chỉ báo chỉ xem và lý do chờ quyền nặng. Lịch sử thêm hàng hủy chỉ đọc riêng, không lọt vào latest, số đếm, relink hay thao tác của run. Thẻ xong và thông báo mở theo run_id, kể cả khi trùng tên. Nếu bận giữ yêu cầu mở rõ ràng, không tự đổi phiên sau khi chủ đã chuyển ý. Báo lỗi riêng, tổng kết đếm xong/lỗi/hủy/rút kể cả thẻ ẩn, không có run tổng.
-4. Chốt đóng/mở lại và hành vi ưu tiên ở B–D là thay đổi flow cũ cần Muse duyệt. Không sửa wording/layout khác. Chưa thấy bản mô phỏng trong checkout mới, dùng mô tả đã duyệt, không cam kết pixel.
+4. Đã chốt hỏi khi mở lại và ưu tiên việc trực tiếp. Chi tiết thay đổi flow cũ và các điểm khóa bổ sung cần Muse duyệt trước code. Không sửa wording/layout khác. Chưa thấy bản mô phỏng trong checkout mới, dùng mô tả đã duyệt, không cam kết pixel.
 
 ### F · Đồng ý diff 0 và tách bằng chứng
 
@@ -89,7 +100,7 @@ Thêm bảng phụ có phiên bản ngay trong `sessions-v3.db`. Batch giữ th�
 | P1 Chuẩn và tách lượt đơn | 1,5–2 h | M1–M2, Q1 trước/sau. Không đổi hành vi lượt đơn. |
 | P2 Trạng thái, giao dịch, khóa | 2–3 h | M3–M4, Q2–Q3. Không có half-run, guard và phục hồi hoạt động trên DB tạm. |
 | P3 Worker tuần tự độc lập | 1,5–2 h | M1–M5, Q4. Chạy nối tiếp, lỗi/hủy không tác động foreground, chưa bật UI. |
-| P4 Ưu tiên, pause, đóng/mở | 2–3,5 h | M5–M7, Q5. Chỉ trao quyền sau teardown, thử crash tại các biên. |
+| P4 Ưu tiên, nhường, đóng/mở | 2–3,5 h | M5–M7, Q5. Chỉ trao quyền sau teardown, thử crash tại các biên. |
 | P5 Panel, lịch sử, thông báo | 1,5–2,5 h | M6–M8, Q6 và wiring tĩnh. Bật entry cuối khi đủ bảo vệ. |
 | P6 Tự rà có giới hạn | 0,5–1 h | G3 theo manifest, checkpoint, ghi lỗ hổng và điều kiện G4/G5. |
 
