@@ -163,3 +163,17 @@
 - HEAD trước bàn giao `83c37df` trùng upstream `overnight/2026-12-27-quality-perf`, cây sạch. [J1R](JPG-1689.md) đủ 1.689 JPG, 506 Đạt, 150 Dự phòng, 80 Duyệt (4,74%), 953 Bỏ. Đạt + Dự phòng 38,84%. Bấm đến kết quả 1.489,843 giây.
 - Hoãn mọi mô phỏng cap tiếp theo và thay đổi mặc định đến khi chủ xem J1R. Muse nhận phần đọc và tìm nguyên nhân. Rủi ro còn mở gồm 102 đại diện JPG ở Dự phòng, tiến độ 99% kéo dài, PO 576 RAW còn 68 Duyệt (11,81%) và 17/26 bàn có Đạt. Hai album khác nhau. GUI_PENDING_OWNER.
 - Dừng phiên này. Mỗi phase sau dùng thread mới, một Codex duy nhất trên checkout hiện tại nhận plan của Muse, sửa mã, kiểm thử và commit. Giữ gpt-6.3-astra / high / full-access.
+
+### Bổ sung bàn giao — chủ báo lọc lại chậm trước bản overnight
+
+Chủ đọc từ thông báo GUI, chưa đối chiếu trace. Các ô chưa rõ giữ nguyên để Muse xác minh.
+
+| Bộ ảnh | Phiên bản | Thời điểm | Gu | Lọc lại | Đạt | Duyệt |
+|---|---|---|---|---:|---:|---:|
+| 576 ARW | v9 | 02:22 ngày 27/12/2026 | TEST1 · Ít duyệt | 15 phút 15 giây | 365 | 13 |
+| 576 ARW | v6 | 26/12/2026 | Chưa rõ | 2 phút 10 giây | 250 | Chưa rõ |
+| 1.689 JPG | v8 | Chưa rõ | Chưa rõ | 9 phút 02 giây | 564 | 3 |
+
+- Nghi hồi quy ở đường lọc lại hoặc xem trước số lượng (refilter/quantity preview) trong v9/update. Chưa xác nhận nguyên nhân hoặc tính tương đương của phiên, cache và Gu giữa các lần đo. Không quy kết cho mã overnight.
+- Muse đọc log và chẩn đoán trước. Phase sau đo riêng từng bộ 576 và 1.689 trong môi trường cách ly. Ghi mốc fresh, rồi lọc lại trên chính phiên và cache vừa tạo, giữ nguyên Gu và cấu hình cho từng cặp. Tách thời gian từng khâu, kể cả xem trước số lượng nếu có, ghi tổng từ bấm đến hiện kết quả và đối chiếu quyết định với fresh. Không dùng DB hay cache thật của chủ.
+- Codex chỉ nhận lập kế hoạch và sửa mã khi Muse xác định nguyên nhân. Lượt này chỉ cập nhật bàn giao, chưa chạy phép đo mới.
