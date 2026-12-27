@@ -7,6 +7,7 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
+from time import perf_counter
 
 from ..core import CullingSettings
 from ..models.pilot_assets import blink_signature as verified_blink_signature
@@ -145,18 +146,15 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
     return True, png
 
 
-def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None):
+def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None, refilter=False):
     """Verify whole families in parallel, returning them in the saved order."""
-    def check_cancel():
-        if should_cancel is not None and should_cancel():
-            raise FingerprintCancelled()
-
     if (source_proof is not None or len(records) < 2
             or not all(record.asset.media_type == "RAW" for record in records)):
         if hash_metrics is not None:
             hash_metrics["hash_workers"] = 0 if source_proof is not None or not records else 1
         for record in records:
-            check_cancel()
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled()
             valid = (source_proof.covers(record) if source_proof is not None
                      else source_matches_saved(record, should_cancel=should_cancel))
             yield record, valid
@@ -164,15 +162,53 @@ def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None
 
     # Keep small selections at two outstanding reads. For longer RAW runs,
     # queue at most one additional family per reader to absorb uneven I/O.
+    remaining = iter(records)
     workers = window = 2
     if len(records) >= 8:
         from ..performance.perf_planner import io_workers_for
         from .adaptive_prefetch import hardware_budget
         hardware = hardware_budget()
-        workers = min(4, io_workers_for(hardware.physical_cores if hardware else None))
+        cores = hardware.physical_cores if hardware else None
+        workers = min(4, io_workers_for(cores))
+        # Observe disjoint prefixes of the required reads. Never repeat a hash
+        # to time it, or use throughput to decide whether a source is valid.
+        if refilter and len(records) >= 128 and (cores or 0) >= 12:
+            base = yield from _sample_rate(remaining, workers, should_cancel)
+            if hash_metrics is not None:
+                hash_metrics["hash_base_mib_s"] = round(base, 2)
+            # Avoid extra seeks on slow media. Keep eight readers only for
+            # a material gain over the normal four-reader budget.
+            if base >= 512:
+                probe = yield from _sample_rate(remaining, 8, should_cancel)
+                if hash_metrics is not None:
+                    hash_metrics.update(hash_probe_workers=8, hash_probe_mib_s=round(probe, 2))
+                if probe >= base * 1.10:
+                    workers = 8
         window = 2 * workers
     if hash_metrics is not None:
         hash_metrics["hash_workers"] = workers
+    yield from _verify_batch(remaining, workers, window, should_cancel)
+
+
+def _sample_rate(remaining, workers, should_cancel):
+    """Yield the next 24 verified families and return their aggregate MiB/s."""
+    started = perf_counter()
+    size = 0
+    complete = True
+    for record, valid in _verify_batch(islice(remaining, 24), workers, 2 * workers, should_cancel):
+        if valid:
+            size += sum(fp["size_bytes"] for fp in record.source_fingerprints.values())
+        else:
+            complete = False
+        yield record, valid
+    elapsed = perf_counter() - started
+    return size / (1024 * 1024) / elapsed if complete and elapsed > 0 else 0
+
+
+def _verify_batch(remaining, workers, window, should_cancel):
+    def check_cancel():
+        if should_cancel is not None and should_cancel():
+            raise FingerprintCancelled()
 
     pending = deque()
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="raw-verify") as pool:
@@ -183,7 +219,6 @@ def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None
                               should_cancel=should_cancel)
             pending.append((record, job))
 
-        remaining = iter(records)
         try:
             for record in islice(remaining, window):
                 submit(record)
@@ -202,7 +237,7 @@ def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None
 
 def build_reclassification_contexts(
     records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
-    source_proof=None, hash_metrics=None,
+    source_proof=None, hash_metrics=None, refilter=False,
 ) -> dict[str, EvidenceContext]:
     """Hash complete source families and verify manifests without decoding images.
 
@@ -240,7 +275,7 @@ def build_reclassification_contexts(
         parser_digest = model_fingerprint()
     contexts = {}
     for record, source_valid in _verified_sources(records, source_proof, should_cancel,
-                                                  hash_metrics=hash_metrics):
+                                                  hash_metrics=hash_metrics, refilter=refilter):
         mask = body_mask(record)
         mask_matches = (mask is None or (isinstance(mask, dict) and parser_digest is not None
                                          and type(mask.get("version")) is int

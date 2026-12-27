@@ -137,3 +137,64 @@ def test_proof_and_mixed_sources_stay_on_caller(tmp_path, monkeypatch):
     rows[0].asset = replace(rows[0].asset, media_type="JPG")
     result = evidence.build_reclassification_contexts(rows, face_path=None)
     assert calls == list(result)
+
+
+@pytest.mark.parametrize("cores,refilter,durations,expected", [
+    (14, True, [1e-7, 1e-7], [4, 8, 8]),
+    # 756 then 1332 bytes, about 7% faster per byte: below the 10% cut.
+    (14, True, [1e-7, 1.65e-7], [4, 8, 4]),
+    (14, True, [1.0], [4, 4]),
+    (8, True, [], [4]),
+    (14, False, [], [4]),
+])
+def test_adaptive_raw_checks_every_member_once(tmp_path, monkeypatch, cores, refilter, durations, expected):
+    rows = album(tmp_path, 129)
+    hardware(monkeypatch, cores)
+    baseline = evidence.build_reclassification_contexts(rows, face_path=None)
+    batches = []
+    pool = evidence.ThreadPoolExecutor
+    def track_pool(*, max_workers, **kwargs):
+        batches.append(max_workers)
+        return pool(max_workers=max_workers, **kwargs)
+
+    monkeypatch.setattr(evidence, "ThreadPoolExecutor", track_pool)
+    ticks = iter(t for duration in durations for t in (0, duration))
+    monkeypatch.setattr(evidence, "perf_counter", lambda: next(ticks), raising=False)
+    metrics = {}
+    with perf_run() as counters:
+        result = evidence.build_reclassification_contexts(
+            rows, face_path=None, hash_metrics=metrics, refilter=refilter)
+    assert batches == expected and metrics["hash_workers"] == expected[-1]
+    assert list(result.items()) == list(baseline.items())
+    size = sum(fp["size_bytes"] for row in rows for fp in row.source_fingerprints.values())
+    assert counters.snapshot() == {"hash_calls|purpose=verify": 258, "logical_bytes|purpose=verify": size}
+    settings = CullingSettings(duplicate_sensitivity=0)
+    def decisions(contexts):
+        return decision_snapshot(CachedReclassifier().reclassify(rows, settings, contexts=contexts), settings)
+    assert decisions(result) == decisions(baseline)
+
+
+def test_adaptive_rejects_stale_and_honors_cancel(tmp_path, monkeypatch):
+    rows = album(tmp_path, 128)
+    hardware(monkeypatch, 14)
+    for i in (24, 47, 48, 127):
+        path = rows[i].asset.companions[0] if i % 2 else rows[i].asset.path
+        st = path.stat()
+        path.write_bytes(b"x" * st.st_size)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    ticks = iter([0, 1e-7, 0, 1e-8] * 2)
+    monkeypatch.setattr(evidence, "perf_counter", lambda: next(ticks), raising=False)
+    metrics = {}
+    result = evidence.build_reclassification_contexts(rows, face_path=None, hash_metrics=metrics, refilter=True)
+    assert metrics["hash_workers"] == 4 and metrics["hash_probe_workers"] == 8
+    assert [i for i, ctx in enumerate(result.values()) if not ctx.source_valid] == [24, 47, 48, 127]
+    cancel = Event()
+    original = evidence.source_matches_saved
+    def verify(row, **kwargs):
+        if row is rows[24]:
+            cancel.set()
+        return original(row, **kwargs)
+    monkeypatch.setattr(evidence, "source_matches_saved", verify)
+    with pytest.raises(fingerprints.FingerprintCancelled):
+        evidence.build_reclassification_contexts(rows, face_path=None, refilter=True,
+                                                 should_cancel=cancel.is_set)

@@ -69,3 +69,7 @@ Chủ yêu cầu sửa, build DEV_CANDIDATE và test GUI lại trên bộ 576 RA
 ### Tối ưu xác minh nguồn sau G5 SFace
 
 Yêu cầu mới của chủ máy chỉ thay lịch đọc SHA-256 khi Lọc lại. Giữ SHA-256 đầy đủ từng tệp trong từng lượt và giữ kiểm tra danh tính, tệp đi kèm, mô hình, thứ tự, hủy và giao dịch. Mốc 809e79a. Chủ duyệt commit cục bộ, DEV_CANDIDATE và GUI 576 RAW trong phiên riêng. Bản đồ và manifest bổ sung dưới mã T2H.
+
+### T2I · Điều chỉnh số luồng kiểm nguồn theo lượt đọc thực
+
+PLAN_CONTRACT_ACK=v1.1 · D001–D016 · DEV_CANDIDATE. Chủ yêu cầu tối ưu tiếp và giữ kết quả, duyệt commit cục bộ, build và GUI 576 RAW biệt lập. Mốc a297608 trên overnight/2026-12-27-quality-perf, upstream f3f1f17, chỉ 7 dòng checkpoint G4–G5 chưa commit. G0–G6 và T2H vẫn áp dụng với ngoại lệ lịch đọc T2I cho Lọc lại RAW lớn. Dùng hai phần đầu của chính lượt xác minh để đo khả năng đọc. Chỉ tăng mức song song khi có bằng chứng, giữ nguyên SHA-256 đầy đủ và mọi phép kiểm sau đó. Không thay thuật toán phân tích, cache, Gu, model hay dữ liệu thật. Không push hoặc bàn giao.

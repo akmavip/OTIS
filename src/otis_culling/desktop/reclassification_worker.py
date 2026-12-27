@@ -171,6 +171,8 @@ class ReclassificationWorker(QThread):
                 else:
                     face_path, blink_path = self._model_paths
                 hash_options = {"hash_metrics": metrics} if metrics is not None else {}
+                if self.refilter:
+                    hash_options["refilter"] = True
                 self.contexts = build_reclassification_contexts(
                     self._records, face_path=face_path, blink_path=blink_path,
                     should_cancel=self.is_cancelled, **hash_options,
