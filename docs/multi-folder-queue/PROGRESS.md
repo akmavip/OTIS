@@ -696,3 +696,18 @@ Notices / history / logs da duoc kiem tra trong Q-OFF queueQA evidence:
 GUI evidence isolated da co `offRaw/off.png` cho toggle `Xac thuc anh` nam duoi `Boost toc do loc anh`, cung `done.png` va `running-0.png` cho queue panel. Vi tri panel bottom-right, muc multi-select entry, va so sanh single-folder UI unchanged chua duoc kiem tra. Cac muc nay ghi `NOT_TESTED`, khong suy dien tu screenshot crop.
 
 COPY gate: PASS. Notices/history/logs: PASS theo queueQA. GUI owner acceptance: PENDING / NOT_TESTED cho cac muc layout neu tren.
+
+
+### P9 - Final provenance supplement before Muse QC - 2026-12-28 13:39 +07
+
+Da doi chieu provenance candidate / product / queue evidence:
+
+- Candidate build source commit: `c876d3f`, EXE SHA `[private-digest]`, build-report SHA `edc5439fc3d02607eb1132dc7297a49cd5c897533cfc38514b300408c8eb1a9c`. Gu/copy helpers assert dung dung EXE SHA nay.
+- Dev branch HEAD hien tai `81d8525`; `git diff --stat c876d3f..HEAD` chi co `docs/multi-folder-queue/PROGRESS.md`, khong co product code.
+- Gu full-matrix evidence cu cung candidate/exe va cung OFF run, hash `guMatrix/evidence.jsonl=419ca705f488b1073232d2f821ee9d161ee56a48920a9dabed8a2b4ab31bc01c`.
+- Gu matrix count/percent/cap trong evidence cu co reuse hit lan luot `4.750 s / 4.797 s / 8.093 s`, independent path `full`, diff tung truong hop `0`. Quality retry bounded co evidence rieng hash `guQuality/evidence.jsonl=[private-digest]`; quality sample da co V10 preview, reuse/independent diff `0`.
+- Source-content SHA instrumentation Q-OFF: metrics cua run ghi `source_sha_ms=0`, `hash_files=0`, `hash_bytes=0`; trace co 1,152 event ASSET_SOURCE_HASH nhung fast-v1 metadata khong co truong `sha256`. Day la accepted OFF design limit cua owner.
+- QueueOn events hash `[private-digest]` (bo khoang trong hash nay khi doi chieu file: `[private-digest]`), co 2 COMMITTED notices cho run `[private-id]` va `[private-id]`, 1 SUMMARY, summary dung ca 2 run_id, exit `rc=0 failed=false closed=true`.
+- Q-OFF events hash `[private-digest]`, co 1 COMMITTED notice cho run `[private-id]`, 1 SUMMARY, summary dung run_id, exit `rc=0 failed=false closed=true`.
+
+K?t lu?n provenance: candidate va product code da duoc khoa dung, queue notices/history/logs co doi chieu ca queueOn va Q-OFF. Gu quality van la bounded spot-check theo yeu cau ?+ 1 quality spot-check?, khong tuyen bo full-album quality. GUI layout/multi-select/single-folder van giu NOT_TESTED va cho owner.
