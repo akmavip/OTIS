@@ -572,3 +572,10 @@ ask_muse đã gọi đúng một lần ở mốc QC này. Verdict đồng ý d�
 **Trạng thái gate:** CODE_COMPLETE · TARGETED_CHECKS_NOT_TESTED (chỉ checkpoint) · BUILD_PASS (receipt G4 cũ còn hợp lệ, không rebuild) · GUI_PENDING_OWNER · REAL_RUN_EFFECTIVENESS_NOT_VERIFIED · PERFORMANCE_NOT_VERIFIED · WAIT_QUOTA.
 
 **Điều kiện resume:** chỉ tiếp tục S-ON từ preflight này khi metadata tươi, read-only và đúng provider codex_[private-id] xác minh đồng thời short >10%, weekly >5% và workspace usable. Thiếu bất kỳ trường nào, chạm ngưỡng, hoặc không ánh xạ được provider thì tiếp tục WAIT_QUOTA và không chạy heavy leg.
+
+
+### P9 ? quota preflight run 2 ??t ? 2026-12-28 12:21:25 +07
+
+Theo ruling Muse QC, metadata thi?u kh?ng t? ch?n run. ?? ??c l?i b?ng `cockpit-cli-bundled.exe` qua Cockpit CLI metadata path, ch? l?y tr?ng th?i quota v? th?i gian c?p nh?t, kh?ng ??c token, cookie ho?c `auth.json`. Provider hi?n t?i `codex_[private-id]` c? `short=95%` v? `weekly=99%`, c?p nh?t l?c `2026-12-28 12:21:25 +07`. C? hai ??u tr?n ng??ng b?t bu?c. Workspace metadata kh?ng b?o l?i s? d?ng. ???c ph?p ti?p t?c c?c leg G5 theo th? t? D014. Q-ON gi? nguy?n, kh?ng rerun.
+
+S-ON RAW l? leg k? ti?p. Leg n?y ch? ch?ng minh control m?t th? m?c v?i X?c th?c ?nh ON tr?n c?ng candidate c876d3f v? t?o v? fresh ?? so t?ng ?nh v?i Q-ON. B?ng ch?ng c? ch?a c? single-folder control ho?c diff album tr?n candidate n?y. Tr?n D014 l? 3.000 gi?y. Sau leg s? checkpoint v? push tr??c khi ??c quota l?i.
