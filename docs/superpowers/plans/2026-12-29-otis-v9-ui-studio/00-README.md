@@ -13,6 +13,12 @@ PLAN_CONTRACT_ACK=v1.2 · NO_BUILD · D001–D018. Phạm vi được giao dừn
 - D002, D003, D008, D009. Chưa build, chưa có đường DEV hợp lệ cho đích cô lập yêu cầu. Xem QA. Không portable.
 - D017, D018. Cho phép ở Phase 0–1 chỉ bốn tài liệu trong thư mục này. Một checkpoint duy nhất ở 00-brief/STATE.md trong thư mục bằng chứng riêng do điều phối chỉ định. Inventory, demo, ảnh, log, SHA ứng dụng chạy thật và chẩn đoán không vào Git. Chưa thay sản phẩm, mục tiêu, tích hợp hoặc hợp đồng nên không sửa brief, SPEC, CURRENT_STATE ở bước này. Khi thay giao diện, đối chiếu SPEC 02 và 06, cập nhật trạng thái tích hợp khi phù hợp. Nếu thêm thay đổi chức năng, dữ liệu hoặc build, dừng xin phạm vi cho SPEC tương ứng.
 
+## Yêu cầu xuyên suốt · tiến độ lọc nhiều thư mục
+
+Theo bổ sung ngày 29/12, tiến độ hàng đợi thuộc thanh dưới của màn hình chính, cùng nền, không khung viền. Khi có việc, mặc định phần hàng đợi chỉ hiện thanh tiến độ. Bấm vào thanh mở danh sách, bấm lại hoặc đóng danh sách để thu. Phân biệt đóng danh sách với × của từng việc. Danh sách có chỗ trong bố cục, không che lưới. Lỗi riêng một thư mục không chặn việc kế. Giữ tiến độ, thông báo và lịch sử từng thư mục, phục hồi khi gián đoạn và mọi rào an toàn.
+
+Áp dụng từ Phase 2 đến nghiệm thu. Phase 2 dành chỗ trong bố cục và bảo toàn trạng thái chính. Phase 3–5 kiểm giao diện hẹp, focus, vùng chọn, scroll và vùng ảnh cùng thanh dưới. Phase 6 tích hợp và chạy ma trận Q0–Q7 trong QA khi đủ điều kiện. Phase 7 chốt bằng chứng ba DPI trên DEV hợp lệ. Mỗi phase phải rà bất biến này, ghi NOT_TESTED khi thiếu môi trường. Sau triển khai cập nhật mô tả bảng nổi trong SPEC 02 và 06. Không tự sửa điều phối để đạt tiêu chí hình thức.
+
 ## G1–G3 · Các cửa kiểm tuần tự
 
 Mỗi hàng là phạm vi dự kiến. Trước khi sửa, đọc checkpoint ngoài Git, so nhánh/HEAD/upstream và danh sách thay đổi, khóa danh mục thao tác liên quan theo bản kiểm kê nguồn. Chỉ chuyển bước sau gate và đồng ý của Muse. Mọi bằng chứng gắn commit, môi trường, điều kiện và giới hạn.
@@ -21,11 +27,11 @@ Mỗi hàng là phạm vi dự kiến. Trước khi sửa, đọc checkpoint ngo
 |---|---|---|
 |0|Kiểm nguồn, quyền, tool, bộ ảnh chỉ đếm, kiểm nhỏ và bảng đối chiếu|Phân loại đường có thật, có điều kiện, chưa nối. Thiếu một thao tác thì bổ sung trước triển khai.|
 |1|Chốt plan, hệ thiết kế, map, QA và phản biện|Rà diff tài liệu, privacy, kiểm nhánh sau push. Dừng chờ GO 2.|
-|2|Token, shell, logo, dialog dùng chung, Cài đặt chung và bộ nhớ|Giữ nguồn, focus, Boost/Xác thực và lưu/hủy. Ba DPI không lộ chrome trắng hoặc đáy sáng.|
+|2|Token, shell có chỗ cho thanh tiến độ dưới, logo, dialog dùng chung, Cài đặt chung và bộ nhớ|Giữ nguồn, focus, Boost/Xác thực và lưu/hủy. Ba DPI không lộ chrome trắng hoặc đáy sáng.|
 |3|Cài đặt lọc cũ, hai tab Gu, cấu hình lưu, ví dụ, thử và áp dụng|Đủ trường, quy tắc, khóa theo phiên bản, sáu hành động luôn tới được. Không đổi serialize hoặc ngầm áp dụng.|
 |4|Lưới, danh sách, Xem lớn, bộ lọc, menu, vùng chọn, phím|So ID quyết định, mask, tập COPY và undo. Không kích quyết định khi kéo, không cướp phím nhập.|
 |5|Chi tiết, so sánh, nhóm, người, ghép, mời bàn|Đúng ảnh đích, không xuyên click, giữ đời worker, chọn đại diện và bảo vệ cặp.|
-|6|Tiến độ, queue, lịch sử, thông báo, lỗi, nhật ký, COPY và phục hồi|Khóa/hoãn/mở đúng lượt, % nguyên, chặn ghi sai và hủy đúng phạm vi. Đủ ma trận, không chạy lại album.|
+|6|Tiến độ đơn, hàng đợi trong thanh dưới, lịch sử, thông báo, lỗi, nhật ký, COPY và phục hồi|Khóa/hoãn/mở đúng lượt, % nguyên, chặn ghi sai và hủy đúng phạm vi. Đủ ma trận Q0–Q7, không che ảnh, không giật khi cập nhật.|
 |7|G4 có điều kiện và G5 nghiệm thu|Chỉ chuyển DEV_CANDIDATE khi giải quyết cả toolchain, model, layout và quyền. Báo cáo riêng từng làn. G6 không giao gói.|
 
 Task 2 chỉ đo và đề xuất, không sửa. Chờ Task 1 đạt gate và GO riêng. Kịch bản và yêu cầu log nằm trong brief riêng. Không thêm bộ đếm vào sản phẩm khi chưa duyệt.
