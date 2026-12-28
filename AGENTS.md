@@ -1,15 +1,17 @@
-# OTIS CULLING — Mandatory agent instructions
+# OTIS CULLING — Mandatory agent instructions · v2.1
 
 Applies to **every AI coding agent, every new plan, every resume, and every build** in this repository. This file is an entrypoint, not a replacement for reading the actual rules.
 
 ## Mandatory preflight, in order
 
-1. Read `docs/engineering-contract/00-START-HERE.md` in full, then `01-SOURCE-SAFETY.md`, `02-LEAN-QA-LOGS.md`, `03-BUILD-HANDOFF.md`, `06-DECISION-REGISTRY.md`, `07-REVIEW-GATES.md` and `08-PRIVACY-GIT.md`. Read `04-PLAN-TEMPLATE.md` before creating/revising a plan. Read `05-V5-V9-AUDIT.md` when handling migration/build/process regressions.
-2. Read [PROJECT_BRIEF](PROJECT_BRIEF.md), [CURRENT_STATE](CURRENT_STATE.md), the relevant [SPEC](docs/README.md), then the owner-approved plan master, impact map, QA manifest and checkpoint. If no plan is active, use the new request and 04 to define scope. Never resume a historical task on the strength of its old header. Inspect actual Git branch, HEAD, status and code paths; never assume the historical plan baseline is still current.
-3. In the plan/checkpoint, record: `PLAN_CONTRACT_ACK=v1.2`, applicable D IDs, build mode (DEV_CANDIDATE / HANDOFF_PORTABLE / NO_BUILD), allowed files, regression risks, targeted checks, owner GUI/log acceptance and blockers.
+1. Read `docs/engineering-contract/00-START-HERE.md` in full, then `01-SOURCE-SAFETY.md`, `02-LEAN-QA-LOGS.md`, `03-BUILD-HANDOFF.md`, `06-DECISION-REGISTRY.md`, `07-REVIEW-GATES.md`, `08-PRIVACY-GIT.md`, [09](docs/engineering-contract/09-PYTHON.md) and [10](docs/engineering-contract/10-DELIVERY.md). Read `04-PLAN-TEMPLATE.md` before creating/revising a plan. Read `05-V5-V9-AUDIT.md` when handling migration/build/process regressions.
+2. Read [AI development](docs/architecture/AI-DEVELOPMENT.md) for D033–D035. Read [PROJECT_BRIEF](PROJECT_BRIEF.md), [CURRENT_STATE](CURRENT_STATE.md), the relevant [SPEC](docs/README.md), then the owner-approved plan master, impact map, QA manifest and checkpoint. If no plan is active, use the new request and 04 to define scope. Never resume a historical task on the strength of its old header. Inspect actual Git branch, HEAD, status and code paths; never assume the historical plan baseline is still current.
+3. In the plan/checkpoint, record: `PLAN_CONTRACT_ACK=v2.1`, applicable D IDs, build mode (DEV_CANDIDATE / HANDOFF_PORTABLE / NO_BUILD), allowed files, regression risks, targeted checks, owner GUI/log acceptance and blockers.
 4. If a plan or prompt conflicts with the shared contract, **do not silently follow the weaker rule**. Apply the stricter safe rule and report the conflict; only an explicit newer owner instruction can approve an exception. Missing contract/read receipt means PREFLIGHT_BLOCKED.
 5. Follow the execution gates. Do not claim PASS based only on code edits or an old test receipt.
-6. Before each authorized commit, run `python -B tools/check_staged_privacy.py`, inspect staged changes and check author, committer and message for private information. Keep real evidence outside Git. Follow [D017 and D018](docs/engineering-contract/08-PRIVACY-GIT.md) for privacy and documentation updates. This is an explicit check, not an installed hook.
+6. Before each authorized commit, run `python -B tools/check_staged_privacy.py` and `python -B tools/check_quality.py --staged`, inspect staged changes and check author, committer and message for private information. Keep real evidence outside Git. Follow [D017 and D018](docs/engineering-contract/08-PRIVACY-GIT.md) for privacy and documentation updates. This is an explicit check, not an installed hook.
+7. Apply D019–D035 to new work. Read [CONTRIBUTING](CONTRIBUTING.md) for commands. Check changed Python with Ruff and targeted tests. Preserve old behavior, module paths and stored formats unless approved. Do not mass-format legacy files.
+8. Record unrelated findings once in [docs/RISKS.md](docs/RISKS.md) with impact, evidence and the next decision. Do not fix them without scope. Complete the checks in 10 and identify any unverified areas before delivery.
 
 ## Non-negotiable defaults
 

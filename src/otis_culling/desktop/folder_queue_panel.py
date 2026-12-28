@@ -327,10 +327,12 @@ class QueuePanel(QFrame):
         self.notice = _label()
         self.notice.setWordWrap(True)
         self.notice.hide()
-        detail_layout.addWidget(self.notice)
+        # Notices and deferred actions outlive the last active row.
+        self.notice.setStyleSheet("background:#20262f; padding:6px; border-radius:6px;")
+        layout.addWidget(self.notice)
         self.pending = QueueButton()
         self.pending.hide()
-        detail_layout.addWidget(self.pending)
+        layout.addWidget(self.pending)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -525,6 +527,7 @@ class QueuePanel(QFrame):
         self.compact_bar.setAccessibleName(f"Tiến trình {terminal}/{total} thư mục")
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
+        self.compact.setVisible(bool(active))
         self._set_expanded(self._expanded and bool(active))
         self._animate_visibility(bool(active or message or not self.pending.isHidden()))
 
@@ -590,7 +593,7 @@ class QueueSession(QObject):
             stamp = (q.db.execute("PRAGMA data_version").fetchone()[0], w._active_catalog_run_id,
                      w.height() < 760, self.controller.work.delay)
             if force or stamp != self._stamp:
-                self._cards = tuple(q.cards())
+                self._cards = tuple(q.cards(active_batches_only=True))
                 self._stamp = stamp
                 message = ""
                 if any(c.state in ("YIELDED", "INTERRUPTED") and c.recovery in ("SCAN", "VERIFY")
@@ -601,7 +604,7 @@ class QueueSession(QObject):
                                if stamp[-1] == 10 else "Đang nhường tài nguyên. Sẽ quét lại khi rảnh.")
                 active = tuple(c for c in self._cards if c.state in _ACTIVE_STATES)
                 failed = next((c for c in self._cards if c.state == "FAILED"), None)
-                if failed and active:
+                if failed and active and not message:
                     message = f"{failed.folder} · {queue_problem(failed.reason)}. Đang chuyển sang thư mục tiếp theo."
                 if w._active_catalog_run_id and any(c.intent[1] != "hide" for c in self._cards):
                     try:
@@ -696,6 +699,8 @@ class QueueSession(QObject):
             self.requested = None
             self.panel.pending.hide()
             self._stamp = None
+            if not self.panel.widgets and self.panel.notice.isHidden():
+                self.panel._animate_visibility(False)
 
     def prepare(self, *, pick=False):
         w = self.window

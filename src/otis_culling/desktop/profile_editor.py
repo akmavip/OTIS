@@ -1070,8 +1070,8 @@ class ProfileEditor(QDialog):
             eyes = {"OPEN": "Mở mắt", "CLOSED": "Nhắm mắt", "HEAD_DOWN": "Nhìn xuống",
                     "SQUINT_SMILE": "Nheo mắt khi cười", "UNKNOWN": "Chưa xác định"}
             for index, face in enumerate(row.face_evidence.get("face_observations", []), 1):
-                def state(settings):
-                    return scene_eye_status(face, settings.eye_sensitivity, settings.minimum_eye_openness,
+                def state(settings, observation=face):
+                    return scene_eye_status(observation, settings.eye_sensitivity, settings.minimum_eye_openness,
                                             settings.studio_pitch_deg if settings.learn_preferences else None)
                 factor = 1.
                 reference = face.get("open_ear_baseline")

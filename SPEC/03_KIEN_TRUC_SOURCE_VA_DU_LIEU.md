@@ -32,3 +32,13 @@ Các đường dẫn dưới đây tính từ [src/otis_culling](../src/otis_cul
 `storage/analysis_checkpoints.py` hỗ trợ tiếp tục phân tích. `storage/observation_cache.py`, `storage/raw_observation.py`, `storage/identity_cache.py` và `storage/v10_preview_store.py` phục vụ các loại dữ liệu khác nhau. Có thumbnail không chứng minh có đủ bằng chứng lọc lại. Thay đổi phép đo phải đánh giá khóa cache và khả năng mở phiên cũ.
 
 Lịch sử, cache, log, snapshot và nhật ký giao dịch đều là dữ liệu riêng tư. [Quy định lưu bằng chứng](../docs/engineering-contract/08-PRIVACY-GIT.md) áp dụng cả khi chẩn đoán lỗi.
+
+## Thời hạn lịch sử
+
+Sau khi thoát bình thường, lịch sử duyệt đã đóng, chủ catalog và bộ điều phối không bị chặn, bộ điều phối không bận, [main](../src/otis_culling/app.py) có thể gọi [maintain](../src/otis_culling/storage/maintenance.py). Khi an toàn để mở sessions-v3.db, _expire_history so created_at_utc với thời điểm dọn theo UTC. Đúng 30 ngày còn giữ. Quá 30 ngày có thể mất lượt, snapshot ảnh và lịch sử duyệt, dù vừa được mở hoặc chỉnh. Dọn cache thủ công không gọi bước này. Lỗi truy cập có thể hoãn dọn.
+
+Ảnh nguồn không thuộc phạm vi dọn. Bằng chứng học có thể chuyển sang LEARNING_ONLY, gồm liên kết dự án và gốc. Thông báo, khóa duyệt và cache có vòng đời riêng. Không coi thông báo là bản sao của lượt đã hết hạn.
+
+## Cài đặt chung
+
+SessionStore đọc hàng ui_settings trước, sau đó mới xét settings.json cũ nếu chưa có hàng. Chỉ khởi tạo mặc định khi chưa có cả hai. Cho phép hiển thị mặc định tạm thời nếu dữ liệu không tương thích. Không dùng mặc định đó để nhập thay JSON lỗi hoặc ghi đè hàng lỗi. Lỗi khi lưu phải làm dừng giao dịch của caller. Không thay đổi schema, snapshot Gu hoặc chính sách lọc.

@@ -313,7 +313,20 @@ def transfer_group_name(keep, has_reserves):
 
 def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=None):
     """Never use gallery visibility or modify a persisted decision."""
-    selected = [r for r in records if record_outcome(r) is keep]
+    selected = []
+    for record in records:
+        outcome = record_outcome(record)
+        # Legacy snapshots may carry a policy ignored by their stored outcome.
+        # Never guess which projection should win when the gallery disagrees.
+        if record.workflow_version not in (None, 3) and record.quality_evidence.get("policy_result"):
+            gallery_outcome = {"keep": True, "reject": False}.get(disposition(record))
+            if outcome is not gallery_outcome:
+                raise ValueError(
+                    "Quyết định trong lịch sử không khớp với kết quả duyệt. "
+                    "Hãy kiểm tra đúng lượt hoặc phân tích mới trước khi sao chép."
+                )
+        if outcome is keep:
+            selected.append(record)
     excluded = frozenset(excluded_keys) - {"ANY"}
     if keep is not True or not excluded:
         if keep is True and expected_keep_ids is not None and (

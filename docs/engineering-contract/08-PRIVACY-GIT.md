@@ -1,6 +1,6 @@
 # 08 · Quyền riêng tư và đồng bộ Git
 
-[Hợp đồng v1.2](00-START-HERE.md) · [D017 và D018](06-DECISION-REGISTRY.md) · áp dụng từ 28/12/2026, gồm cả khi tiếp tục kế hoạch cũ.
+[Hợp đồng v2.1](00-START-HERE.md) · [D017 và D018](06-DECISION-REGISTRY.md) · áp dụng từ 28/12/2026, gồm cả khi tiếp tục kế hoạch cũ.
 
 ## D017 · Bằng chứng dùng ở đâu?
 
@@ -26,6 +26,8 @@ python -B tools/check_staged_privacy.py
 3. Đọc phần thay đổi đã stage trong môi trường riêng. Bộ kiểm tra đọc toàn bộ phiên bản trong index của từng tệp thêm hoặc sửa, kể cả dòng cũ. Số thứ tự tệp trong cảnh báo khớp danh sách của lệnh đầu tiên. Nó không hiểu đầy đủ ngữ cảnh, không quét lịch sử, ảnh nhúng hay nội dung thật đằng sau con trỏ LFS. Không có hook tự cài. Mã thoát khác 0 yêu cầu xử lý rồi kiểm tra lại. Tệp nhị phân, LFS, CSV, tệp đặc biệt và tệp vượt 4 MiB cần xem xét riêng. Khi mẫu giả bị chặn, ưu tiên thay bằng dữ liệu trung tính. Không bỏ qua cảnh báo chỉ vì cần commit nhanh.
 4. Kiểm tra tên nhánh, tên tệp, nội dung commit, tác giả và committer. Dùng danh tính dự án được duyệt cho agent, chẳng hạn `OTIS Contributor` và `contributor@example.invalid` theo lần ẩn danh lịch sử. Không đổi cấu hình cá nhân toàn máy. Không đưa URL riêng, thông tin liên hệ hoặc phiên trò chuyện vào trailer.
 5. Nếu phát hiện thông tin đã push, dừng phát tán, báo loại dữ liệu và phạm vi mà không lặp giá trị. Sửa commit mới không xóa lịch sử trước đó. Viết lại lịch sử, thay reflog, liên hệ bên ngoài hay force-push đều cần quyền riêng. Khi thông tin xác thực bị lộ, chủ sở hữu cần thu hồi hoặc xoay khóa qua kênh quản trị phù hợp.
+
+D030 bổ sung kiểm tra chất lượng. Khi dùng hook tùy chọn, vẫn kiểm tra thủ công nội dung, tác giả và thông điệp. Không tự cài hook. Xem [CONTRIBUTING](../../CONTRIBUTING.md).
 
 ## D018 · Khi thay đổi source
 

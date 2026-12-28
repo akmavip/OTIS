@@ -7,3 +7,7 @@
 # Windows scripts keep CRLF line endings.
 *.cmd  text eol=crlf
 *.ps1  text eol=crlf
+
+# Preserve the two legacy CRLF files without treating CR as trailing whitespace.
+src/otis_culling/domain/decision_engine.py whitespace=cr-at-eol
+src/otis_culling/storage/repository.py whitespace=cr-at-eol

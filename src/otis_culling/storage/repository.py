@@ -6,7 +6,6 @@ manual_overrides.json without deleting or overwriting it.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from collections import Counter
@@ -17,13 +16,13 @@ from uuid import uuid4
 
 from ..domain.contracts import (
     CullingRun, DecisionOrigin, DecisionRecord, DecisionSnapshot, DecisionValue,
-    RunState, SourceRoot, SourceRoots,
+    RunState, SourceRoots,
 )
 from ..domain.settings import CullingSettings, serialize_settings, validate_settings
 
 
-class StaleRevisionError(RuntimeError):
-    pass
+# Keep the historical import path for existing callers.
+from ..domain.contracts import StaleRevisionError as StaleRevisionError
 
 
 def _utc() -> str:

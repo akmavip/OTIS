@@ -21,3 +21,25 @@ dev = ["pytest>=8", "pytest-qt>=4.5", "pyinstaller>=6.14", "psutil>=6,<8"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+# Development checks only. Preserve the runtime and the Windows build lock.
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "C90"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+extraPaths = ["src"]
+include = ["tools/check_quality.py", "tests/architecture", "tests/regression"]

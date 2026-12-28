@@ -114,12 +114,9 @@ class JobInputs:
     max_resources: bool
 
     def worker_settings(self):
-        # The direct worker uses core.CullingSettings. Extra domain defaults
-        # would change AnalysisCheckpointStore's asdict-based settings key.
-        from ..core import CullingSettings as WorkerSettings
-        values = serialize_settings(self.settings)
-        values["destination_root"] = self.settings.destination_root
-        return WorkerSettings(**{key: values[key] for key in WorkerSettings.__dataclass_fields__})
+        from .settings_projection import worker_settings
+
+        return worker_settings(self.settings, queued=True)
 
     @property
     def roots(self):

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict, replace
 from pathlib import Path
-from hashlib import sha1
 from io import BytesIO
 from typing import Callable, Sequence
 from copy import deepcopy
@@ -16,7 +15,7 @@ import sqlite3
 import numpy as np
 from PIL import Image
 
-from .core import CullingSettings, PhotoAsset, PhotoDecision, keep_quota, update_face_check_issue
+from .core import CullingSettings, PhotoAsset, PhotoDecision, update_face_check_issue
 from .sources.fingerprints import capture_source_fingerprints, FingerprintCancelled
 from .sources.exif import upright_size
 from .media.thumbnail_service import ThumbnailService

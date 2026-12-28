@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from math import isfinite
-from statistics import median
 
 
 def _measured(v):

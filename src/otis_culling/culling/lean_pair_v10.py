@@ -10,14 +10,13 @@ import numpy as np
 from ..models.lean_subject_v10 import observed_view,compare_observed
 from ..models.shoot_subject_v3 import SubjectProof
 from ..models.face_identity import valid_box
-from ..otis_profiles import raw_quality_nearby, raw_quality_revision_enabled
+from ..otis_profiles import raw_quality_nearby
 from ..sources.capture_timeline import clock_for
-from ..workflows.reclassification_evidence import source_matches_saved, source_stat_matches_saved
+from ..workflows.reclassification_evidence import source_stat_matches_saved
 from ..diagnostics import timing
 from ..storage.v10_preview_store import V10PreviewStore,preview_key
 from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread
 from .shoot_selector_v3 import EditorialProof,_focus
-from .shoot_selector_v2 import _base
 from .scenes import has_deliverable_source
 from .variants import family_digest,_vector_distance
 from .lean_retrieval_v10 import canonical,check

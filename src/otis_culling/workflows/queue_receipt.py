@@ -1,4 +1,4 @@
-"""Admission evidence for the frozen DEV queue. Never run the digest on the GUI thread."""
+"""Admission evidence for the frozen DEV and installed queues. Never run the digest on the GUI thread."""
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import file_digest
@@ -47,7 +47,8 @@ def _valid(report):
     if not isinstance(report, dict) or report.keys() != _FIELDS:
         return False
     if (report["status"] != "PACKAGE_CONTENTS_VERIFIED" or report["version"] != __version__
-            or report["build_mode"] != "DEV_CANDIDATE" or report["runtime_model_layout"] != "SHARED_CHECKOUT"
+            or (report["build_mode"], report["runtime_model_layout"]) not in (
+                ("DEV_CANDIDATE", "SHARED_CHECKOUT"), ("HANDOFF_PORTABLE", "LOCAL"))
             or report["exe"] != "OTIS_CULLING.exe" or type(report["exe_size_bytes"]) is not int
             or report["exe_size_bytes"] <= 0 or not _hex(report["source_git_commit"], 40)
             or not all(_hex(report[k]) for k in ("exe_sha256", "spec_sha256", "dependency_lock_sha256"))
@@ -99,6 +100,52 @@ class VerifiedBuild:
             return False
 
 
+_INSTALLED_FILES = frozenset({
+    "SFACE-LICENSE.txt",
+    "SFACE-PROVENANCE.json",
+    "blinkcnn.onnx",
+    "clip_vision_uint8.onnx",
+    "dinov2_small_uint8.onnx",
+    "face_detection_yunet_2023mar.onnx",
+    "face_recognition_sface_2021dec.onnx",
+    "face_recognition_sface_2021dec.onnx.manifest.json",
+    "hand_landmarker.task",
+    "pca_dinov2_32.npz",
+    "pose_landmarker_lite.task",
+    "selfie_multiclass.onnx",
+})
+
+
+def _verified_root(exe: Path, report: dict) -> Path | None:
+    """Verify the model layout before reading the matching spec and lock."""
+    if report["build_mode"] == "DEV_CANDIDATE":
+        dist = next((p for p in exe.parents if p.name.casefold() == "dist"), None)
+        if dist is None:
+            return None
+        root = dist.parent
+        shared = root / "models"
+        local = exe.parent / "models"
+        if (not shared.is_dir() or local.exists() or local.is_symlink() or local.is_junction()
+                or shared != model_directory()
+                or report["runtime_model_relative_path"] != Path(os.path.relpath(shared, exe.parent)).as_posix()):
+            return None
+        return root
+
+    models = exe.parent / "models"
+    hashes = report["runtime_model_sha256"]
+    if (report["runtime_model_relative_path"] != "models" or hashes.keys() != _INSTALLED_FILES
+            or models != model_directory() or models.is_symlink() or models.is_junction()):
+        return None
+    for name in _INSTALLED_FILES:
+        path = models / name
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != hashes[name]:
+                return None
+    return exe.parent
+
+
 def verify_queue_build():
     """Check consistency with actual files. An unsigned report cannot attest publisher identity."""
     if not getattr(sys, "frozen", False):
@@ -112,15 +159,8 @@ def verify_queue_build():
             report = json.loads(stream.read(1024 * 1024 + 1).decode("utf-8"), object_pairs_hook=_object)
         if not _valid(report) or exe.name != report["exe"]:
             return None
-        dist = next((p for p in exe.parents if p.name.casefold() == "dist"), None)
-        if dist is None:
-            return None
-        root = dist.parent
-        shared = root / "models"
-        local = exe.parent / "models"
-        if (not shared.is_dir() or local.exists() or local.is_symlink() or local.is_junction()
-                or shared != model_directory()
-                or report["runtime_model_relative_path"] != Path(os.path.relpath(shared, exe.parent)).as_posix()):
+        root = _verified_root(exe, report)
+        if root is None:
             return None
         for name, field in (("OTIS_CULLING.spec", "spec_sha256"),
                             ("requirements-windows-build.txt", "dependency_lock_sha256")):

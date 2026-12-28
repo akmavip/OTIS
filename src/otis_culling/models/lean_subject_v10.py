@@ -1,6 +1,5 @@
 """V10 observed roster: identity, physical type and role remain separate."""
 from dataclasses import dataclass
-from math import isfinite
 from .face_identity import valid_box
 from .delivery_roster import match_faces
 from .shoot_subject_v3 import SubjectProof

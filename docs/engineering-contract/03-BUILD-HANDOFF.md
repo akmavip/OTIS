@@ -1,5 +1,7 @@
 # 03 — Build, shared models and formal handoff contract
 
+Quality tools under D024/D030 are development-only. Do not add them to the packaged app or modify the build lock for a style change. [Delivery gates](10-DELIVERY.md) complement the build checks below.
+
 ## Definitions — two modes that MUST NOT be conflated
 
 **DEV_CANDIDATE (default when user says build EXE / test V-next):** a development EXE to run inside the existing repository. It **uses the existing repository models folder**, not a new sibling models directory. No autonomous release/handoff, no source archive, no second project folder. A DEV_CANDIDATE is not promised portable outside the checkout.
@@ -66,9 +68,9 @@ mcp-workspace/
 
 ## Current implementation and remaining portable work
 
-- DEV is implemented in `tools/package_windows.py` as of fcc9c3a; no separate model-copy entrypoint. Both wrapper and direct packager use this contract.
-- PORTABLE is a separate conditional delivery workflow; do not add or run a portable exporter now. When requested, copy only the approved model set, manifest and docs outside the checkout, verify actual relocated resolver/hash, and preserve source/build provenance.
+- DEV is implemented in `tools/package_windows.py` as of fcc9c3a; no model copy in DEV. Both wrapper and direct packager use this contract.
+- PORTABLE is a separate conditional delivery workflow; only use [the setup builder](../../tools/build_setup.py) on explicit request. When requested, copy only the approved model set, manifest and docs outside the checkout, verify actual relocated resolver/hash, and preserve source/build provenance.
 - Legacy `tools/verify_v3_windows_release.py` performs full QA/album/GUI and requires explicit `--legacy-full-qa` opt-in plus owner approval. Never use it as a normal build or QA shortcut; other native/smoke/benchmark tools are historical or explicit-only.
 - If either mode violates its layout, stop with BUILD_BLOCKED_CONTRACT; no silent fallback, root replacement or unapproved cleanup. A future change to portable packaging needs a tiny scoped non-Qt layout/hash check, not a full suite.
 
-Revalidate each requested build separately. The workflow 3 queue currently requires a frozen DEV executable under checkout dist, a matching report and shared models. Verify portable compatibility separately before promising the queue on a handoff. Never edit old build receipts to match rewritten Git history. This contract does not claim an automatic CI policy gate for every AI action.
+Revalidate each requested build separately. The workflow 3 queue verifies a frozen executable with a matching receipt. DEV requires checkout dist and shared models. The installed handoff requires a separate local receipt, local models, spec and dependency lock. Verify both layouts independently. Never edit old build receipts to match rewritten Git history. This contract does not claim an automatic CI policy gate for every AI action.

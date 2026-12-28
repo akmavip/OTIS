@@ -1067,5 +1067,40 @@ def test_queue_receipt(tmp_path, monkeypatch):
             action.setEnabled.assert_called_once_with(True)
             assert window._folder_queue_controller is controller and session.build is verified
             assert owner.runtime is None and not controller.busy()
+
+            # A clean install has no checkout, DEV dist tree or external models.
+            installed = tmp_path / "installed"
+            models = installed / "models"
+            models.mkdir(parents=True)
+            installed_exe = installed / exe.name
+            installed_exe.write_bytes(original)
+            monkeypatch.setattr(sys, "executable", str(installed_exe))
+            for name in ("OTIS_CULLING.spec", "requirements-windows-build.txt"):
+                (installed / name).write_bytes((tmp_path / name).read_bytes())
+            names = (
+                "blinkcnn.onnx", "clip_vision_uint8.onnx", "dinov2_small_uint8.onnx",
+                "face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx",
+                "face_recognition_sface_2021dec.onnx.manifest.json", "hand_landmarker.task",
+                "pca_dinov2_32.npz", "pose_landmarker_lite.task", "selfie_multiclass.onnx",
+                "SFACE-LICENSE.txt", "SFACE-PROVENANCE.json",
+            )
+            for name in names:
+                (models / name).write_bytes(b"fixture")
+            hashes = dict.fromkeys(names, sha256(b"fixture").hexdigest())
+            portable = dict(fields, build_mode="HANDOFF_PORTABLE", runtime_model_layout="LOCAL",
+                            runtime_model_relative_path="models", runtime_model_sha256=hashes)
+            installed_report = installed / report.name
+            installed_report.write_text(json.dumps(portable))
+            assert verify_queue_build() is not None
+            for mismatch in (dict(build_mode="DEV_CANDIDATE"), dict(runtime_model_relative_path="../models"),
+                             dict(runtime_model_sha256={names[0]: hashes[names[0]]}),
+                             dict(spec_sha256="e"*64), dict(dependency_lock_sha256="f"*64)):
+                installed_report.write_text(json.dumps(dict(portable, **mismatch)))
+                assert verify_queue_build() is None
+            installed_report.write_text(json.dumps(portable))
+            (models / names[0]).write_bytes(b"changed")
+            assert verify_queue_build() is None
+            (models / names[0]).unlink()
+            assert verify_queue_build() is None
     finally:
         catalog.close()

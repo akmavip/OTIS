@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from ..media.face_evidence import FaceRegion, project_roi
 from ..models.face_observations import overall_eye_status, scene_eye_status
-from ..models.scene_subjects import (EYE_LABELS, INTENTS, REGIONS, ROLES, SCENE_CODES,
+from ..models.scene_subjects import (EYE_LABELS, INTENTS, REGIONS, ROLES, SCENE_CODES as SCENE_CODES,
                                      analyze_scene_subjects, subjects, update_policy)
 
 

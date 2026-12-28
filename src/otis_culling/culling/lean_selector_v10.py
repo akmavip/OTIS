@@ -8,7 +8,7 @@ from time import perf_counter
 from ..core import disposition
 from ..diagnostics import timing
 from ..otis_profiles import raw_quality_revision_enabled, shoot_options
-from .lean_retrieval_v10 import retrieve, eligible, check
+from .lean_retrieval_v10 import retrieve, check
 from .lean_pair_v10 import LeanPairEvidence, near_capture, valid_source
 from .shoot_selector_v2 import _base, _legacy, MAX_DEPS, REASON
 from .shoot_selector_v3 import rank_editorial

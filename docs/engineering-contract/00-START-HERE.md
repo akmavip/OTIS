@@ -1,13 +1,17 @@
-# OTIS CULLING — Shared execution contract v1.2
-Revised 2026-12-28. Original policy 2026-11-30. Owner policy. Baseline methodology: V6 Revision 4, with V5's safety gates and V7's lean targeted QA; NOT V5/V6's expensive test volume or automatic handoff.
+# OTIS CULLING — Shared execution contract v2.1
+Contract 2.1 adopted 2026-12-28. Application versions are independent. Original policy 2026-11-30. Owner policy. Baseline methodology: V6 Revision 4, with V5's safety gates and V7's lean targeted QA; NOT V5/V6's expensive test volume or automatic handoff.
 
 ## Purpose and authority
 
 This is the **mandatory shared contract**, not a new feature plan. It applies when writing, reviewing, executing or resuming every V-next plan, hotfix, build and investigation. The specific approved feature plan defines WHAT may change; this contract defines HOW to change safely. Owner's newest explicit instruction prevails only for an explicitly approved exception; record any exception and impact.
 
-Read order before any action: `AGENTS.md` -> this file -> `01-SOURCE-SAFETY.md` -> `02-LEAN-QA-LOGS.md` -> `03-BUILD-HANDOFF.md` -> `06-DECISION-REGISTRY.md` -> `07-REVIEW-GATES.md` -> [08-PRIVACY-GIT.md](08-PRIVACY-GIT.md) -> [PROJECT_BRIEF](../../PROJECT_BRIEF.md) -> [CURRENT_STATE](../../CURRENT_STATE.md) -> [relevant SPEC](../README.md) -> approved plan/checkpoint; add `04-PLAN-TEMPLATE.md` for planning. Consult `05-V5-V9-AUDIT.md` for historical drift. Read the relevant source before asserting a technical fact.
+Read order before any action: `AGENTS.md` -> this file -> `01-SOURCE-SAFETY.md` -> `02-LEAN-QA-LOGS.md` -> `03-BUILD-HANDOFF.md` -> `06-DECISION-REGISTRY.md` -> `07-REVIEW-GATES.md` -> [08-PRIVACY-GIT.md](08-PRIVACY-GIT.md) -> [09 · Python](09-PYTHON.md) -> [10 · Delivery](10-DELIVERY.md) -> [AI development](../architecture/AI-DEVELOPMENT.md) -> [PROJECT_BRIEF](../../PROJECT_BRIEF.md) -> [CURRENT_STATE](../../CURRENT_STATE.md) -> [relevant SPEC](../README.md) -> approved plan/checkpoint; add `04-PLAN-TEMPLATE.md` for planning. Consult `05-V5-V9-AUDIT.md` for historical drift. Read the relevant source before asserting a technical fact.
 
-Historical acknowledgements remain valid for their original scope only. For a new or resumed task record a fresh v1.2 read receipt. If there is no active plan, define the new approved scope before implementation. D017 governs evidence in every gate. D018 governs documentation and branch alignment.
+Historical acknowledgements remain valid for their original scope only. For a new or resumed task record a fresh v2.1 read receipt. If there is no active plan, define the new approved scope before implementation. D017 governs evidence in every gate. D018 governs documentation and branch alignment.
+
+## Scope of version 2.1
+
+D001–D018 remain binding. [D019–D032](06-DECISION-REGISTRY.md) cover Python, architecture, compatibility, documentation, quality checks and completion. D033–D035 require the six questions in the AI guide at G1, evidence at the consumer at G3 and a verified resume point. Use [the documentation map](../README.md) by reader need. Record deferred issues in [one register](../RISKS.md). Keep the exact history and approval boundaries of earlier plans. These rules do not initiate a product refactor, rebuild, installation or publication.
 
 ## Default decisions locked by owner
 
@@ -31,13 +35,13 @@ Historical acknowledgements remain valid for their original scope only. For a ne
 
 Use 07-REVIEW-GATES as the shared review matrix, not as an instruction to run tests for all rows. Do not rerun unaffected QA.
 
-**G0 PREFLIGHT:** Read all shared docs; verify branch/HEAD/upstream/working changes; inventory current model resolution and build workflow; identify source/cache/log pathways; record `PLAN_CONTRACT_ACK=v1.2` and applicable D IDs from 06. If absent or ambiguous, mark PREFLIGHT_BLOCKED. Do not silently proceed.
+**G0 PREFLIGHT:** Read all shared docs; verify branch/HEAD/upstream/working changes; inventory current model resolution and build workflow; identify source/cache/log pathways; record `PLAN_CONTRACT_ACK=v2.1` and applicable D IDs from 06. If absent or ambiguous, mark PREFLIGHT_BLOCKED. Do not silently proceed.
 
 **G1 IMPACT:** Map exact changed symbols, consumers, defaults, legacy/history, cache, model, file transfers and UI. Record READ_ONLY/EDITABLE/CONDITIONAL; don't change unlisted locations without updating impact map and justification.
 
 **G2 IMPLEMENT:** Implement sequentially, preserve owner changes. Maintain checkpoint/receipts. Avoid new feature work, tools/frameworks and model downloads without owner scope approval. Explicitly comment any bypassed old algorithm and leave legacy behavior available if required by plan.
 
-**G3 VERIFY_LEAN:** Run only gates from one QA manifest; static syntax/diff plus minimum changed-logic checks. Set GUI_PENDING_OWNER. Do not rerun tests for task done/resume/docs changes. Use results with real source/commit/footprint provenance.
+**G3 VERIFY_LEAN:** Apply the checks in [10](10-DELIVERY.md) for changed scope. Run only gates from one QA manifest; static syntax/diff plus minimum changed-logic checks. Set GUI_PENDING_OWNER. Do not rerun tests for task done/resume/docs changes. Use results with real source/commit/footprint provenance.
 
 **G4 BUILD:** If needed, declare build mode and pass `03-BUILD-HANDOFF.md`. Verify model lookup and EXE/hash/provenance. If existing tools violate shared models, stop at BUILD_BLOCKED_CONTRACT; no hidden sidecar copying.
 

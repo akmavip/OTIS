@@ -13,6 +13,10 @@ Goal: **reduce costly synthetic QA** without confusing code correctness with evi
 
 A plan chooses exact non-Qt selectors and timeout only for changed logic. No full suite/Qt tests/screenshot/native GUI E2E, no repeating V5/V6 campaigns by default. Test failures: narrow the actual changed path, not broaden the suite to get a green dashboard. No per-assertion TDD ceremony for purely visual/UI layout work.
 
+## Diagnostics in new code
+
+Apply D025 in [09](09-PYTHON.md). Distinguish failure to persist from failure to notify after commit. An optional diagnostic must not rewrite the result. Test only the relevant fault path with synthetic inputs.
+
 ## Private evidence and public summaries
 
 Exact identifiers, input fingerprints, timing traces, source paths and screenshots mentioned below stay in a private record outside the repository. Never place a raw receipt in Git, a commit message or a shared summary. Use locally assigned neutral case labels and record only approved non-identifying outcomes. The readable report may contain file names. Even an automatically redacted report requires review. See [08](08-PRIVACY-GIT.md).

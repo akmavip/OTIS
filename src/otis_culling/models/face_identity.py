@@ -281,7 +281,6 @@ class IdentityRun:
             with self._lock:
                 self.count += len(result)
             return result
-        from ..diagnostics import timing
         keys, result = self._lookup(record, requested_face_ids) if lookup is None else lookup
         audit = getattr(self, "replay_metrics", None)
         if audit is not None:

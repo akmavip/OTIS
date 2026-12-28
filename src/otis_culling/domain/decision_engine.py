@@ -1,13 +1,26 @@
 """CM05: transactionally persisted manual review, batch actions and undo/redo."""
 from __future__ import annotations
 
+import json
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import datetime, timezone
-import json
-from typing import Iterable
+from sqlite3 import Connection
+from typing import Iterable, Protocol
 
-from .contracts import DecisionRecord, DecisionSnapshot, DecisionValue
-from ..storage.repository import ProjectRepository, StaleRevisionError
+from .contracts import DecisionRecord, DecisionSnapshot, DecisionValue, StaleRevisionError
+
+
+class DecisionRepository(Protocol):
+    """Storage operations required by the legacy transactional review service."""
+
+    connection: Connection
+
+    def _write(self) -> AbstractContextManager[Connection]: ...
+    def _version(self, run_id: str) -> int: ...
+    def _ensure_asset(self, run_id: str, asset_id: str) -> None: ...
+    def _write_decision_locked(self, record: DecisionRecord, revision: int) -> None: ...
+    def get_snapshot(self, run_id: str) -> DecisionSnapshot: ...
 
 
 def _payload(record: DecisionRecord) -> dict:
@@ -37,7 +50,7 @@ class DecisionService:
     override, so undo restores issue evidence and auto recommendations too.
     """
 
-    def __init__(self, repository: ProjectRepository):
+    def __init__(self, repository: DecisionRepository) -> None:
         self.repo = repository
         # Idempotent additive schema; compatible with already deployed v1 DB.
         repository.connection.execute("""

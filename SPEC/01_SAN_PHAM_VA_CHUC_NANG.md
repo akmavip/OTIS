@@ -21,6 +21,8 @@ Một ảnh logic có thể đại diện nhiều tệp. Ghép theo phạm vi ng
 - **Lọc lại** đánh giá lại bằng chứng có sẵn theo thay đổi Gu được hỗ trợ. Khi nguồn thay đổi, thiếu bằng chứng hoặc không tương thích, có thể cần phân tích mới. Không tự biến việc mở lịch sử thành quét lại.
 - **Đạt, Loại, Xem lại** biểu thị kết quả duyệt. Xem thêm lý do, cảnh, ảnh tương tự, ảnh dự phòng hoặc lỗi kỹ thuật khi phù hợp. Quyết định tay cần được duy trì trong đúng phạm vi lượt và nguồn. Chọn Loại không xóa tệp.
 
+**Lịch sử workflow 3 được giữ theo thời điểm tạo lượt.** Sau hơn 30 ngày, OTIS có thể tự xóa lượt khi đóng ứng dụng bình thường. Mở lại hay chỉnh quyết định không gia hạn. Hãy hoàn tất duyệt và COPY trước hạn. Ảnh gốc không bị xóa. Xem [dữ liệu còn lại](03_KIEN_TRUC_SOURCE_VA_DU_LIEU.md#thời-hạn-lịch-sử).
+
 ## Xác thực ảnh
 
 | Tùy chọn | Cách đối chiếu | Giới hạn |
@@ -33,5 +35,7 @@ Nếu không lấy được định danh tin cậy, bật Xác thực ảnh và 
 ## Xuất và khôi phục
 
 Chuyển ảnh Đạt mở kế hoạch COPY. Kiểm tra phạm vi ảnh Đạt sau loại trừ, đích, cặp tệp và xung đột. Xác nhận mới bắt đầu sao chép. Khi danh sách thay đổi, lập lại kế hoạch. Với hai gốc, kiểm tra các nhánh JPG và RAW đích. Nếu gián đoạn, đối chiếu nhật ký giao dịch trước khi thử lại. Luồng mới chỉ cho COPY. Chức năng phục hồi MOVE cũ phục vụ giao dịch đã tồn tại.
+
+Nếu quyết định theo phiên bản cũ và kết quả chính sách trên cùng ảnh không khớp, OTIS chặn lập hoặc xác nhận kế hoạch COPY. Giữ lịch sử, kiểm tra lượt và phân tích mới nếu cần.
 
 Xem [giao diện](02_GIAO_DIEN_VA_TUONG_TAC.md) và [giao dịch](../src/otis_culling/desktop/transfer_dialog.py).

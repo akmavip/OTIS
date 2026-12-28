@@ -94,8 +94,8 @@ class _PrefetchWorker(QThread):
         for record in self.records:
             if self.is_cancelled():
                 return
-            def decode(digest):
-                return thumbnails.get(record.asset, size=1600,
+            def decode(digest, asset=record.asset):
+                return thumbnails.get(asset, size=1600,
                                       decoder_version="verified-detail-v1:" + digest,
                                       cancel=self).png
             try:

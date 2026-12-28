@@ -1,0 +1,16 @@
+# Optional local hooks. No remote repositories or package installation.
+repos:
+  - repo: local
+    hooks:
+      - id: otis-privacy
+        name: OTIS staged privacy
+        entry: python -B tools/check_staged_privacy.py
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: otis-quality
+        name: OTIS contract and staged Python
+        entry: python -B tools/check_quality.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

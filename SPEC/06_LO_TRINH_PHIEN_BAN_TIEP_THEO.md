@@ -6,7 +6,7 @@ Trang này ghi các điểm cần xác nhận, không tự cấp quyền triển
 
 ## Nghiệm thu thủ công của chủ dự án
 
-Chỉ thực hiện khi có bản DEV phù hợp và bộ ảnh được phép dùng. Dùng đích COPY riêng. Không thử xóa hoặc sửa ảnh gốc để tạo lỗi.
+Chỉ thực hiện khi có bản cài hoặc DEV phù hợp và bộ ảnh được phép dùng. Dùng đích COPY riêng. Không thử xóa hoặc sửa ảnh gốc để tạo lỗi.
 
 | Tình huống | Quan sát mong đợi | Trạng thái của lần chuẩn hóa |
 |---|---|---|
@@ -24,3 +24,15 @@ Ghi riêng tình huống, mong đợi, quan sát và mốc ứng dụng. Nếu c
 ## Khi mở kế hoạch mới
 
 Bắt đầu từ [AGENTS](../AGENTS.md), [mẫu kế hoạch](../docs/engineering-contract/04-PLAN-TEMPLATE.md) và phạm vi được chủ dự án duyệt. Nêu rõ mục tiêu, ảnh hưởng đến dữ liệu cũ, tình huống không được làm hỏng, cách quay lui, phần cần người dùng xác nhận và điều kiện dừng. Cập nhật brief khi mục tiêu thay đổi, SPEC khi giao diện hoặc hành vi thay đổi, và trạng thái khi tích hợp. Không tái sử dụng quyền từ brief overnight.
+
+## Kiểm tra P1 trên bản có thay đổi v2.1
+
+- Lưu đích hợp lệ, mở lại và kiểm tra các thiết lập khác. Chỉ dùng dữ liệu thử riêng cho trường hợp không tương thích.
+- Kiểm tra cảnh báo lịch sử 30 ngày, đối chiếu danh sách Đạt và xem trước COPY. Với lượt thử mâu thuẫn, xác nhận ứng dụng chặn kế hoạch.
+- Sau một lô có lỗi, thêm lô mới và so hai bộ đếm. Thêm tiếp khi đang bận, rút mục, kiểm tra lời nhắc phục hồi. Tổng kết và lịch sử từng lô vẫn độc lập.
+
+## Quy chuẩn từ v2.1
+
+Dùng [điều kiện hoàn thành](../docs/engineering-contract/10-DELIVERY.md) và [hướng dẫn đóng góp](../CONTRIBUTING.md). Đối chiếu R01 và R02 trong [sổ vấn đề](../docs/RISKS.md) khi kiểm tra bảng tiến trình. Các mong đợi về thẻ chưa phải xác nhận GUI. Không tự sửa theo danh sách này.
+
+Trên máy thử sạch, cài từ Setup, mở khi không có source, kiểm tra mặc định, menu hàng đợi, mở qua thông báo lúc bận và sau khi hết hàng. Thử một lượt đơn, hai lô, phục hồi, sửa tay, undo/redo và COPY đến đích riêng. Đối chiếu nhật ký theo lượt và ghi riêng chất lượng, hiệu năng.

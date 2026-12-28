@@ -6,7 +6,6 @@ review and original-style photo-card display. No destructive file transfers.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from dataclasses import replace
 import sys
@@ -14,16 +13,15 @@ import time
 from hashlib import sha1
 from pathlib import Path
 from threading import Semaphore
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot, QDir, QSize, QItemSelectionModel, QEventLoop
-from PySide6.QtGui import QPixmap, QImage, QFont, QFontDatabase, QShortcut, QKeySequence
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, Slot, QItemSelectionModel, QEventLoop
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
-    QLabel, QPushButton, QLineEdit, QFileDialog, QProgressBar, QComboBox,
+    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QLineEdit, QFileDialog, QComboBox,
     QFrame, QScrollArea, QDialog, QMessageBox, QSlider, QSpinBox, QCheckBox,
-    QTreeView, QFileSystemModel, QSplitter, QButtonGroup
+    QButtonGroup
 )
 
-from . import APP_NAME, __version__
+from . import APP_NAME
 from .core import CullingSettings, PhotoAsset, PhotoDecision, needs_review, record_outcome
 from .domain.contracts import SourceRoot, SourceRoots, SourceMode
 from .sources.scanner import SourceScanner, ScanOptions
@@ -31,7 +29,7 @@ from .sources.compat import to_legacy_assets
 from .sources.fingerprints import FingerprintCancelled
 from .analysis import scan_folder, UnsupportedRawPreview
 from .engine import PhotoAnalysis, analyze_folder
-from .photo_grid import PhotoGrid, PhotoListModel
+from .photo_grid import PhotoListModel
 from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
 from .desktop.error_messages import analysis_message
@@ -42,6 +40,7 @@ from .desktop.history_load_worker import HistoryLoadWorker, HistoryThumbnailWork
 from .workflows.events import ActivePipelineClock, RunPhase
 from .storage.session_catalog import SessionCatalog
 from .storage.transactions import atomic_write
+from .storage.session_store import SessionStore, default_data_dir
 from .workflows.folder_scope import guard_catalog, guard_window, reserve_action, review_write
 from .workflows.work_scheduler import Foreground, scheduler
 from .desktop.folder_queue_controller import (
@@ -64,136 +63,6 @@ def ensure_windows_fonts():
     if app is not None:
         app.setFont(QFont("Segoe UI", 10))
     _FONT_READY = True
-
-
-def default_data_dir():
-    return Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "OTIS_CULLING"
-
-
-class SessionStore:
-    """Local manual decision history; never writes inside the customer image tree."""
-
-    def __init__(self, data_dir: Path | None = None, *, workflow_version: int = 2):
-        if data_dir is None:
-            data_dir = default_data_dir()
-        self.root = Path(data_dir)
-        self.root.mkdir(parents=True, exist_ok=True)
-        from .storage.workflow_catalog import manual_mirror_for_workflow
-        self.path = manual_mirror_for_workflow(self.root, workflow_version)
-        self.settings_path = self.root / "settings.json"
-        self.connection: sqlite3.Connection | None = None
-        self.data: dict[str, bool] = {}
-        if self.path.exists():
-            try:
-                obj = json.loads(self.path.read_text(encoding="utf-8"))
-                if isinstance(obj, dict):
-                    self.data = {str(k): bool(v) for k, v in obj.items()}
-            except (ValueError, OSError):
-                self.data = {}  # warn in diagnostics, never erase source photos
-
-    def bind_settings(self, db: sqlite3.Connection):
-        db.execute("CREATE TABLE IF NOT EXISTS ui_settings (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
-        self.connection = db
-        # Preserve old JSON as a migration source, never overwrite it on failed migration.
-        with atomic_write(db):
-            if not db.execute("SELECT 1 FROM ui_settings WHERE id=1").fetchone():
-                if not self.save_settings(self.load_settings()):
-                    raise OSError("SETTINGS_MIGRATION_FAILED")
-
-    def _settings_payload(self):
-        row = (self.connection.execute("SELECT payload FROM ui_settings WHERE id=1").fetchone()
-               if self.connection is not None else None)
-        if row is not None:
-            return json.loads(row[0])
-        if self.settings_path.is_file():
-            return json.loads(self.settings_path.read_text(encoding="utf-8"))
-        return {}
-
-    def load_settings(self) -> CullingSettings:
-        try:
-            from .domain.settings import validate_settings
-            normalized = validate_settings(self._settings_payload())
-            values = {name: getattr(normalized, name)
-                      for name in CullingSettings.__dataclass_fields__
-                      if hasattr(normalized, name)}
-            return CullingSettings(**values)
-        except (OSError, ValueError, TypeError, KeyError):
-            return CullingSettings()
-
-    def save_settings(self, settings: CullingSettings) -> bool:
-        from .domain.settings import validate_settings, serialize_settings
-        try:
-            raw = serialize_settings(validate_settings(self._settings_payload()))
-        except (OSError, ValueError, TypeError, KeyError):
-            raw = serialize_settings(validate_settings({}))
-        for name in CullingSettings.__dataclass_fields__:
-            value = getattr(settings, name)
-            raw[name] = str(value) if isinstance(value, Path) else value
-        normalized = validate_settings(raw)
-        payload = serialize_settings(normalized)
-        if self.connection is not None:
-            try:
-                self.connection.execute(
-                    "INSERT INTO ui_settings(id,payload) VALUES(1,?) "
-                    "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                    (json.dumps(payload, ensure_ascii=False),)
-                )
-            except sqlite3.Error:
-                return False
-            return True
-        temp = self.settings_path.with_suffix(".tmp")
-        try:
-            with temp.open("w", encoding="utf-8") as stream:
-                json.dump(payload, stream, indent=2, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, self.settings_path)
-            return True
-        except OSError:
-            return False
-        finally:
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    def load_override(self, asset_id: str) -> bool | None:
-        history = getattr(self, "review_history", None)
-        if history is not None:
-            return history.current_override(asset_id)
-        return self.data.get(asset_id)
-
-    def save_override(self, asset_id: str, value: bool | None):
-        self.save_overrides({asset_id: value})
-
-    def save_overrides(self, changes: dict[str, bool | None]):
-        updated = dict(self.data)
-        for asset_id, value in changes.items():
-            if value is None:
-                updated.pop(asset_id, None)
-            else:
-                updated[asset_id] = bool(value)
-        self.data = updated
-        self.mirror_warning = None
-        temp = self.path.with_suffix(".tmp")
-        try:
-            with temp.open("w", encoding="utf-8") as stream:
-                json.dump(updated, stream, indent=2)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, self.path)
-        except OSError as exc:
-            # SQLite review events are committed before the optional legacy
-            # JSON mirror; never roll back a user's durable decision for this.
-            # record a visible diagnostic and reconstruct the mirror later.
-            self.mirror_warning = f"LEGACY_JSON_MIRROR_FAILED:{type(exc).__name__}"
-            return False
-        finally:
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return True
 
 
 def _decode_source_card(asset, service, cancel):
@@ -2178,7 +2047,6 @@ class MainWindow(QMainWindow):
         if self.model.filter_index is not None:
             counts = self.model.filter_index.counts
             kept, review, rejected, reserve = (counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT", "RESERVE"))
-            has_moments = bool(counts["ALL"]["SAME_MOMENT"])
         else:
             from .culling.keep_budget import REASON as _reserve_reason
             from .core import policy_disposition as _disposition
@@ -2187,7 +2055,6 @@ class MainWindow(QMainWindow):
             reserve = sum(bool(r.quality_evidence.get("policy_result")) and _disposition(
                 r.status, r.decision, r.quality_evidence) == ("reject", _reserve_reason) for r in self.model.analyses)
             rejected, kept = outcomes.count(False) - reserve, outcomes.count(True)
-            has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
         self.all_btn.setText(f"Tất cả {total}")
         compact = self.launch_workflow_version >= 3
         if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):
@@ -2634,7 +2501,12 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Không thể lưu quyết định. {exc}")
             return 0
 
-        self.session_store.save_overrides(dict(changes))
+        mirror_saved = self.session_store.save_overrides(dict(changes))
+        self._apply_committed_review(staged, plans_changed, undo, redo, mirror_saved)
+        return len(changes)
+
+    def _apply_committed_review(self, staged, plans_changed, undo, redo, mirror_saved) -> None:
+        """Refresh the gallery after commit, then surface any optional mirror failure."""
         selected = {r.asset.asset_id for index in self.grid.selectedIndexes()
                     if (r := self.model.get(index)) is not None}
         for snapshot in staged:
@@ -2649,7 +2521,11 @@ class MainWindow(QMainWindow):
         self._refilter_preserving_selection(selected, changed=staged)
         self._refresh_counters()
         self.grid.viewport().update()
-        return len(changes)
+        if mirror_saved is False:
+            self.status_label.setText(
+                "Đã lưu quyết định trong lịch sử. Không thể cập nhật bản sao JSON. "
+                "Hãy kiểm tra dung lượng và quyền ghi."
+            )
 
     def _step_mask(self, undo):
         from .diagnostics.delivery_patch import fresh_run_active
@@ -3567,7 +3443,7 @@ class MainWindow(QMainWindow):
             if not destination.is_dir():
                 raise ValueError("Không tìm thấy thư mục xuất ảnh. Hãy chọn một thư mục có sẵn.")
         with atomic_write(self.session_catalog.connection):
-            current = self.session_store.load_settings()
+            current = self.session_store.load_settings(strict=True)
             if not self.session_store.save_settings(replace(current, destination_root=destination)):
                 raise OSError("Không thể lưu thư mục xuất ảnh. Hãy kiểm tra quyền ghi cài đặt.")
 

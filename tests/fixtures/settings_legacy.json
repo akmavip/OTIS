@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "workflow_version": 2,
+  "source_mode": "JPG_PLUS_RAW",
+  "transfer_mode": "COPY",
+  "recursive_scan": false,
+  "keep_percent": 40
+}

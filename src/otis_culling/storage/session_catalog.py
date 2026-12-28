@@ -19,6 +19,7 @@ from uuid import uuid4
 from ..learning.preferences import PreferenceService
 from ..core import CullingSettings, PhotoAsset, PhotoDecision, policy_disposition, review_outcome, update_face_check_issue
 from ..domain.settings import serialize_settings, validate_settings
+from ..workflows.settings_projection import worker_settings
 from ..engine import PhotoAnalysis
 from ..sources.fingerprints import capture_source_fingerprints
 
@@ -425,10 +426,7 @@ class SessionCatalog:
             settings = None
             if row["settings_json"] is not None:
                 validated = validate_settings(json.loads(row["settings_json"]))
-                settings = CullingSettings(**{
-                    name: getattr(validated, name)
-                    for name in CullingSettings.__dataclass_fields__
-                })
+                settings = worker_settings(validated)
             return entry, self.load_run(run_id), settings
 
     def update_decision(self,run_id:str,record:PhotoAnalysis)->bool:
@@ -625,10 +623,7 @@ class SessionCatalog:
             settings = None
             if encoded is not None:
                 validated = validate_settings(json.loads(encoded))
-                settings = CullingSettings(**{
-                    name: getattr(validated, name)
-                    for name in CullingSettings.__dataclass_fields__
-                })
+                settings = worker_settings(validated)
             version, face_enabled = _review_settings(encoded)
             records = SessionCatalog._restore_run_rows(
                 db, entry, version, face_enabled, should_cancel=should_cancel)

@@ -456,7 +456,9 @@ class TransferPlanDialog(QDialog):
             if keep is True and self.keep_excluded_keys:
                 self._listed_records = self._selection()
             else:
-                self._listed_records = [r for r in self.records if record_outcome(r) is keep]
+                from .review_filters import select_export_records
+
+                self._listed_records = select_export_records(self.records, keep=keep)
         except (OSError, ValueError, sqlite3.Error) as exc:
             self._listed_records = []
             selection_error = str(exc)

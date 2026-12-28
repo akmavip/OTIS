@@ -24,7 +24,7 @@ from .desktop.review_filters import (
 from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
 from .desktop.issue_presentation import (
-    ISSUE_ORDER, ISSUE_MEANINGS, decision_label, displayed_outcome, dominant_issue, issue_badges, measured_face_rectangles,
+    ISSUE_ORDER, decision_label, displayed_outcome, issue_badges, measured_face_rectangles,
     raw_preview_label,
 )
 

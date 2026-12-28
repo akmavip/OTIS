@@ -2,10 +2,28 @@
 
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
 
+## Bản cài đầu tiên 1.0.0 · main
+
+Chủ dự án duyệt tích hợp trên main và đóng gói Windows x64. Xem [thay đổi](CHANGELOG.md), [P2/P3](docs/RISKS.md), [đóng gói](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) và [nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md). Mã nguồn và trạng thái gói chạy được xác định riêng qua source_git_commit trong biên nhận của bản cài. Không suy ra trạng thái build từ HEAD. EXE gốc vẫn thuộc bản trước.
+
+G3 đã kiểm hợp đồng cấu hình, hàng đợi, biên nhận DEV và bản cài, COPY giả, lưu và mở lại, undo/redo, kiến trúc và kiểm tra công cụ. GUI_PENDING_OWNER, EFFECTIVENESS_NOT_TESTED, PERFORMANCE_NOT_TESTED. Không chạy GUI hoặc album thật. Không lặp lại dọn dữ liệu của đợt này khi tiếp tục.
+
+Đo lại theo [phương pháp cũ](docs/architecture/AI-REVIEW.md) cho 237 tệp Python, 57.875 dòng, 314 lớp và 2.899 hàm. 210/1.492 khai báo công khai có kiểu đầy đủ, 56 có cả kiểu và docstring. Còn 66 hàm dài trên 80 dòng và 96 hàm có độ phức tạp trên 15. Giữ R05 và R08 để theo dõi.
+
+## Mốc trước đó · Contract v2.1 và bốn mục P1
+
+[Checkpoint](docs/superpowers/plans/2026-12-28-otis-contract-v21-p1/PROGRESS.md) trên nền 3ae7f49. D033–D035 áp dụng [quy chuẩn AI](docs/architecture/AI-DEVELOPMENT.md). Đã bảo vệ ghi cấu hình, chặn COPY khi kết quả lịch sử mâu thuẫn, giới hạn tiến trình theo lô còn việc và bổ sung tài liệu hạn lưu. Xem [R12, R13, R15, R01](docs/RISKS.md) và [nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md). 18 ca non-Qt đạt. Chưa build, chưa kiểm GUI, ảnh thật hoặc hiệu năng. EXE cũ không chứa thay đổi này.
+
+## Mốc trước đó · Đợt chuẩn hóa v2.0
+
+Đợt [đánh giá bảo trì bằng AI](docs/architecture/AI-REVIEW.md) bổ sung [hướng dẫn thực hành](docs/architecture/AI-DEVELOPMENT.md) theo contract hiện hành. Xem [sổ vấn đề](docs/RISKS.md) cho R12 về ghi cài đặt, R13 về thời hạn lịch sử, R15 về dữ liệu trộn phiên bản và R01 về bộ đếm. Đây là kết quả rà soát, chưa thay đổi sản phẩm hoặc cấp quyền sửa. [Checkpoint](docs/superpowers/plans/2026-12-28-otis-ai-review/PROGRESS.md).
+
+Contract, tài liệu và công cụ phát triển trên nền `3ae7f49`. Phiên bản 2.0 chỉ áp dụng cho quy chuẩn kỹ thuật. Không nâng phiên bản ứng dụng hay build lại EXE. Xem [checkpoint](docs/superpowers/plans/2026-12-28-otis-contract-v2/PROGRESS.md), [kiểm tra](CONTRIBUTING.md) và [sổ vấn đề duy nhất](docs/RISKS.md). R01 và R02 cần chủ dự án cân nhắc trước khi sửa giao diện hàng đợi.
+
 ## Mốc để đối chiếu
 
 - Mã ứng dụng được rà tại **`55a8469`**. Đây là mốc source sau khi làm sạch lịch sử. Commit tài liệu và công cụ kiểm tra Git ở sau mốc này. Dùng `git rev-parse HEAD` để lấy phiên bản đang mở.
-- Nhánh tích hợp mặc định là `main`. Lần đồng bộ này áp dụng cùng lịch sử cho `main`, `v9/update` và `overnight/2026-12-27-quality-perf`. Ba nhánh có thể phát triển độc lập về sau. Không tự chuyển nhánh hoặc đồng bộ các nhánh khác.
+- Nhánh tích hợp mặc định là `main`. Lần đồng bộ v1.2 tại `3ae7f49` áp dụng cùng lịch sử cho `main`, `v9/update` và `overnight/2026-12-27-quality-perf`. Ba nhánh có thể phát triển độc lập về sau. Không tự chuyển nhánh hoặc đồng bộ các nhánh khác.
 - Kiểm tra checkout chính với `git rev-parse --show-toplevel`, `git status -sb` và `git log -1 --oneline`. Muốn biết trạng thái máy chủ, dùng `git ls-remote --heads origin main v9/update overnight/2026-12-27-quality-perf`. Không suy ra trạng thái remote từ tên thư mục.
 - Việc viết lại lịch sử thay đổi mã commit và chữ ký. Các mã, đường dẫn, nhãn chờ và số liệu trong hồ sơ cũ chỉ có giá trị lịch sử. Không khôi phục định danh đã ẩn. Không sửa biên nhận cũ để khớp mã mới.
 
@@ -20,9 +38,9 @@
 
 ## Cần lưu ý trước khi tiếp tục
 
-**Không có lệnh chạy lại P7/P9.** Hồ sơ [multi-folder-queue](docs/multi-folder-queue/PROGRESS.md) đã kết thúc phần tích hợp. Đợt [chuẩn hóa tài liệu](docs/superpowers/plans/2026-12-28-otis-docs-sync/PROGRESS.md) dùng NO_BUILD. Chưa có kế hoạch tính năng tiếp theo được kích hoạt qua trang này.
+**Không có lệnh chạy lại P7/P9.** Hồ sơ [multi-folder-queue](docs/multi-folder-queue/PROGRESS.md) đã kết thúc phần tích hợp. Đợt [chuẩn hóa tài liệu v1.2](docs/superpowers/plans/2026-12-28-otis-docs-sync/PROGRESS.md) dùng NO_BUILD. P2 và P3 được xử lý theo phạm vi bản cài đầu tiên.
 
-- **Gói chạy** · EXE gốc có lịch sử riêng tại `d7f0916`. Candidate DEV cũ được tạo trước khi đổi lịch sử. Không khẳng định gói đó được build từ SHA hiện hành. Không đổi tên, sửa report hoặc thay EXE. Khi có yêu cầu build, tạo candidate mới từ commit sạch.
+- **Gói chạy** · EXE gốc có lịch sử riêng tại `d7f0916`. DEV cũ trước đổi lịch sử đã được dọn theo yêu cầu riêng. Không sửa biên nhận cũ hoặc thay EXE gốc. Khi có yêu cầu build, tạo candidate mới từ commit sạch.
 - **GUI_PENDING_OWNER** · Kiểm tra luồng đơn, chọn nhiều thư mục, thu gọn/mở bảng tiến trình, thông báo, mở đúng lịch sử và vị trí Xác thực ảnh. [Danh sách nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md).
 - **EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED** trong đợt tài liệu. Không có lần chạy ảnh thật hoặc benchmark mới.
 - **Riêng tư** · Bảng từng ảnh và mã nhận diện đã được loại khỏi lịch sử được xử lý. Không bảo đảm bản sao cũ, cache máy chủ hoặc nội dung binary ngoài phạm vi quét. Một số công cụ QA cũ cần đầu vào riêng. Không đưa dữ liệu đó trở lại Git.

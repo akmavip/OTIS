@@ -554,7 +554,8 @@ class FolderQueue:
                      diagnostic=diagnostic, copied=0, created_utc=stamp, result=result)
         self.db.execute("INSERT INTO folder_outbox_v1(event_key,payload) VALUES(?,?)", (key, encode(event)))
 
-    def cards(self):
+    def cards(self, *, active_batches_only: bool = False):
+        """Optionally include only visible jobs from batches with unfinished work."""
         rows = self.db.execute("""SELECT j.job_id,j.attempt,j.state,j.phase,j.processed,j.total,j.run_id,
                 j.reason,j.detail,b.paused,j.finished,j.scan_v1,j.manifest,
                 coalesce(json_extract(j.snapshot,'$.root.path'),r.source_root,r.raw_root) AS path,
@@ -563,7 +564,9 @@ class FolderQueue:
                 json_extract(j.snapshot,'$.settings.verify_images') AS verify
             FROM folder_jobs_v1 j JOIN folder_batches_v1 b USING(batch_id)
             LEFT JOIN session_catalog r ON r.run_id=j.run_id
-            WHERE j.hidden=0 ORDER BY b.rowid,j.position""")
+            WHERE j.hidden=0 AND (?=0 OR j.batch_id IN (
+                SELECT batch_id FROM folder_jobs_v1 WHERE finished IS NULL
+            )) ORDER BY b.rowid,j.position""", (active_batches_only,))
         for row in rows:
             detail = json.loads(row["detail"] or "{}")
             ticket = Ticket(row["job_id"], row["attempt"], self.owner.epoch)

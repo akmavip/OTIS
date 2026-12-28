@@ -26,3 +26,7 @@ Sau một buổi chụp, studio cần tìm ảnh dùng được, chọn đại d
 ## Ranh giới phát triển
 
 Đọc thiết kế [giao diện](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md), [dữ liệu](SPEC/03_KIEN_TRUC_SOURCE_VA_DU_LIEU.md), [thuật toán](SPEC/04_MODELS_VA_THUAT_TOAN.md) và [đóng gói](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) theo phần bị tác động. Thay đổi ngưỡng, model, hành vi cũ, xóa dữ liệu hoặc phát hành cần phạm vi được duyệt riêng. Dùng fixture tổng hợp khi cần minh họa. Không ghi ảnh khách hàng hay thông tin truy ngược album vào tài liệu.
+
+## Tiêu chí đánh giá
+
+Một lượt đạt yêu cầu khi người dùng hiểu kết quả, kiểm soát được quyết định cuối, mở lại đúng lượt và xác nhận được thành viên trước khi COPY. Đánh giá hiệu năng cần cùng điều kiện nguồn, Gu, máy và cache. [Kiến trúc](docs/architecture/README.md) liên kết các mục tiêu với tình huống kiểm chứng. Xem [sổ rủi ro](docs/RISKS.md) trước khi chọn việc tiếp theo.

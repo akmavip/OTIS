@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Mapping
 
 
+class StaleRevisionError(RuntimeError):
+    """An optimistic write targeted a revision that is no longer current."""
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
