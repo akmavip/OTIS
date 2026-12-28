@@ -711,3 +711,21 @@ Da doi chieu provenance candidate / product / queue evidence:
 - Q-OFF events hash `[private-digest]`, co 1 COMMITTED notice cho run `[private-id]`, 1 SUMMARY, summary dung run_id, exit `rc=0 failed=false closed=true`.
 
 K?t lu?n provenance: candidate va product code da duoc khoa dung, queue notices/history/logs co doi chieu ca queueOn va Q-OFF. Gu quality van la bounded spot-check theo yeu cau ?+ 1 quality spot-check?, khong tuyen bo full-album quality. GUI layout/multi-select/single-folder van giu NOT_TESTED va cho owner.
+
+
+### P9 G5 final handoff - WAIT_MUSE_QC - 2026-12-28 13:42 +07
+
+Tat ca leg G5 trong pham vi run nay da co checkpoint va push tren branch `feature/2026-12-28-multi-folder-queue`, HEAD `a17e784`.
+
+- Quota preflight metadata-only da doc duoc provider `codex_[private-id]`; lan cuoi truoc COPY `5h=55%`, `7d=93%`. Khong co quota/usage error.
+- Q-ON giu nguyen evidence, khong rerun.
+- S-ON RAW PASS, diff Q-ON `0/576`.
+- S-ON JPG PASS, diff Q-ON `0/1,689`.
+- Q-OFF RAW PASS, diff `0/576`, source-content SHA evidence `0`, speed OFF nhanh hon 10.608% theo analysis va 10.089% theo guard.
+- Gu-cache PASS theo ma tran quantity / ratio / cluster da co va 1 quality spot-check bounded. Khong tuyen bo quality full album. Initial missing-V10 attempt duoc ghi PARTIAL truoc khi sua harness QA va retry.
+- COPY isolated PASS, collision ABORTED an toan, 172 files / 6,421,905,408 bytes, post-copy mismatch 0.
+- Notices/history/logs PASS theo queueOn va Q-OFF exact run_ids, COMMITTED/SUMMARY/close da doi chieu.
+- GUI screenshots co toggle Xac thuc anh duoi Boost va queue crops. Panel bottom-right, multi-select entry, single-folder UI unchanged la `NOT_TESTED`, de owner GUI acceptance.
+- Product code khong thay doi, chi PROGRESS.md duoc them checkpoint. Khong build lai, khong merge, khong main/public push, khong root EXE/installer/Drive overwrite.
+
+Muse QC da phan bien o moc QC cuoi. Cac diem can giu ro khi review la Gu quality chi bounded spot-check theo yeu cau, va ba muc GUI tren la NOT_TESTED. Trang thai dung de ban giao: `WAIT_MUSE_QC`.
