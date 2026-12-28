@@ -2,6 +2,13 @@
 
 Applies to **every AI coding agent, every new plan, every resume, and every build** in this repository. This file is an entrypoint, not a replacement for reading the actual rules.
 
+## Default development branch
+
+- The owner-selected default development branch is `v9/update`. Start new development, investigation, testing and builds from `v9/update`.
+- At preflight, verify the actual branch. If no other branch is named by the owner, use `v9/update` and keep `main` unchanged.
+- An explicit owner request for another branch takes precedence for that scoped task. Do not switch away from a dirty checkout without preserving or resolving its changes first.
+- Treat `main` as a release or comparison branch. Do not commit, push or build a release from `main` unless the owner explicitly asks for it.
+
 ## Mandatory preflight, in order
 
 1. Read `docs/engineering-contract/00-START-HERE.md` in full, then `01-SOURCE-SAFETY.md`, `02-LEAN-QA-LOGS.md`, `03-BUILD-HANDOFF.md`, `06-DECISION-REGISTRY.md`, `07-REVIEW-GATES.md` and `08-PRIVACY-GIT.md`. Read `04-PLAN-TEMPLATE.md` before creating/revising a plan. Read `05-V5-V9-AUDIT.md` when handling migration/build/process regressions.
