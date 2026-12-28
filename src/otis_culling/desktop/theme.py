@@ -49,7 +49,7 @@ def motion_enabled():
         return False
 
 
-def dialog_style(t):
+def dialog_style(t, *, primary="gsSave"):
     return f"""
     QInputDialog, QMessageBox {{background:{t.side}; color:{t.foreground};}}
     QComboBox, QComboBox QAbstractItemView {{background:{t.field}; color:{t.foreground};}}
@@ -70,13 +70,13 @@ def dialog_style(t):
     QLineEdit {{background:{t.background}; placeholder-text-color:{t.muted}; selection-background-color:#705a34;}}
     QPushButton:hover {{background:#33353B; border-color:{t.muted};}}
     QPushButton:pressed {{background:{t.background};}}
-    QPushButton#gsSave {{background:{t.accent}; color:{t.ink}; border-color:{t.accent}; font-weight:600;}}
-    QPushButton#gsSave:hover {{background:{t.hover};}}
-    QPushButton#gsSave:pressed {{background:{t.pressed};}}
+    QPushButton#{primary} {{background:{t.accent}; color:{t.ink}; border-color:{t.accent}; font-weight:600;}}
+    QPushButton#{primary}:hover {{background:{t.hover};}}
+    QPushButton#{primary}:pressed {{background:{t.pressed};}}
     QPushButton#studioClose {{padding:0; border-color:transparent; background:transparent; font-size:16pt;}}
     QPushButton#studioClose:hover {{background:{t.field};}}
     QPushButton:focus, QPushButton#studioClose:focus, QLineEdit:focus {{border-color:{t.focus};}}
-    QPushButton#gsSave:focus {{border-color:{t.ink};}}
+    QPushButton#{primary}:focus {{border-color:{t.ink};}}
     QPushButton:disabled {{color:{t.muted}; background:{t.side}; border-color:{t.edge};}}
     QScrollBar:vertical {{background:transparent; width:8px;}}
     QScrollBar::handle:vertical {{background:{t.edge}; border-radius:4px; min-height:24px;}}
@@ -84,7 +84,60 @@ def dialog_style(t):
     """
 
 
-def dialog_layout(dialog, width, height):
+def filter_style(t):
+    return dialog_style(t, primary="primary") + f"""
+    QTabWidget::pane, QWidget#filterPage {{background:{t.panel}; border:0; border-radius:10px;}}
+    QTabBar::tab {{
+        color:{t.muted}; background:{t.side}; padding:8px 16px; font:600 10pt 'Segoe UI';
+        border-bottom:2px solid transparent;
+    }}
+    QTabBar::tab:hover {{color:{t.foreground};}}
+    QTabBar::tab:selected {{color:{t.accent}; border-bottom-color:{t.accent};}}
+    QTabBar::tab:selected:focus {{border-bottom-color:{t.focus};}}
+    QLabel#sectionTitle {{color:{t.accent}; font:600 11pt 'Segoe UI';}}
+    QLabel#rangeValue {{color:{t.accent}; font-weight:600;}}
+    QLabel#formError {{color:#F09D9D;}}
+    QPlainTextEdit, QComboBox, QAbstractSpinBox {{
+        background:{t.background}; color:{t.foreground}; font:10pt 'Segoe UI';
+        border:2px solid {t.edge}; border-radius:8px; padding:4px 8px;
+        selection-background-color:#705a34; selection-color:{t.foreground};
+    }}
+    QPlainTextEdit {{padding:8px;}}
+    QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{width:20px;}}
+    QPushButton#primary:disabled {{background:{t.field}; color:{t.muted}; border-color:{t.edge};}}
+    QPushButton {{min-height:20px;}}
+    QSlider::groove:horizontal {{height:4px; background:{t.edge}; border-radius:2px;}}
+    QSlider::sub-page:horizontal {{background:{t.accent};}}
+    QSlider::handle:horizontal {{background:{t.accent}; width:14px; margin:-5px 0; border-radius:7px;}}
+    QComboBox, QAbstractSpinBox {{min-height:20px;}}
+    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:10pt 'Segoe UI';}}
+    QCheckBox::indicator, QRadioButton::indicator {{
+        width:14px; height:14px; border:2px solid {t.muted}; border-radius:5px; background:{t.background};
+    }}
+    QRadioButton::indicator {{border-radius:9px;}}
+    QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+        background:{t.accent}; border:4px solid {t.background}; width:10px; height:10px;
+    }}
+    QCheckBox::indicator:focus, QRadioButton::indicator:focus {{border-color:{t.focus};}}
+    QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{border-color:{t.edge};}}
+    QCheckBox::indicator:disabled:checked, QRadioButton::indicator:disabled:checked {{background:{t.muted};}}
+    QCheckBox:disabled, QRadioButton:disabled {{color:{t.muted};}}
+    QAbstractSpinBox:disabled, QComboBox:disabled {{
+        color:{t.muted}; background:{t.side};
+    }}
+    QSlider::handle:horizontal:focus {{background:{t.focus};}}
+    QSlider::handle:horizontal:disabled {{background:{t.muted};}}
+    QPushButton#preset {{padding:4px 6px; border-radius:7px;}}
+    QPushButton:checked {{border-color:{t.accent}; color:{t.accent}; background:{t.background};}}
+    QPushButton:checked:focus, QPlainTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{
+        border-color:{t.focus};
+    }}
+    QProgressBar {{background:{t.edge}; border:0; border-radius:3px;}}
+    QProgressBar::chunk {{background:{t.accent}; border-radius:3px;}}
+    """
+
+
+def dialog_layout(dialog, width, height, *, filter_controls=False):
     """Keep title and actions reachable when the content needs to scroll."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -102,7 +155,8 @@ def dialog_layout(dialog, width, height):
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     dialog.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    dialog.setStyleSheet(dialog_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
+    style = filter_style if filter_controls else dialog_style
+    dialog.setStyleSheet(style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
     outer = QGridLayout(dialog)
     outer.setContentsMargins(0, 0, 0, 0)
     surface = QFrame()
@@ -113,6 +167,9 @@ def dialog_layout(dialog, width, height):
     stack.setSpacing(16)
     header = QHBoxLayout()
     title = Title(dialog.windowTitle())
+    if filter_controls:
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setWordWrap(True)
     title.setObjectName("studioTitle")
     header.addWidget(title, 1)
     close = QPushButton("×")
@@ -124,18 +181,24 @@ def dialog_layout(dialog, width, height):
     close.clicked.connect(dialog.reject)
     header.addWidget(close)
     stack.addLayout(header)
-    scroll = QScrollArea()
-    scroll.setObjectName("studioScroll")
-    scroll.viewport().setObjectName("studioViewport")
-    scroll.setWidgetResizable(True)
-    body = QWidget()
-    body.setObjectName("studioBody")
-    layout = QVBoxLayout(body)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-    layout.setSpacing(12)
-    scroll.setWidget(body)
-    stack.addWidget(scroll, 1)
+    if filter_controls:
+        # These forms already scroll inside each tab or read-only text view.
+        layout = QVBoxLayout()
+        layout.setSpacing(10)
+        stack.addLayout(layout, 1)
+    else:
+        scroll = QScrollArea()
+        scroll.setObjectName("studioScroll")
+        scroll.viewport().setObjectName("studioViewport")
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("studioBody")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setSpacing(12)
+        scroll.setWidget(body)
+        stack.addWidget(scroll, 1)
     footer = QHBoxLayout()
     footer.setSpacing(8)
     stack.addLayout(footer)
@@ -152,7 +215,7 @@ def dialog_layout(dialog, width, height):
     grip = CornerGrip(dialog)
     grip.setFixedSize(20, 20)
     outer.addWidget(grip, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
-    bounds = dialog.parentWidget().screen().availableGeometry()
+    bounds = (dialog.parentWidget() or dialog).screen().availableGeometry()
     width = min(width, bounds.width() - 48)
     height = min(height, int(bounds.height() * .85))
     dialog.setMinimumSize(min(width, 520), min(height, 340))

@@ -11,6 +11,18 @@
 3. Sau phân tích, dùng bộ lọc để xem các nhóm, mở ảnh để xem chi tiết hoặc đối chiếu, rồi chỉnh quyết định. Danh sách hiển thị và phạm vi xuất có thể khác nhau. Đọc bản xem trước COPY.
 4. Mở lịch sử để xem đúng lượt. Nếu ảnh nguồn không còn khớp, xử lý cảnh báo trước khi dùng lại kết quả. Báo cáo nhật ký có thể chứa tên ảnh, chỉ giữ cục bộ.
 
+## Cài đặt lọc và Gu
+
+Với workflow 3, mở **Thiết lập gu** hoặc **Quyết định theo gu** trong menu Cài đặt lọc. Hai tab dùng chung bản nháp. Chọn Gu và chế độ ở trên cùng. Cuộn từng tab để xem các ngưỡng, giới hạn, ngân sách và quy tắc. Các trường hiện hoặc khóa theo phiên bản đã lưu, chế độ và lựa chọn liên quan. Xem **Chi tiết** để đọc cấu hình của phiên đang hiện.
+
+- **Khôi phục mặc định** đưa giá trị mặc định vào bản nháp. **Đóng** bỏ phần chỉnh sửa chưa lưu. Các lệnh đã lưu hoặc áp dụng trước đó vẫn có hiệu lực.
+- **Xem ảnh ví dụ** hiển thị số đo đã lưu và đường dẫn đầy đủ. **Thử trên phiên đang xem** cho xem tác động dự kiến. Chọn **Hủy** để giữ nguyên kết quả. **Áp dụng cho phiên này** cần qua bước kiểm tra lại. Nếu phiên hoặc Gu đã thay đổi, hãy thử lại.
+- **Lưu gu** lưu cấu hình để chọn lại. **Lưu cho lần quét sau** còn đặt Gu và chế độ làm mặc định. Cả hai lệnh đều tách biệt với việc áp dụng cho phiên đang xem.
+
+Ở nhánh cũ không có Gu, [Cài đặt lọc](../src/otis_culling/app.py) vẫn mở biểu mẫu riêng. **Về mặc định** cạnh đường dẫn chỉ bỏ đích đã chọn. **Khôi phục tất cả** đặt lại bản nháp của biểu mẫu. Chọn **Xong** để xác nhận hoặc **Hủy** để bỏ thay đổi.
+
+[Trình chỉnh sửa Gu](../src/otis_culling/desktop/profile_editor.py) · [Kiểm tra dữ liệu ảnh](../src/otis_culling/desktop/evidence_validation_dialog.py).
+
 ## Lọc nhiều thư mục
 
 Lệnh **Lọc nhiều thư mục…** trên menu thiết lập khởi đầu ở trạng thái khóa. [Kiểm tra bản chạy](../src/otis_culling/workflows/queue_receipt.py) và khả năng kiểm tra tiến trình quyết định khi nào mở được lệnh. Trước khi thêm hoặc nối việc, OTIS còn kiểm tra runtime và model. Khi lệnh bị khóa, kiểm tra bản DEV theo [SPEC 05](05_BUILD_KIEM_THU_VA_TAI_TAO.md).

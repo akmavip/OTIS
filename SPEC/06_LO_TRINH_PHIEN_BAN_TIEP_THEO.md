@@ -15,6 +15,7 @@ Chỉ thực hiện khi có bản DEV phù hợp và bộ ảnh được phép d
 | Bảng tiến trình | Mặc định chỉ thanh không viền trong thanh dưới. Bấm để mở/thu, không che lưới hoặc làm giật khi cập nhật ở 100%, 125%, 150% | Chờ chủ dự án |
 | Từng công việc | Phân biệt rút, hủy, đóng thẻ và mở đúng kết quả. Thông báo khớp trạng thái từng mục | Chờ chủ dự án |
 | Cài đặt | Xác thực ảnh dưới Boost. Lượt đã chốt không bị thay đổi theo lựa chọn mới | Chờ chủ dự án |
+| Cài đặt lọc và Gu | Ở 100%, 125%, 150%, thử tên dài, cuộn hai tab, kiểm khóa và sáu nút. Xem ví dụ và Thử rồi Hủy phải giữ nguyên phiên. So sánh hai cách lưu với Áp dụng. Kiểm tra Hủy khi đang xác minh. | Chờ chủ dự án |
 | Gu, lịch sử, COPY | Giữ lựa chọn tay, hiển thị đúng cảnh báo nguồn và xác nhận đúng đích trước khi ghi | Chờ chủ dự án |
 
 ## Khi có báo lỗi

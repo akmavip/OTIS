@@ -44,3 +44,8 @@ Phase 0–1 chỉ EDIT bốn tài liệu plan. Mọi source READ_ONLY. Sau GO t�
 - Làm thanh dưới ngay khi chạm shell. Chuyển phần hiển thị QueuePanel, QueueCompactBar, make_gallery và Toast.reposition trong các dòng Phase 6 lên Phase 2. Giữ nguyên QueueSession, storage, controller, ticket, receipt, action và thứ tự. Q0–Q7 trên DEV vẫn thuộc Phase 6. Chỉ kiểm thành phần bằng thẻ tổng hợp tại đây.
 - MainWindow._show_progress gọi percent_text, chuyển riêng formatter sang Phase 2 để chặn hiển thị phần lẻ. Không sửa progress_value. Dừng đơn vẫn trực tiếp, xác nhận hủy queue giữ nguyên. Tắt biến thể chỉ theo vùng chọn, không mở rộng COPY.
 - Hai dialog dùng chung helper bố cục trong d/theme.py, vòng đời theo parent, giữ reject của từng cửa sổ. SwitchControl chỉ dùng trình bày mới cho cài đặt. Kiểm focus, giảm chuyển động, lỗi ghi và trạng thái bận trên fixture. Không thay mục tiêu sản phẩm.
+
+## GO Phase 3 · trước triển khai
+
+- EDIT theo ba hàng Phase 3 ở trên. Thêm nhánh bố cục trong d/theme.py dialog_layout và kiểu riêng cho các hộp lọc. SettingsDialog cần cuộn biểu mẫu nhưng giữ lỗi và nút ở ngoài. ProfileEditor có hai vùng cuộn riêng, bản lưu, ví dụ và preview có vùng văn bản cuộn. Tránh lồng thêm thanh cuộn của Phase 2. Giữ mặc định cho GeneralSettingsDialog và StorageDialog. Đối chiếu nút, đường dẫn dài, focus, giới hạn màn hình và guard reject.
+- Chỉ sửa mô tả trạng thái ở ProfileEditor.update_diff và khi hiển thị kết quả Thử để phân biệt nháp, đã lưu và chưa áp dụng. Giữ so sánh, tín hiệu, danh sách, proof và giao dịch. Không đổi bộ lọc, dữ liệu hay nhánh menu. Nếu mất trường hoặc cần sửa logic, dừng phần này và báo QC.

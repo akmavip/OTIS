@@ -597,34 +597,26 @@ class SettingsDialog(QDialog):
 
     def __init__(self, settings: CullingSettings, parent=None, *, commit=None):
         from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QRadioButton, QSizePolicy, QStackedWidget
-        from .desktop.transfer_dialog import CULL_DIALOG_STYLE
+        from .desktop.theme import dialog_layout
 
         super().__init__(parent)
         self.setWindowTitle("Cài đặt lọc")
-        self.setMinimumWidth(590)
-        self.resize(780, 700)
-        self.setStyleSheet(CULL_DIALOG_STYLE)
+        outer, footer_row = dialog_layout(self, 760, 680, filter_controls=True)
         self.settings = settings
         self._commit = commit
         self._filling = True
         self.source_root = getattr(parent, "source_folder", None) or getattr(parent, "raw_folder", None)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        title = QLabel("Cài đặt lọc")
-        title.setObjectName("dialogTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(title)
         self.scroll = QScrollArea(self)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setObjectName("studioScroll")
+        self.scroll.viewport().setObjectName("studioViewport")
         self.scroll.setWidgetResizable(True)
         body = QWidget()
-        body.setObjectName("dialogBody")
+        body.setObjectName("filterPage")
         grid = QGridLayout(body)
-        grid.setContentsMargins(26, 18, 26, 20)
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(13)
+        grid.setContentsMargins(16, 12, 16, 16)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
 
         def section(text):
@@ -690,7 +682,7 @@ class SettingsDialog(QDialog):
                 item.setAccessibleName(f"{label} · {caption} · {value}")
                 item.clicked.connect(lambda _checked=False, s=slider, v=value, k=key:
                                      self._choose_preset(k, s, v))
-                preset_line.addWidget(item, 1)
+                preset_line.addWidget(item)
                 presets[value] = item
             self.ranges[key] = (slider, readout, presets)
             slider.valueChanged.connect(lambda _value, k=key: self._show_range(k))
@@ -702,6 +694,8 @@ class SettingsDialog(QDialog):
             from .desktop.subject_controls import EyeThreshold
             records = getattr(getattr(parent, "model", None), "analyses", [])
             self.eye_threshold = EyeThreshold(settings, records, self.eye)
+            self.eye_threshold.note.setWordWrap(True)
+            self.eye_threshold.note.setObjectName("studioHint")
             field("Độ mở mắt tối thiểu", self.eye_threshold)
             self._profile_controls.append(self.eye_threshold)
         self.down_pose = QLabel()
@@ -750,7 +744,7 @@ class SettingsDialog(QDialog):
         self.tilt.toggled.connect(self.tilt_angle.setEnabled)
         self.dark_warning = self._Switch()
         self.tilt_angle.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        self.tilt_angle.setMaximumWidth(90)
+        self.tilt_angle.setMinimumWidth(100)
         field("Tính lỗi lệch", self.tilt)
         if getattr(settings, "workflow_version", 2) >= 3:
             from .desktop.subject_controls import TiltTolerance
@@ -808,8 +802,10 @@ class SettingsDialog(QDialog):
         line.addStretch()
         grid.addWidget(tools, grid.rowCount(), 1)
         self.template_preview = QLabel()
-        self.template_preview.setObjectName("muted")
+        self.template_preview.setObjectName("studioHint")
+        self.template_preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.template_preview.setWordWrap(True)
+        self.template_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.template_preview.setTextFormat(Qt.TextFormat.PlainText)
         grid.addWidget(self.template_preview, grid.rowCount(), 1)
 
@@ -818,12 +814,13 @@ class SettingsDialog(QDialog):
         self.destination.setAccessibleName("Thư mục đích mặc định")
         self.destination.setPlaceholderText("Cùng cấp với thư mục nguồn")
         line.addWidget(self.destination, 1)
-        self.browse_destination = button("Chọn…", self._choose_destination)
-        self.clear_destination = button("Bỏ", self.destination.clear)
+        self.browse_destination = button("Chọn thư mục", self._choose_destination)
+        self.clear_destination = button("Về mặc định", self.destination.clear)
         self.clear_destination.setAccessibleName("Bỏ thư mục đích mặc định")
         line.addWidget(self.browse_destination)
         line.addWidget(self.clear_destination)
         field("Thư mục đích mặc định", destination_row, False)
+        self.destination.textChanged.connect(self.destination.setToolTip)
         self.destination.textChanged.connect(self._validate_draft)
 
         self.recursive_scan = QCheckBox("Bao gồm thư mục con")
@@ -839,11 +836,8 @@ class SettingsDialog(QDialog):
         self.save_error.setTextFormat(Qt.TextFormat.PlainText)
         self.save_error.setWordWrap(True)
         outer.addWidget(self.save_error)
-        footer = QWidget()
-        footer.setObjectName("dialogFooter")
-        footer_row = QHBoxLayout(footer)
-        footer_row.setContentsMargins(22, 10, 22, 10)
-        self.reset_button = button("Về mặc định", self.reset_to_defaults)
+        self.reset_button = button("Khôi phục tất cả", self.reset_to_defaults)
+        self.reset_button.setAccessibleName("Khôi phục toàn bộ cài đặt lọc mặc định")
         footer_row.addWidget(self.reset_button)
         footer_row.addStretch()
         self.cancel_button = button("Hủy", self.reject)
@@ -851,9 +845,9 @@ class SettingsDialog(QDialog):
         self.done_button.setObjectName("primary")
         footer_row.addWidget(self.cancel_button)
         footer_row.addWidget(self.done_button)
-        outer.addWidget(footer)
         self.keep_percent.valueChanged.connect(self._validate_draft)
         self._fill(settings)
+        self.blur.setFocus()
 
     def set_profile_controls_enabled(self, enabled):
         self._profile_controls_enabled = bool(enabled)

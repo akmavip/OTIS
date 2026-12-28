@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .theme import dialog_layout
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
@@ -430,13 +431,16 @@ class ProfileController:
             state = "Bật" if rule["enabled"] else "Tắt"
             lines.append(f"{RULES.get(key,key)} · {state} · Đủ: {ACTIONS[rule['action']]} · Thiếu: {ACTIONS[rule['fallback']]}")
         dialog = QDialog(self.window)
+        dialog.setWindowTitle("Cấu hình của phiên")
+        layout, footer = dialog_layout(dialog, 650, 530, filter_controls=True)
         dialog.setWindowTitle(saved_profile_title(saved))
-        layout = QVBoxLayout(dialog)
-        text = QPlainTextEdit("\n".join(lines))
+        text = QPlainTextEdit(saved_profile_title(saved) + "\n\n" + "\n".join(lines))
+        text.setAccessibleName("Thông số và quy tắc đã lưu")
         text.setReadOnly(True)
         layout.addWidget(text)
-        layout.addWidget(button("Đóng", dialog.accept))
-        dialog.resize(630, 530)
+        footer.addStretch()
+        footer.addWidget(button("Đóng", dialog.accept))
+        text.setFocus()
         dialog.exec()
 
     def edit(self, tab=0):
@@ -452,12 +456,18 @@ class ProfileEditor(QDialog):
         self.store = controller.store
         self.win = controller.window
         self.setWindowTitle("Cài đặt lọc · Gu lọc và quyết định tự động")
-        self.resize(900, 690)
-        outer = QVBoxLayout(self)
+        outer, footer = dialog_layout(self, 900, 730, filter_controls=True)
+        self.setMinimumSize(min(self.width(), 720), min(self.height(), 500))
         selectors = QHBoxLayout()
+        selectors.setSpacing(8)
         outer.addLayout(selectors)
         self.styles = QComboBox()
+        self.styles.setAccessibleName("Gu lọc")
+        self.styles.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.styles.setMinimumContentsLength(8)
+        self.styles.currentTextChanged.connect(self.styles.setToolTip)
         self.modes = combo(controller.modes)
+        self.modes.setAccessibleName("Chế độ quyết định tự động")
         selectors.addWidget(QLabel("Gu lọc"))
         selectors.addWidget(self.styles, 1)
         selectors.addWidget(self.modes)
@@ -468,6 +478,15 @@ class ProfileEditor(QDialog):
         outer.addWidget(self.tabs, 1)
         form_body = QWidget()
         form = QFormLayout(form_body)
+        form.setContentsMargins(16, 14, 16, 16)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        heading = QLabel("Ngưỡng phát hiện")
+        heading.setObjectName("sectionTitle")
+        form.addRow(heading)
         self.inputs = {}
         self.input_notes = {}
         self.input_help = {}
@@ -477,11 +496,17 @@ class ProfileEditor(QDialog):
             w.setSingleStep(step)
             w.setSuffix(unit)
             w.setToolTip(tip)
+            w.setAccessibleName(label)
+            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            w.setMinimumWidth(120)
             self.inputs[key] = w
             row = QHBoxLayout()
+            row.setSpacing(12)
             row.addWidget(w)
             if key == "minimum_eye_openness":
                 slider = GuardedSlider(Qt.Orientation.Horizontal)
+                slider.setAccessibleName(label)
+                slider.setMaximumWidth(112)
                 slider.setRange(4, 35)
                 slider.valueChanged.connect(lambda n, w=w: w.setValue(n / 100))
                 w.valueChanged.connect(lambda n, s=slider: s.setValue(round(100*n)))
@@ -489,16 +514,23 @@ class ProfileEditor(QDialog):
                 self.ear_slider = slider
             self.input_help[key] = f"Gốc {PARAMS[key]}{unit} · {tip}"
             note = QLabel(self.input_help[key])
+            note.setObjectName("studioHint")
             self.input_notes[key] = note
             note.setWordWrap(True)
             row.addWidget(note, 1)
             form.addRow(label, row)
+        heading = QLabel("Tùy chọn và cách chọn đại diện")
+        heading.setObjectName("sectionTitle")
+        form.addRow(heading)
         for key, label in TOGGLES.items():
             self.inputs[key] = QCheckBox("Bật (gốc: " + ("bật" if PARAMS[key] else "tắt") + ")")
             form.addRow(label, self.inputs[key])
         for key, (label, choices) in CHOICES.items():
             self.inputs[key] = combo(choices, GuardedComboBox)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
+        heading = QLabel("Giới hạn số ảnh")
+        heading.setObjectName("sectionTitle")
+        form.addRow(heading)
         self.v9_compact = QCheckBox("Bật")
         self.v9_compact.setToolTip("Chỉ thu gọn các lượt chụp đã xác minh. Giữ nguyên lựa chọn của bạn.")
         form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
@@ -560,7 +592,8 @@ class ProfileEditor(QDialog):
         self.fit_absolute.setToolTip("Khi tắt, mỗi loạt còn ít nhất một ảnh Đạt nên tổng số có thể vượt mục tiêu. "
                                      "Khi bật, OTIS có thể chuyển cả ảnh cuối của một loạt vào Dự phòng.")
         form.addRow(FIT_ABSOLUTE_LABEL, self.fit_absolute)
-        self.budget_rules = QLabel("<b>Quy tắc giữ ảnh</b>")
+        self.budget_rules = QLabel("Quy tắc giữ ảnh")
+        self.budget_rules.setObjectName("sectionTitle")
         form.addRow(self.budget_rules)
         for key, spin in self.keep_budget_inputs.items():
             if key not in ("target_min_percent", "target_max_percent"):
@@ -583,41 +616,67 @@ class ProfileEditor(QDialog):
         self.learn_preferences = QCheckBox("Lưu thống kê trên máy này cho lần lọc sau (mọi gu)")
         self.learn_preferences.setChecked(self.saved_learning)
         form.addRow("Học từ lựa chọn của bạn", self.learn_preferences)
+        for index in range(form.rowCount()):
+            item = form.itemAt(index, QFormLayout.ItemRole.LabelRole)
+            if item is not None:
+                item.widget().setFixedWidth(220)
+                item.widget().setWordWrap(True)
         self.tabs.addTab(self.scroll(form_body), "Thiết lập gu")
         rule_body = QWidget()
         grid = QGridLayout(rule_body)
+        grid.setContentsMargins(16, 14, 16, 16)
+        grid.setSpacing(12)
+        grid.setColumnStretch(1, 2)
+        grid.setColumnStretch(2, 3)
         for i, label in enumerate(("Bật", "Điều kiện", "Ngưỡng / căn cứ", "Khi đủ", "Khi thiếu")):
-            grid.addWidget(QLabel(label), 0, i)
+            heading = QLabel(label)
+            heading.setObjectName("studioWarning")
+            grid.addWidget(heading, 0, i)
         self.rule_inputs = {}
         self.rule_conditions = {}
         for i, (key, label) in enumerate([(k, v) for k, v in RULES.items() if k not in EDITOR_HIDDEN_RULES], 1):
             enabled = QCheckBox()
             action = GuardedComboBox()
             fallback = combo({a:ACTIONS[a] for a in ("keep", "review")}, GuardedComboBox)
+            enabled.setAccessibleName("Bật · " + label)
+            action.setAccessibleName("Khi đủ · " + label)
+            fallback.setAccessibleName("Khi thiếu · " + label)
             self.rule_inputs[key] = (enabled, action, fallback)
+            name = QLabel(label)
+            name.setWordWrap(True)
             condition = QLabel(CONDITIONS.get(key, "Dấu hiệu đo được"))
+            condition.setObjectName("studioHint")
             condition.setWordWrap(True)
             self.rule_conditions[key] = condition
-            for j, w in enumerate((enabled, QLabel(label), condition, action, fallback)):
+            for j, w in enumerate((enabled, name, condition, action, fallback)):
                 grid.addWidget(w, i, j)
         self.tabs.addTab(self.scroll(rule_body), "Quyết định theo gu")
         self.tabs.setCurrentIndex(tab)
         self.changes = QPlainTextEdit()
+        self.changes.setAccessibleName("Thay đổi so với gu đã lưu")
         self.changes.setReadOnly(True)
-        self.changes.setMaximumHeight(83)
+        self.changes.setFixedHeight(68)
         outer.addWidget(self.changes)
-        commands = QHBoxLayout()
-        outer.addLayout(commands)
-        for label, slot in (("Khôi phục mặc định", self.reset), ("Xem ảnh ví dụ", self.examples),
-                            ("Thử trên phiên đang xem", self.preview), ("Lưu gu", self.save),
-                            ("Lưu cho lần quét sau", lambda: self.save(default=True)),
-                            ("Đóng", self.reject)):
-            commands.addWidget(button(label, slot))
-        self.preview_button = commands.itemAt(2).widget()
-        self.preview_button.setEnabled(bool(self.win.analysis_finished and self.win._active_catalog_run_id))
         self.impact = QLabel()
+        self.impact.setObjectName("studioHint")
         self.impact.setWordWrap(True)
-        outer.insertWidget(outer.indexOf(self.changes) + 1, self.impact)
+        outer.addWidget(self.impact)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        outer.addLayout(tools)
+        tools.addWidget(button("Khôi phục mặc định", self.reset))
+        tools.addWidget(button("Xem ảnh ví dụ", self.examples))
+        tools.addStretch()
+        self.preview_button = button("Thử trên phiên đang xem", self.preview)
+        self.preview_button.setEnabled(bool(self.win.analysis_finished and self.win._active_catalog_run_id))
+        tools.addWidget(self.preview_button)
+        footer.addWidget(button("Đóng", self.reject))
+        footer.addStretch()
+        footer.addWidget(button("Lưu cho lần quét sau", lambda: self.save(default=True)))
+        save = button("Lưu gu", self.save)
+        save.setObjectName("primary")
+        footer.addWidget(save)
+        self.styles.setFocus()
         self.loading = False
         self.select_profile(controller.identifier, controller.mode)
         self.styles.currentIndexChanged.connect(self.change_selection)
@@ -650,6 +709,9 @@ class ProfileEditor(QDialog):
     @staticmethod
     def scroll(body):
         area = QScrollArea()
+        area.setObjectName("studioScroll")
+        area.viewport().setObjectName("studioViewport")
+        body.setObjectName("filterPage")
         area.setWidgetResizable(True)
         area.setWidget(body)
         return area
@@ -897,12 +959,18 @@ class ProfileEditor(QDialog):
         tau = _tau(snapshot["params"]["eye_sensitivity"])
         self.tau.setText("Tắt" if tau is None else f"{tau:.2f} · điểm thô cho từng mắt")
         text = describe_diff(self.saved_profile, snapshot)
+        if snapshot == self.saved_profile:
+            text.insert(0, "Đang dùng thông số đã lưu.")
+        elif not text:
+            text.append("Đang chỉnh bản nháp.")
         if any(r["enabled"] and "review" in (r["action"], r["fallback"]) for r in snapshot["rules"].values()):
             text.append("Gu này có thể tạo hàng chờ Cần duyệt.")
-        self.changes.setPlainText("\n".join(text) or "Đang dùng thông số đã lưu.")
+        self.changes.setPlainText("\n".join(text))
 
         if self.preview_button.isEnabled():
-            self.impact.setText("Thử trên phiên đang xem để tính số ảnh đổi nhóm.")
+            self.impact.setText("Thử để xem số ảnh đổi nhóm. Chỉ Áp dụng mới thay đổi phiên đang xem.")
+        else:
+            self.impact.setText("Mở một phiên đã lọc để thử gu trên ảnh của phiên đó.")
 
     def reset(self):
         snapshot=factory_snapshot(self.original["mode"], policy_version=policy_schema(self.original),
@@ -1036,16 +1104,26 @@ class ProfileEditor(QDialog):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Ảnh ví dụ · Số đo đã lưu (chỉ đọc)")
-        layout = QVBoxLayout(dialog)
+        layout, footer = dialog_layout(dialog, 680, 620, filter_controls=True)
         picker = QComboBox()
+        picker.setAccessibleName("Ảnh ví dụ")
+        picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        picker.currentTextChanged.connect(picker.setToolTip)
+        picker.view().setTextElideMode(Qt.TextElideMode.ElideMiddle)
         for row in rows:
             picker.addItem(row.asset.relative_path)
         layout.addWidget(picker)
         image = QLabel()
+        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        image.setAccessibleName("Ảnh xem trước và vùng đo")
         layout.addWidget(image)
         evidence = QPlainTextEdit()
+        evidence.setAccessibleName("Đường dẫn và số đo của ảnh")
         evidence.setReadOnly(True)
-        layout.addWidget(evidence)
+        layout.addWidget(evidence, 1)
+        footer.addStretch()
+        footer.addWidget(button("Đóng", dialog.reject))
+        picker.setFocus()
         def display(index):
             row = rows[index]
             pix = QPixmap()
@@ -1108,7 +1186,6 @@ class ProfileEditor(QDialog):
             evidence.setPlainText("\n".join(lines))
         picker.currentIndexChanged.connect(display)
         display(0)
-        dialog.resize(680, 620)
         dialog.exec()
 
     def _verified_draft(self, settings, updated, proof, cache, metrics, operation):
@@ -1188,7 +1265,7 @@ class ProfileEditor(QDialog):
         run_id = state.run_id
         dialog = QDialog(self)
         dialog.setWindowTitle("Xem trước tác động")
-        layout = QVBoxLayout(dialog)
+        layout, footer = dialog_layout(dialog, 720, 540, filter_controls=True)
         from .review_filters import LABELS as filter_labels
         reason_labels = {**filter_labels, **RULES, "MANUAL": "Bạn đã chọn thủ công",
                          "KEEP_BUDGET_RESERVE": "Chuyển vào Dự phòng theo ngân sách giữ ảnh",
@@ -1212,19 +1289,26 @@ class ProfileEditor(QDialog):
             if absent or "METRICS_CACHE_STALE_REANALYZE" in row.diagnostics:
                 missing.append(f"{name} · " + (", ".join(reason_labels.get(k, k) for k in absent) or "Ảnh nguồn hoặc cách đo đã thay đổi"))
         summary = f"{len(changes)} ảnh đổi nhóm · " + " · ".join(f"{label}: {counts[k]}" for k,label in LABELS.items())
-        self.impact.setText(summary)
-        layout.addWidget(QLabel(summary))
+        self.impact.setText("Kết quả thử · " + summary)
+        headline = QLabel(summary)
+        headline.setObjectName("studioLabel")
+        headline.setWordWrap(True)
+        layout.addWidget(headline)
+        layout.addWidget(QLabel("Chưa áp dụng. Bấm Hủy để giữ nguyên phiên đang xem."))
         output = QPlainTextEdit()
+        output.setAccessibleName("Thay đổi dự kiến của phiên")
         output.setReadOnly(True)
         sections = (("Thông số thay đổi", describe_diff(getattr(self.win.settings,"decision_policy",None) or factory_snapshot("automatic"),draft)),
                     ("Sắp tự bỏ", rejected), ("Cần phân tích lại", missing), ("Tính từ số đo đã lưu", changes))
         output.setPlainText("\n\n".join(title+"\n"+("\n".join(lines) or "Không có") for title,lines in sections))
-        layout.addWidget(output)
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        row.addWidget(button("Hủy", dialog.reject))
-        row.addWidget(button("Áp dụng cho phiên này", dialog.accept))
-        dialog.resize(720, 520)
+        layout.addWidget(output, 1)
+        footer.addStretch()
+        cancel = button("Hủy", dialog.reject)
+        footer.addWidget(cancel)
+        apply_button = button("Áp dụng cho phiên này", dialog.accept)
+        apply_button.setObjectName("primary")
+        footer.addWidget(apply_button)
+        cancel.setFocus()
         fast = trace.data["hit"]
         cache = getattr(self.win, "_budget_preview", None)
         proof = None
@@ -1235,6 +1319,8 @@ class ProfileEditor(QDialog):
             proof = start_proof(cache, settings, self.win.model.analyses)
             operation.hold(proof)
             status = QLabel("Khi áp dụng, OTIS sẽ kiểm tra lại từng ảnh.")
+            status.setObjectName("studioHint")
+            status.setWordWrap(True)
             layout.insertWidget(1, status)
             if proof is not None:
                 messages = {"pending": "Đang kiểm tra ảnh nguồn · Các tệp đang kiểm tra tạm thời chỉ đọc.",
@@ -1326,4 +1412,5 @@ class ProfileEditor(QDialog):
         trace.write("verified_preview_applied" if reused else "verified_match" if fast else "applied")
         self.win._refresh_counters()
         self.c.show_history(settings)
+        self.impact.setText(summary)
         self.changes.setPlainText("Đã áp dụng cho phiên này.")

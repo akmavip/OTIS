@@ -6,6 +6,8 @@
 
 [Phase 2](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/00-README.md) đổi phần trình bày của shell, logo, Cài đặt chung, Quản lý bộ nhớ, tiến độ nguyên và thanh dưới. Chưa tích hợp vào nhánh mặc định. GUI_PENDING_OWNER. Chưa build DEV hoặc kiểm tra hàng đợi trên EXE. Giữ các mốc dưới đây theo thời điểm ghi nhận.
 
+Phase 3 đồng bộ [Cài đặt lọc và Gu](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md) trên cùng nhánh tính năng. Đã kiểm giao diện Qt cô lập ở ba mức hiển thị, lưu và đọc lại Gu, hủy và áp dụng trên phiên tổng hợp. Phép tính lại dùng kết quả mô phỏng. Ca kiểm hết hạn cũ thiếu thuộc tính nguồn trong dữ liệu giả, đã kiểm riêng bằng PhotoAsset. GUI_PENDING_OWNER, chưa đo hiệu năng hay hiệu quả lọc thực tế.
+
 ## Mốc để đối chiếu
 
 - Mã ứng dụng được rà tại **`55a8469`**. Đây là mốc source sau khi làm sạch lịch sử. Commit tài liệu và công cụ kiểm tra Git ở sau mốc này. Dùng `git rev-parse HEAD` để lấy phiên bản đang mở.

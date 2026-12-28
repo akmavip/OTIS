@@ -1,5 +1,7 @@
 """A modal progress surface that remains alive until its worker has stopped."""
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QPushButton
+from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QPushButton
+
+from .theme import dialog_layout, motion_enabled
 
 
 class EvidenceValidationDialog(QDialog):
@@ -7,21 +9,25 @@ class EvidenceValidationDialog(QDialog):
         super().__init__(parent)
         self.worker = worker
         self.setWindowTitle("Kiểm tra dữ liệu ảnh")
+        layout, footer = dialog_layout(self, 480, 212, filter_controls=True)
         self.setModal(True)
-        self.setMinimumWidth(410)
-        layout = QVBoxLayout(self)
         self.message = QLabel(
             "Đang kiểm tra ảnh nguồn và thông tin mô hình trước khi áp dụng cài đặt…")
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
+        self.progress.setVisible(motion_enabled())
         self.progress.setAccessibleName("Tiến trình kiểm tra dữ liệu ảnh")
         layout.addWidget(self.progress)
         self.cancel_button = QPushButton("Hủy")
         self.cancel_button.setAccessibleName("Hủy kiểm tra dữ liệu ảnh")
         self.cancel_button.clicked.connect(self.request_cancel)
-        layout.addWidget(self.cancel_button)
+        footer.addStretch()
+        footer.addWidget(self.cancel_button)
+        self.cancel_button.setFocus()
 
     def request_cancel(self):
         self.worker.cancel()

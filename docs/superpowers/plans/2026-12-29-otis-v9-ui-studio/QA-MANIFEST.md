@@ -58,3 +58,7 @@ Với GO chạy riêng, lưu ánh xạ run_id, generation, nguồn, số ảnh l
 ## Phạm vi Phase 2 sau GO
 
 NO_BUILD. G3 bổ sung kiểm Boost cũ/mới và so AST của đường lưu, điều phối và hủy với a7e75e0 trong 30 giây. Qt cô lập theo protocol trên, không kích hoạt queue thật. G4 sau lệnh riêng được build dưới dist trong worktree rồi chép candidate ra thư mục bằng chứng. Cho phép dùng môi trường và model có sẵn ở checkout chính chỉ đọc. Thiếu pin, SFace hoặc bằng chứng phân giải hợp lệ thì dừng G4. Không coi bản sao ngoài dist là DEV hợp lệ nếu chưa qua kiểm tra.
+
+## GO Phase 3 · NO_BUILD
+
+So source với f4b67fa. Dùng lại ảnh trước hợp lệ. Qt cô lập theo protocol trên cho hai nhánh cài đặt, hai tab Gu, selector, budget, khóa, lưu, ví dụ, Thử, xác nhận và hủy. So từng ID, kiểm round-trip serialize với fixture và node migration nêu trên, thêm test_archived_profile_survives_rename_edit_delete và test_companions_and_expiry trên thư mục tạm riêng trong 60 giây. Giữ GUI_PENDING_OWNER. Chưa thử queue DEV, hiệu năng hoặc lọc thật.
