@@ -479,3 +479,39 @@ G3 đề xuất RED trước sửa ở callback thật trên fixture, I::test_re
 - NOT_TESTED sửa F và migration, fixture cắt thật qua callback, native queue qua bootloader, 24 ảnh/đa lane có tải, build mới, diff/tốc độ album sau đổi host, OFF, Gu, COPY, GUI chủ và typing feel. Chỉ G3 fixture chẩn đoán trong phạm vi trên. Chưa có GO sửa, G4 mới, ngoại lệ D014 dài hay merge. **WAIT_MUSE_QC**.
 
 G3 rà cuối P7d lúc 10:51:52 +07. Cockpit codex available 38%/90%, binding khớp, usage 96.424.625. Xác nhận lại digest D/receipt.json, candidate sạch đúng 4143646. Dev chỉ thêm biên nhận vào PROGRESS, git diff --check sạch.
+
+### P8 · G0/G1 và giao thức RED · 28/12/2026 +07
+
+PLAN_CONTRACT_ACK=v1.1 · D001–D016 · NO_BUILD. GO riêng mốc F theo impact P7d, cùng biên nhận đọc AGENTS và hợp đồng 00–07, PLAN, 0B, impact, QA, checkpoint. Dev sạch b06e524e7e8726b220fad205dcc3e8e56007f57e khớp remote, candidate sạch detached 4143646. Cockpit codex available binding khớp 37%/90% lúc 11:03:42, usage 97.282.868. EDIT stream_analysis, workflows và storage/folder_queue, desktop/folder_queue_controller và folder_queue_panel, fixture U/I liên quan, PROGRESS. Giữ các phần READ_ONLY P7d. Dùng Python 3.12.10 đã pin của candidate cách ly thay đường interpreter checkout chính. Chỉ nhóm pytest non-Qt được giao ≤120 s, không chạy toàn suite theo mặc định skill TDD do hợp đồng giới hạn phạm vi. G3 lưu lệnh, digest, log/XML dưới build/multi-folder-queue/p8. Chủ nghiệm thu GUI.
+
+RED I::test_grouping_fence gọi _Attempt._analyze xuyên scanner và final_pass, thay phép đo model bằng record có fingerprint thật, ngắt tại finalize_groups, mở lại DB. Nếu checkpoint vẫn nằm sau grouping, F sẽ NULL trên job đã qua VERIFY. I::test_restart cũ gọi _ready trực tiếp nên không bắt được.
+
+RED trên b06e524, mã sản phẩm nguyên trạng. Lượt red dừng KeyError do stub thiếu on_sample, không tính witness. Bổ sung đúng sample theo fixture FIFO. Lượt red2 (2,628 s tường, pytest 1 failed trong 1,93 s) cắt thật trong finalize_groups, DB không giữ transaction, mở lại INTERRUPTED 2/2, 0 kết quả, lỗi đúng dòng 368 assert None is not None (manifest). Xem red2/run.log và receipt.json. GREEN sẽ kiểm thời điểm bền bằng callback, đối chiếu hai chiều, lỗi trước/sau commit và hành vi resume qua DB mở lại trên cả ON/OFF mà số đếm 2/2 không thể chứng minh.
+
+### P8 · G1/G3 · mốc F trước GROUPING · 28/12/2026 +07
+
+**CODE ce63b0ed3e0024ef82c69d5733103756e2113456** trên b06e524. Chỉ 5 file sản phẩm dưới src/otis_culling và tests/integration/test_folder_queue_catalog.py. Giả thuyết P7d khớp RED. GO P8 thu hẹp quy tắc tự tiếp sau nhường tại PLAN:62 cho job đã chạy nhưng thiếu mốc. Không sửa scheduler.
+
+- workflows/stream_analysis.py chuyển tuple record theo thứ tự scan vào on_verified tùy chọn sau khi đóng batch, trước FINAL_VERIFY_END, on_phase và finalize_groups. Caller đơn giữ nguyên thứ tự, lịch SHA và chữ ký công khai. desktop/folder_queue_controller.py nối duy nhất queue, kiểm thread, cancel, lỗi scan và sự có mặt callback. Đối chiếu lại sau nhóm và trước lưu R, giữ model postflight, ledger, lịch sử và outbox.
+- workflows/folder_queue.py băm tập có thứ tự theo ID, root, vai/media, đường dẫn primary, tập companion và conflict. storage/folder_queue.py thêm cột nullable scan_v1 trong giao dịch khởi tạo. Kiểm hai chiều bằng digest của cùng cấu trúc, độc lập với manifest F gắn fingerprint và định danh tệp. So scan trước khi đọc stat, tính digest ngoài transaction ghi, kiểm lại epoch/J/attempt, trạng thái và cancel trong giao dịch ngắn. Không thay F đã có khi thử lại, không dùng phase, số đếm hay cache làm mốc, không ghi bù NULL. Kết thúc dọn mốc theo vòng đời snapshot cũ. Không bật resume_cached.
+- prompt_restart và desktop/folder_queue_panel.py phân biệt chưa chạy, thiếu danh sách, thiếu xác minh, đủ F và thẻ terminal. Khi thiếu/hỏng mốc ở job đã chạy, không tự claim, không vượt đầu FIFO sau nhường, chặn Tiếp tục cả ở DB. Để sau cho phép hủy riêng thẻ rồi thêm lại, Hủy ở hộp thoại bỏ phần chưa xong. Có F thì quét lại đối chiếu, gồm đổi định danh root. Không tái nhận JPG attempt cũ của 4143646 trên bản khác.
+- TEST thay tiền đề dương của test_restart cũ bằng job có mốc đầy đủ trước khi nhường và mở lại. Ca âm riêng qua stream thật chặn mô phỏng cũ chỉ có tiến độ. Fixture dùng DB tạm, hai JPG giả lập và XMP, scanner, final_pass, controller và ghi SQLite thật, stub đo model và gom nhóm để cô lập ranh giới. Test sai model dùng measure_folder thật với health/identity giả lập. Không dùng ảnh hay catalog của chủ.
+
+**G3** · Python 3.12.10, non-Qt ≤120 s/nhóm, stdout + stderr ở run.log, lệnh, mốc bắt đầu, PID, exit, hạn và hash ở receipt.json, JUnit result.xml trong từng thư mục dưới build/multi-folder-queue/p8/ của worktree dev. Không timeout, không kill. Không cộng dồn số test giữa các lần.
+
+| Lượt | Kết quả pytest / thời gian tường | Câu hỏi chưa có từ bằng chứng trước |
+|---|---|---|
+| red → red2 | lỗi stub → RED đúng NULL / 2,652 → 2,628 s | Cắt thật trong GROUPING rồi mở lại, không gọi _ready |
+| green1 | 10 đạt / 9,918 s | RED đã hết chưa, caller đơn, FIFO, nhường, commit và lịch sử có bị ảnh hưởng không |
+| sources1 | 30 đạt / 10,446 s | Kết nối khác đã thấy F ngay lúc vào FINAL_VERIFY_END chưa, ON/OFF sau mở lại và thiếu mốc giữa SCAN hoặc VERIFY xử lý ra sao |
+| faults1 | 24 đạt / 6,260 s | Mất ACK giao dịch F, hủy và tranh chấp trong lúc chuẩn bị F, sai họ ảnh trước/sau gom nhóm, nâng DB và sai model |
+| final | **68 passed, 0 failed, 0 error, 0 skipped**, pytest 21,41 s / 22,282 s, exit 0, PID 9388 | Rà lại trên mã cuối sau khi siết kiểm scan và định dạng digest, tách tuple callback, thêm 4 ca nhường giữ F và mốc hỏng |
+
+59 ca mới gồm grouping_fence, verified_restart, unverified_restart, fence_ack, fence_race, fence_members, legacy_fence, fence_postflight, yield_fence và damaged_fence. 9 hồi quy gồm U::single_parity, fifo_isolation, foreground_lease, scope_guard, job_verification_snapshot, I::restart, atomic_outcome, history_outbox và test_image_verification::test_source_family_changes. Selector chính xác trong final/receipt.json.
+
+- ON/OFF nguyên nguồn sau ngắt có 1 R, 2 snapshot ảnh, 1 notice COMMITTED đúng R và 1 SUMMARY. Đổi root, làm rỗng, thêm/bớt/đổi kích thước hoặc thay ID giữ size/mtime của primary hay companion đều QUEUE_SOURCE_CHANGED, 0 R, 1 FAILED và 1 SUMMARY. Giữ ID/size/mtime nhưng đổi byte giữa hai attempt ở primary và companion, ON chặn cả hai. **Giới hạn OFF** fast-v1 chấp nhận cả hai, không chứng minh đồng nhất byte. Không suy ra bắt được sửa tại chỗ sau lần đọc SHA cuối trong cùng attempt.
+- Cắt giữa VERIFY chỉ có scan, chưa scan đủ thì thiếu cả hai. Không tiếp qua next_ticket, claim, start(resume=True) hay decide_restart. Cắt trước COMMIT F rollback, mất ACK sau COMMIT F đọc lại đúng mốc, không nhân đôi R/notice/tổng. Kiểm riêng mất ACK khi lưu R qua restart/atomic_outcome. Hủy, stale ticket, I/O, lỗi ghi và sai model không publish thành công. DB bỏ cột scan_v1 rồi mở hai lần giữ nguyên DONE và snapshot/checksum dở, không suy F từ GROUPING 2/2.
+- SHA-256 receipt red2 [private-digest], final [private-digest], XML final [private-digest]. Xác nhận 68 testcase, hash 8 file Python khớp bản chạy trên nền b06e524, AST 6 file thay đổi, UTF-8 LF 7 file, git diff --check sạch. PROGRESS bổ sung sau đo.
+- Cockpit available binding khớp, trước 37%/90%, sau test 11:15:39 còn 26%/88%, usage 102.583.500. ask_muse **NOT_AVAILABLE** trên provider này, không tính PASS. Không đổi model/mode. Candidate cũ sạch detached 4143646. Không tác động checkout chính hoặc ứng dụng chủ.
+
+**WAIT_MUSE_QC** · NO_BUILD. G5 CHƯA ĐẠT. NOT_TESTED build mới, GUI/UX chủ, hộp thoại và panel trên Qt, typing feel, native/model thật, album 576 RAW và 1.689 JPG, diff từng ảnh, tốc độ, OFF/0 SHA album, Gu cache và COPY thật. Chờ Muse quyết định G4 rồi batch G5 cùng build mới theo P7d. Chưa cấp ngoại lệ dài D014, chưa merge hay phát hành.
