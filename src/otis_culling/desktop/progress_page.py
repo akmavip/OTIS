@@ -13,7 +13,7 @@ def progress_value(percent):
 
 
 def percent_text(percent):
-    return f"{progress_value(percent) / 10:.1f}%".replace(".", ",")
+    return f"{int(max(0., min(100., percent)))}%"
 
 
 def speed_text(rate, origin):

@@ -54,3 +54,7 @@ Nếu đã có phê duyệt và giải pháp tương thích, chuyển mode trong
 ## Nhật ký nghiệm thu
 
 Với GO chạy riêng, lưu ánh xạ run_id, generation, nguồn, số ảnh logic, mode/Gu hiệu lực, token fresh, từng lớp cache, provider, tải model, thời gian tường và từng pha, hủy/commit, snapshot, số nhóm và lý do. Dùng timing và trace liên kết chính xác. Thiếu counter là NOT_VERIFIED, live_unlinked không chứng minh đã chạy. Không dùng log cũ hoặc tự chạy benchmark. Tách CODE, TARGETED_CHECKS, BUILD, GUI_OWNER, REAL_RUN_EFFECTIVENESS, PERFORMANCE_EVIDENCE.
+
+## Phạm vi Phase 2 sau GO
+
+NO_BUILD. G3 bổ sung kiểm Boost cũ/mới và so AST của đường lưu, điều phối và hủy với a7e75e0 trong 30 giây. Qt cô lập theo protocol trên, không kích hoạt queue thật. G4 sau lệnh riêng được build dưới dist trong worktree rồi chép candidate ra thư mục bằng chứng. Cho phép dùng môi trường và model có sẵn ở checkout chính chỉ đọc. Thiếu pin, SFace hoặc bằng chứng phân giải hợp lệ thì dừng G4. Không coi bản sao ngoài dist là DEV hợp lệ nếu chưa qua kiểm tra.

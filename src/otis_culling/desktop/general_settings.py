@@ -9,23 +9,11 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QWidget,
 )
 
 
 BACKGROUNDS = {'Checker', 'Dark', 'Light'}
-
-STYLE = """
-QDialog#otisGeneralSettings {background:#111114; color:#ebe9e3;}
-QWidget {font-family:'Segoe UI'; font-size:13px;}
-QLabel {color:#e8e7e2; background:transparent;}
-QLabel#gsNotice {color:#e0bf88;}
-QPushButton, QLineEdit {background:#252529; border:1px solid #49474a; border-radius:6px; padding:5px 9px; color:#eceae4;}
-QPushButton:hover {background:#33302a; border-color:#a58b58;}
-QPushButton#gsSave {background:#ddbc77; color:#201a11; border-color:#ddbc77; font-weight:600;}
-QPushButton:focus, QLineEdit:focus {border:2px solid #dcb76a;}
-"""
-
 
 # Owner 2026-12-26: the two performance checkboxes became one
 # "Boost tốc độ lọc ảnh" toggle. Boost ON keeps the measured auto+max
@@ -67,68 +55,82 @@ class GeneralSettingsDialog(QDialog):
                                      (window.view_grid_btn, window.view_large_btn, window.view_list_btn)))
         self.setObjectName('otisGeneralSettings')
         self.setWindowTitle('Cài đặt chung')
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setStyleSheet(STYLE)
-        self.setMinimumWidth(560)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 15, 18, 15)
-        layout.setSpacing(12)
+        from .otis_shell import icon
+        from .switch_control import SettingsSwitch
+        from .theme import dialog_card, dialog_layout
+        layout, footer = dialog_layout(self, 600, 492)
+        folder = dialog_card(layout)
         label = QLabel('Thư mục xuất ảnh')
+        label.setObjectName('studioLabel')
         self.destination = QLineEdit()
         self.destination.setObjectName('gsDestinationRoot')
         self.destination.setAccessibleName(label.text())
         self.destination.setPlaceholderText('Cùng cấp với thư mục nguồn')
         self.destination.setReadOnly(True)
         label.setBuddy(self.destination)
-        layout.addWidget(label)
-        layout.addWidget(self.destination)
-        self.boost_performance = QCheckBox('Boost tốc độ lọc ảnh')
-        self.boost_performance.setObjectName('gsBoostPerformance')
-        self.boost_performance.setStyleSheet('color:#e8e7e2; font-weight:600;')
-        self.boost_performance.setToolTip('Bật: tự động tối ưu theo cấu hình máy ở mức cao nhất an toàn. Tắt: chế độ cân bằng, nhẹ máy hơn.')
-        layout.addWidget(self.boost_performance)
-        self.verify_images = QCheckBox("Xác thực ảnh")
-        self.verify_images.setObjectName("gsVerifyImages")
-        self.verify_images.setStyleSheet(self.boost_performance.styleSheet())
-        hint = QLabel("Bật để kiểm tra nội dung bằng SHA-256. Tắt để giảm đọc đĩa khi lọc và sao chép. "
-                      "Có thể bỏ sót ảnh đã sửa nhưng giữ nguyên thông tin tệp hoặc bản sao lỗi cùng dung lượng. "
-                      "Lượt đang chạy giữ cài đặt lúc bắt đầu.")
-        hint.setWordWrap(True)
-        self.verify_images.setToolTip(hint.text())
-        self.verify_images.setAccessibleDescription(hint.text())
-        layout.addWidget(self.verify_images)
-        layout.addWidget(hint)
-        self.report_button = QPushButton("Tạo và mở nhật ký lọc ảnh…")
-        self.report_button.setAutoDefault(False)
-        self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
-        self.report_button.clicked.connect(self._choose_report)
-        self.report_ready.connect(self._show_report)
-        layout.addWidget(self.report_button)
-        storage = QPushButton("Quản lý bộ nhớ…")
-        storage.setAutoDefault(False)
-        storage.clicked.connect(self._show_storage)
-        layout.addWidget(storage)
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        for caption, name, slot in (
-            ('Chọn thư mục', 'gsChooseDestination', self.choose_destination),
-            ('Về mặc định', 'gsResetDestination', lambda: self.set_destination(None)),
-            ('Lưu', 'gsSave', self.save_destination),
-            ('Hủy', 'gsCancel', self.reject),
-        ):
-            if name == 'gsSave':
-                row.addStretch()
+        folder.addWidget(label)
+        folder.addWidget(self.destination)
+        self.destination.textChanged.connect(self.destination.setToolTip)
+
+        def command(row, caption, name, slot):
             button = QPushButton(caption)
             button.setObjectName(name)
             button.setAutoDefault(False)
+            button.setMinimumHeight(34)
             button.clicked.connect(slot)
             row.addWidget(button)
+            return button
+
+        paths = QHBoxLayout()
+        folder.addLayout(paths)
+        choose = command(paths, 'Chọn thư mục', 'gsChooseDestination', self.choose_destination)
+        choose.setIcon(icon("folder"))
+        command(paths, 'Về mặc định', 'gsResetDestination', lambda: self.set_destination(None))
+        paths.addStretch()
+
+        options = dialog_card(layout)
+        self.boost_performance = SettingsSwitch('Boost tốc độ lọc ảnh')
+        self.boost_performance.setObjectName('gsBoostPerformance')
+        self.boost_performance.setToolTip('Bật: tự động tối ưu theo cấu hình máy ở mức cao nhất an toàn. Tắt: chế độ cân bằng, nhẹ máy hơn.')
+        options.addWidget(self.boost_performance)
+        self.verify_images = SettingsSwitch("Xác thực ảnh")
+        self.verify_images.setObjectName("gsVerifyImages")
+        options.addWidget(self.verify_images)
+        explanation = ("Bật để kiểm tra nội dung bằng SHA-256. Tắt để giảm đọc đĩa khi lọc và sao chép. "
+                       "Có thể bỏ sót ảnh đã sửa nhưng giữ nguyên thông tin tệp hoặc bản sao lỗi cùng dung lượng. "
+                       "Lượt đang chạy giữ cài đặt lúc bắt đầu.")
+        self.verify_images.setToolTip(explanation)
+        self.verify_images.setAccessibleDescription(explanation)
+        hint = QLabel("Đối chiếu nội dung bằng SHA-256. Lượt đang chạy giữ cài đặt ban đầu.")
+        hint.setObjectName("studioHint")
+        hint.setWordWrap(True)
+        options.addWidget(hint)
+        warning = QLabel("Có thể bỏ sót ảnh đã sửa hoặc bản sao lỗi cùng dung lượng.")
+        warning.setObjectName("studioWarning")
+        warning.setWordWrap(True)
+        options.addWidget(warning)
+        self.verify_images.toggled.connect(hint.setVisible)
+        self.verify_images.toggled.connect(warning.setHidden)
+        hint.hide()
+
+        tools = QHBoxLayout()
+        layout.addLayout(tools)
+        self.report_button = command(tools, "Tạo và mở nhật ký lọc ảnh…", "gsReport", self._choose_report)
+        self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
+        self.report_ready.connect(self._show_report)
+        self.report_button.setIcon(icon("list"))
+        storage = command(tools, "Quản lý bộ nhớ…", "gsStorage", self._show_storage)
+        storage.setIcon(icon("layers"))
+        footer.addStretch()
+        command(footer, 'Hủy', 'gsCancel', self.reject)
+        save = command(footer, 'Lưu', 'gsSave', self.save_destination)
+        save.setMinimumSize(96, 38)
         self.notice = QLabel()
         self.notice.setObjectName('gsNotice')
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setWordWrap(True)
         self.notice.hide()
+        self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.notice)
 
         try:
@@ -237,6 +239,7 @@ class GeneralSettingsDialog(QDialog):
         self.boost_performance.setChecked(self.performance_boost())
         self.verify_images.setChecked(self.verification_enabled())
         self.open()
+        self.destination.setFocus()
 
     def set_destination(self, path):
         self.destination_root = path

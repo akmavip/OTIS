@@ -409,7 +409,8 @@ class Toast(QFrame):
         bottom = parent.height() - 16
         panel = getattr(parent, "folder_queue_panel", None)
         if panel is not None and panel.isVisible():
-            bottom = panel.mapTo(parent, QPoint(0, 0)).y() - 8
+            anchor = panel.detail if panel.detail.isVisible() else panel
+            bottom = anchor.mapTo(parent, QPoint(0, 0)).y() - 8
         self.move(max(0, parent.width() - self.width() - 16), max(0, bottom - self.height()))
 
     def show_notice(self, message, callback=None):

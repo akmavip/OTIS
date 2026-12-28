@@ -4,10 +4,10 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QEasingCurve, QDir, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QDir, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyle, QTreeView, QVBoxLayout, QWidget,
+    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QTreeView, QVBoxLayout, QWidget,
 )
 
 from ..workflows.folder_queue import Snapshot
@@ -26,11 +26,6 @@ _STATE = {"WAITING": "Đang chờ", "RUNNING": "Đang lọc", "YIELDED": "Như�
 _PHASE = {"SCAN": "Chuẩn bị", "SCANNING": "Quét", "VERIFY": "Xác minh",
           "ANALYZING": "Phân tích", "GROUPING": "Gom nhóm", "SAVING": "Đang lưu"}
 _STYLE = """
-QFrame#folderQueue { background:transparent; border:0; }
-QFrame#folderQueueDetail { background:#20262f; border:1px solid #46515f; border-radius:7px; }
-QFrame#queueCompact { background:#20262f; border:1px solid #46515f; border-radius:6px; }
-QPushButton#queueArrow, QPushButton#queueClose { background:transparent; border:0; padding:0; }
-QPushButton#queueArrow:hover, QPushButton#queueClose:hover { background:#36404c; border-radius:4px; }
 QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
 QLabel { color:#dce3ec; background:transparent; font:12px 'Segoe UI'; }
 QLabel#queueTitle { color:#f2d399; font:700 13px 'Segoe UI'; }
@@ -268,23 +263,13 @@ class QueueRow(QFrame):
         self.status.setText(detail)
         self.status.setToolTip("\n".join(filter(None, (detail, card.reason, *card.scan_codes))))
         self.bar.setAccessibleName(title + " " + detail)
-        self.status.setStyleSheet("color:" + {"DONE": "#82d5ac", "FAILED": "#ff998e",
-                                              "RUNNING": "#f1cf91"}.get(card.state, "#b3c1d1"))
-
-
-class QueueCompactBar(QFrame):
-    clicked = Signal()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
+        color = {"DONE": "#8CD9B2", "FAILED": "#F09D9D", "RUNNING": "#EAC589"}.get(card.state, "#D9DCE2")
+        if self.status.styleSheet() != "color:" + color:
+            self.status.setStyleSheet("color:" + color)
 
 
 class QueuePanel(QFrame):
-    """Floating background-process panel anchored above the status bar."""
+    """A footer control and a separate, in-layout disclosure above it."""
     action = Signal(object)
     opened = Signal(str)
 
@@ -292,22 +277,45 @@ class QueuePanel(QFrame):
         super().__init__(window.centralWidget() if window.centralWidget() else window)
         self.window_ref = window
         self.setObjectName("folderQueue")
-        self.setStyleSheet(_STYLE)
-        self.setMaximumWidth(560)
-        self.setMinimumWidth(300)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(96)
+        self.setMaximumWidth(360)
         self._expanded = False
-        self._visible_target = False
-        self._hide_animation = None
-        self._show_animation = None
-        self._detail_animation = None
-
-        layout = QVBoxLayout(self)
+        self.widgets = {}
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        self.compact = QueueButton()
+        self.compact.setObjectName("queueCompact")
+        self.compact.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.compact.setFixedHeight(30)
+        self.compact.setStyleSheet("""
+            QPushButton#queueCompact {background:transparent; border:2px solid transparent; border-radius:8px;}
+            QPushButton#queueCompact:focus {border-color:#9ACBFF;}
+            QProgressBar {background:#454850; border:0; border-radius:3px;}
+            QProgressBar::chunk {background:#EAC589; border-radius:3px;}
+            QPushButton:hover QProgressBar {background:#626671;}
+        """)
+        layout.addWidget(self.compact)
+        bar_layout = QHBoxLayout(self.compact)
+        bar_layout.setContentsMargins(8, 0, 8, 0)
+        self.compact_bar = QProgressBar()
+        self.compact_bar.setFixedHeight(6)
+        self.compact_bar.setMinimumWidth(0)
+        self.compact_bar.setTextVisible(False)
+        self.compact_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bar_layout.addWidget(self.compact_bar)
+        self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
 
-        self.detail = QFrame(self)
+        self.detail = QFrame(self.parentWidget())
         self.detail.setObjectName("folderQueueDetail")
+        self.detail.setStyleSheet("""
+            QFrame#folderQueueDetail, QWidget#queueRows, QScrollArea {background:#17181B; border:0;}
+            QLabel#queueTitle {font:600 10pt 'Segoe UI'; color:#EAC589;}
+            QPushButton {color:#F4F3F1; background:#27292F; border:1px solid #454850;
+                         border-radius:6px; padding:3px 8px;}
+            QPushButton:hover {background:#33353B;}
+            QPushButton:focus {border-color:#9ACBFF;}
+            QPushButton:disabled {color:#9FA5AF;}
+        """)
         detail_layout = QVBoxLayout(self.detail)
         detail_layout.setContentsMargins(10, 8, 10, 8)
         detail_layout.setSpacing(6)
@@ -316,11 +324,11 @@ class QueuePanel(QFrame):
         header.addWidget(self.title, 1)
         self.detail_count = _label()
         header.addWidget(self.detail_count)
-        self.close_panel = QueueButton("−")
+        self.close_panel = QueueButton("Thu gọn")
         self.close_panel.setObjectName("queueClose")
-        self.close_panel.setFixedSize(26, 24)
-        self.close_panel.setAccessibleName("Đóng panel tiến trình")
-        self.close_panel.setToolTip("Đóng panel tiến trình")
+        self.close_panel.setMinimumHeight(28)
+        self.close_panel.setAccessibleName("Thu gọn danh sách thư mục")
+        self.close_panel.setToolTip("Thu gọn danh sách thư mục")
         self.close_panel.clicked.connect(lambda: self._set_expanded(False))
         header.addWidget(self.close_panel)
         detail_layout.addLayout(header)
@@ -329,13 +337,14 @@ class QueuePanel(QFrame):
         self.notice.hide()
         detail_layout.addWidget(self.notice)
         self.pending = QueueButton()
+        self.pending.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.pending.hide()
         detail_layout.addWidget(self.pending)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll.setMaximumHeight(230)
+        self.scroll.setFixedHeight(100)
         self.scroll.setAccessibleName("Tiến trình từng thư mục")
         content = QWidget()
         content.setObjectName("queueRows")
@@ -344,45 +353,27 @@ class QueuePanel(QFrame):
         self.rows.setSpacing(3)
         self.scroll.setWidget(content)
         detail_layout.addWidget(self.scroll)
-        layout.addWidget(self.detail)
-
-        self.compact = QueueCompactBar(self)
-        self.compact.setObjectName("queueCompact")
-        compact_layout = QHBoxLayout(self.compact)
-        compact_layout.setContentsMargins(10, 5, 7, 5)
-        compact_layout.setSpacing(8)
-        self.compact_title = _label("Tiến trình lọc ảnh")
-        self.compact_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_title)
-        self.compact_count = _label()
-        self.compact_count.setStyleSheet("color:#f2d399; font-weight:700;")
-        self.compact_count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_count)
-        self.compact_bar = QProgressBar()
-        self.compact_bar.setFixedHeight(5)
-        self.compact_bar.setTextVisible(False)
-        self.compact_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_bar, 1)
-        self.arrow = QueueButton()
-        self.arrow.setObjectName("queueArrow")
-        self.arrow.setFixedSize(25, 25)
-        self.arrow.clicked.connect(lambda: self._set_expanded(not self._expanded))
-        compact_layout.addWidget(self.arrow)
-        self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
-        layout.addWidget(self.compact)
-
-        self.widgets = {}
-        self._set_arrow(False)
+        self.detail.hide()
         self.hide()
-        root = self.parentWidget()
-        if root is not None:
-            root.installEventFilter(self)
 
-    def _set_arrow(self, expanded):
-        icon = QStyle.StandardPixmap.SP_ArrowDown if expanded else QStyle.StandardPixmap.SP_ArrowUp
-        self.arrow.setIcon(self.style().standardIcon(icon))
-        self.arrow.setAccessibleName("Thu nhỏ panel tiến trình" if expanded else "Mở panel tiến trình")
-        self.arrow.setToolTip(self.arrow.accessibleName())
+    def _set_expanded(self, expanded):
+        if self._expanded == bool(expanded):
+            return
+        self._expanded = bool(expanded)
+        self.detail.setVisible(self._expanded)
+        if not expanded and self.isVisible():
+            self.compact.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._update_caption()
+        toast = getattr(self.window_ref, "notification_toast", None)
+        if toast and toast.isVisible():
+            QTimer.singleShot(0, toast.reposition)
+
+    def _update_caption(self):
+        action = "Thu gọn" if self._expanded else "Xem tiến trình"
+        caption = " · ".join(filter(None, (action, self.detail_count.text(), self.notice.text(),
+                                            self.pending.text() if not self.pending.isHidden() else "")))
+        self.compact.setAccessibleName(caption)
+        self.compact.setToolTip(caption)
 
     def _clear_rows(self):
         for row in self.widgets.values():
@@ -391,104 +382,6 @@ class QueuePanel(QFrame):
             row.deleteLater()
         self.widgets.clear()
 
-    def _set_expanded(self, expanded):
-        expanded = bool(expanded and self.widgets)
-        if expanded == self._expanded and (not expanded or self.detail.isVisible()):
-            self._set_arrow(expanded)
-            return
-        self._expanded = expanded
-        self._set_arrow(expanded)
-        if self._detail_animation is not None:
-            self._detail_animation.stop()
-        if expanded:
-            self.detail.setMaximumHeight(0)
-            self.detail.show()
-            target = min(300, max(52, self.detail.sizeHint().height()))
-            animation = QPropertyAnimation(self.detail, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            animation.setStartValue(0)
-            animation.setEndValue(target)
-            animation.finished.connect(lambda: self.detail.setMaximumHeight(16777215))
-        else:
-            animation = QPropertyAnimation(self.detail, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.InCubic)
-            animation.setStartValue(max(0, self.detail.height()))
-            animation.setEndValue(0)
-            animation.finished.connect(self.detail.hide)
-        self._detail_animation = animation
-        animation.finished.connect(lambda: setattr(self, "_detail_animation", None))
-        animation.start()
-
-    def _animate_visibility(self, visible):
-        self._visible_target = visible
-        animation = self._hide_animation or self._show_animation
-        if animation is not None:
-            animation.stop()
-            self._hide_animation = self._show_animation = None
-        if visible:
-            if self.isVisible():
-                self.setMaximumHeight(16777215)
-                self.raise_()
-                self._place()
-                return
-            self.setMaximumHeight(0)
-            self.show()
-            self.raise_()
-            target = max(34, self.sizeHint().height())
-            animation = QPropertyAnimation(self, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            animation.setStartValue(0)
-            animation.setEndValue(target)
-            animation.finished.connect(lambda: self.setMaximumHeight(16777215))
-            animation.finished.connect(self._place)
-            self._show_animation = animation
-        else:
-            if self.isHidden():
-                return
-            animation = QPropertyAnimation(self, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.InCubic)
-            animation.setStartValue(max(34, self.height()))
-            animation.setEndValue(0)
-            def finish():
-                self.hide()
-                self.setMaximumHeight(16777215)
-                self._hide_animation = None
-            animation.finished.connect(finish)
-            self._hide_animation = animation
-        animation.finished.connect(lambda: setattr(self, "_show_animation", None))
-        animation.start()
-
-    def _place(self):
-        root = self.parentWidget()
-        if root is None or root.width() <= 0:
-            return
-        self.adjustSize()
-        width = min(560, max(300, root.width() - 24))
-        self.setFixedWidth(width)
-        footer = getattr(self.window_ref, "status_label", None)
-        footer_top = root.height()
-        if footer is not None and footer.parentWidget() is not None:
-            footer_top = footer.parentWidget().mapTo(root, QPoint(0, 0)).y()
-        x = max(12, root.width() - self.width() - 12)
-        y = footer_top - self.height() - 8
-        if y < 8:
-            y = max(8, root.height() - self.height() - 8)
-        self.move(x, y)
-
-    def eventFilter(self, obj, event):
-        if obj is self.parentWidget() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            QTimer.singleShot(0, self._place)
-        return super().eventFilter(obj, event)
-
-    def sizeHint(self):
-        size = super().sizeHint()
-        size.setWidth(min(560, max(300, self.parentWidget().width() - 24 if self.parentWidget() else 460)))
-        return size
-
     def render(self, cards, message="", progress=None):
         cards = tuple(cards)
         active = tuple(card for card in cards if card.state in _ACTIVE_STATES)
@@ -496,8 +389,9 @@ class QueuePanel(QFrame):
         total = len(cards)
         if not active and not message and self.pending.isHidden():
             self._clear_rows()
-            self._set_expanded(False)
-            self._animate_visibility(False)
+            self.hide()
+            if self._expanded:
+                self._set_expanded(False)
             return
         keys = {card.ticket.job_id for card in active}
         for key in self.widgets.keys() - keys:
@@ -518,22 +412,20 @@ class QueuePanel(QFrame):
                                      speed=snapshot.get("speed") if snapshot else None,
                                      origin=snapshot.get("origin", "UNKNOWN") if snapshot else "UNKNOWN")
         self.detail_count.setText(f"{terminal}/{total} thư mục" if total else "")
-        self.compact_count.setText(f"{terminal}/{total}" if total else "")
-        self.compact_count.setToolTip(f"Đã xử lý {terminal} trên {total} thư mục")
-        self.compact_bar.setRange(0, 100)
-        self.compact_bar.setValue(round(100 * terminal / total) if total else 0)
+        # Keep the same terminal/total metric. A static lead mark signals
+        # activity at zero without inventing a percentage or starting a timer.
+        value = round(100 * terminal / total) if total else 0
+        self.compact_bar.setValue(value)
         self.compact_bar.setAccessibleName(f"Tiến trình {terminal}/{total} thư mục")
+        mark = "border-left:5px solid #EAC589;" if not value else ""
+        if self.compact_bar.styleSheet() != mark:
+            self.compact_bar.setStyleSheet(mark)
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
-        self._set_expanded(self._expanded and bool(active))
-        self._animate_visibility(bool(active or message or not self.pending.isHidden()))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._place()
-        toast = getattr(self.window_ref, "notification_toast", None)
-        if toast and toast.isVisible():
-            QTimer.singleShot(0, toast.reposition)
+        self.scroll.setVisible(bool(active))
+        self._update_caption()
+        if self.isHidden():
+            self.show()
 
 
 class RuntimeCheck(QThread):

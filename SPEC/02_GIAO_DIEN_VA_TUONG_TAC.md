@@ -7,7 +7,7 @@
 [Shell](../src/otis_culling/desktop/otis_shell.py) bố trí thanh nguồn, chế độ, hành động, vùng kết quả và thanh trạng thái. [Menu](../src/otis_culling/desktop/otis_actions.py) nối các lệnh với workflow đang mở. Không suy hành vi workflow 3 từ cửa sổ cũ.
 
 1. Chọn nguồn, chế độ và Gu. Với hai gốc, chọn đủ thư mục JPG và RAW trước khi bắt đầu.
-2. Trong cài đặt chung, **Xác thực ảnh** nằm dưới **Boost tốc độ lọc ảnh**. Boost ảnh hưởng cách dùng tài nguyên. Xác thực ảnh thay đổi cách kiểm tra tệp. Người dùng cần lưu lựa chọn trước khi tạo công việc mới.
+2. Trong cài đặt chung, **Xác thực ảnh** nằm dưới **Boost tốc độ lọc ảnh**. Boost ảnh hưởng cách dùng tài nguyên. Xác thực ảnh thay đổi cách kiểm tra tệp. Người dùng cần lưu lựa chọn trước khi tạo công việc mới. Chọn thư mục và Về mặc định nằm cạnh đường dẫn xuất. Bấm Hủy, Esc hoặc × để bỏ bản nháp. Khi tắt Xác thực ảnh, đọc cảnh báo dưới công tắc. Nhật ký và Quản lý bộ nhớ là hai lệnh riêng.
 3. Sau phân tích, dùng bộ lọc để xem các nhóm, mở ảnh để xem chi tiết hoặc đối chiếu, rồi chỉnh quyết định. Danh sách hiển thị và phạm vi xuất có thể khác nhau. Đọc bản xem trước COPY.
 4. Mở lịch sử để xem đúng lượt. Nếu ảnh nguồn không còn khớp, xử lý cảnh báo trước khi dùng lại kết quả. Báo cáo nhật ký có thể chứa tên ảnh, chỉ giữ cục bộ.
 
@@ -18,7 +18,8 @@ Lệnh **Lọc nhiều thư mục…** trên menu thiết lập khởi đầu �
 1. Trong hộp chọn, chọn một hoặc nhiều hàng thư mục bằng Ctrl hoặc Shift. Chọn loại ảnh cho nhóm đang thêm rồi bấm **Thêm thư mục đã chọn**.
 2. Xem thứ tự, loại và Gu đã chốt. Đọc phần báo bỏ qua khi thư mục trùng, lồng nhau, chứa dữ liệu ứng dụng hoặc không xác minh được. **Bỏ khỏi danh sách** chỉ sửa danh sách trước khi gửi.
 3. Bấm **Lọc**. Một thư mục chạy tại một thời điểm. Tác vụ chính có thể làm hàng đợi tạm nhường tài nguyên.
-4. Bảng nổi căn phải gần đáy, ưu tiên nằm trên thanh trạng thái. Thanh gọn hiện số mục kết thúc trên tổng số mục. Mở bảng để xem tiến trình từng thư mục. Nút thu nhỏ chỉ gấp bảng. Số mục kết thúc có thể bao gồm lỗi hoặc hủy.
+4. Thanh tiến độ nằm trong thanh trạng thái. Bấm thanh hoặc dùng Tab rồi Enter/Space để xem danh sách ngay phía trên. Bấm lại hoặc chọn **Thu gọn** để đóng danh sách mà không hủy. Di chuột lên thanh để xem số mục kết thúc trên tổng số, gồm cả lỗi hoặc hủy. Vạch đầu thanh cho biết có việc hoặc thông báo khi số kết thúc còn bằng không.
+5. Đọc tiến độ từng thư mục trong danh sách. Phần trăm hiển thị dùng số nguyên. Danh sách đang chạy chỉ dựng các hàng còn hoạt động. Xem kết quả đã lưu qua thông báo hoặc lịch sử. Khi có yêu cầu **Mở khi rảnh**, vẫn có thể mở danh sách dù hết hàng hoạt động.
 
 | Trạng thái thẻ | Hành động |
 |---|---|

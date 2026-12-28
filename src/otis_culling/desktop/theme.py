@@ -1,4 +1,4 @@
-"""Color tokens for the review interface."""
+"""Shared Studio palette and native settings dialog layout."""
 from dataclasses import dataclass
 
 
@@ -8,15 +8,164 @@ class ThemeTokens:
     foreground: str
     focus: str
     accent: str
+    side: str = "#17181B"
+    panel: str = "#202126"
+    field: str = "#27292F"
+    muted: str = "#AEB3BE"
+    edge: str = "#454850"
+    hover: str = "#F5D6A6"
+    pressed: str = "#D7AE73"
+    ink: str = "#251C10"
 
     @classmethod
     def high_contrast(cls):
-        return cls("#000000", "#FFFFFF", "#FFD740", "#00E5FF")
+        return cls("#000000", "#FFFFFF", "#FFD740", "#00E5FF",
+                   "#000000", "#000000", "#000000", "#FFFFFF", "#FFFFFF")
 
     @classmethod
     def dark(cls):
-        return cls("#0A0B0F", "#E6E8EC", "#55C5FF", "#D4B26A")
+        return cls("#101113", "#F4F3F1", "#9ACBFF", "#EAC589")
 
     @classmethod
     def light(cls):
         return cls("#FFFFFF", "#17191E", "#005AA8", "#715216")
+
+
+STUDIO = ThemeTokens.dark()
+
+
+def motion_enabled():
+    """Read SPI_GETCLIENTAREAANIMATION on each transition. Fail closed."""
+    import ctypes
+    import sys
+    if sys.platform != "win32":
+        return False
+    from .accessibility import windows_high_contrast
+    enabled = ctypes.c_int()
+    try:
+        return bool(not windows_high_contrast() and ctypes.windll.user32.SystemParametersInfoW(
+            0x1042, 0, ctypes.byref(enabled), 0) and enabled.value)
+    except (AttributeError, OSError):
+        return False
+
+
+def dialog_style(t):
+    return f"""
+    QInputDialog, QMessageBox {{background:{t.side}; color:{t.foreground};}}
+    QComboBox, QComboBox QAbstractItemView {{background:{t.field}; color:{t.foreground};}}
+    QFrame#studioSurface {{background:{t.side}; border:1px solid {t.edge}; border-radius:18px;}}
+    QFrame#studioCard {{background:{t.panel}; border-radius:14px;}}
+    QScrollArea#studioScroll, QWidget#studioBody, QWidget#studioViewport {{
+        background:transparent; border:0;
+    }}
+    QLabel {{background:transparent; color:{t.foreground}; font:10pt 'Segoe UI';}}
+    QLabel#studioTitle {{font:600 16pt 'Segoe UI';}}
+    QLabel#studioLabel {{font-weight:600;}}
+    QLabel#studioHint {{color:{t.muted}; font-size:9pt;}}
+    QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}
+    QLineEdit, QPushButton {{
+        color:{t.foreground}; background:{t.field}; border:2px solid {t.edge};
+        border-radius:10px; padding:5px 12px; font:10pt 'Segoe UI';
+    }}
+    QLineEdit {{background:{t.background}; placeholder-text-color:{t.muted}; selection-background-color:#705a34;}}
+    QPushButton:hover {{background:#33353B; border-color:{t.muted};}}
+    QPushButton:pressed {{background:{t.background};}}
+    QPushButton#gsSave {{background:{t.accent}; color:{t.ink}; border-color:{t.accent}; font-weight:600;}}
+    QPushButton#gsSave:hover {{background:{t.hover};}}
+    QPushButton#gsSave:pressed {{background:{t.pressed};}}
+    QPushButton#studioClose {{padding:0; border-color:transparent; background:transparent; font-size:16pt;}}
+    QPushButton#studioClose:hover {{background:{t.field};}}
+    QPushButton:focus, QPushButton#studioClose:focus, QLineEdit:focus {{border-color:{t.focus};}}
+    QPushButton#gsSave:focus {{border-color:{t.ink};}}
+    QPushButton:disabled {{color:{t.muted}; background:{t.side}; border-color:{t.edge};}}
+    QScrollBar:vertical {{background:transparent; width:8px;}}
+    QScrollBar::handle:vertical {{background:{t.edge}; border-radius:4px; min-height:24px;}}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0;}}
+    """
+
+
+def dialog_layout(dialog, width, height):
+    """Keep title and actions reachable when the content needs to scroll."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizeGrip, QVBoxLayout, QWidget,
+    )
+    from .accessibility import windows_high_contrast
+
+    class Title(QLabel):
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and dialog.windowHandle().startSystemMove():
+                event.accept()
+                return
+            super().mousePressEvent(event)
+
+    dialog.setWindowModality(Qt.WindowModality.WindowModal)
+    dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    dialog.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    dialog.setStyleSheet(dialog_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
+    outer = QGridLayout(dialog)
+    outer.setContentsMargins(0, 0, 0, 0)
+    surface = QFrame()
+    surface.setObjectName("studioSurface")
+    outer.addWidget(surface, 0, 0)
+    stack = QVBoxLayout(surface)
+    stack.setContentsMargins(24, 16, 24, 18)
+    stack.setSpacing(16)
+    header = QHBoxLayout()
+    title = Title(dialog.windowTitle())
+    title.setObjectName("studioTitle")
+    header.addWidget(title, 1)
+    close = QPushButton("×")
+    close.setObjectName("studioClose")
+    close.setAccessibleName("Đóng")
+    close.setToolTip("Đóng (Esc)")
+    close.setAutoDefault(False)
+    close.setFixedSize(34, 34)
+    close.clicked.connect(dialog.reject)
+    header.addWidget(close)
+    stack.addLayout(header)
+    scroll = QScrollArea()
+    scroll.setObjectName("studioScroll")
+    scroll.viewport().setObjectName("studioViewport")
+    scroll.setWidgetResizable(True)
+    body = QWidget()
+    body.setObjectName("studioBody")
+    layout = QVBoxLayout(body)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+    layout.setSpacing(12)
+    scroll.setWidget(body)
+    stack.addWidget(scroll, 1)
+    footer = QHBoxLayout()
+    footer.setSpacing(8)
+    stack.addLayout(footer)
+
+    class CornerGrip(QSizeGrip):
+        def paintEvent(self, event):
+            from PySide6.QtGui import QColor, QPainter
+            painter = QPainter(self)
+            painter.setPen(QColor(STUDIO.muted))
+            painter.drawLine(1, 8, 8, 1)
+            painter.drawLine(5, 8, 8, 5)
+            painter.end()
+
+    grip = CornerGrip(dialog)
+    grip.setFixedSize(20, 20)
+    outer.addWidget(grip, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
+    bounds = dialog.parentWidget().screen().availableGeometry()
+    width = min(width, bounds.width() - 48)
+    height = min(height, int(bounds.height() * .85))
+    dialog.setMinimumSize(min(width, 520), min(height, 340))
+    dialog.resize(width, height)
+    return layout, footer
+
+
+def dialog_card(layout):
+    from PySide6.QtWidgets import QFrame, QVBoxLayout
+    card = QFrame()
+    card.setObjectName("studioCard")
+    body = QVBoxLayout(card)
+    body.setContentsMargins(16, 12, 16, 12)
+    body.setSpacing(8)
+    layout.addWidget(card)
+    return body

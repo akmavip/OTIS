@@ -2,6 +2,10 @@
 
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
 
+## OTIS Studio · nhánh tính năng 29/12/2026
+
+[Phase 2](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/00-README.md) đổi phần trình bày của shell, logo, Cài đặt chung, Quản lý bộ nhớ, tiến độ nguyên và thanh dưới. Chưa tích hợp vào nhánh mặc định. GUI_PENDING_OWNER. Chưa build DEV hoặc kiểm tra hàng đợi trên EXE. Giữ các mốc dưới đây theo thời điểm ghi nhận.
+
 ## Mốc để đối chiếu
 
 - Mã ứng dụng được rà tại **`55a8469`**. Đây là mốc source sau khi làm sạch lịch sử. Commit tài liệu và công cụ kiểm tra Git ở sau mốc này. Dùng `git rev-parse HEAD` để lấy phiên bản đang mở.
