@@ -639,3 +639,20 @@ Quota preflight tr??c leg ??t 78% short / 97% weekly. Leg n?y d?ng c?ng candidat
 C? m?t l?n ki?m tra th? c?ng ban ??u b?o thi?u `offdata` tr??c khi g?i guard. ??y l? ki?m tra sai v? guard y?u c?u profile ch?a t?n t?i v? t? t?o n?. Kh?ng c? heavy leg n?o ch?y trong l?n ??. L?nh guard ??ng sau ?? ch?y m?t l?n v? PASS.
 
 Q-OFF RAW PASS. Tr??c Gu-cache s? ??c l?i quota b?ng c?ng Cockpit CLI path. Gu-cache ph?i t?i d?ng cache OFF/ON hi?n c?, ki?m quantity/ratio/cluster v? m?t spot-check ch?t l??ng, kh?ng l?c l?i album ?? l?y s? ?? c?.
+
+
+### P9 - Gu-cache initial attempt PARTIAL / GATE_BLOCKED - 2026-12-28 13:15 +07
+
+Quota preflight ngay truoc leg dat 68% short / 95% weekly, workspace van dung duoc theo Cockpit metadata. Leg nay dung lai cache va cac session da co de chung minh quantity / ratio / cluster khong doi ket qua, khong chay lai Q-ON hoac loc lai album lay so.
+
+- Guard: `guMatrix offdata gu 2400`
+- Supervisor ket thuc ma loi 1 sau `333.047 s`; khong co product code crash, khong co quota error.
+- `prime`: reuse khong hit, chay duong dan day 66.125 s, diff `0`, metadata 576, source SHA 0.
+- `count`: reuse hit, 4.750 s, diff `0`, counts reject 362 / review 69 / keep 145.
+- `percent`: reuse hit, 4.797 s, diff `0`, counts keep 212 / reject 295 / review 69.
+- `cap`: reuse hit, 8.093 s, diff `0`, quantity/ranking/scene hit, diff `0`, counts keep 212 / reject 295 / review 69.
+- `quality`: dung truoc independent run voi loi `Thieu du lieu anh so sanh V10. Hay chon Phan tich moi.`. Khong duoc coi la PASS va chua co quality spot-check.
+- Evidence: `%USERPROFILE%/OTIS-P9-c876d3f/build/g5/guMatrix/evidence.jsonl`, `host.log`.
+- Chan doan tam thoi: OFF checkpoint co 396 row `v10_preview_v1`, trong khi ON checkpoint co 1011 row. Day la thieu du lieu QA trong cache isolated, chua chung minh defect san pham. Se kiem tra schema/key va bo sung tu cache cung candidate truoc khi retry bounded quality.
+
+Trang thai Gu-cache hien tai: PARTIAL / NOT_PASS. Khong ha nguong va khong chay lai Q-ON.
