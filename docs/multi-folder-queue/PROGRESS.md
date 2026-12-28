@@ -551,3 +551,24 @@ Dưới build/g5 lưu queueOn/{validated.json,supervisor.log,events.jsonl,load.l
 Cockpit codex available, binding khớp, 10% ngắn / 86% tuần, usage 113.051.422. Chạm ngưỡng ≤10% giữa hai lượt, dừng sạch theo GO. Không còn run QA đang chạy, không đổi tài khoản. Remote đã xác nhận ffcea86 G4 và 44fa695 Q-ON. Candidate P9 giữ nguyên detached c876d3f và toàn bộ evidence, P7a2 không đổi. Không build lại, không chạy lại Q-ON. ask_muse NOT_AVAILABLE, không tính PASS.
 
 **G5 chưa đạt.** NOT_TESTED S-ON riêng RAW rồi JPG và diff từng ảnh, Q-OFF RAW + diff/0 SHA/tốc độ, Gu cache, COPY OFF tạm và chống ghi đè, GUI chủ/typing feel. Chờ Muse giao tiếp. Sau preflight quota, HEAD và hash, từ gốc P9 dùng .venv-build/Scripts/python.exe -B build/g5/guard.py singleRaw sRawProfile raw 3000, kiểm build/p9/evidence.py singleRaw sRawProfile rồi build/g5/compare.py raw singleRaw. Chỉ khi đạt mới tiếp JPG với tên mới, rồi offRaw offdata queueQA 3000, Gu và COPY theo GO. Kiểm metadata nguồn, quota trước từng lượt, checkpoint sau mỗi lượt, giữ trần tổng, dừng ngay khi gate đỏ. Không merge, không phát hành.
+
+### P9 · WAIT_QUOTA_METADATA_MISSING trước S-ON · 2026-12-28 12:13:37 +07
+
+PLAN_CONTRACT_ACK=v1.1 · D001–D016 · DEV_CANDIDATE. Preflight provider hiện tại là codex_[private-id] trên HEAD adf9c82100d252e0cca536425b3fd0610bce5249, nhánh feature/2026-12-28-multi-folder-queue, working tree trước checkpoint sạch. Chỉ cho phép sửa docs/multi-folder-queue/PROGRESS.md; không sửa product code, candidate, model, source, cache, catalog hay owner checkout.
+
+**Kết quả quota metadata:** NOT_VERIFIED. T3/Cockpit metadata read-only xác nhận provider/thread và workspace machine, nhưng không cung cấp short, weekly hoặc workspace usage quota hiện tại, không có timestamp quota và không có bằng chứng ánh xạ quota tới codex_[private-id]. Machine metadata chỉ là CPU 1%, RAM trống 8 GB/17.1 GB, disk trống 30.3 GB, pressure none, không thay thế quota. Không đọc hoặc in token, cookie hay auth.json.
+
+- short: unknown (điều kiện bắt buộc >10% chưa xác minh)
+- weekly: unknown (điều kiện bắt buộc >5% chưa xác minh)
+- workspace usage: unknown
+- Q-ON: PASS, giữ nguyên evidence và không rerun
+- S-ON RAW/JPG: NOT_STARTED
+- Q-OFF, diff per-photo, Gu cache, COPY isolated temp, notices/history/logs và GUI screenshots: NOT_STARTED
+- Candidate: giữ nguyên c876d3f, không build lại
+- D014: không tiêu quota, không chạy heavy leg
+
+ask_muse đã gọi đúng một lần ở mốc QC này. Verdict đồng ý dừng WAIT_QUOTA_METADATA_MISSING, vì không thể suy quota từ machine load hoặc số quota của provider trước. Không có code defect hay gate fail được chứng minh.
+
+**Trạng thái gate:** CODE_COMPLETE · TARGETED_CHECKS_NOT_TESTED (chỉ checkpoint) · BUILD_PASS (receipt G4 cũ còn hợp lệ, không rebuild) · GUI_PENDING_OWNER · REAL_RUN_EFFECTIVENESS_NOT_VERIFIED · PERFORMANCE_NOT_VERIFIED · WAIT_QUOTA.
+
+**Điều kiện resume:** chỉ tiếp tục S-ON từ preflight này khi metadata tươi, read-only và đúng provider codex_[private-id] xác minh đồng thời short >10%, weekly >5% và workspace usable. Thiếu bất kỳ trường nào, chạm ngưỡng, hoặc không ánh xạ được provider thì tiếp tục WAIT_QUOTA và không chạy heavy leg.
