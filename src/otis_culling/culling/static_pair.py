@@ -1,6 +1,7 @@
 """Source-verified static duplicates and relative focus for legacy v3 comparisons."""
 from __future__ import annotations
 
+from ..sources.verification import fast_key, primary_key
 from dataclasses import dataclass
 from math import atan2, degrees, hypot, isfinite
 
@@ -34,8 +35,15 @@ def _scene_id(record):
 
 
 def _source_sha(record):
-    value = record.source_fingerprints.get(str(record.asset.path), {}).get("sha256")
-    return value if isinstance(value, str) and len(value) == 64 else None
+    value = primary_key(record)
+    return value if isinstance(value, str) and (len(value) == 64 or fast_key(value)) else None
+
+
+def _source_fields(candidate, reference):
+    source, other = _source_sha(candidate), _source_sha(reference)
+    if fast_key(source) or fast_key(other):
+        return dict(source_key=source, reference_key=other)
+    return dict(source_sha256=source, reference_sha256=other)
 
 
 def _static_regions(record):
@@ -113,17 +121,17 @@ def current_relative_blur(record, settings):
             or evidence.get("status") != "CONFIRMED" or evidence.get("basis") != STATIC_BASIS
             or not _static_enabled(settings) or not _blur_enabled(settings) or _static_regions(record) is None
             or not _scene_id(record) or evidence.get("scene_id") != _scene_id(record)
-            or evidence.get("source_sha256") != _source_sha(record)
+            or evidence.get("source_key", evidence.get("source_sha256")) != _source_sha(record)
             or evidence.get("candidate_id") != record.asset.asset_id
             or evidence.get("candidate_sharpness") != record.sharpness):
         return None
     reference = evidence.get("reference_id")
-    reference_sha = evidence.get("reference_sha256")
+    reference_sha = evidence.get("reference_key", evidence.get("reference_sha256"))
     relative = evidence.get("relative_sharpness")
     local = evidence.get("local_median_ratio")
     regions = evidence.get("verified_regions")
     if (not isinstance(reference, str) or not reference or reference == record.asset.asset_id
-            or not isinstance(reference_sha, str) or len(reference_sha) != 64
+            or not isinstance(reference_sha, str) or (len(reference_sha) != 64 and not fast_key(reference_sha))
             or not _positive(evidence.get("reference_sharpness")) or not _positive(record.sharpness)
             or not _positive(relative) or relative > _GLOBAL_RATIO
             or relative != record.sharpness / evidence["reference_sharpness"]
@@ -315,8 +323,8 @@ def _measure_pair_strict(a, b, boxes, settings, should_cancel):
     candidate, reference = (a, b) if candidate_index == 0 else (b, a)
     return StaticComparison(dict(
         version=1, status="CONFIRMED", basis=STATIC_BASIS, scene_id=_scene_id(candidate),
-        candidate_id=candidate.asset.asset_id, source_sha256=_source_sha(candidate),
-        reference_id=reference.asset.asset_id, reference_sha256=_source_sha(reference),
+        candidate_id=candidate.asset.asset_id, **_source_fields(candidate, reference),
+        reference_id=reference.asset.asset_id,
         reference_sharpness=reference.sharpness, candidate_sharpness=candidate.sharpness,
         relative_sharpness=candidate.sharpness / reference.sharpness,
         local_median_ratio=median, verified_regions=verified,
@@ -453,8 +461,8 @@ def _measure_pair_fallback(a, b, boxes, settings, should_cancel):
         return StaticComparison()
     return StaticComparison(dict(
         version=1, status="CONFIRMED", basis=STATIC_BASIS, scene_id=_scene_id(candidate),
-        candidate_id=candidate.asset.asset_id, source_sha256=_source_sha(candidate),
-        reference_id=reference.asset.asset_id, reference_sha256=_source_sha(reference),
+        candidate_id=candidate.asset.asset_id, **_source_fields(candidate, reference),
+        reference_id=reference.asset.asset_id,
         reference_sharpness=reference.sharpness, candidate_sharpness=candidate.sharpness,
         relative_sharpness=candidate.sharpness / reference.sharpness,
         local_median_ratio=median, verified_regions=verified,

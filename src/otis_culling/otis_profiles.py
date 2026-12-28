@@ -14,6 +14,7 @@ MODE_LABELS = {"automatic": "Tự động", **MODES, "standard": "Lọc tiêu ch
 # v11.19 T2: the factory Thận trọng runs the Ít duyệt pipeline (snapshot mode "less_review", so
 # every Ít duyệt gate and proof applies) and differs only in the final step (core.policy_disposition).
 CAUTIOUS_REVIEW_VERSION = 1
+CONTEXT_REVIEW_VERSION = 2
 ALL_MODES = ("automatic", "less_review", "cautious", "standard")
 ACTIONS = {"keep": "Giữ có cảnh báo", "review": "Cần duyệt", "reject": "Bỏ tự động",
            "technical": "Chưa đo được"}
@@ -63,6 +64,11 @@ def mode_key(policy):
     """The mode the photographer chose: aligned Thận trọng is stored as an Ít duyệt snapshot."""
     policy = policy or {}
     return "cautious" if policy.get("cautious_review_version") == CAUTIOUS_REVIEW_VERSION else policy.get("mode")
+
+
+def saved_profile_title(policy):
+    mode = mode_key(policy)
+    return f"{policy['name']} · Bản lưu {policy['version']} · {MODE_LABELS.get(mode, mode)}"
 
 
 def compact_cap(policy):
@@ -138,11 +144,33 @@ def _raw_quality_profile(settings):
             and delivery_selector_version(profile) == 4)
 
 
+def context_review_version(profile):
+    """Only use the revision recorded by this run, including on refilter."""
+    version = profile.get("context_review_version")
+    return version if type(version) is int and version in (1, CONTEXT_REVIEW_VERSION) else None
+
+
+def same_profile_selection(selected, active):
+    """Compare the Gu shown by the picker, without run-only revision stamps."""
+    if not selected or not active:
+        return selected == active
+    displayed = dict(active)
+    for key in ("raw_quality_version", "context_review_version"):
+        if key not in selected:
+            displayed.pop(key, None)
+    return selected == displayed
+
+
 def enable_raw_quality_revision(settings):
-    """Freeze the quality revision only at the new-analysis entry point."""
+    """Freeze measurement and decision revisions for any compatible new run."""
     if not _raw_quality_profile(settings):
         return settings
-    return replace(settings, decision_policy=dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION))
+    policy = dict(settings.decision_policy, raw_quality_version=RAW_QUALITY_VERSION)
+    if mode_key(policy) == "less_review":
+        policy["context_review_version"] = CONTEXT_REVIEW_VERSION
+    else:
+        policy.pop("context_review_version", None)
+    return replace(settings, decision_policy=policy)
 
 
 def raw_quality_revision_enabled(settings):
@@ -243,25 +271,34 @@ def rule_actions(code, policy_version):
     return allowed
 
 
-def snapshot_settings(settings, snapshot):
+def snapshot_settings(settings, snapshot, *, refilter=False):
+    """Apply Gu choices without treating a profile ID as measurement provenance."""
     from .domain.settings import validate_decision_policy
 
     validate_decision_policy(snapshot)
-    if delivery_selector_version(snapshot) in (2, 3, 4) and getattr(settings, "workflow_version", 2) != 3:
+    selector = delivery_selector_version(snapshot)
+    if selector in (2, 3, 4) and getattr(settings, "workflow_version", 2) != 3:
         raise ValueError("INVALID_SETTING:shoot_workflow")
     mapped = {k: v for k, v in snapshot["params"].items() if k in PARAMS and hasattr(settings, k)}
     policy = deepcopy(snapshot)
+    # A draft can come from a different run. Only the active session knows
+    # which measurements exist. Never stamp a newer RAW format on saved data.
+    policy.pop("raw_quality_version", None)
+    policy.pop("context_review_version", None)
     current = getattr(settings, "decision_policy", None) or {}
-    version = current.get("raw_quality_version")
-    # The freeze is stamped on the open session at new analysis, never stored in
-    # the profile store. Applying a store snapshot to that same session (Gu save/
-    # preview/refilter) must not drop it; a different profile/mode/selector must
-    # not inherit it.
-    if (type(version) is int and version in (1, 2, 3, RAW_QUALITY_VERSION)
-            and current.get("id") == policy.get("id")
-            and current.get("mode") == policy.get("mode")
-            and delivery_selector_version(current) == delivery_selector_version(policy)):
-        policy["raw_quality_version"] = version
+    # Validation above restricts selector 4 to the same V10 pipeline for
+    # factory and custom Gu, including the aligned cautious mode.
+    if selector == 4 and raw_quality_revision_enabled(settings):
+        policy["raw_quality_version"] = current["raw_quality_version"]
+        if mode_key(policy) == "less_review":
+            context_version = context_review_version(current)
+            if context_version and mode_key(current) == "less_review":
+                policy["context_review_version"] = context_version
+            elif (refilter and current["raw_quality_version"] == 4
+                  and "context_review_version" not in current):
+                # Pre-fix custom runs and cautious runs have v4 measurements
+                # but no ambiguity routing. Opt in only on preview/refilter.
+                policy["context_review_version"] = CONTEXT_REVIEW_VERSION
     return replace(settings, **mapped, decision_policy=policy)
 
 
@@ -456,13 +493,16 @@ class ProfileStore:
         if not (can_add_delivery(policy) or policy.get("custom_delivery_version")):
             raise ValueError("Gu này không hỗ trợ nâng cấp cụm.")
         result = deepcopy(policy)
+        result["custom_delivery_version"] = 1
         previous = self.alternate_delivery(policy)
         if previous and previous.get("delivery_selector_version") == 4:
+            # A saved V10 recipe is independent of V1, including older recipes without a budget.
             result.update(previous)
-        else:
-            source = self.snapshot(FACTORY, "less_review", selector_version=4)
-            result.update({k: source[k] for k in DELIVERY_FIELDS if k in source})
-        result["custom_delivery_version"] = 1
+            validate_decision_policy(result)
+            return result
+
+        source = self.snapshot(FACTORY, "less_review", selector_version=4)
+        result.update({k: source[k] for k in DELIVERY_FIELDS if k in source})
         old = policy.get("delivery_options")
         if old and "shoot_options" not in policy:
             shoot = result["shoot_options"]

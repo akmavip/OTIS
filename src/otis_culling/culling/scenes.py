@@ -1,13 +1,14 @@
 """Scene discovery, complete-link confirmed sets, and reversible representatives."""
 from __future__ import annotations
 
+from ..sources.verification import ExactFamilies
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import replace
 from hashlib import sha256
 
 from ..core import record_outcome
-from .variants import PairFinding, compare_variants, family_digest
+from .variants import PairFinding, compare_variants
 
 KEY = 'burst_v3'
 
@@ -321,6 +322,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None, compact=Tru
     witnesses = {}
     # Whole-source matches form equivalence classes, requiring one comparison
     # per distinct physical family even in a very long burst of copied files.
+    exact = ExactFamilies()
     families = defaultdict(list)
     for r in sorted(records, key=lambda x:x.asset.asset_id):
         clear_relative_blur(r)
@@ -341,7 +343,7 @@ def refresh_scene_variants(records, settings, *, should_cancel=None, compact=Tru
             rel.update(state='PROTECTED', reason='Ảnh nền hoặc ảnh cho mặt được giữ riêng để ghép.')
             r.decision.auto_keep = True
             continue
-        digest = family_digest(r) if not unified or family_status(r, r) == "EXACT" else None
+        digest = exact.key(r) if not unified or family_status(r, r) == "EXACT" else None
         families[(digest if digest is not None else r.asset.asset_id)].append(r)
     ordered_families = list(families.values())
     if style in STYLES:
@@ -546,11 +548,12 @@ def apply_scenes(records, settings, service, *, provisional=False, compact=True,
             parents[max(left,right)] = min(left,right)
     evidence = {key:_evidence(r) for key,r in by_id.items()}
     index = _CandidateIndex(evidence)
+    exact = ExactFamilies()
     seen_families = {}
     for key,r in by_id.items():
         if settings.duplicate_sensitivity <= 0:
             break
-        digest = family_digest(r)
+        digest = exact.key(r)
         if digest:
             join(key,seen_families.setdefault(digest,key))
     for key,r in by_id.items():
@@ -642,6 +645,7 @@ class SceneStream:
         self.parents = {}
         self.members = {}
         self.by_id = {}
+        self.exact = ExactFamilies()
         self.by_digest = {}
         self.closed = {}
         self._finalized = {}
@@ -707,7 +711,6 @@ class SceneStream:
 
     def add(self, record):
         from .groups import _evidence
-        from .variants import family_digest
         asset_id = record.asset.asset_id
         if asset_id in self.by_id or asset_id in self.discarded:
             return
@@ -719,7 +722,7 @@ class SceneStream:
             # via a phash band at any time, so it only ever blocks closure.
             for band in self._index_cls.bands(ev.phash):
                 self.undated_bands.add(band)
-            digest = family_digest(record)
+            digest = self.exact.key(record)
             if digest is not None:
                 self.undated_digests.add(digest)
             return
@@ -729,7 +732,7 @@ class SceneStream:
         self.members[asset_id] = {asset_id}
         if self.watermark is None or ev.timestamp_seconds > self.watermark:
             self.watermark = ev.timestamp_seconds
-        digest = family_digest(record)
+        digest = self.exact.key(record)
         if digest:
             other = self.by_digest.get(digest)
             if other is not None:
@@ -792,12 +795,11 @@ class SceneStream:
                 self._join(key, other)
 
     def _blocked_by_undated(self, ids):
-        from .variants import family_digest
         member_bands = set()
         member_digests = set()
         for aid in ids:
             member_bands.update(self._index_cls.bands(self.evidence[aid].phash))
-            digest = family_digest(self.by_id[aid])
+            digest = self.exact.key(self.by_id[aid])
             if digest is not None:
                 member_digests.add(digest)
         return bool(member_bands & self.undated_bands) or bool(member_digests & self.undated_digests)

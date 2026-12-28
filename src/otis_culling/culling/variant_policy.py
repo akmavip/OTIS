@@ -70,6 +70,9 @@ def family_status(a, b):
                 or row.quality_evidence.get("source_requires_reanalysis")
                 or "METRICS_CACHE_STALE_REANALYZE" in row.diagnostics):
             return "UNVERIFIED"
+    from ..sources.verification import compare_fast, is_fast
+    if any(is_fast(r.source_fingerprints.get(str(r.asset.path))) for r in (a, b)):
+        return compare_fast(a, b)
     left, right = (_digest(row, row.asset.path) for row in (a, b))
     companions = [
         [(path.suffix.lower(), _digest(row, path)) for path in row.asset.companions]

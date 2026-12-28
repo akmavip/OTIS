@@ -1,8 +1,13 @@
 """Read-only validation of the source and model inputs behind saved metrics."""
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
+from time import perf_counter
 
 from ..core import CullingSettings
 from ..models.pilot_assets import blink_signature as verified_blink_signature
@@ -60,7 +65,13 @@ class SourceFamilyScope:
     recursive: bool
 
     def matches(self, records, *, cancel) -> bool:
-        """Discover current families once for the saved rows being accepted."""
+        """Manual pair validation intentionally accepts a subset."""
+        return self._matches(records, cancel, whole=False)
+
+    def matches_all(self, records, *, cancel) -> bool:
+        return self._matches(records, cancel, whole=True)
+
+    def _matches(self, records, cancel, *, whole):
         try:
             roots = source_roots(self.jpg_folder, self.raw_folder, self.mode)
             options = ScanOptions(recursive=self.recursive, exact_case_ids=True)
@@ -75,6 +86,10 @@ class SourceFamilyScope:
         # History can retain older asset IDs across a relink. Exact physical
         # paths identify the primary without folding case-sensitive NTFS names.
         current = {str(asset.path): asset for asset in to_legacy_assets(report, roots)}
+        if whole and (len(current) != len(records) or len(report.assets) != len(records)
+                      or len({str(r.asset.path) for r in records}) != len(records)
+                      or len({r.asset.asset_id for r in records}) != len(records)):
+            return False
         for record in records:
             saved = record.asset
             found = current.get(str(saved.path))
@@ -85,13 +100,18 @@ class SourceFamilyScope:
 
 
 def source_matches_saved(record, *, should_cancel=None, purpose="verify") -> bool:
-    """Verify the saved SHA-256 and metadata for every recorded physical member."""
+    """Recheck every physical member according to its recorded evidence type."""
+    if record.asset.preview_roots:
+        return False
     paths = (record.asset.path, *record.asset.companions)
     saved = record.source_fingerprints
     if not saved or set(saved) != {str(path) for path in paths}:
         return False
     try:
-        current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose)
+        from ..sources.verification import saved_roots
+        if tuple(record.asset.fast_roots) != saved_roots(saved):
+            return False
+        current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose, saved=saved)
     except OSError:
         # Missing, replaced or reparse source paths need new analysis.
         return False
@@ -114,16 +134,25 @@ def source_stat_matches_saved(record) -> bool:
 def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool, bytes | None]:
     """Decode identity-verified source and recheck its full family after decoding.
 
-    The decoder receives the saved primary SHA-256 for its cache key.
+    The decoder receives a mode-specific primary cache key.
     This function performs file IO and belongs on a worker thread.
     """
+    if record.asset.preview_roots:
+        from ..sources.verification import preview_record
+        try:
+            record = preview_record(record, should_cancel)
+        except OSError:
+            return False, None
     if not source_matches_saved(record, should_cancel=should_cancel):
         return False, None
     path = record.asset.path
     original = record.source_fingerprints[str(path)]
     if should_cancel is not None and should_cancel():
         raise FingerprintCancelled()
-    png = decode(original["sha256"])
+    from ..sources.verification import member_key, pinned, saved_roots
+    saved = record.source_fingerprints
+    with pinned((path, *record.asset.companions), saved_roots(saved), saved, should_cancel):
+        png = decode(member_key(original))
     if not png:
         return True, None
     if not source_matches_saved(record, should_cancel=should_cancel):
@@ -131,9 +160,99 @@ def verified_source_preview(record, decode, *, should_cancel=None) -> tuple[bool
     return True, png
 
 
+def _verified_sources(records, source_proof, should_cancel, *, hash_metrics=None, refilter=False):
+    """Verify whole families in parallel, returning them in the saved order."""
+    fast = bool(records) and all(r.asset.fast_roots for r in records)
+    if (source_proof is not None or len(records) < 2
+            or not all(record.asset.media_type == "RAW" for record in records)):
+        if hash_metrics is not None:
+            hash_metrics["hash_workers"] = 0 if fast or source_proof is not None or not records else 1
+        for record in records:
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled()
+            valid = (source_proof.covers(record) if source_proof is not None
+                     else source_matches_saved(record, should_cancel=should_cancel))
+            yield record, valid
+        return
+
+    # Keep small selections at two outstanding reads. For longer RAW runs,
+    # queue at most one additional family per reader to absorb uneven I/O.
+    remaining = iter(records)
+    workers = window = 2
+    if len(records) >= 8:
+        from ..performance.perf_planner import io_workers_for
+        from .adaptive_prefetch import hardware_budget
+        hardware = hardware_budget()
+        cores = hardware.physical_cores if hardware else None
+        workers = min(4, io_workers_for(cores))
+        # Observe disjoint prefixes of the required reads. Never repeat a hash
+        # to time it, or use throughput to decide whether a source is valid.
+        if not fast and refilter and len(records) >= 128 and (cores or 0) >= 12:
+            base = yield from _sample_rate(remaining, workers, should_cancel)
+            if hash_metrics is not None:
+                hash_metrics["hash_base_mib_s"] = round(base, 2)
+            # Avoid extra seeks on slow media. Keep eight readers only for
+            # a material gain over the normal four-reader budget.
+            if base >= 512:
+                probe = yield from _sample_rate(remaining, 8, should_cancel)
+                if hash_metrics is not None:
+                    hash_metrics.update(hash_probe_workers=8, hash_probe_mib_s=round(probe, 2))
+                if probe >= base * 1.10:
+                    workers = 8
+        window = 2 * workers
+    if hash_metrics is not None:
+        hash_metrics["hash_workers"] = 0 if fast else workers
+    yield from _verify_batch(remaining, workers, window, should_cancel)
+
+
+def _sample_rate(remaining, workers, should_cancel):
+    """Yield the next 24 verified families and return their aggregate MiB/s."""
+    started = perf_counter()
+    size = 0
+    complete = True
+    for record, valid in _verify_batch(islice(remaining, 24), workers, 2 * workers, should_cancel):
+        if valid:
+            size += sum(fp["size_bytes"] for fp in record.source_fingerprints.values())
+        else:
+            complete = False
+        yield record, valid
+    elapsed = perf_counter() - started
+    return size / (1024 * 1024) / elapsed if complete and elapsed > 0 else 0
+
+
+def _verify_batch(remaining, workers, window, should_cancel):
+    def check_cancel():
+        if should_cancel is not None and should_cancel():
+            raise FingerprintCancelled()
+
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="raw-verify") as pool:
+        def submit(record):
+            check_cancel()
+            # Each job has its own Context and shares the run's locked counters.
+            job = pool.submit(copy_context().run, source_matches_saved, record,
+                              should_cancel=should_cancel)
+            pending.append((record, job))
+
+        try:
+            for record in islice(remaining, window):
+                submit(record)
+            while pending:
+                record, job = pending.popleft()
+                valid = job.result()
+                check_cancel()
+                yield record, valid
+                following = next(remaining, None)
+                if following is not None:
+                    submit(following)
+        finally:
+            for _, job in pending:
+                job.cancel()
+
+
 def build_reclassification_contexts(
     records, *, face_path: Path | None, blink_path: Path | None = None, should_cancel=None,
-    source_proof=None,
+    source_proof=None, hash_metrics=None, refilter=False,
 ) -> dict[str, EvidenceContext]:
     """Hash complete source families and verify manifests without decoding images.
 
@@ -170,17 +289,15 @@ def build_reclassification_contexts(
         from ..models.face_parsing import model_fingerprint
         parser_digest = model_fingerprint()
     contexts = {}
-    for record in records:
-        if should_cancel is not None and should_cancel():
-            raise FingerprintCancelled()
+    for record, source_valid in _verified_sources(records, source_proof, should_cancel,
+                                                  hash_metrics=hash_metrics, refilter=refilter):
         mask = body_mask(record)
         mask_matches = (mask is None or (isinstance(mask, dict) and parser_digest is not None
                                          and type(mask.get("version")) is int
                                          and mask["version"] == BODY_EDGE_MASK_VERSION
                                          and mask.get("model_sha256") == parser_digest))
         contexts[record.asset.asset_id] = EvidenceContext(
-            source_valid=(source_proof.covers(record) if source_proof is not None
-                          else source_matches_saved(record, should_cancel=should_cancel)),
+            source_valid=source_valid,
             measurement_valid=(SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence
                                or measurement_signature is not None and
                                measurement_signature == record.quality_evidence[SAVED_MEASUREMENT_SIGNATURE]),

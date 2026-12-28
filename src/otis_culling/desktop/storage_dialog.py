@@ -1,5 +1,5 @@
 """Storage overview and explicit cleanup, outside the analysis pipeline."""
-from PySide6.QtCore import QThreadPool, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
 from ..storage.maintenance import CACHE_LIMIT, MIB, maintain, usage
@@ -74,7 +74,8 @@ class StorageDialog(QDialog):
                 self.finished_scan.emit("\n".join(lines), note)
             except Exception:
                 self.finished_scan.emit("", "Không thể hoàn tất. Hãy kiểm tra quyền truy cập thư mục dữ liệu.")
-        QThreadPool.globalInstance().start(work)
+        from .folder_queue_controller import pool_work
+        pool_work("cleanup", work, reject=lambda: self.finished_scan.emit("", "Không thể cấp quyền dọn bộ nhớ."))
 
     def show_result(self, summary, note):
         self.summary.setText(summary)

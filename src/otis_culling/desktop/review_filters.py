@@ -3,7 +3,7 @@ from collections import Counter
 from typing import NamedTuple
 
 from ..core import disposition, policy_disposition, record_outcome
-from .issue_presentation import ISSUE_MEANINGS, _LABEL, dominant_issue
+from .issue_presentation import DELIVERY_LABELS, ISSUE_MEANINGS, _LABEL, dominant_issue
 
 VARIANT_KEY = "tag/VARIANT"
 
@@ -107,7 +107,7 @@ def reset_keep_exclusions(current, *, preserve_variant=False):
 
 
 LABELS = {
-    **_LABEL,
+    **_LABEL, **DELIVERY_LABELS,
     "MANUAL_KEEP": "Giữ theo lựa chọn đã lưu", "MANUAL_REJECT": "Bỏ theo lựa chọn đã lưu",
     "REPRESENTATIVE": "Đại diện nhóm", "REPRESENTATIVE_MOMENT": "Đại diện nhóm",
     "MERGE_PROTECTED": "Nguồn ghép", "MERGE_SOURCE": "Nguồn ghép",
@@ -119,7 +119,7 @@ LABELS = {
     "REVIEW_PAIR": "Cần chọn 1 trong nhóm", "SIMILAR_REVIEW": "Cần chọn 1 trong nhóm",
     "CONFIRMED_DUPLICATE": "Trùng",
     "COMPACT_SHOOT": "Thu gọn lượt chụp",
-    "PENDING": "Chờ phân tích", "UNSUPPORTED": "Định dạng chưa hỗ trợ",
+    "PENDING": "Chờ phân tích",
     "STALE_SOURCE": "Nguồn đã đổi", "STALE_MEASUREMENTS": "Cần cập nhật phép đo",
     "KEPT": "Đạt", "REJECTED": "Bỏ", "UNDECIDED": "Chưa quyết định",
     "SUSPECT_REJECT": "App tự bỏ vì nghi lỗi mắt", "SUSPECT_REVIEW": "Nghi lỗi · cần xem",
@@ -286,10 +286,29 @@ def indexed_photo(record):
     return IndexedPhoto(category, frozenset(keys), frozenset(signs))
 
 
+def history_card_summary(entry, index=None):
+    """Use unmasked tab counts. Catalog metadata combines rejects and reserves."""
+    if index is None:
+        kept, review = entry.kept, entry.review_count
+        rest = f"Bỏ + dự phòng {entry.rejected}"
+    else:
+        kept, review, rejected, reserve = (
+            index.counts[key]["ANY"] for key in ("KEEP", "REVIEW", "REJECT", "RESERVE")
+        )
+        rest = f"Bỏ {rejected} · Dự phòng {reserve}"
+    return f"{entry.total} ảnh · Đạt {kept} · Duyệt {review}\n{rest}"
+
+
 def eligible_keep_ids(index, excluded_keys):
     excluded = frozenset(excluded_keys) - {"ANY"}
     return frozenset(asset_id for asset_id, entry in index.photos.items()
                      if entry.category == "KEEP" and not keep_excluded(entry, asset_id, excluded))
+
+
+def transfer_group_name(keep, has_reserves):
+    if keep:
+        return "ảnh đạt"
+    return "ảnh bỏ và dự phòng" if has_reserves else "ảnh bỏ"
 
 
 def select_export_records(records, *, keep, excluded_keys=(), expected_keep_ids=None):

@@ -197,7 +197,29 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
     DuplicateService().apply_groups(analyses, settings, provisional=provisional)
 
 
-def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
+def analyze_asset(asset, opts, **kwargs):
+    if opts.verify_images:
+        if asset.fast_roots:
+            asset = replace(asset, fast_roots=())
+        return _analyze_asset(asset, opts, **kwargs)
+    from .sources.verification import CHANGED, UNSUPPORTED, pinned
+    if not asset.fast_roots:
+        asset.fast_roots = (str(asset.root), None)
+    prior = kwargs.get("prior")
+    paths = (asset.path, *asset.companions)
+    names = set(map(str, paths))
+    try:
+        with pinned(paths, asset.fast_roots, cancel=kwargs.get("should_cancel")):
+            row = _analyze_asset(asset, opts, **kwargs)
+            if prior and any(row.source_fingerprints.get(k) != fp
+                             for k, fp in prior.source_fingerprints.items() if k in names):
+                raise ValueError(CHANGED)
+            return row
+    except OSError as exc:
+        raise ValueError(CHANGED if str(exc) == CHANGED else UNSUPPORTED) from exc
+
+
+def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
                   on_sample=None, active_time=None, prepared=None, strategy=None,
                   verified_fingerprints=None, stat_verify_prior=False):
@@ -209,6 +231,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     This optional hint never replaces post-read verification.
     """
     from .storage.analysis_checkpoints import retryable_analysis
+    capture = capture_source_fingerprints
+    if not opts.verify_images:
+        from functools import partial
+        capture = partial(capture, fast_roots=asset.fast_roots)
+        verified_fingerprints = None
     from time import perf_counter
     stage_start = perf_counter()
     selector_version=(opts.decision_policy or {}).get("delivery_selector_version",1)
@@ -251,10 +278,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 # are unchanged; reuse instead of re-reading ~40MB per photo.
                 from copy import deepcopy as _deepcopy
                 record.source_fingerprints = _deepcopy(prior.source_fingerprints)
-                timing.perf_count("hash_calls", purpose="final_stat_skip")
+                timing.perf_count("hash_calls" if opts.verify_images else "metadata_checks",
+                                  purpose="final_stat_skip")
             else:
                 record.source_fingerprints = measured(
-                    "ASSET_SOURCE_HASH", capture_source_fingerprints,
+                    "ASSET_SOURCE_HASH", capture,
                     family, should_cancel=should_cancel, purpose="final")
         elif (verified_fingerprints is not None and prior is None and force_cold
                 and checkpoint_store is None and not resume_cached
@@ -262,7 +290,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             record.source_fingerprints = verified_fingerprints
         else:
             purpose = "final" if prior is not None and publish_raw else "pre"
-            record.source_fingerprints = measured("ASSET_SOURCE_HASH", capture_source_fingerprints,
+            record.source_fingerprints = measured("ASSET_SOURCE_HASH", capture,
                                                   family, should_cancel=should_cancel, purpose=purpose)
         fingerprints = record.source_fingerprints
         primary = fingerprints[str(asset.path)]
@@ -296,7 +324,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             # Use the cold thumbnail pixel path so later embeddings are comparable.
             cached_png = thumbnails.get_analysis(asset, primary) if thumbnails is not None else None
             record.thumbnail_png = cached_png or _make_thumbnail(load_rgb(asset.path))
-            if capture_source_fingerprints(family, should_cancel, purpose="cache_restore") != fingerprints:
+            if capture(family, should_cancel, purpose="cache_restore") != fingerprints:
                 raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
             canonical_thumbnail_verified = True
             if cached_png is None:
@@ -324,7 +352,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                     # The prior path historically resized directly to 450. Its
                     # blob must never replace a thumbnail made from the 1600px frame.
                     try:
-                        unchanged = capture_source_fingerprints((asset.path,), should_cancel, purpose="thumbnail")
+                        unchanged = capture((asset.path,), should_cancel, purpose="thumbnail")
                     except OSError:
                         unchanged = {}
                     if unchanged.get(str(asset.path)) == primary:
@@ -458,7 +486,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.
                 verify = family if observation_key is not None and publish_raw else (asset.path,)
-                after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel,purpose="post")
+                after = measured("ASSET_SOURCE_HASH",capture,verify,should_cancel,purpose="post")
                 if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
                 canonical_thumbnail_verified = True
@@ -549,8 +577,17 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
     if delivery_enabled(opts):
         from .models.face_identity import IdentityRun
         identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
-    DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
-                     identity_run=identity, **({"strategy":strategy} if strategy is not None else {})).apply_groups(results, opts, streamed_scenes=streamed_scenes)
+        if (force_cold and strategy and strategy.auto and strategy.parallel_analysis
+                and opts.source_mode == "RAW_ONLY"
+                and (opts.decision_policy or {}).get("delivery_selector_version") == 4):
+            identity.enable_pair_overlap()
+    try:
+        service = DuplicateService(verifier, should_cancel=should_cancel, on_progress=on_group_progress,
+                                   identity_run=identity, **({"strategy": strategy} if strategy is not None else {}))
+        service.apply_groups(results, opts, streamed_scenes=streamed_scenes)
+    finally:
+        if identity is not None:
+            identity.close()
 
 
 def analyze_folder(

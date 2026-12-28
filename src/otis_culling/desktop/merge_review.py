@@ -395,7 +395,16 @@ class MergeDialog(QDialog):
         self.change({"base": base, "assignments": pairs})
 
     def change(self, plan, *, undo=False):
+        from .folder_queue_controller import run_command
+        rows = tuple((r.asset.asset_id, r.decision.revision) for r in self.rows)
+        run_command(self, "merge", lambda: self._change(rows, plan, undo))
+
+    def _change(self, rows, plan, undo):
         try:
+            if rows != tuple((r.asset.asset_id, r.decision.revision) for r in self.rows):
+                raise ValueError("Phiên đã thay đổi.")
+            from ..workflows.folder_scope import guard_window, review_write
+            guard_window(self.window)
             if self.window._active_catalog_run_id != self.run_id:
                 raise ValueError("Phiên đã thay đổi.")
             if plan is not None:
@@ -407,8 +416,9 @@ class MergeDialog(QDialog):
                     if (row is None or not has_deliverable_source(row)
                             or not source_matches_saved(row)):
                         raise ValueError(STATES["SOURCE_RECHECK"])
-            fresh = merge.save_plan(self.window.session_catalog, self.run_id, self.rows,
-                                    self.window.settings, plan, undo=undo)
+            with review_write(self.window):
+                fresh = merge.save_plan(self.window.session_catalog, self.run_id, self.rows,
+                                        self.window.settings, plan, undo=undo)
             update_window(self.window, fresh)
             self.reload()
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -424,9 +434,20 @@ class MergeDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, "Bàn giao retouch", "OTIS-retouch.zip", "ZIP (*.zip)")
         if not path:
             return
+        from .folder_queue_controller import run_command
+        ids = frozenset(self.by_id)
+        run_command(self, "export", lambda: self._export(path, ids))
+
+    def _export(self, path, ids):
         try:
+            if ids != self.by_id.keys() or self.window._active_catalog_run_id != self.run_id:
+                raise ValueError("Phiên đã thay đổi.")
             records = self.window._current_transfer_records(self.run_id)
-            merge.export_plan(path, [r for r in records if r.asset.asset_id in self.by_id])
+            from pathlib import Path
+            from ..workflows.folder_scope import reserve_action
+            with reserve_action(self.window.session_catalog.connection, run_id=self.run_id,
+                                targets=(Path(path).parent,)):
+                merge.export_plan(path, [r for r in records if r.asset.asset_id in self.by_id])
             self.note.setText("Đã xuất danh sách tệp gốc và ảnh cận mặt vào " + path)
         except (OSError, ValueError, RuntimeError, ImportError) as exc:
             self.note.setText(str(exc))

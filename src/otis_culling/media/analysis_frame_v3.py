@@ -91,7 +91,7 @@ class FrameLease:
                     size = im.size
                     if im.format!="JPEG" or im.width*im.height>80_000_000:
                         return None
-            before=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_before").get(str(path))
+            before=capture_source_fingerprints((path,),self.cancel,saved={str(path): self.fingerprint},purpose="full_lease_before").get(str(path))
             if before!=self.fingerprint:
                 return None
             if self.budget is not None:
@@ -112,7 +112,7 @@ class FrameLease:
                     self.gate.release()
             if full is None:
                 return None
-            after=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_after").get(str(path))
+            after=capture_source_fingerprints((path,),self.cancel,saved={str(path): self.fingerprint},purpose="full_lease_after").get(str(path))
             if before!=after:
                 return None
             full.setflags(write=False)

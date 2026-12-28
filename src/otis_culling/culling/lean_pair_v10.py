@@ -212,7 +212,6 @@ class LeanPairEvidence:
             except ValueError:self.orb_cache_bytes=0
         self._feature_bytes={};self._feature_bytes_total=0
         self.orb_stats=dict(extracts=0,hits=0,evictions=0,peak_bytes=0,peak_entries=0)
-        self._collect_futures={}
 
     def source(self,row,*,refresh=False):
         k=row.asset.asset_id
@@ -231,6 +230,10 @@ class LeanPairEvidence:
         if k not in self.stored:
             data=self.previews.get(preview_key(row)) if self.previews is not None else None
             self.preview_stats["hits" if data is not None else "misses"]+=1
+            audit = getattr(self.identity, "replay_metrics", None)
+            if audit is not None:
+                counter = "v10_hits" if data is not None else "missing_v10"
+                audit[counter] = audit.get(counter, 0) + 1
             self.stored[k]=data
         return self.stored[k]
 
@@ -298,6 +301,9 @@ class LeanPairEvidence:
         key=canonical(a.asset.asset_id,b.asset.asset_id)
         if key in self.geometry:return self.geometry[key]
         check(self.cancel)
+        # Fresh never asks for pixels beyond its pair budget.
+        if self.cached and self.attempts >= self.budget:
+            return BackgroundProof(reason="ORB_BUDGET", witness_ids=key)
         if self.identity is None or (self.cached and not all(self.replayable(r) for r in (a,b))):
             p=BackgroundProof(reason="FRESH_REQUIRED",witness_ids=key)
         elif not all(valid_source(r) for r in (a,b)):
@@ -321,31 +327,16 @@ class LeanPairEvidence:
         if k not in self.views:self.views[k]=observed_view(row)
         return self.views[k]
 
-    def prefetch_collect(self,row):
-        """Round2 đợt 2C: start SFace collect early (pair overlap); no-op
-        unless IdentityRun has workers>1. Coordinator still owns order,
-        source check and the vectors dict."""
-        k=row.asset.asset_id
-        if k in self.vectors or k in self._collect_futures:
-            return
-        prefetch=getattr(self.identity,"prefetch",None)
-        if prefetch is None or not self.source(row):
-            return
-        future=prefetch(row,requested_face_ids=self.subject_view(row).observed_faces,
-                        compatible_media=True)
-        if future is not None:
-            self._collect_futures[k]=future
-
-    def collect(self,row):
-        k=row.asset.asset_id
+    def collect(self, row, future=None):
+        k = row.asset.asset_id
         if k not in self.vectors:
-            future=self._collect_futures.pop(k,None)
-            if future is not None:
-                self.vectors[k]=self.identity.resolve(future)
-            else:
-                with timing.scoped_fields(asset_id=k):
-                    self.vectors[k]=self.identity.collect(row,requested_face_ids=self.subject_view(row).observed_faces,
-                                                         compatible_media=True) if self.source(row) else {}
+            with timing.scoped_fields(asset_id=k):
+                if future is not None:
+                    self.vectors[k] = self.identity.resolve(future)
+                else:
+                    self.vectors[k] = self.identity.collect(
+                        row, requested_face_ids=self.subject_view(row).observed_faces,
+                        compatible_media=True) if self.source(row) else {}
         return self.vectors[k]
 
     def subject_pair(self,a,b):
@@ -361,7 +352,19 @@ class LeanPairEvidence:
             src,dst,ms,record=(f1,f2,mat,first) if side==0 else (f2,f1,cv2.invertAffineTransform(mat),second)
             # An unknown region in the intended roster remains protected.
             return _roi_same(src,dst,ms,_face_map(record).get(fid,{}).get("face_region"))
-        p=compare_observed(v1,v2,self.collect(first),self.collect(second),same_nonmaterial=same_nonmaterial)
+        # Only overlap work required by this confirmed pair. Never queue
+        # speculative decodes for rejected backgrounds or cached rosters.
+        future = None
+        can_overlap = getattr(self.identity, "can_overlap", None)
+        if (can_overlap and not self.cached and not any(k in self.vectors for k in key)
+                and v1.observed_faces and v2.observed_faces
+                and can_overlap(first, second) and self.source(second)):
+            with timing.scoped_fields(asset_id=key[1]):
+                future = self.identity.prefetch(second, requested_face_ids=v2.observed_faces,
+                                                compatible_media=True)
+                if future is not None:
+                    timing.mark("SFACE_PAIR_OVERLAP")
+        p=compare_observed(v1,v2,self.collect(first),self.collect(second, future),same_nonmaterial=same_nonmaterial)
         self.rosters[key]=p
         if self.trace:self.trace.pair_once("ROSTER_PAIR_EVIDENCE",key,state=p.state,reason=p.reason,
             matched_count=len(p.matched_ids),observed_count=[len(v1.observed_faces),len(v2.observed_faces)],
@@ -382,7 +385,6 @@ class LeanPairEvidence:
         key=(a.asset.asset_id,b.asset.asset_id)
         def result(reason,state="UNKNOWN",basis="UNKNOWN",measurements=None):
             return EditorialProof(state,reason,basis,key,measurements or {})
-        self.prefetch_collect(a);self.prefetch_collect(b)
         bg=self.background_pair(a,b)
         if bg.state!=SAME:return result(bg.reason)
         subject=self.subject_pair(a,b)

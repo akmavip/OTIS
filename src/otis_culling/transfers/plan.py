@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -23,7 +24,7 @@ class PlannedMember:
     relative_path: str
     size_bytes: int
     mtime_ns: int
-    sha256_hex: str
+    sha256_hex: str | None
     file_id: tuple[int, int] | None = None
 
 
@@ -37,6 +38,18 @@ class TransferPlan:
     restore_subset: bool = False
     run_id: str | None = None
     decisions: tuple[DecisionSnapshot, ...] = ()
+
+
+@dataclass(frozen=True)
+class MetadataCopyPlan(TransferPlan):
+    """Non-resumable COPY only. No authorization for removal or recovery."""
+
+
+def require_strong(plan):
+    if isinstance(plan, MetadataCopyPlan) or any(
+            not isinstance(m.sha256_hex, str) or not re.fullmatch("[0-9a-f]{64}", m.sha256_hex)
+            for m in plan.members):
+        raise TransferPreflightError("STRONG_EVIDENCE_REQUIRED")
 
 
 def file_sha256(path: Path) -> str:
@@ -68,7 +81,7 @@ def validate_family(plan: TransferPlan):
 
 
 def prepare_copy_plan(source_root: Path, destination: Path,
-                      selected_relative_members: list[str]) -> TransferPlan:
+                      selected_relative_members: list[str], *, verify_images=True) -> TransferPlan:
     source,dest=validate_roots(source_root,destination)
     if not selected_relative_members:
         raise TransferPreflightError("EMPTY_TRANSFER_SELECTION")
@@ -91,7 +104,7 @@ def prepare_copy_plan(source_root: Path, destination: Path,
     for relative in relatives:
         path=validate_member(source,relative)
         before=path.stat()
-        digest=file_sha256(path)
+        digest=file_sha256(path) if verify_images else None
         after=path.stat()
         if (before.st_size,before.st_mtime_ns,before.st_dev,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_dev,after.st_ino):
             raise TransferPreflightError("SOURCE_CHANGED_DURING_PREFLIGHT")
@@ -101,4 +114,5 @@ def prepare_copy_plan(source_root: Path, destination: Path,
             mtime_ns=before.st_mtime_ns,sha256_hex=digest,file_id=(before.st_dev,before.st_ino),
         ))
     validate_capacity(dest, sum(member.size_bytes for member in members))
-    return TransferPlan(str(uuid4()),source,dest,tuple(members))
+    kind = TransferPlan if verify_images else MetadataCopyPlan
+    return kind(str(uuid4()),source,dest,tuple(members))

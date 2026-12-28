@@ -1,5 +1,6 @@
 """Single confirmation for a suggested table-toast sequence."""
 from dataclasses import replace
+import sqlite3
 
 from PySide6.QtCore import QObject, QRectF, QThread, Qt, Slot
 from PySide6.QtGui import QImage, QPainter, QPen, QPixmap
@@ -30,6 +31,7 @@ class TableToastWorker(QThread):
         self.awaiting_result = True
 
     def cancel(self):
+        self._withdraw_work = True
         self.requestInterruption()
 
     def is_cancelled(self):
@@ -206,6 +208,12 @@ class TableToastController(QObject):
         if anchor is None:
             w.status_label.setText("Đoạn này chưa có ảnh mẫu đủ hai mặt để xác nhận.")
             return
+        from ..workflows.folder_scope import guard_window
+        try:
+            guard_window(w)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            w.status_label.setText(str(exc))
+            return
         scope = self._run_scope()
         if w.task_manager.conflicts_read(scope[2:4]):
             w.status_label.setText("Nguồn đang có tác vụ ghi file. Hãy thử lại sau.")
@@ -226,7 +234,14 @@ class TableToastController(QObject):
                                      else "Đang đối chiếu đôi chính và xác minh ảnh nguồn…")
         worker.finished.connect(self._finished, Qt.ConnectionType.QueuedConnection)
         self._dialog.show()
-        worker.start()
+        from .folder_queue_controller import start_worker
+        from ..workflows.folder_scope import reserve_action
+        def reserve():
+            if not self._unchanged() or w._settings_worker is not worker:
+                raise ValueError("QUEUE_STALE_SCOPE")
+            return reserve_action(w.session_catalog.connection, self._scope[2:4], run_id=self._scope[0])
+
+        start_worker(worker, "table", reserve=reserve)
         w.otis_actions._refresh_gates()
 
     @Slot()
@@ -278,8 +293,12 @@ class TableToastController(QObject):
             quality["policy_result"] = dict(quality["policy_result"], final_action=action, final_reason=reason)
             staged.append(replace(row, decision=decision, quality_evidence=quality))
         try:
-            w.session_catalog.update_decisions(self._scope[0], staged,
-                                               expected_revisions=self._revisions, persist_table_toast=True)
+            from ..workflows.folder_scope import review_write
+            with review_write(w):
+                if not self._unchanged():
+                    raise ValueError("QUEUE_STALE_SCOPE")
+                w.session_catalog.update_decisions(self._scope[0], staged,
+                                                   expected_revisions=self._revisions, persist_table_toast=True)
         except (OSError, ValueError, SQLiteError):
             w.status_label.setText("Không lưu được xác nhận mời bàn. Hãy làm mới phiên và thử lại.")
             return

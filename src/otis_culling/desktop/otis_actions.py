@@ -193,6 +193,9 @@ class GalleryActions(QObject):
             self.menu.addSeparator()
             add("fresh", "Phân tích mới · Không dùng lại kết quả và lựa chọn cũ", self.analyze_fresh,
                 name="fresh-analysis")
+            if window.launch_workflow_version == 3:
+                add("queue", "Lọc nhiều thư mục…", lambda: window.folder_queue_session.prepare(pick=True))
+                self.menu_actions["queue"].setEnabled(False)
         else:
             # Legacy windows do not have the workflow 3 profile editor.
             add("settings", "Cài đặt lọc…", window.open_settings)
@@ -228,12 +231,13 @@ class GalleryActions(QObject):
         side.addWidget(self.history_card)
         self.table_toast = None
         if window.launch_workflow_version >= 3:
+            from .otis_shell import style_shell_button
             from .table_toast_dialog import TableToastController
 
             self.table_toast = TableToastController(window, side)
+            style_shell_button(self.table_toast.button)
         self.thumb_key = None
         self.counts = (0, 0)
-        self.review_count = 0
         self.watched_workers = WeakSet()
         self.stale_targets = set()
         window.recovery_button.setText("Khôi phục mọi giao dịch…")
@@ -297,12 +301,10 @@ class GalleryActions(QObject):
     def _refresh_outcomes(self, kept=None, rejected=None, review=None):
         w = self.window
         if kept is not None and rejected is not None and review is not None and not w.analysis_finished:
-            self.review_count = review
             self.counts = kept, rejected
             self.stale_targets.clear()
             return
         counts = {True: 0, False: 0}
-        review_count = 0
         stale = set()
         for row in w.model.analyses:
             target = record_outcome(row)
@@ -310,9 +312,6 @@ class GalleryActions(QObject):
                 counts[target] += 1
                 if w.analysis_finished and self._is_stale(row):
                     stale.add(target)
-            elif row.status == "OK":
-                review_count += 1
-        self.review_count = review_count
         if w.model.excluded_keep_keys and w.model.filter_index is not None:
             from .review_filters import eligible_keep_ids
             counts[True] = len(eligible_keep_ids(w.model.filter_index, w.model.excluded_keep_keys))
@@ -358,7 +357,10 @@ class GalleryActions(QObject):
             w.rescan_button.setEnabled(self._has_preview() and idle)
         keep = w.settings.transfer_target == "KEEP"
         count = self.counts[0 if keep else 1]
-        label = f"Chuyển ảnh {'đạt' if keep else 'bỏ'} · {count}"
+        from .review_filters import transfer_group_name
+        index = w.model.filter_index
+        has_reserves = index is not None and index.counts["RESERVE"]["ANY"] > 0
+        label = f"Chuyển {transfer_group_name(keep, has_reserves)} · {count}"
         if w.transfer_button.text() != label:
             w.transfer_button.setText(label)
             w.transfer_button.setAccessibleName(label)
@@ -417,10 +419,8 @@ class GalleryActions(QObject):
         path = entry.source_root or entry.raw_root
         title = (path.name or str(path)) if path else entry.created_at_utc[:10]
         active = self.window.analysis_finished and entry.run_id == self.window._active_catalog_run_id
-        kept = self.counts[0] if active else entry.kept
-        rejected = self.counts[1] if active else entry.rejected
-        review = self.review_count if active else entry.review_count
-        summary = f"{entry.total} ảnh · {kept} ảnh đạt\n{rejected} bỏ · {review} cần duyệt"
+        from .review_filters import history_card_summary
+        summary = history_card_summary(entry, self.window.model.filter_index if active else None)
         self.history_title.setText(title)
         self.history_counts.setText(summary)
         self.history_card.setToolTip(str(path or title))

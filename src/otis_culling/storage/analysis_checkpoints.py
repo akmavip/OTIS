@@ -45,6 +45,9 @@ def _encode(record):
     data = asdict(record)
     # Previews use the bounded thumbnail cache; never duplicate photo bytes here.
     data.pop("thumbnail_png")
+    data["asset"].pop("preview_roots", None)
+    if not record.asset.fast_roots:
+        data["asset"].pop("fast_roots", None)
     data["phash"] = record.phash.hex() if record.phash is not None else None
     data["asset"]["path"] = str(record.asset.path)
     data["asset"]["root"] = str(record.asset.root)
@@ -58,6 +61,7 @@ def _decode(payload):
     data = json.loads(payload)
     asset = data.pop("asset")
     asset["path"], asset["root"] = Path(asset["path"]), Path(asset["root"])
+    asset["fast_roots"] = tuple(asset.get("fast_roots", ()))
     asset["companions"] = tuple(Path(path) for path in asset["companions"])
     decision = data.pop("decision")
     decision["issues"] = set(decision["issues"])
@@ -86,6 +90,8 @@ class AnalysisCheckpointStore:
         root_key = sha256(_json([os.path.normcase(str(root)) if root else None
                                 for root in roots]).encode()).hexdigest()
         analysis_settings = asdict(settings)
+        if not analysis_settings.pop("verify_images", True):
+            root_key = "fast-v1:" + root_key
         for key in ("destination_root", "output_keep_template", "output_reject_template",
                     "transfer_mode", "learn_preferences"):
             analysis_settings.pop(key, None)

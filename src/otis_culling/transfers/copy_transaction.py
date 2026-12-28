@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 from typing import Callable
 
-from .plan import TransferPlan, file_sha256, validate_family
+from .plan import MetadataCopyPlan, TransferPlan, file_sha256, validate_family, require_strong
 from .preflight import TransferPreflightError, validate_destinations, validate_roots, validate_member, validate_capacity, _reject_reparse
 from .journal import TransferJournal, latest_event, read_events, validate_transaction_id
 from .windows_locks import staged_output, transaction_lock, verified_handle, parents_of, pin_directories
@@ -22,6 +22,28 @@ class CopyOutcome:
     status: str
     copied: tuple[str,...]
     diagnostic: str | None = None
+
+
+@contextmanager
+def _metadata_reader(path, member, identity):
+    """Pin a COPY reader. Never expose a handle with delete access."""
+    with ExitStack() as stack:
+        _reject_reparse(path)
+        if os.name == "nt":
+            from ..workflows.verified_apply import _pin
+            stack.callback(_pin(path))
+        stream = stack.enter_context(path.open("rb"))
+
+        def check():
+            _reject_reparse(path)
+            for info in (os.fstat(stream.fileno()), path.stat(follow_symlinks=False)):
+                if (not identity or tuple(identity) != (info.st_dev, info.st_ino)
+                        or info.st_size != member.size_bytes):
+                    raise TransferPreflightError("COPY_MEMBER_CHANGED")
+
+        check()
+        yield stream
+        check()
 
 
 class VerifiedCopyService:
@@ -47,6 +69,12 @@ class VerifiedCopyService:
         events = read_events(self.journal_root, plan.tx_id)
         if events and not resume:
             raise TransferPreflightError("TRANSACTION_ALREADY_STARTED")
+        fast = isinstance(plan, MetadataCopyPlan)
+        if fast:
+            if resume or events or plan.restore_subset or any(m.sha256_hex is not None for m in plan.members):
+                raise TransferPreflightError("FAST_COPY_REQUIRES_NEW_PLAN")
+        else:
+            require_strong(plan)
         if not plan.restore_subset:
             validate_family(plan)
         owned = {}
@@ -62,8 +90,8 @@ class VerifiedCopyService:
             if current != member.source_path or member.destination_path != dest/member.relative_path:
                 raise TransferPreflightError("MEMBER_PATH_CHANGED")
             meta = current.stat()
-            if ((meta.st_size, meta.st_mtime_ns) != (member.size_bytes, member.mtime_ns)
-                    or file_sha256(current) != member.sha256_hex):
+            if (meta.st_size != member.size_bytes or not fast and (
+                    meta.st_mtime_ns != member.mtime_ns or file_sha256(current) != member.sha256_hex)):
                 raise TransferPreflightError("SOURCE_CHANGED")
             target = member.destination_path
             _reject_reparse(target)
@@ -101,9 +129,21 @@ class VerifiedCopyService:
     def verified_destinations(self, plan, owned):
         with ExitStack() as guards:
             guards.enter_context(pin_directories(parents_of(m.destination_path for m in plan.members)))
+            if (len(owned) != len(plan.members)
+                    or set(owned) != {m.relative_path for m in plan.members}):
+                raise TransferPreflightError("PUBLISHED_COUNT_MISMATCH")
             for member in plan.members:
                 identity = owned[member.relative_path]
-                if os.name == "nt":
+                if isinstance(plan, MetadataCopyPlan):
+                    if os.name == "nt":
+                        # Keep the native pin, not one CRT descriptor per delivered image.
+                        from ..workflows.verified_apply import _pin
+                        guards.callback(_pin(member.destination_path))
+                        with _metadata_reader(member.destination_path, member, identity):
+                            pass
+                    else:
+                        guards.enter_context(_metadata_reader(member.destination_path, member, identity))
+                elif os.name == "nt":
                     guards.enter_context(verified_handle(member.destination_path, member, expected_id=identity))
                 else:
                     _reject_reparse(member.destination_path)
@@ -114,6 +154,7 @@ class VerifiedCopyService:
             yield
 
     def publish(self, plan, todo, owned):
+        fast = isinstance(plan, MetadataCopyPlan)
         copied = list(owned)
         journal = None
         try:
@@ -126,15 +167,20 @@ class VerifiedCopyService:
                 destination=member.destination_path
                 _reject_reparse(destination)
                 with staged_output(destination.parent) as (output, publish):
-                    digest=sha256()
-                    with member.source_path.open("rb") as source:
+                    digest = None if fast else sha256()
+                    reader = (_metadata_reader(member.source_path, member, member.file_id)
+                              if fast else member.source_path.open("rb"))
+                    with reader as source:
                         while chunk:=source.read(1024*1024):
                             output.write(chunk)
-                            digest.update(chunk)
+                            if digest is not None:
+                                digest.update(chunk)
                     output.flush()
                     os.fsync(output.fileno())
                     self._event("TEMP_WRITTEN", member)
-                    if digest.hexdigest()!=member.sha256_hex or os.fstat(output.fileno()).st_size!=member.size_bytes:
+                    if os.fstat(output.fileno()).st_size != member.size_bytes:
+                        raise IOError("TEMP_SIZE_MISMATCH")
+                    if digest is not None and digest.hexdigest() != member.sha256_hex:
                         raise IOError("TEMP_SHA256_MISMATCH")
                     journal.append("TEMP_VERIFIED",member=member.relative_path)
                     self._event("TEMP_VERIFIED",member)
@@ -150,12 +196,13 @@ class VerifiedCopyService:
                     owned[member.relative_path] = (published.st_dev, published.st_ino)
                     self._event("PUBLISHED",member)
                     # The open handle still pins the published file; verify its stored bytes.
-                    output.seek(0)
-                    actual = sha256()
-                    for block in iter(lambda: output.read(1024 * 1024), b""):
-                        actual.update(block)
-                    if actual.hexdigest() != member.sha256_hex:
-                        raise IOError("PUBLISHED_SHA256_MISMATCH")
+                    if not fast:
+                        output.seek(0)
+                        actual = sha256()
+                        for block in iter(lambda: output.read(1024 * 1024), b""):
+                            actual.update(block)
+                        if actual.hexdigest() != member.sha256_hex:
+                            raise IOError("PUBLISHED_SHA256_MISMATCH")
                     journal.append("ITEM_VERIFIED",member=member.relative_path)
                     self._event("ITEM_VERIFIED", member)
             with self.verified_destinations(plan, owned):

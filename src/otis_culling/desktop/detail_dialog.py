@@ -18,8 +18,11 @@ from ..media.full_preview import FullPreviewWorker, needs_full_frame, true_zoom_
 from ..media.thumbnail_service import ThumbnailService
 from ..sources.fingerprints import FingerprintCancelled
 from ..workflows.reclassification_evidence import verified_source_preview
-from .detail_decision import bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects
+from .detail_decision import (
+    bind_review_shortcuts, comparison_record, detail_summary, display_name, measured_subjects, uncertain_blur_region,
+)
 from .detail_overlay import DetailOverlay
+from .folder_queue_controller import interrupt_worker, start_worker
 from .issue_presentation import (
     comparison_status_text, decision_label, displayed_outcome, issue_badges, measured_face_rectangles,
 )
@@ -519,7 +522,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._peer_pixmap = QPixmap()
         self.peer_image.clear()
         if self._verified_worker is not None and self._verified_worker.peer:
-            self._verified_worker.requestInterruption()
+            interrupt_worker(self._verified_worker)
         if show:
             self.peer_image.setText("Phân tích lại nguồn để so ảnh." if stale else "Đang mở ảnh đối chiếu…")
             self.peer_image.adjustSize()
@@ -597,7 +600,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._frame_generation += 1
         self._pending_verified = None
         if self._verified_worker is not None and not self._verified_worker.peer:
-            self._verified_worker.requestInterruption()
+            interrupt_worker(self._verified_worker)
         rec = self.records[self.index]
         self._source_key = deepcopy(self._source_identity(rec))
         self._source_thumbnail = rec.thumbnail_png
@@ -647,7 +650,7 @@ class PhotoDetailDialog(DetailOverlay):
             verify=bool(record.source_fingerprints) or self._require_source_verification,
         )
         self._verified_worker.finished.connect(self._verified_frame_ready, Qt.ConnectionType.QueuedConnection)
-        self._verified_worker.start()
+        start_worker(self._verified_worker, "detail", latest=("detail", id(self)))
 
     @Slot()
     def _verified_frame_ready(self):
@@ -711,6 +714,9 @@ class PhotoDetailDialog(DetailOverlay):
         return result[:2 * PREFETCH_COUNT]
 
     def _schedule_prefetch(self):
+        from ..workflows.work_scheduler import scheduler
+        if scheduler.busy() or scheduler.blocked:
+            return
         if (not self._enable_prefetch or self._close_pending or not self.isVisible()
                 or self._verified_worker is not None or self._prefetch_worker is not None
                 or self._pending_verified is not None or self._pending_peer is not None
@@ -722,11 +728,11 @@ class PhotoDetailDialog(DetailOverlay):
             worker = _PrefetchWorker(rows, self._frame_generation, self)
             self._prefetch_worker = worker
             worker.finished.connect(self._prefetch_finished, Qt.ConnectionType.QueuedConnection)
-            worker.start(QThread.Priority.LowPriority)
+            start_worker(worker, "prefetch", priority=QThread.Priority.LowPriority)
 
     def _cancel_prefetch(self):
         if self._prefetch_worker is not None:
-            self._prefetch_worker.requestInterruption()
+            interrupt_worker(self._prefetch_worker)
             self._prefetch_attempted_generation = None
 
     @Slot()
@@ -786,11 +792,14 @@ class PhotoDetailDialog(DetailOverlay):
                 regions = specific + regions if self.focus_issue is None else specific
                 relevant.update(rec.decision.issues.intersection(SCENE_CODES))
         expanded = self._show_results and self.evidence_button.isChecked()
-        evidence = (frozenset(relevant), tuple(regions), bool(eyes), expanded)
+        uncertain = evidence_code == "BLUR" and uncertain_blur_region(rec)
+        if uncertain:
+            regions = [("Vùng cần kiểm tra", rect) for _, rect in regions]
+        evidence = (frozenset(relevant), tuple(regions), bool(eyes), expanded, uncertain)
         if reuse_pixels and evidence == self._drawn_evidence:
             return
         self._drawn_evidence = evidence
-        self._set_evidence_regions(frame, regions, expected=bool(relevant), is_eye=bool(eyes))
+        self._set_evidence_regions(frame, regions, expected=bool(relevant), is_eye=bool(eyes), uncertain=uncertain)
         frame = frame.convertToFormat(QImage.Format.Format_ARGB32)
         if expanded and regions:
             annotated = frame.copy()
@@ -826,7 +835,7 @@ class PhotoDetailDialog(DetailOverlay):
         if hasattr(self, "_zoom_settle"):
             self._zoom_settle.stop()
         if getattr(self, "_full_worker", None) is not None:
-            self._full_worker.requestInterruption()
+            interrupt_worker(self._full_worker)
 
     def _schedule_full_frame(self):
         if self._close_pending or not hasattr(self, "_zoom_settle"):
@@ -856,7 +865,7 @@ class PhotoDetailDialog(DetailOverlay):
         worker = FullPreviewWorker(rec, self._frame_generation, self)
         self._full_worker = worker
         worker.finished.connect(self._full_frame_ready, Qt.ConnectionType.QueuedConnection)
-        worker.start()
+        start_worker(worker, "full", latest=("full", id(self)))
 
     @Slot()
     def _full_frame_ready(self):
@@ -970,10 +979,11 @@ class PhotoDetailDialog(DetailOverlay):
                     regions.append((f"{label} · Khuôn mặt {face}", projected))
         return regions
 
-    def _set_evidence_regions(self, frame: QImage, regions: list, *, expected: bool, is_eye: bool):
+    def _set_evidence_regions(self, frame: QImage, regions: list, *, expected: bool, is_eye: bool, uncertain=False):
         self._evidence_regions = regions
         count = len(regions)
-        self.evidence_title.setText("Vùng mắt đã đo" if is_eye else "Vùng mặt đã đo")
+        title = "Vùng mắt đã đo" if is_eye else "Vùng mặt đã đo"
+        self.evidence_title.setText("Vùng nghi là khuôn mặt" if uncertain else title)
         self.evidence_selector.setAccessibleName("Chọn vùng mắt" if is_eye else "Chọn khuôn mặt")
         self.evidence_notice.setVisible(expected and count == 0)
         self.evidence_panel.setVisible(count > 0)
@@ -1055,7 +1065,7 @@ class PhotoDetailDialog(DetailOverlay):
         self._workspace_timer.stop()
         self.panel.setEnabled(False)
         if self._verified_worker is not None:
-            self._verified_worker.requestInterruption()
+            interrupt_worker(self._verified_worker)
         self._cancel_prefetch()
         self._cancel_full_frame()
         # Remove the local filters while the native widgets are alive.

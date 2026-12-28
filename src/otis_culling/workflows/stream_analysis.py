@@ -39,7 +39,7 @@ def _parallel_final_fingerprints(manifest, *, workers, should_cancel):
     def capture(asset):
         try:
             return asset.asset_id, capture_source_fingerprints(
-                (asset.path, *asset.companions), should_cancel, purpose="final")
+                (asset.path, *asset.companions), should_cancel, purpose="final", fast_roots=asset.fast_roots)
         except FingerprintCancelled:
             raise
         except Exception:
@@ -161,8 +161,16 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                    resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
                    scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
-                   progress_clock=None, on_discovery_complete=None, strategy=None):
+                   progress_clock=None, on_discovery_complete=None, strategy=None, on_verified=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
+    def run_assets(report, roots):
+        assets = to_legacy_assets(report, roots)
+        if not settings.verify_images:
+            scope = tuple(str(r.path) if r else None for r in (roots.jpg_root, roots.raw_root))
+            for asset in assets:
+                asset.fast_roots = scope
+        return assets
+
     options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
     if checkpoint_store is not None and (force_cold or not resume_cached):
         checkpoint_store.clear()
@@ -327,7 +335,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         if pool is not None:
             pool.close()
         by_stem.clear()
-        manifest = to_legacy_assets(value, roots)
+        manifest = run_assets(value, roots)
         diagnostics = (*value.diagnostics, *value.pairing.conflicts)
         if on_manifest:
             on_manifest(manifest, diagnostics)
@@ -347,6 +355,9 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 score(asset, final=True)
                 if on_progress:
                     on_progress(i, len(manifest))
+        if on_verified is not None:
+            # Seal membership outside the batch, without exposing the grouping list.
+            on_verified(tuple(records[a.asset_id] for a in manifest))
         timing.mark("FINAL_VERIFY_END", photos=len(manifest))
         ordered = [records[a.asset_id] for a in manifest]
         timing.mark("FINALIZE_START", photos=len(ordered))
@@ -355,6 +366,18 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
                         force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
                         streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
+        if not settings.verify_images:
+            from .reclassification_evidence import SourceFamilyScope, source_matches_saved
+            scope = SourceFamilyScope(roots.jpg_root.path if roots.jpg_root else None,
+                                      roots.raw_root.path if roots.raw_root else None,
+                                      settings.source_mode, settings.recursive_scan)
+            class Cancel:
+                is_cancelled = staticmethod(should_cancel)
+
+            from ..sources.verification import CHANGED
+            if (not scope.matches_all(ordered, cancel=Cancel())
+                    or not all(source_matches_saved(row, should_cancel=should_cancel) for row in ordered)):
+                raise ValueError(CHANGED)
         timing.mark("FINALIZE_END")
         return ordered
 
@@ -512,7 +535,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 continue
             if kind == "batch":
                 paired = paired_batch(value)
-                inbox.extend((key, report, list(to_legacy_assets(report, roots)))
+                inbox.extend((key, report, list(run_assets(report, roots)))
                              for key, report in paired)
                 continue
             complete = value
@@ -524,7 +547,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
 
         # Reconcile deferred RAW primaries against the canonical manifest:
         # replaced by a JPG -> never measured; still primary -> score now.
-        manifest_assets = {a.asset_id: a for a in to_legacy_assets(complete, roots)}
+        manifest_assets = {a.asset_id: a for a in run_assets(complete, roots)}
         order = {a.asset_id: i for i, a in enumerate(complete.assets)}
         held = [manifest_assets[asset.asset_id] for asset in deferred.values()
                 if asset.asset_id in manifest_assets and asset.asset_id not in records]
@@ -576,7 +599,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 if warm_manifest:
                     continue
                 if pool is not None and not pool.disabled:
-                    batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
+                    batch_assets=[(key,report,list(run_assets(report,roots))) for key,report in paired]
                     batch_items=[a for _,_,items in batch_assets for a in items]
                     misses=(probe.misses(pool_candidates(batch_items,records,None))
                             if probe is not None else None)
@@ -602,7 +625,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                             scene_stream.finalize_ready(records)
                     finally:scored_iter.close()
                 elif cold_prep:
-                    batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
+                    batch_assets=[(key,report,list(run_assets(report,roots))) for key,report in paired]
                     flat=[asset for _,_,items in batch_assets for asset in items]
                     prepared_iter=ordered_prepared(flat,lambda a:a.asset_id not in records
                                                    and not a.pair_conflict,should_cancel,strategy=strategy)
@@ -625,7 +648,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                         prepared_iter.close()
                 else:
                     for key, report in paired:
-                        for asset in to_legacy_assets(report, roots):
+                        for asset in run_assets(report, roots):
                             # In JPG+RAW a RAW discovered first may belong to a JPG
                             # yet to arrive. Keep the physical candidate until the
                             # canonical manifest establishes its review identity.

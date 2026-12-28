@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
-    factory_delivery_only, delivery_options, can_add_delivery,
+    factory_delivery_only, delivery_options, can_add_delivery, same_profile_selection, saved_profile_title,
 )
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
@@ -316,7 +316,7 @@ class ProfileController:
             self.pending_status.hide()
             return
         self.status.setText(prefix + " · " + self._policy_label(active))
-        different = selected != active
+        different = not same_profile_selection(selected, active)
         pending = "Chờ lọc lại · " + self._policy_label(selected)
         if different and self._policy_label(selected) == self._policy_label(active):
             pending += " · Thông số khác"
@@ -346,8 +346,8 @@ class ProfileController:
     def set_active_policy(self, settings):
         self.show_history(settings)
 
-    def configure_run(self, settings):
-        return snapshot_settings(settings, self.snapshot())
+    def configure_run(self, settings, *, refilter=False):
+        return snapshot_settings(settings, self.snapshot(), refilter=refilter)
 
     def selection_snapshot(self, identifier, mode):
         if mode == "standard":
@@ -393,7 +393,7 @@ class ProfileController:
         self._running_policy = None
         self._run_pending = False
         if saved:
-            detail = f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}"
+            detail = saved_profile_title(saved)
             if "moment_style" not in saved.get("params", {}):
                 detail += " · Chưa lọc theo khoảnh khắc"
             template = factory_snapshot(saved["mode"], policy_version=policy_schema(saved),
@@ -430,7 +430,7 @@ class ProfileController:
             state = "Bật" if rule["enabled"] else "Tắt"
             lines.append(f"{RULES.get(key,key)} · {state} · Đủ: {ACTIONS[rule['action']]} · Thiếu: {ACTIONS[rule['fallback']]}")
         dialog = QDialog(self.window)
-        dialog.setWindowTitle(f"{saved['name']} · Bản lưu {saved['version']} · {MODE_LABELS.get(saved['mode'], saved['mode'])}")
+        dialog.setWindowTitle(saved_profile_title(saved))
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit("\n".join(lines))
         text.setReadOnly(True)
@@ -1111,7 +1111,7 @@ class ProfileEditor(QDialog):
         dialog.resize(680, 620)
         dialog.exec()
 
-    def _verified_draft(self, settings, updated, proof, cache, metrics):
+    def _verified_draft(self, settings, updated, proof, cache, metrics, operation):
         from .reclassification_worker import ReclassificationWorker
         from ..diagnostics.delivery_patch import fresh_cache_path, saved_fresh_token
         from ..culling.preview_budget import evidence_stamp
@@ -1132,23 +1132,44 @@ class ProfileEditor(QDialog):
         worker.preview_generation = win._live_generation
         worker.preview_metrics = metrics
         worker.apply_request = (cache, proof, updated)
-        _, checked = win._run_evidence_validation(worker)
+        _, checked = win._run_evidence_validation(worker, operation=operation)
         if (identity() != expected or cache is not win._budget_preview
                 or win.task_manager.conflicts_read((win.source_folder, win.raw_folder))
                 or (checked is not None and evidence_stamp(path) != cache.evidence_stamp)):
             raise ValueError("Phiên hoặc dữ liệu phân tích đã thay đổi. Hãy bấm Thử lại.")
         return checked
 
+    def _apply_state(self):
+        from ..workflows.verified_apply import ApplyState
+        win = self.win
+        selected = (row.asset.asset_id for index in win.grid.selectedIndexes()
+                    if (row := win.model.get(index)) is not None)
+        return ApplyState.capture(win._active_catalog_run_id, win._live_generation,
+                                  win._source_family_scope(), win.settings, self.draft(),
+                                  selected, win.model.analyses)
+
     def preview(self):
+        from ..workflows.work_scheduler import Foreground
+        from .folder_queue_controller import release_when_idle
+        operation = Foreground()
+        try:
+            self._preview(operation)
+        finally:
+            for proof in operation.proofs:
+                proof.close()
+            release_when_idle(operation)
+
+    def _preview(self, operation):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
-        from ..culling.preview_budget import choices
+        from ..diagnostics.refilter_parity import decision_snapshot
         trace = PreviewLog(self.win.session_store.root, len(self.win.model.analyses))
-        draft = self.draft()
+        state = self._apply_state()
+        draft = deepcopy(state.draft)
         if draft != self.saved_profile:
             draft["name"] += " (bản nháp)"
         try:
-            settings = snapshot_settings(self.win.settings, draft)
+            settings = snapshot_settings(self.win.settings, draft, refilter=True)
             budget = settings.decision_policy.get("keep_budget") or {}
             from ..culling.preview_budget import CAPS
             shoot = settings.decision_policy.get("shoot_options") or {}
@@ -1158,13 +1179,13 @@ class ProfileEditor(QDialog):
                               percent=budget.get("fit_percent"), absolute=budget.get("fit_absolute"),
                               minimum=budget.get("target_min_percent"), maximum=budget.get("target_max_percent"))
             updated = self.win._verified_reclassification(
-                settings, require_current_evidence=True, budget_preview=True, preview_metrics=trace.data)
+                settings, require_current_evidence=True, budget_preview=True, preview_metrics=trace.data,
+                operation=operation)
         except (OSError, ValueError, sqlite3.Error) as exc:
             trace.write("failed_or_cancelled")
             QMessageBox.warning(self, "Không thể thử", str(exc))
             return
-        run_id = self.win._active_catalog_run_id
-        revisions = {r.asset.asset_id:r.decision.revision for r in self.win.model.analyses}
+        run_id = state.run_id
         dialog = QDialog(self)
         dialog.setWindowTitle("Xem trước tác động")
         layout = QVBoxLayout(dialog)
@@ -1207,10 +1228,12 @@ class ProfileEditor(QDialog):
         fast = trace.data["hit"]
         cache = getattr(self.win, "_budget_preview", None)
         proof = None
-        if fast:
+        verify_apply = fast or (settings.decision_policy or {}).get("delivery_selector_version") == 4
+        if verify_apply:
             from ..workflows.verified_apply import start_proof
             from PySide6.QtCore import QTimer
             proof = start_proof(cache, settings, self.win.model.analyses)
+            operation.hold(proof)
             status = QLabel("Khi áp dụng, OTIS sẽ kiểm tra lại từng ảnh.")
             layout.insertWidget(1, status)
             if proof is not None:
@@ -1221,9 +1244,12 @@ class ProfileEditor(QDialog):
                 timer = QTimer(dialog)
                 def refresh():
                     status.setText(messages[proof.state])
+                    operation.release()
                 timer.timeout.connect(refresh)
                 refresh()
                 timer.start(250)
+        if proof is None:
+            operation.release()
         trace.data.update(kept=counts["keep"], changed=len(changes), background=proof is not None)
         trace.write("ready")
         try:
@@ -1237,23 +1263,27 @@ class ProfileEditor(QDialog):
             return
         trace.start("apply")
         try:
-            if run_id != self.win._active_catalog_run_id:
-                raise ValueError("Phiên đang mở đã thay đổi.")
+            from ..sources.verification import require_same_mode
+            require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
+            state.check(self._apply_state())
             reused = False
-            if fast:
+            if verify_apply:
+                # Even a cold preview can sit in the dialog while files change.
                 verified = None
                 if proof is not None and proof.state == "expired":
                     trace.data["proof_restarted"] = True
-                    proof = start_proof(cache, settings, self.win.model.analyses)
-                if proof is not None:
-                    verified = self._verified_draft(settings, updated, proof, cache, trace.data)
+                    # After expiry the previous lease can belong to another
+                    # operation. Reacquire through the normal full verification.
+                    proof = None
+                if proof is not None and operation.ticket is not None:
+                    verified = self._verified_draft(settings, updated, proof, cache, trace.data, operation)
                     reused = verified is not None
                 if not reused:
                     if proof is not None:
                         proof.close()
                     verified = self.win._verified_reclassification(
-                        settings, require_current_evidence=True, preview_metrics=trace.data)
-                if choices(verified) != choices(updated):
+                        settings, require_current_evidence=True, preview_metrics=trace.data, operation=operation)
+                if decision_snapshot(verified, settings) != decision_snapshot(updated, settings):
                     self.win._budget_preview = None
                     trace.write("selection_mismatch")
                     QMessageBox.warning(self, "Kết quả đã thay đổi",
@@ -1262,15 +1292,16 @@ class ProfileEditor(QDialog):
                 updated = verified
             from time import perf_counter
             writing = perf_counter()
+            from ..workflows.verified_apply import commit_preview
+            require_same_mode(settings, self.win.general_settings_dialog.verification_enabled())
             with atomic_write(self.store.db):
-                entry = self.win.session_catalog._entry(run_id)
-                if (entry.source_root, entry.raw_root, entry.source_mode) != (
-                        self.win.source_folder, self.win.raw_folder, settings.source_mode):
-                    raise ValueError("Nguồn của phiên đã thay đổi. Hãy mở lại lịch sử.")
-                for record in updated:
-                    record.decision.revision = revisions[record.asset.asset_id] + 1
-                self.win.session_catalog.update_decisions(run_id, updated, expected_revisions=revisions, persist_analysis=True)
-                self.win.session_catalog.update_run_settings(run_id, settings)
+                from ..workflows.folder_scope import guard_window
+                guard_window(self.win)
+                if verify_apply and self.c.selection_snapshot(
+                        self.styles.currentData(), self.modes.currentData()) != self.saved_profile:
+                    raise ValueError("Gu đã thay đổi. Hãy bấm Thử lại.")
+                commit_preview(self.win.session_catalog, state, self._apply_state(), updated, settings,
+                               proof=proof if reused else None)
             trace.data["write_ms"] = round((perf_counter() - writing) * 1000, 2)
         except (ValueError, OSError, sqlite3.Error) as exc:
             if proof is not None:
@@ -1281,6 +1312,10 @@ class ProfileEditor(QDialog):
         finally:
             if proof is not None:
                 proof.close()
+        from ..diagnostics import timing
+        timing.mark_committed(self.win.session_store.root / "diagnostics" / ("v9-refilter-" + trace.token + ".jsonl"),
+                              kind="apply", run_id=run_id, generation=self.win._live_generation,
+                              trace_id=trace.token, records=updated, settings=settings, metrics=trace.data)
         self.win.settings = settings
         self.win.model.replace(updated, reset_exclusions=True)
         cache = getattr(self.win, "_budget_preview", None)

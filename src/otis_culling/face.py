@@ -177,6 +177,8 @@ class LocalFaceAnalyzer:
         if not self.available or self._detector is not None:
             return
         try:
+            from .models.local_inference import restrict_metrics
+            restrict_metrics()
             import mediapipe as mp
             options = mp.tasks.vision.FaceLandmarkerOptions(
                 base_options=mp.tasks.BaseOptions(model_asset_buffer=self.landmarker_path.read_bytes()),

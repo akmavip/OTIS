@@ -164,8 +164,8 @@ class RunTraceV3:
             if self.used+len(data)>limit:
                 self.omitted[event]+=1
                 return False
-            with self.path.open("ab") as handle:
-                handle.write(data)
+            from .timing import append_jsonl
+            append_jsonl(self.path, data)
             self.used+=len(data)
             self.counts[event]+=1
             return True

@@ -156,8 +156,7 @@ class Pixels:
         self._lock = threading.Lock()
 
     def fetch(self, row):
-        # Round2 đợt 2B: DINO workers fetch pixels concurrently; the
-        # preview store/SQLite connection stays serialized here.
+        # Only in-memory thumbnails can be prefetched when a DB is attached.
         with self._lock:
             return self._fetch(row)
 
@@ -570,6 +569,10 @@ class SubjectEncoder:
     def prefetch(self, row, kind="subject"):
         if self.workers <= 1:
             return
+        # A lock cannot transfer SQLite connection ownership. Let vector()
+        # or layout() retrieve a stored preview on the coordinator.
+        if not getattr(row, "thumbnail_png", None) and getattr(self.pixels, "connection", None) is not None:
+            return
         key = id(row) if kind == "subject" else ("layout", id(row))
         with self._lock:
             if key in self.cache or key in self._futures:
@@ -696,6 +699,9 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
 
     groups = []
     ordered = sorted(members, key=lambda r: c.position[id(r)])
+    if len(ordered) == 1:
+        # No pose comparison can consume a subject or layout vector.
+        return [ordered]
     # Round2 đợt 2B lookahead: bounded window, same request set/order.
     lookahead = 8 if getattr(encoder, "workers", 1) > 1 else 0
     for row in ordered[:lookahead]:

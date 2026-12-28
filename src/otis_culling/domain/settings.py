@@ -43,6 +43,7 @@ class CullingSettings:
     minimum_eye_openness: float = .13
     studio_pitch_deg: float | None = None
     decision_policy: dict | None = None
+    verify_images: bool = True
 
 
 def _require_integer(name: str, value: Any, lo: int, hi: int) -> None:
@@ -95,7 +96,7 @@ def validate_settings(raw: Mapping[str, Any]) -> CullingSettings:
         raise SettingsValidationError("INVALID_SETTING:keep_percent:step10")
     _require_integer("worker_count", data["worker_count"], 0, 128)
     for name in (
-        "tilt_enabled", "dark_warning_enabled", "recursive_scan",
+        "tilt_enabled", "dark_warning_enabled", "recursive_scan", "verify_images",
         "learn_preferences", "use_gpu", "show_face_boxes", "allow_pair_keep_both",
     ):
         _require_bool(name, data[name])

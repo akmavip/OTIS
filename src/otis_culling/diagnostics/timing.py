@@ -12,7 +12,14 @@ _shoot_trace = ContextVar("otis_shoot_trace", default=None)
 _fields = ContextVar("otis_timing_fields", default=None)
 _capture = ContextVar("otis_timing_capture", default=None)
 _perf = ContextVar("otis_perf_counters", default=None)
-_write_lock = Lock()  # round2: concurrent marks must not interleave JSONL lines
+_write_lock = Lock()
+
+
+def append_jsonl(path, data):
+    """Serialize both run writers, including buffered flush on close."""
+    with _write_lock:
+        with open(path, "ab") as handle:
+            handle.write(data)
 
 
 class PerfCounters:
@@ -180,9 +187,7 @@ def mark(event, **values):
             trace.errors+=1
     try:
         line = json.dumps({"t": time.time(), "event": event, **values}, ensure_ascii=False) + "\n"
-        with _write_lock:
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.write(line)
+        append_jsonl(path, line.encode("utf-8"))
     except (OSError, TypeError, ValueError):
         # Diagnostics must never reverse a successfully committed result.
         pass
@@ -205,16 +210,22 @@ def build_identity():
     try:
         if getattr(sys,"frozen",False):
             exe=Path(sys.executable)
-            report=json.loads((exe.parent/"build-report.json").read_text(encoding="utf-8"))
-            if (report.get("status")=="PACKAGE_CONTENTS_VERIFIED" and report.get("exe")==exe.name
+            with (exe.parent/"build-report.json").open("rb") as stream:
+                data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                return {"build_commit":"UNKNOWN"}
+            report = json.loads(data.decode("utf-8"))
+            if (isinstance(report, dict) and isinstance(report.get("source_git_commit"), str)
+                    and isinstance(report.get("exe_sha256"), str)
+                    and report.get("status")=="PACKAGE_CONTENTS_VERIFIED" and report.get("exe")==exe.name
                     and report.get("exe_size_bytes")==exe.stat().st_size):
                 return {"build_commit":report["source_git_commit"],"receipt_exe_sha256":report["exe_sha256"]}
-    except (OSError,ValueError,KeyError,TypeError):
+    except (OSError,ValueError,KeyError,TypeError,RecursionError):
         pass
     return {"build_commit":"UNKNOWN"}
 
 
-def mark_committed(path, *, kind, run_id, generation, trace_id, records, settings):
+def mark_committed(path, *, kind, run_id, generation, trace_id, records, settings, metrics=None):
     """Emit the durable catalog linkage, only from a successful commit caller."""
     if path is None or not run_id or not trace_id:
         return
@@ -228,6 +239,8 @@ def mark_committed(path, *, kind, run_id, generation, trace_id, records, setting
                  trace_id=trace_id, counts=dict(counts), assets=len(records),
                  selector_version=policy.get("delivery_selector_version", 1),
                  workflow=settings.workflow_version, **build_identity())
+            if metrics:
+                mark("REFILTER_STAGES", trace_id=trace_id, run_id=run_id, metrics=metrics)
             if kind == "refilter":
                 # v11.16 PD-08: a refilter runs the keep budget outside any run log; replay its
                 # stored summary here so the refilter trace carries it.
@@ -236,6 +249,10 @@ def mark_committed(path, *, kind, run_id, generation, trace_id, records, setting
                                 for row in records if isinstance(row.quality_evidence.get(key), dict)), None)
                 if summary:
                     mark("KEEP_BUDGET_SUMMARY", trace_id=trace_id, generation=generation, **summary)
+            from pathlib import Path
+            from .refilter_parity import write_receipt
+            write_receipt(Path(path).parent, kind, run_id, generation, trace_id, records, settings, metrics)
+
     except Exception:
         # Optional diagnostics must not affect the existing transaction/signal path.
         pass

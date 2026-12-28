@@ -138,14 +138,20 @@ def media_dimensions(asset):
 
 
 def prepare_input(asset,dimensions,reservation,cancel,*,compatible=False):
+    from ..sources.verification import pinned
+    with pinned((asset.path, *asset.companions), asset.fast_roots, cancel=cancel):
+        return _prepare_input(asset, dimensions, reservation, cancel, compatible)
+
+
+def _prepare_input(asset, dimensions, reservation, cancel, compatible):
     from ..analysis import load_rgb
     family=(asset.path,*asset.companions)
     try:
-        before=capture_source_fingerprints(family,cancel,purpose="prefetch_before")
+        before=capture_source_fingerprints(family,cancel,fast_roots=asset.fast_roots,purpose="prefetch_before")
         if (media_dimensions(asset) if compatible else jpeg_dimensions(asset))!=dimensions:
             return None
         rgb=load_rgb(asset.path)
-        after=capture_source_fingerprints(family,cancel,purpose="prefetch_after")
+        after=capture_source_fingerprints(family,cancel,fast_roots=asset.fast_roots,purpose="prefetch_after")
         if before!=after:
             return None
         rgb.setflags(write=False)

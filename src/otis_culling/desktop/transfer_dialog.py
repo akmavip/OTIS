@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
 )
 
+from .error_messages import transfer_message
+from .folder_queue_controller import start_worker, worker_busy
 from ..core import record_outcome
 from ..engine import PhotoAnalysis
 from ..transfers.plan import TransferPlan, prepare_copy_plan
@@ -154,6 +156,10 @@ def bind_decisions(plan, selected, run_id=None):
         raise TransferPreflightError("FAMILY_CHANGED_REANALYZE")
     for member in plan.members:
         expected = evidence[str(member.source_path)]
+        if member.sha256_hex is None:
+            if not isinstance(expected, dict) or expected.get("size_bytes") != member.size_bytes:
+                raise TransferPreflightError("SOURCE_CHANGED_REANALYZE")
+            continue
         if not isinstance(expected, dict) or (
             expected.get("size_bytes"), expected.get("mtime_ns"), expected.get("sha256")
         ) != (member.size_bytes, member.mtime_ns, member.sha256_hex):
@@ -170,10 +176,11 @@ def transfer_mode_for_new_job(stored_mode: str) -> str:
 
 
 def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, selected, *,
-                                      stored_mode, expected_keep, run_id=None):
+                                      stored_mode, expected_keep, run_id=None, verify_images=True):
     mode = transfer_mode_for_new_job(stored_mode)
     if raw_root is not None and raw_root.resolve(strict=False) != source_root.resolve(strict=False):
-        plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep)
+        plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep,
+                                      verify_images=verify_images)
     else:
         rels = []
         canonical_root = source_root.resolve(strict=True)
@@ -185,7 +192,7 @@ def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, select
                 if not physical.is_relative_to(canonical_root):
                     raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
                 rels.append(physical.relative_to(canonical_root).as_posix())
-        plan = prepare_copy_plan(source_root, destination, rels)
+        plan = prepare_copy_plan(source_root, destination, rels, verify_images=verify_images)
     if plan.mode != mode:
         raise TransferPreflightError("TRANSFER_MODE_UNAVAILABLE")
     if not plan.members:
@@ -317,7 +324,10 @@ class TransferPlanDialog(QDialog):
         self.selection_box = QComboBox()
         self.selection_box.setAccessibleName("Nhóm ảnh cần chuyển")
         self.selection_box.addItem("Ảnh đạt (KEEP)", True)
-        self.selection_box.addItem("Ảnh bỏ (REJECT)", False)
+        from .review_filters import primary_reason, transfer_group_name
+        has_reserves = any(primary_reason(row) == "KEEP_BUDGET_RESERVE" for row in self.records)
+        self.reject_label = transfer_group_name(False, has_reserves)
+        self.selection_box.addItem(f"{self.reject_label.capitalize()} (REJECT)", False)
         if settings is not None and getattr(settings, "transfer_target", "KEEP") == "REJECT":
             self.selection_box.setCurrentIndex(1)
         form.addWidget(QLabel("Ảnh cần chuyển"), 1, 0)
@@ -440,7 +450,7 @@ class TransferPlanDialog(QDialog):
 
     def _target_changed(self, *_args):
         keep = self.selection_box.currentData()
-        self.target_label = "ảnh đạt" if keep else "ảnh bỏ"
+        self.target_label = "ảnh đạt" if keep else self.reject_label
         selection_error = None
         try:
             if keep is True and self.keep_excluded_keys:
@@ -542,7 +552,7 @@ class TransferPlanDialog(QDialog):
         for row, member in enumerate(plan.members):
             for column, value in enumerate((
                 str(member.source_path), str(member.destination_path),
-                str(member.size_bytes), member.sha256_hex,
+                str(member.size_bytes), member.sha256_hex or "Tắt xác thực",
             )):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
@@ -568,7 +578,7 @@ class TransferPlanDialog(QDialog):
 
     def _recovery_selection(self, *_):
         current = self.recovery_selector.currentData()
-        busy = self.copy_worker is not None and self.copy_worker.isRunning()
+        busy = self.copy_worker is not None and worker_busy(self.copy_worker)
         plan, state = current if current else (None, None)
         self.resume_button.setText("Thử lại COPY" if state == "COPY_INTERRUPTED"
                                    else "Khôi phục ảnh nguồn")
@@ -598,7 +608,7 @@ class TransferPlanDialog(QDialog):
 
     def _confirm_recovery(self, resume):
         current = self.recovery_selector.currentData()
-        if not current or self.copy_worker is not None and self.copy_worker.isRunning():
+        if not current or self.copy_worker is not None and worker_busy(self.copy_worker):
             return False
         plan, state = current
         if plan is None or not self._in_recovery_scope(plan, state) or (resume and state not in RESUMABLE_STATES) or (
@@ -626,7 +636,8 @@ class TransferPlanDialog(QDialog):
             return False
         if self.task_manager is not None:
             reservation = "recovery-" + plan.tx_id
-            if not self.task_manager.reserve_recovery(reservation, plan):
+            extra = (self.app_data_dir / "transfer_journals", self.app_data_dir / "transfer_vault")
+            if not self.task_manager.reserve_recovery(reservation, plan, extra=extra):
                 self.summary_label.setText("Đang có tác vụ xung đột với nguồn hoặc thư mục đích.")
                 return False
             self._recovery_reservation = reservation
@@ -639,9 +650,9 @@ class TransferPlanDialog(QDialog):
             self.copy_worker = RecoveryWorker(self.move_service, plan, resume, self)
             self.copy_worker.completed.connect(self._recovery_done)
             self.copy_worker.finished.connect(self._recovery_finished, Qt.ConnectionType.QueuedConnection)
-            self.copy_worker.start()
+            start_worker(self.copy_worker, "recovery")
         except Exception as exc:
-            if self.copy_worker is None or not self.copy_worker.isRunning():
+            if self.copy_worker is None or not worker_busy(self.copy_worker):
                 self._release_recovery()
                 self._set_transfer_busy(False)
                 self.summary_label.setText(str(exc))
@@ -657,7 +668,7 @@ class TransferPlanDialog(QDialog):
 
     @Slot()
     def _recovery_finished(self):
-        if self.sender() is self.copy_worker and not self.copy_worker.isRunning():
+        if self.sender() is self.copy_worker and not worker_busy(self.copy_worker):
             self._release_recovery()
 
     @Slot(object)
@@ -704,7 +715,7 @@ class TransferPlanDialog(QDialog):
         return base / validate_output_name(self.folder_name.text())
 
     def preview_plan(self) -> bool:
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self.copy_worker is not None and worker_busy(self.copy_worker):
             self.summary_label.setText("Đang sao chép và xác minh tệp.")
             return False
         self.invalidate_plan()
@@ -719,19 +730,27 @@ class TransferPlanDialog(QDialog):
             if not selected:
                 self.summary_label.setText(f"Không có ảnh thuộc nhóm {self.selection_box.currentText()}.")
                 return False
+            if self.task_manager is not None:
+                from ..workflows.folder_scope import guard_catalog
+                guard_catalog(self.task_manager.connection, (self.source_root, self.raw_root),
+                              targets=(self._destination(),))
             worker = PreviewWorker(busy,
                 self.source_root, self.raw_root, self._destination(), selected,
                 stored_mode=getattr(self.output_settings, "transfer_mode", "COPY"),
+                verify_images=getattr(self.output_settings, "verify_images", True),
                 expected_keep=self.selection_box.currentData(), run_id=self.run_id,
             )
             worker.completed.connect(busy.accept)
-            worker.start()
+            from ..workflows.folder_scope import reserve_action
+            start_worker(worker, "copy-preview", reserve=(lambda: reserve_action(
+                self.task_manager.connection, worker.args[:2], targets=(worker.args[2],)))
+                if self.task_manager is not None else None)
             busy.exec()
             plan = worker.outcome
             if isinstance(plan, Exception):
                 raise plan
         except Exception as exc:
-            self.summary_label.setText("Không thể lập kế hoạch: "+str(exc))
+            self.summary_label.setText("Không thể lập kế hoạch: " + transfer_message(exc))
             return False
         finally:
             self._preview_busy = False
@@ -764,17 +783,20 @@ class TransferPlanDialog(QDialog):
         mode = transfer_mode_for_new_job(getattr(self.output_settings, "transfer_mode", "COPY"))
         if plan is None or plan.mode != mode:
             return False
-        if self.copy_worker is not None and self.copy_worker.isRunning():
+        if self.copy_worker is not None and worker_busy(self.copy_worker):
             return False
         if not self._decision_matches(plan):
             return False
         logical = (f"{len(self.expected_keep_ids)} ảnh · "
                    if self.selection_box.currentData() is True and self.keep_excluded_keys
                    and self.expected_keep_ids is not None else "")
+        strong = all(m.sha256_hex for m in plan.members)
+        verification = ("sau khi xác minh SHA-256" if strong else
+                        "và chỉ kiểm tra tên, đường dẫn, dung lượng và số lượng")
         answer=QMessageBox.question(
             self,"Xác nhận COPY",
             f"{self.selection_box.currentText()}: sao chép {logical}{len(plan.members)} tệp tới "
-            f"{plan.dest_root} sau khi xác minh SHA-256? "
+            f"{plan.dest_root} {verification}? "
             "Ảnh gốc sẽ không bị xóa. Nếu lỗi, kiểm tra journal trước khi thử lại.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
@@ -792,13 +814,13 @@ class TransferPlanDialog(QDialog):
             return True
         self.confirm_button.setEnabled(False)
         self._set_transfer_busy(True)
-        self.summary_label.setText("Đang sao chép và xác minh SHA-256…")
+        self.summary_label.setText("Đang sao chép và xác minh SHA-256…" if strong else "Đang sao chép và kiểm tra tệp…")
         self.transfer_result=None
         self._verified_destination=None
         self.open_folder_button.setEnabled(False)
         self.copy_worker=CopyWorker(plan,self.app_data_dir/"transfer_journals",self)
         self.copy_worker.completed.connect(self._copy_done)
-        self.copy_worker.start()
+        start_worker(self.copy_worker, "copy")
         return True
 
     def open_destination(self) -> bool:
@@ -834,7 +856,7 @@ class TransferPlanDialog(QDialog):
         if getattr(self, "_preview_busy", False):
             event.ignore()
             return
-        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
+        if self._recovery_reservation is not None or (self.copy_worker is not None and worker_busy(self.copy_worker)):
             event.ignore()
             self.summary_label.setText(
                 "COPY đang chạy, cần hoàn tất hoặc dừng ở điểm an toàn."
@@ -845,7 +867,7 @@ class TransferPlanDialog(QDialog):
     def reject(self):
         if getattr(self, "_preview_busy", False):
             return
-        if self._recovery_reservation is not None or (self.copy_worker is not None and self.copy_worker.isRunning()):
+        if self._recovery_reservation is not None or (self.copy_worker is not None and worker_busy(self.copy_worker)):
             return
         self.plan=None
         super().reject()

@@ -77,6 +77,73 @@ def test_severe_raw_motion_requires_corroborated_regions(tmp_path):
     assert disposition(record) == "keep"
 
 
+def test_copied_profile_keeps_confirmed_raw_motion_with_or_without_saved_revisions(tmp_path):
+    from otis_culling.culling.decision_policy import evaluate
+    from otis_culling.media.motion_blur import severe_raw_motion_scope
+    from otis_culling.otis_profiles import enable_raw_quality_revision, snapshot_settings
+
+    original = replace(settings4(), source_mode="RAW_ONLY")
+    active = enable_raw_quality_revision(original)
+    draft = dict(original.decision_policy, id="qc-copy", custom_delivery_version=1)
+    compatible = snapshot_settings(active, draft)
+    assert compatible.decision_policy["raw_quality_version"] == 4
+    assert compatible.decision_policy["context_review_version"] == 2
+    # Historical runs may already have lost their revisions before this fix.
+    copied = snapshot_settings(original, draft, refilter=True)
+    assert "raw_quality_version" not in copied.decision_policy
+    assert "context_review_version" not in copied.decision_policy
+    row = photo(tmp_path, "shake.arw")
+    row.asset.media_type = "RAW"
+    row.eye_status = "NO_FACE"
+    row.face_count = 0
+    row.face_evidence = {"face_observations": []}
+    evidence = dict(version=2, supporting_regions=4, angle=90)
+    row.quality_evidence.update(severe_raw_motion=evidence, variant_observation=dict(status="MEASURED", people=[]))
+    assert not severe_raw_motion_scope(row, copied)  # measuring new pixels still requires a frozen revision
+    for settings in (active, compatible, copied, snapshot_settings(copied, draft)):
+        evaluate(row, settings)
+        assert disposition(row) == "reject"
+        assert row.quality_evidence["policy_result"]["winning"] == "MOTION_BLUR"
+    row.decision.override = True
+    assert disposition(row) == "keep"
+    row.decision.override = None
+    copied.decision_policy["rules"]["MOTION_BLUR"]["enabled"] = False
+    evaluate(row, copied)
+    assert disposition(row) == "keep"
+
+
+def test_copied_motion_rejects_only_confirmed_evidence_for_an_empty_raw_scene(tmp_path):
+    from otis_culling.media.motion_blur import has_severe_raw_motion
+    from otis_culling.otis_profiles import snapshot_settings
+
+    original = replace(settings4(), source_mode="RAW_ONLY")
+    draft = dict(original.decision_policy, id="qc-copy", custom_delivery_version=1)
+    copied = snapshot_settings(original, draft)
+    row = photo(tmp_path, "scene.arw")
+    row.asset.media_type = "RAW"
+    row.eye_status = "NO_FACE"
+    row.face_count = 0
+    row.face_evidence = {"face_observations": []}
+    evidence = dict(version=2, supporting_regions=4, angle=90)
+    row.quality_evidence["variant_observation"] = dict(status="MEASURED", people=[])
+    for change in (dict(version=1), dict(version=True), dict(version=3), dict(supporting_regions=3),
+                   dict(supporting_regions=10), dict(supporting_regions=4.0)):
+        row.quality_evidence["severe_raw_motion"] = dict(evidence, **change)
+        assert not has_severe_raw_motion(row, copied)
+    row.quality_evidence["severe_raw_motion"] = evidence
+    assert not has_severe_raw_motion(row, original)
+    assert not has_severe_raw_motion(row, replace(copied, blur_sensitivity=0))
+    assert not has_severe_raw_motion(row, replace(copied, decision_policy=dict(draft, raw_quality_version=1)))
+    row.asset.media_type = "JPG"
+    assert not has_severe_raw_motion(row, copied)
+    row.asset.media_type = "RAW"
+    row.face_count = 1
+    assert not has_severe_raw_motion(row, copied)
+    row.face_count = 0
+    row.quality_evidence["variant_observation"]["people"] = [{"region": [0, 0, .5, .5]}]
+    assert not has_severe_raw_motion(row, copied)
+
+
 def test_direct_replacement_preserves_last_table_photo_and_legacy_dependencies(tmp_path):
     from otis_culling.culling.lean_pair_v10 import _table_surface_agrees
     from otis_culling.culling.lean_selector_v10 import _portrait_replacements, _improves_focus, _prioritize_nearby_groups

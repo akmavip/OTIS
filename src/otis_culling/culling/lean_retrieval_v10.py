@@ -1,6 +1,7 @@
 """V10 bounded retrieval: temporal neighbors plus one visual candidate.
 Optional time limits restrict both candidate sources without an all-pairs matrix.
 """
+from ..sources.verification import primary_key
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ def dino_cache_reader(identity):
     def read(row):
         value=row.quality_evidence.get("group_embedding",{}).get(model)
         if value is None and conn is not None:
-            digest=row.source_fingerprints.get(str(row.asset.path),{}).get("sha256")
+            digest=primary_key(row)
             try:
                 raw=conn.execute("SELECT vector FROM group_vectors WHERE source_sha=? AND model=?",
                                  (digest,model)).fetchone()

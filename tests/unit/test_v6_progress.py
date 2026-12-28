@@ -97,6 +97,24 @@ def test_pause_excludes_only_wall_time_when_all_workers_wait():
     assert pipeline.now() == 5.
 
 
+def test_verification_progress_preserves_boundaries_and_total_changes():
+    from otis_culling.desktop.progress_page import verification_progress
+
+    clock = Clock()
+    events = []
+    emit = lambda i, n: events.append((i, n))
+    update = verification_progress(emit, clock)
+    for i in range(1, 577):
+        clock.now = (i - 1) / 100
+        update(i, 576)
+    assert events == [(1, 576), (201, 576), (401, 576), (576, 576)]
+    update(1, 576)
+    update(2, 578)
+    update(3, 578)
+    verification_progress(emit, clock)(1, 1)
+    assert events[4:] == [(1, 576), (2, 578), (1, 1)]
+
+
 def test_render_cadence_consumes_only_dirty_events_and_forces_transitions():
     clock = Clock()
     cadence = ProgressCadence(clock)

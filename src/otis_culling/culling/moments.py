@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from hashlib import file_digest
+from ..sources.verification import stream_matches
 from math import dist, isfinite
 import os
 
@@ -50,7 +50,7 @@ def _read_preview(path, expected, identity, *, max_side=640):
     """Build upright comparisons only from the original whose hash was measured."""
     try:
         with path.open("rb") as fh:
-            if _identity(os.fstat(fh.fileno())) != identity or file_digest(fh, "sha256").hexdigest() != expected:
+            if _identity(os.fstat(fh.fileno())) != identity or not stream_matches(fh, expected):
                 return None
             fh.seek(0)
             with Image.open(fh) as source:
@@ -173,7 +173,7 @@ def _native_crops(key, regions, side):
     try:
         with path.open("rb") as stream:
             if (_identity(os.fstat(stream.fileno())) != identity
-                    or file_digest(stream, "sha256").hexdigest() != expected):
+                    or not stream_matches(stream, expected)):
                 return None
             stream.seek(0)
             with Image.open(stream) as source:

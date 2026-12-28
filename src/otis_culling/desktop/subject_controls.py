@@ -283,6 +283,12 @@ def open_scene_editor(detail):
         window = window.parentWidget()
     if window is None:
         return
+    from ..workflows.folder_scope import guard_window, review_write
+    try:
+        guard_window(window)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        window.status_label.setText(str(exc))
+        return
     record = window.model.find(detail.active_asset_id)
     if record is None:
         return
@@ -315,7 +321,8 @@ def open_scene_editor(detail):
             for row in staged:
                 expected.setdefault(row.asset.asset_id,row.decision.revision)
                 row.decision.revision += 1
-            window.session_catalog.update_decisions(run_id, staged, expected_revisions=expected, persist_analysis=True)
+            with review_write(window):
+                window.session_catalog.update_decisions(run_id, staged, expected_revisions=expected, persist_analysis=True)
             for row in staged:
                 window.model.upsert(row)
             window._refresh_counters()

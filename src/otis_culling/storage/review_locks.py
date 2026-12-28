@@ -1,6 +1,7 @@
 """Carry an explicit review only across an attested physical photo family."""
 from __future__ import annotations
 
+from ..sources.verification import member_key, fast_key
 from collections import Counter, defaultdict
 import json
 import os
@@ -9,7 +10,9 @@ import re
 
 
 def _hash(fingerprint):
-    value = (fingerprint or {}).get("sha256")
+    value = member_key(fingerprint)
+    if fast_key(value):
+        return value
     return value.lower() if isinstance(value, str) and re.fullmatch("[0-9a-fA-F]{64}", value) else None
 
 
@@ -51,6 +54,10 @@ def _ensure(db):
                asset_id TEXT PRIMARY KEY, family_json TEXT NOT NULL, choice INTEGER CHECK(choice IN (0,1)))""")
 
 
+def _lock_id(record, family):
+    return ("fast-v1:" if fast_key(family[0][2]) else "") + record.asset.asset_id
+
+
 def remember_review_lock(db, record, roots):
     # Called only for explicit review/undo/redo, inside its owning transaction.
     family = _family(record, roots)
@@ -61,14 +68,14 @@ def remember_review_lock(db, record, roots):
         from ..sources.fingerprints import capture_source_fingerprints
         try:
             pending = copy(record)
-            pending.source_fingerprints = capture_source_fingerprints((record.asset.path, *record.asset.companions))
+            pending.source_fingerprints = capture_source_fingerprints((record.asset.path, *record.asset.companions), fast_roots=record.asset.fast_roots)
             family = _family(pending, roots)
         except OSError:
             pass
     if family:
         _ensure(db)
         db.execute("INSERT OR REPLACE INTO v3_verified_review_locks VALUES(?,?,?)",
-                   (record.asset.asset_id, json.dumps(family), record.decision.override))
+                   (_lock_id(record, family), json.dumps(family), record.decision.override))
 
 
 class ReviewLocks:
@@ -124,12 +131,13 @@ class ReviewLocks:
         if not family:
             return None
         explicit = self.db.execute("SELECT family_json,choice FROM v3_verified_review_locks WHERE asset_id=?",
-                                   (record.asset.asset_id,)).fetchone()
+                                   (_lock_id(record, family),)).fetchone()
         if explicit:
             before = tuple(tuple(m) for m in json.loads(explicit[0]))
             # A sidecar discovered after a live click may extend the same
             # primary. Replaced or removed known members invalidate the lock.
-            if before[0] == family[0] and set(before).issubset(family) and explicit[1] is not None:
+            if (before[0] == family[0] and explicit[1] is not None
+                    and (before == family if fast_key(family[0][2]) else set(before).issubset(family))):
                 return bool(explicit[1])
             return None
         if record.asset.pair_conflict or record.status != "OK":

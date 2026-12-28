@@ -56,6 +56,12 @@ class HistoryDialog(DetailOverlay):
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.addWidget(QLabel("Lịch sử lọc ảnh"))
+        warning = QLabel(
+            "Khi đóng OTIS, các phiên lọc đã tạo quá 30 ngày sẽ tự động bị xóa vĩnh viễn. "
+            "Ảnh gốc, Gu đã lưu và dữ liệu học Gu vẫn được giữ lại.")
+        warning.setStyleSheet("color:#ffcf59; font:13px 'Segoe UI';")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
         self.runs_list = HistoryList()
         self.runs_list.setAccessibleName("Các phiên lọc ảnh đã lưu")
         self.runs_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -98,6 +104,8 @@ class HistoryDialog(DetailOverlay):
         return missing
 
     def refresh(self, run_id=None):
+        current = self.runs_list.currentItem()
+        prior = current.text() if current and not run_id and not self.current_entry() else None
         self.runs_list.clear()
         selected_row = 0
         for entry in self.catalog.list_runs():
@@ -107,7 +115,7 @@ class HistoryDialog(DetailOverlay):
             prefix = "Thiếu nguồn · " if missing else ""
             label = (
                 f"{prefix}{entry.created_at_utc[:16]} · {entry.total} ảnh · "
-                f"Đạt {entry.kept} · Bỏ {entry.rejected} · Cần duyệt {entry.review_count}\n{shown_path}"
+                f"Đạt {entry.kept} · Bỏ + dự phòng {entry.rejected} · Cần duyệt {entry.review_count}\n{shown_path}"
             )
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, entry.run_id)
@@ -116,13 +124,22 @@ class HistoryDialog(DetailOverlay):
             if entry.run_id == run_id:
                 selected_row = self.runs_list.count()
             self.runs_list.addItem(item)
+        from ..storage.folder_queue import cancelled_history
+        for stamp, data, processed, total in cancelled_history(self.catalog.connection):
+            item = QListWidgetItem(
+                f"Đã hủy · {stamp[:16]} · {processed}/{total or '…'} ảnh · Chỉ xem\n"
+                f"{data['folder']} · {data['gu']}")
+            if item.text() == prior:
+                selected_row = self.runs_list.count()
+            item.setToolTip("Đã hủy theo yêu cầu. Không có kết quả để mở.")
+            self.runs_list.addItem(item)
         if self.runs_list.count():
             self.runs_list.setCurrentRow(selected_row)
         self._update_actions()
 
     def _update_actions(self, *_):
-        selected = self.runs_list.currentItem() is not None
-        self.forget_button.setEnabled(selected)
+        item = self.runs_list.currentItem()
+        self.forget_button.setEnabled(bool(item and item.data(Qt.ItemDataRole.UserRole)))
 
     def copy_selected_path(self, item=None) -> bool:
         item = item if item is not None else self.runs_list.currentItem()
@@ -135,7 +152,7 @@ class HistoryDialog(DetailOverlay):
 
     def current_entry(self) -> SessionEntry | None:
         item = self.runs_list.currentItem()
-        if item is not None:
+        if item is not None and item.data(Qt.ItemDataRole.UserRole):
             try:
                 return self.catalog._entry(item.data(Qt.ItemDataRole.UserRole))
             except ValueError:
@@ -156,11 +173,13 @@ class HistoryDialog(DetailOverlay):
             return
         missing = self._missing_roots(entry, check_access=True)
         if missing:
-            if not self.relink_selected(entry, missing):
-                return
-            entry = self.current_entry()
-            if entry is None:
-                return
+            from .folder_queue_controller import run_command
+            def relink():
+                if self.current_entry() == entry and self.relink_selected(entry, missing):
+                    self.selected_entry = self.catalog._entry(entry.run_id)
+                    self.accept()
+            run_command(self, "relink", relink)
+            return
         self.selected_entry = entry
         self.accept()
 
@@ -172,6 +191,11 @@ class HistoryDialog(DetailOverlay):
             missing = self._missing_roots(entry, check_access=True)
         if not missing:
             return False
+        general = getattr(self.parent(), "general_settings_dialog", None)
+        if general is not None and not general.verification_enabled():
+            QMessageBox.warning(self, "Chưa xác minh nguồn",
+                                "Hãy bật Xác thực ảnh để nối lại phiên có bằng chứng SHA-256.")
+            return False
         replacements = {}
         for role, parameter, _ in missing:
             selected = QFileDialog.getExistingDirectory(self, f"Nối lại nguồn {role}", str(Path.home()))
@@ -182,7 +206,10 @@ class HistoryDialog(DetailOverlay):
             current = self.catalog._entry(entry.run_id)
             if self._roots(current) != self._roots(entry):
                 raise ValueError("Nguồn của phiên đã thay đổi. Hãy mở lại lịch sử.")
-            self.catalog.relink(entry.run_id, **replacements)
+            from ..workflows.folder_scope import reserve_action
+            with reserve_action(self.catalog.connection, (entry.source_root, entry.raw_root),
+                                run_id=entry.run_id, targets=replacements.values()):
+                self.catalog.relink(entry.run_id, **replacements)
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể nối nguồn", "Không thể xác minh đường dẫn mới. " + str(exc))
             return False
@@ -200,5 +227,13 @@ class HistoryDialog(DetailOverlay):
             QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
-            self.catalog.forget(entry.run_id)
+            from ..storage.transactions import atomic_write
+            from ..workflows.folder_scope import guard_catalog
+            try:
+                with atomic_write(self.catalog.connection):
+                    guard_catalog(self.catalog.connection, (entry.source_root, entry.raw_root), run_id=entry.run_id)
+                    self.catalog.forget(entry.run_id)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "Không thể xóa phiên", str(exc))
+                return
             self.refresh()

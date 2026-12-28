@@ -42,6 +42,7 @@ class ReclassificationWorker(QThread):
         super().__init__(parent)
         self._records = tuple(_snapshot_record(record) for record in records)
         self.budget_preview = None
+        self.refilter = False
         self.preview_metrics = None
         self.preview_generation = None
         self.apply_request = None
@@ -71,28 +72,16 @@ class ReclassificationWorker(QThread):
     def _verify_apply(self):
         """Validate a fast draft independently of its cached measurements."""
         from time import perf_counter
-        from ..culling.preview_budget import session_key, evidence_stamp, quantity_settings
-        from ..culling.quantity_preview import config_key
+        from ..culling.preview_budget import evidence_stamp
+        from ..workflows.verified_apply import claim_preview, finish_verification, unchanged_measurements
         from ..face import default_model_paths
         cache, proof, result = self.apply_request
         metrics = self.preview_metrics
         self.contexts = {}  # An unprovable hit requests the original full path.
         started = perf_counter()
-        key = config_key(self._settings)
-        saved = cache.quantity.recent.get(key)
         stamp = evidence_stamp(self._identity_cache_path)
-        if (stamp is None or stamp != cache.evidence_stamp
-                or cache.binding != (self.preview_generation, session_key(self._records))
-                or not cache.quantity.matches(self._records)):
-            raise ValueError("Dữ liệu đã thay đổi. Hãy bấm Thử lại.")
-        if (not saved or not cache.validated_contexts
-                or cache.quantity_config != quantity_settings(self._settings)
-                or len(result) != len(self._records)
-                or session_key(saved[0]) != session_key(result)):
-            metrics["fallback"] = "draft_or_inputs_changed"
-            return
-        if not proof.claim(self.is_cancelled, metrics):
-            metrics["fallback"] = "source_proof_unavailable"
+        if not claim_preview(cache, proof, self._records, result, self._settings, self._source_scope,
+                             self.preview_generation, stamp, self.is_cancelled, metrics):
             return
         face_path, blink_path = default_model_paths()
         self.contexts = build_reclassification_contexts(
@@ -101,11 +90,8 @@ class ReclassificationWorker(QThread):
         if self.is_cancelled():
             return
         self._check_current_evidence()
-        if self._source_scope is None or not self._source_scope.matches(self._records, cancel=self):
-            raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi.")
-        if stamp != evidence_stamp(self._identity_cache_path):
-            raise ValueError("Dữ liệu phân tích đã thay đổi. Hãy bấm Thử lại.")
-        from ..workflows.verified_apply import unchanged_measurements
+        finish_verification(cache, proof, self._records, result, self.contexts, self._source_scope,
+                            self, lambda: evidence_stamp(self._identity_cache_path))
         metrics.update(reason="verified_preview", hit=True,
                        retain_measurements=unchanged_measurements(self._records, result),
                        validation_ms=round((perf_counter() - started) * 1000, 2))
@@ -120,9 +106,11 @@ class ReclassificationWorker(QThread):
                 return
             from time import perf_counter
             metrics = self.preview_metrics
-            if metrics is not None and self.budget_preview is not None:
-                from ..culling.preview_budget import evidence_stamp
-                stamp = evidence_stamp(self._identity_cache_path)
+            from ..culling.preview_budget import evidence_stamp
+            stamp = evidence_stamp(self._identity_cache_path) if self.budget_preview else None
+            if metrics is not None and self.budget_preview is not None and not self.refilter:
+                from ..workflows.verified_apply import remember_preview
+                self.budget_preview.committed = self.budget_preview.draft = None
                 if not self.budget_preview.quantity.matches(self._records):
                     self.budget_preview.unavailable = "thumbnail_changed"
                     self.budget_preview.binding = None
@@ -134,6 +122,9 @@ class ReclassificationWorker(QThread):
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
                 if self.updated_records is not None:
+                    from ..workflows.reclassify import require_replay_evidence
+                    require_replay_evidence(self.updated_records, self._settings, metrics)
+                    remember_preview(self.budget_preview, self._settings, self.updated_records, self._source_scope)
                     self.contexts = {}
                     return
                 if self.is_cancelled():
@@ -143,20 +134,16 @@ class ReclassificationWorker(QThread):
                     self._records, self.preview_generation, self._settings,
                     self._source_scope, self, metrics)
                 if self.contexts is None:
-                    from ..culling.quantity_preview import QuantityPreview
-                    cache.quantity = QuantityPreview()
-                    cache.key = None
-                    cache.vectors.clear()
-                    cache.scenes = None
-                    cache.ranking = None
-                    cache.validated_contexts = None
+                    from ..culling.preview_budget import session_key
+                    same_input = (cache.binding == (self.preview_generation, session_key(self._records))
+                                  and metrics.get("reason") == "non_quantity_change")
+                    cache.reset_stages(self._settings, same_input, metrics)
                 cache.quantity.resume = self.contexts is not None
                 cache.quantity.stats.clear()
                 cache.scene_hit = False
                 cache.scene_ms = 0
                 cache.ranking_hit = False
-                cache.vector_hits = 0
-                self.budget_preview.base = None
+                cache.vector_hits = cache.vector_misses = 0
                 self.budget_preview.binding = None
                 self.budget_preview.unavailable = "no_verified_baseline"
             started = perf_counter()
@@ -166,33 +153,72 @@ class ReclassificationWorker(QThread):
                     face_path, blink_path = default_model_paths()
                 else:
                     face_path, blink_path = self._model_paths
+                hash_options = {"hash_metrics": metrics} if metrics is not None else {}
+                if self.refilter:
+                    hash_options["refilter"] = True
                 self.contexts = build_reclassification_contexts(
                     self._records, face_path=face_path, blink_path=blink_path,
-                    should_cancel=self.is_cancelled,
+                    should_cancel=self.is_cancelled, **hash_options,
                 )
                 if metrics is not None:
-                    metrics["source_sha_ms"] = round((perf_counter() - started) * 1000, 2)
+                    elapsed = round((perf_counter() - started) * 1000, 2)
+                    files = [fp for row in self._records for fp in row.source_fingerprints.values()]
+                    strong = [fp for fp in files if fp.get("sha256")]
+                    if len(strong) != len(files):
+                        metrics.update(metadata_files=len(files)-len(strong), metadata_ms=elapsed)
+                    metrics.update(source_sha_ms=elapsed if strong else 0, hash_files=len(strong),
+                                   hash_bytes=sum(fp["size_bytes"] for fp in strong))
             if self._require_current_evidence and not self.is_cancelled():
                 self._check_current_evidence()
             if ((self._source_scope is not None or self._require_current_evidence)
                     and not self.is_cancelled() and not (metrics and metrics.get("hit"))):
-                if self._source_scope is None or not self._source_scope.matches(self._records, cancel=self):
+                scan = perf_counter()
+                scope = self._source_scope
+                if scope is None or not (scope.matches_all if self._require_current_evidence else scope.matches)(
+                        self._records, cancel=self):
                     self.evidence_unavailable = True
                     raise ValueError("Ảnh nguồn hoặc tập tin đi kèm đã thay đổi hoặc không thể kiểm tra.")
+                if metrics is not None:
+                    metrics["scan_ms"] = round((perf_counter() - scan) * 1000, 2)
             if self._settings is not None and not self.is_cancelled():
                 from ..culling.preview_budget import preview_scope
                 if metrics is not None:
                     metrics["validation_ms"] = round((perf_counter() - started) * 1000, 2)
+                if self.refilter and self.budget_preview is not None:
+                    from ..diagnostics.fit_preview import phase_times
+                    computed = perf_counter()
+                    self.updated_records = self.budget_preview.verified_refilter(
+                        self._records, self._settings, self.preview_generation, stamp, self.contexts,
+                        self._identity_cache_path, self.is_cancelled, metrics)
+                    metrics["compute_ms"] = round((perf_counter() - computed) * 1000, 2)
+                    if metrics["path"] != "fit":
+                        phase_times(metrics, self.updated_records)
+                    from ..workflows.reclassification_evidence import source_stat_matches_saved
+                    for record in self._records:
+                        if self.is_cancelled():
+                            return
+                        if not source_stat_matches_saved(record):
+                            raise ValueError("Ảnh nguồn vừa thay đổi. Hãy kiểm tra và chọn Phân tích mới.")
+                    if stamp != evidence_stamp(self._identity_cache_path):
+                        raise ValueError("Dữ liệu phân tích đã thay đổi. Hãy lọc lại.")
+                    return
                 if self.budget_preview is not None:
                     from ..culling.preview_budget import quantity_settings
                     self.budget_preview.quantity_config = quantity_settings(self._settings)
-                with preview_scope(self.budget_preview):
-                    self.updated_records = CachedReclassifier().reclassify(
-                        self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
-                        identity_cache_path=self._identity_cache_path
-                    )
+                    self.updated_records = self.budget_preview.try_budget(
+                        self._records, self._settings, self._identity_cache_path, self.is_cancelled, metrics)
+                    if self.updated_records is None:
+                        self.budget_preview.base = None
+                if self.updated_records is None:
+                    with preview_scope(self.budget_preview):
+                        self.updated_records = CachedReclassifier(replay_metrics=metrics).reclassify(
+                            self._records, self._settings, contexts=self.contexts, should_cancel=self.is_cancelled,
+                            identity_cache_path=self._identity_cache_path
+                        )
                 if metrics is not None:
                     from ..diagnostics.fit_preview import phase_times
+                    from ..workflows.reclassify import require_replay_evidence
+                    require_replay_evidence(self.updated_records, self._settings, metrics)
                     phase_times(metrics, self.updated_records)
                     if self.budget_preview is not None:
                         cache.validated_contexts = self.contexts if cache.quantity_config else None
@@ -200,10 +226,9 @@ class ReclassificationWorker(QThread):
                         cache.bind(self._records, self.preview_generation)
                         metrics.update(scene_hit=cache.scene_hit, scene_ms=cache.scene_ms,
                                        v10_ranking_hit=cache.ranking_hit, vector_entries_reused=cache.vector_hits,
+                                       invalid_vectors=cache.vector_misses,
                                        quantity_ready=bool(cache.binding and cache.validated_contexts))
-                        if cache.binding and (cache.base or not (
-                                self._settings.decision_policy or {}).get("keep_budget", {}).get("enabled")):
-                            cache.quantity.remember(self._settings, self.updated_records, cache.base)
+                        remember_preview(cache, self._settings, self.updated_records, self._source_scope)
                         metrics.update(cache.quantity.stats)
                         metrics.update(thumbnail_bytes=cache.quantity.bytes,
                                        recent_configs=len(cache.quantity.recent))
@@ -226,7 +251,12 @@ class ReclassificationWorker(QThread):
             pose_was_measured = variant.get("status") == "MEASURED" or bool(variant.get("people"))
             unsigned_pose = (record.workflow_version == 3 and pose_was_measured
                              and SAVED_MEASUREMENT_SIGNATURE not in record.quality_evidence)
-            if (not self.contexts[record.asset.asset_id].matches(record) or unsigned_pose
+            context = self.contexts[record.asset.asset_id]
+            if not context.source_valid:
+                self.evidence_unavailable = True
+                raise ValueError("Không thể xác minh ảnh nguồn hoặc tệp đi kèm. "
+                                 "Kiểm tra quyền đọc và xem tệp có bị thay đổi không.")
+            if (not context.matches(record) or unsigned_pose
                     or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
                 self.evidence_unavailable = True
                 raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")

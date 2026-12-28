@@ -1,6 +1,7 @@
 """CM10: reclassify measured cached inputs without decoding or model reload."""
 from __future__ import annotations
 
+from ..sources.verification import member_key, pinned, saved_roots
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -38,8 +39,54 @@ class EvidenceContext:
     def matches(self, record: PhotoAnalysis) -> bool:
         return self.source_matches(record) and self.model_matches(record)
 
+
+def replay_group_verifier(metrics):
+    """Use the fresh pair order and short circuit, reading only signed vectors."""
+    from math import isfinite
+    from ..models.embeddings import CandidateVerifier
+
+    class SavedVectors(CandidateVerifier):
+        def _vector(self, rec, model):
+            # CandidateVerifier checks the full model profile before requesting
+            # vectors. Never infer, write a vector, or use a gallery thumbnail.
+            values = rec.quality_evidence.get("group_embedding", {}).get(model.identity)
+            size = 512 if model.kind == "clip" else 128
+            if (not model.identity or not isinstance(values, (list, tuple)) or len(values) != size
+                    or not all(isinstance(v, (int, float)) and isfinite(v) for v in values)):
+                metrics["missing_group"] = metrics.get("missing_group", 0) + 1
+                return None
+            return values
+
+    return SavedVectors.configured()
+
+
+def require_replay_evidence(rows, settings, metrics):
+    """Fail closed only for measurements the V10 replay actually needed."""
+    policy = settings.decision_policy or {}
+    if policy.get("delivery_selector_version") != 4:
+        return
+    if type(policy.get("raw_quality_version")) is not int or policy["raw_quality_version"] != 4:
+        raise ValueError("Phiên thiếu phép đo v4. Hãy chọn Phân tích mới.")
+    for key, label in (("missing_v10", "ảnh so sánh V10"), ("missing_sface", "nhận diện SFace"),
+                       ("missing_group", "đặc trưng gom nhóm")):
+        if metrics.get(key):
+            raise ValueError(f"Thiếu dữ liệu {label}. Hãy chọn Phân tích mới.")
+    if any(r.quality_evidence.get("delivery_v9", {}).get("selector_version") == 4 for r in rows):
+        from ..culling.lean_selector_v10 import reconcile_shoot_v10
+        reconcile_shoot_v10(rows)
+    for row in rows:
+        if row.quality_evidence.get("delivery_v9", {}).get("suspended"):
+            raise ValueError("Liên kết ảnh thay thế không còn hợp lệ. Hãy chọn Phân tích mới.")
+        if "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" in row.diagnostics:
+            raise ValueError("Thiếu ảnh thu nhỏ đã xác minh. Hãy chọn Phân tích mới.")
+        summary = row.quality_evidence.get("keep_budget_summary_v6", {})
+        if summary.get("look_missing") or summary.get("layout_missing"):
+            raise ValueError("Thiếu dữ liệu so sánh bố cục. Hãy chọn Phân tích mới.")
+
+
 class CachedReclassifier:
-    def __init__(self, thumbnail_service=None):
+    def __init__(self, thumbnail_service=None, *, replay_metrics=None):
+        self.replay_metrics = replay_metrics
         self._thumbnail_service = thumbnail_service
 
     def _decode_verified_thumbnail(self, record, should_cancel):
@@ -49,10 +96,11 @@ class CachedReclassifier:
         family = (record.asset.path, *record.asset.companions)
         saved = record.source_fingerprints
         try:
-            if capture_source_fingerprints(family, should_cancel) != saved:
+            if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
-            png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
-            if capture_source_fingerprints(family, should_cancel) != saved:
+            with pinned(family, saved_roots(saved), saved, should_cancel):
+                png = _make_thumbnail(load_rgb(record.asset.path, max_side=1600))
+            if capture_source_fingerprints(family, should_cancel, saved=saved) != saved:
                 return None
         except FingerprintCancelled:
             raise
@@ -81,7 +129,7 @@ class CachedReclassifier:
             if context is not None and not context.source_matches(record):
                 continue
             fingerprint = record.source_fingerprints.get(str(record.asset.path))
-            if not isinstance(fingerprint, dict) or not fingerprint.get("sha256"):
+            if not isinstance(fingerprint, dict) or not member_key(fingerprint):
                 if "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" not in record.diagnostics:
                     record.diagnostics.append("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
                 continue
@@ -105,6 +153,9 @@ class CachedReclassifier:
                     png = service.get_analysis(record.asset, fingerprint, direct=True)
             except (OSError, ValueError, KeyError):
                 png = None
+            if self.replay_metrics is not None:
+                counter = "thumbnail_decode" if png is None else "thumbnail_hit"
+                self.replay_metrics[counter] = self.replay_metrics.get(counter, 0) + 1
             if png is None:
                 png = self._decode_verified_thumbnail(record, should_cancel)
                 if png is not None:
@@ -113,6 +164,8 @@ class CachedReclassifier:
                     except (OSError, ValueError, KeyError):
                         pass
             if png:
+                if "REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE" in record.diagnostics:
+                    record.diagnostics.remove("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
                 record.thumbnail_png = png
                 hydrated.add(record.asset.asset_id)
                 total_bytes += len(png)
@@ -120,6 +173,8 @@ class CachedReclassifier:
                 record.diagnostics.append("REFILTER_THUMBNAIL_EVIDENCE_UNAVAILABLE")
         from ..diagnostics import timing
 
+        if self.replay_metrics is not None:
+            self.replay_metrics["thumbnail_ms"] = round((perf_counter() - started) * 1000, 2)
         timing.mark("REFILTER_THUMBNAIL_HYDRATION", hydrated=len(hydrated),
                     missing=len(missing), bytes=total_bytes,
                     elapsed_ms=round((perf_counter() - started) * 1000, 3))
@@ -155,6 +210,8 @@ class CachedReclassifier:
                 preview.quantity = QuantityPreview()
                 preview.key = preview.scenes = preview.ranking = None
                 preview.vectors.clear()
+        from time import perf_counter
+        started = perf_counter()
         updated=deepcopy(list(cached))
         for record in updated:
             if should_cancel and should_cancel():
@@ -291,9 +348,14 @@ class CachedReclassifier:
             record.decision.auto_keep=(
                 record.status=="OK" and not bool(
                     hard_issues.intersection(record.decision.issues)))
+        if self.replay_metrics is not None:
+            self.replay_metrics["classify_ms"] = round((perf_counter() - started) * 1000, 2)
         from ..models.embeddings import CandidateVerifier
-        verifier = (CandidateVerifier.configured(cached_only=True)
-                    if any(r.quality_evidence.get("group_embedding") for r in updated) else None)
+        if self.replay_metrics is not None and (settings.decision_policy or {}).get("delivery_selector_version") == 4:
+            verifier = replay_group_verifier(self.replay_metrics) if settings.duplicate_sensitivity > 0 else None
+        else:
+            verifier = (CandidateVerifier.configured(cached_only=True)
+                        if any(r.quality_evidence.get("group_embedding") for r in updated) else None)
         hydrated = set()
         if getattr(settings, "workflow_version", 2) >= 3:
             if (preview is not None and preview.quantity.resume and preview.quantity.published_images
@@ -311,6 +373,8 @@ class CachedReclassifier:
     def _apply_groups(self, updated, settings, contexts, should_cancel,
                       identity_cache_path, verifier, *, resume_delivery=False):
         from ..otis_profiles import delivery_enabled
+        from time import perf_counter
+        started = perf_counter()
         if delivery_enabled(settings):
             import sqlite3
             from pathlib import Path
@@ -326,6 +390,7 @@ class CachedReclassifier:
                         pass
                 # V9_PHASE2: no SFace inference or cache writes while refiltering.
                 identity = IdentityRun(SimpleNamespace(connection=db), cached_only=True, should_cancel=should_cancel)
+                identity.replay_metrics = self.replay_metrics
                 identity.validated_ids = {r.asset.asset_id for r in updated
                     if (context := (contexts or {}).get(r.asset.asset_id)) is not None and context.matches(r)}
                 service = DuplicateService(verifier, should_cancel=should_cancel, identity_run=identity)
@@ -338,4 +403,6 @@ class CachedReclassifier:
                     db.close()
         else:
             DuplicateService(verifier, should_cancel=should_cancel).apply_groups(updated, settings)
+        if self.replay_metrics is not None:
+            self.replay_metrics["groups_and_budget_ms"] = round((perf_counter() - started) * 1000, 2)
         return updated

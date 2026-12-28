@@ -1,11 +1,12 @@
 """Export destination settings and saved gallery presentation preferences."""
 from __future__ import annotations
 
+from ..sources.verification import VERIFY_KEY, enabled
 import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
@@ -87,6 +88,17 @@ class GeneralSettingsDialog(QDialog):
         self.boost_performance.setStyleSheet('color:#e8e7e2; font-weight:600;')
         self.boost_performance.setToolTip('Bật: tự động tối ưu theo cấu hình máy ở mức cao nhất an toàn. Tắt: chế độ cân bằng, nhẹ máy hơn.')
         layout.addWidget(self.boost_performance)
+        self.verify_images = QCheckBox("Xác thực ảnh")
+        self.verify_images.setObjectName("gsVerifyImages")
+        self.verify_images.setStyleSheet(self.boost_performance.styleSheet())
+        hint = QLabel("Bật để kiểm tra nội dung bằng SHA-256. Tắt để giảm đọc đĩa khi lọc và sao chép. "
+                      "Có thể bỏ sót ảnh đã sửa nhưng giữ nguyên thông tin tệp hoặc bản sao lỗi cùng dung lượng. "
+                      "Lượt đang chạy giữ cài đặt lúc bắt đầu.")
+        hint.setWordWrap(True)
+        self.verify_images.setToolTip(hint.text())
+        self.verify_images.setAccessibleDescription(hint.text())
+        layout.addWidget(self.verify_images)
+        layout.addWidget(hint)
         self.report_button = QPushButton("Tạo và mở nhật ký lọc ảnh…")
         self.report_button.setAutoDefault(False)
         self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
@@ -177,7 +189,9 @@ class GeneralSettingsDialog(QDialog):
 
         def convert():
             try:
-                result = str(export_report(path, names))
+                with path.open(encoding="utf-8-sig", errors="replace") as trace:
+                    queued = any('"job_id"' in line for line in trace)
+                result = str(export_report(path, {} if queued else names))
             except (OSError, ValueError):
                 result = ""
             try:
@@ -185,7 +199,10 @@ class GeneralSettingsDialog(QDialog):
             except RuntimeError:
                 pass  # Window already closed.
 
-        QThreadPool.globalInstance().start(convert)
+        from .folder_queue_controller import pool_work
+        from ..workflows.folder_scope import reserve_action
+        pool_work("report", convert, reject=lambda: self.report_ready.emit(""),
+                  reserve=lambda: reserve_action(self.review.session_catalog.connection, targets=(path.parent,)))
 
     def _show_report(self, path):
         self.report_button.setEnabled(True)
@@ -196,6 +213,9 @@ class GeneralSettingsDialog(QDialog):
         else:
             self.notice.setText("Không tạo được nhật ký. Kiểm tra dung lượng và quyền ghi ổ đĩa.")
         self.notice.show()
+
+    def verification_enabled(self):
+        return enabled(self.store.value(VERIFY_KEY, True))
 
     def performance_boost(self):
         stored={}
@@ -215,6 +235,7 @@ class GeneralSettingsDialog(QDialog):
     def show_settings(self):
         self.set_destination(self.review.session_store.load_settings().destination_root)
         self.boost_performance.setChecked(self.performance_boost())
+        self.verify_images.setChecked(self.verification_enabled())
         self.open()
 
     def set_destination(self, path):
@@ -237,24 +258,29 @@ class GeneralSettingsDialog(QDialog):
             self.notice.show()
             return
         previous=self.performance_boost()
+        previous_verify = self.verification_enabled()
+        requested_verify = self.verify_images.isChecked()
         requested=self.boost_performance.isChecked()
         # Write the new key plus legacy keys so an older build reads the
         # same effective configuration (auto always on, max = boost).
         auto, max_resources = boost_to_legacy(requested)
-        changes={'performance/boost':requested,
+        changes={VERIFY_KEY: requested_verify, 'performance/boost':requested,
                  'performance/auto':auto,
                  'performance/max_resources':max_resources}
         if not self._store(changes):
             # Export destination is already saved by its own transaction.
             # Do not report success for the preference when its write failed.
             prev_auto, prev_max = boost_to_legacy(previous)
+            self.store.setValue(VERIFY_KEY, previous_verify)
             self.store.setValue('performance/boost',previous)
             self.store.setValue('performance/auto',prev_auto)
             self.store.setValue('performance/max_resources',prev_max)
             self.store.sync()
-            self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu tùy chọn hiệu năng.')
+            self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu hiệu năng và Xác thực ảnh.')
             self.notice.show()
             return
+        if previous_verify != requested_verify:
+            self.review._verification_changed()
         self.accept()
 
     def _store(self, values):

@@ -1,10 +1,12 @@
 """Volatile preview data for a single verified session and policy family."""
+from ..sources.verification import member_key
 from collections import Counter, OrderedDict
 from copy import deepcopy
 from hashlib import sha256
 from time import perf_counter
 
 from .lean_retrieval_v10 import check
+from .preview_keys import needs_publication, set_profile
 
 
 def thumbnail_limit():
@@ -18,12 +20,8 @@ def thumbnail_limit():
 
 
 def config_key(settings):
-    # Include the profile name too: it is used by signed replacement proofs.
-    from pickle import dumps, PickleError
-    try:
-        return sha256(dumps(vars(settings), protocol=5)).digest()
-    except (TypeError, ValueError, PickleError, AttributeError, RecursionError):
-        return None
+    from .preview_keys import stage_key
+    return stage_key(settings, "result")
 
 
 class QuantityPreview:
@@ -74,8 +72,9 @@ class QuantityPreview:
             path = str(row.asset.path)
             image = self.images[row.asset.asset_id][1]
             fp = getattr(row, "source_fingerprints", {}).get(path)
-            if image and fp and fp.get("sha256"):
-                new.published_images[row.asset.asset_id] = (path, fp["sha256"], image)
+            key = member_key(fp) if image and fp else None
+            if key:
+                new.published_images[row.asset.asset_id] = (path, key, image)
                 new.bytes += len(image)
         return new
 
@@ -91,7 +90,7 @@ class QuantityPreview:
                 continue
             path, digest, image = item
             if (path == str(row.asset.path) and contexts.get(aid) and contexts[aid].source_matches(row)
-                    and row.source_fingerprints.get(path, {}).get("sha256") == digest):
+                    and member_key(row.source_fingerprints.get(path)) == digest):
                 row.thumbnail_png = image
                 filled.add(aid)
         self.published_images.clear()
@@ -112,23 +111,22 @@ class QuantityPreview:
         if not self.resume or self.before_caps is None:
             return None
         start = perf_counter()
-        policy = settings.decision_policy
         rows, missing = [], []
         for original, prior in zip(inputs, self.before_caps, strict=True):
             check(cancel)
             if original.asset.asset_id != prior.asset.asset_id:
                 return None
             row = detached(prior)
+            row.decision.revision = original.decision.revision
             digest, image = self.images[prior.asset.asset_id]
+            if image and sha256(image).digest() != digest:
+                return None
             if image:
                 self.stats["ram_thumbnails"] += 1
             row.thumbnail_png = image or original.thumbnail_png or b""
             if digest and not row.thumbnail_png:
                 missing.append(row)
-            result = row.quality_evidence.get("policy_result")
-            if result and "shoot_options" in result.get("profile", {}):
-                result["profile"] = dict(result["profile"], name=policy.get("name"),
-                                         shoot_options=deepcopy(policy["shoot_options"]))
+            set_profile(row, settings)
             rows.append(row)
         if missing:
             hydrate(missing, contexts, cancel)
@@ -146,7 +144,7 @@ class QuantityPreview:
         if self.before_caps is None or key is None or len(rows) > 12000:
             return
         # A matching pre-fit base also accelerates a new target on old caps.
-        self.recent[key] = (tuple(map(detached, rows)), base)
+        self.recent[key] = (deepcopy(tuple(map(detached, rows))), base)
         self.recent.move_to_end(key)
         # Bound retained mutable result shells independently of the PNG budget.
         while len(self.recent) > min(6, 12000 // max(1, len(rows))):
@@ -160,17 +158,18 @@ class QuantityPreview:
         return None
 
     def recall(self, settings, cancel):
-        from .preview_budget import detached
         if not self.recent:
             return None
         key = config_key(settings)
-        if key not in self.recent:
+        if key not in self.recent or needs_publication(self.recent[key][0], settings):
             return None
         self.recent.move_to_end(key)
         rows = []
         for row in self.recent[key][0]:
             check(cancel)
-            rows.append(detached(row))
+            result = deepcopy(row)
+            set_profile(result, settings)
+            rows.append(result)
         return rows
 
     def compare(self, key, compute):

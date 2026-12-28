@@ -54,7 +54,9 @@ def test_cached_v10_reselects_and_resigns(people, cap, monkeypatch):
     def select(active):
         current = deepcopy(rows)
         for row in current:
-            row.quality_evidence["policy_result"]["profile"]["shoot_options"] = cfg.decision_policy["shoot_options"].copy()
+            profile = row.quality_evidence["policy_result"]["profile"]
+            profile.update(version=cfg.decision_policy["version"],
+                           shoot_options=cfg.decision_policy["shoot_options"].copy())
         with pb.preview_scope(active):
             v.apply_shoot_selector_v10(current, cfg, identity)
         return {r.asset.asset_id: r.quality_evidence.get(v.KEY) for r in current}
@@ -68,6 +70,11 @@ def test_cached_v10_reselects_and_resigns(people, cap, monkeypatch):
         assert cache.ranking_hit and not calls
         assert actual == select(None)
         assert sum(bool(m and m.get("replacement_asset_id")) for m in actual.values()) == 4-limit
+    cfg.decision_policy["version"] += 1
+    calls.clear()
+    after_save = select(cache)
+    assert not calls and after_save == select(None)
+    assert after_save["b"]["proof"]["signatures"] != first["b"]["proof"]["signatures"]
     rows[0].sharpness = 2
     calls.clear()
     select(cache)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Iterable
 
-from ..core import disposition, needs_review, policy_disposition, record_outcome, visible_override
+from ..core import disposition, policy_disposition, record_outcome, visible_override
 
 
 ISSUE_ORDER=(
@@ -53,7 +53,11 @@ _LABEL={
     "TURNED_AWAY":"Có người quay lưng / quay ngang",
     "DARK_IMAGE":"Ảnh tối",
     "UNREADABLE":"Không đọc được",
-    "RAW_UNSUPPORTED":"RAW không hỗ trợ",
+    "RAW_UNSUPPORTED":"Không đọc được RAW",
+    "UNSUPPORTED":"Không đọc được RAW",
+    "TABLE_COVERAGE_REVIEW":"Ảnh mời bàn cần kiểm tra",
+    "TABLE_COVERAGE_CLEAR_GROUP":"Ảnh mời bàn có chủ thể rõ nét ở giữa",
+    "GROUP_EDGE_REVIEW":"Kiểm tra người ở mép ảnh nhóm",
     "PAIR_CONFLICT":"Trùng tên nguồn · cần xác nhận từng ảnh",
 }
 
@@ -105,8 +109,25 @@ def displayed_outcome(record):
     return record_outcome(record)
 
 
+def raw_preview_label(record):
+    if any(code.startswith("RAW_PREVIEW_UNAVAILABLE") for code in record.diagnostics):
+        return "Không đọc được RAW"
+    return "RAW không hỗ trợ"
+
+
+def _display_disposition(record):
+    if record.quality_evidence.get("policy_result"):
+        return policy_disposition(record.status, record.decision, record.quality_evidence)
+    return disposition(record), None
+
+
 def decision_label(record):
-    if needs_review(record):
+    action, reason = _display_disposition(record)
+    if reason == "KEEP_BUDGET_RESERVE":
+        return "Dự phòng"
+    if action == "technical" and record.status != "PENDING" and reason:
+        return "Chưa đo được"
+    if action == "review":
         return "Cần duyệt"
     return {True: "Giữ lại", False: "Bỏ", None: "Chưa duyệt"}[displayed_outcome(record)]
 
@@ -125,7 +146,7 @@ def comparison_status_text(record) -> str:
         return "VẤN ĐỀ NGUỒN"
     if record.status == "PENDING":
         return "CHỜ PHÂN TÍCH"
-    action = disposition(record)
+    action, reason = _display_disposition(record)
     if action == "source":
         return "VẤN ĐỀ NGUỒN"
     if (record.status != "OK" or action == "technical"
@@ -135,12 +156,12 @@ def comparison_status_text(record) -> str:
     if action == "keep":
         if override is True:
             return f"ĐẠT · {manual_choice_text(record)}"
-        if quality.get("policy_result"):
-            _, reason = policy_disposition(record.status, record.decision, quality)
-            if reason == "LESS_REVIEW_BEST_AVAILABLE":
-                return "ĐẠT · Máy chọn · Có cảnh báo"
+        if reason == "LESS_REVIEW_BEST_AVAILABLE":
+            return "ĐẠT · Máy chọn · Có cảnh báo"
         return "ĐẠT · Máy chọn"
     if action == "reject":
+        if reason == "KEEP_BUDGET_RESERVE":
+            return "DỰ PHÒNG · Tự động"
         return f"BỎ · {manual_choice_text(record)}" if override is False else "BỎ · Máy loại"
     return "DUYỆT · Chưa chốt"
 
@@ -186,7 +207,7 @@ ISSUE_MEANINGS = {
     "POSSIBLE_OUTSIDER": "Có người đứng tách khỏi nhóm chính.",
     "DARK_IMAGE": "Phép đo độ sáng ghi nhận ảnh tối theo ngưỡng của phiên.",
     "UNREADABLE": "App chưa giải mã được tệp nguồn này.",
-    "RAW_UNSUPPORTED": "Định dạng RAW này chưa có bộ giải mã phù hợp.",
+    "RAW_UNSUPPORTED": "Không đọc được ảnh RAW. Kiểm tra tệp gốc và bộ giải mã.",
     "PAIR_CONFLICT": "Tên trùng khiến việc ghép JPG, RAW hoặc XMP chưa xác định.",
     "MOTION_BLUR": "Ảnh bị nhòe theo một hướng do máy hoặc người chuyển động.",
     "EDGE_INTRUDER": "Có người hoặc tay không thuộc nhóm chạm mép khung.",
@@ -226,7 +247,9 @@ def policy_explanation(record):
     profile = result.get("profile") or {}
     final, reason = policy_disposition(record.status, record.decision, record.quality_evidence)
     actions = {**ACTIONS, "keep":"Giữ theo cài đặt", "source":"Vấn đề nguồn"}
-    if reason == "MANUAL":
+    if reason == "KEEP_BUDGET_RESERVE":
+        action = "Dự phòng"
+    elif reason == "MANUAL":
         action = manual_choice_text(record)
     elif reason == "MERGE_PROTECTED":
         action = "Giữ nguồn ghép"

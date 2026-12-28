@@ -19,7 +19,7 @@ from typing import Callable
 
 from .copy_transaction import VerifiedCopyService
 from .journal import TERMINAL_STAGES, TornJournal, TransferJournal, latest_event, read_events
-from .plan import TransferPlan, PlannedMember, file_sha256, validate_family
+from .plan import TransferPlan, PlannedMember, file_sha256, validate_family, require_strong
 from .preflight import (
     TransferPreflightError, validate_destinations, validate_member, validate_roots, _reject_reparse, validate_capacity, existing_parent,
 )
@@ -63,6 +63,7 @@ class MoveService:
             self.fault_hook(stage, member)
 
     def _validate(self, plan: TransferPlan):
+        require_strong(plan)
         if plan.mode != "MOVE":
             raise TransferPreflightError("EXPECTED_MOVE_PLAN")
         if not re.fullmatch(r"[0-9a-zA-Z_-]{1,80}", plan.tx_id):
@@ -362,7 +363,10 @@ class MoveService:
                     continue
                 if tx_id in rows:
                     raise ValueError("TRANSACTION_ID_CONFLICT")
-                rows[tx_id] = (copy_manifest.load(self.journal_root, tx_id), "COPY_INTERRUPTED")
+                plan = copy_manifest.load(self.journal_root, tx_id)
+                # A size-only publication cannot attest the contents after a restart.
+                require_strong(plan)
+                rows[tx_id] = (plan, "COPY_INTERRUPTED")
             except (OSError, ValueError, KeyError, TypeError):
                 rows[tx_id] = (None, "CONFLICT_NEEDS_USER")
         # Manifest-less older COPY logs have no immutable preview. Use parent
@@ -426,6 +430,7 @@ class MoveService:
                 if (self.journal_root / (tx_id + ".plan.json")).exists():
                     raise TransferPreflightError("TRANSACTION_ID_CONFLICT")
                 plan = copy_manifest.load(self.journal_root, tx_id)
+                require_strong(plan)
                 if expected_plan != plan:
                     raise TransferPreflightError("RECOVERY_MANIFEST_CHANGED")
                 if isinstance(plan, TransferPlan):

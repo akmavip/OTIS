@@ -64,6 +64,58 @@ def test_tail_defaults_auto_budget_and_workers():
     assert capped.workers == 4
 
 
+def test_singleton_pose_never_prefetches_dino():
+    from otis_culling.culling import keep_series as ks
+
+    row = _row("only")
+    cues = SimpleNamespace(position={id(row): 0})
+    requests = []
+    encoder = SimpleNamespace(workers=4, prefetch=lambda *args: requests.append(args))
+    for decor in (False, True):
+        assert ks.pose_groups(cues, [], encoder, True, decor) == []
+        assert ks.pose_groups(cues, [row], encoder, True, decor) == [[row]]
+        assert not requests
+
+
+def test_dino_prefetch_reads_stored_preview_on_connection_thread(monkeypatch):
+    from io import BytesIO
+    from pathlib import Path
+    import sqlite3
+    from PIL import Image
+    from otis_culling.culling import keep_series as ks
+    from otis_culling.storage.v10_preview_store import V10PreviewStore, preview_key
+
+    db = sqlite3.connect(":memory:")
+    row = _row("cached")
+    row.thumbnail_png = b""
+    row.asset.path = Path("cached.ARW")
+    row.asset.companions = ()
+    row.source_fingerprints = {"cached.ARW": {"sha256": "a" * 64}}
+    png = BytesIO()
+    Image.new("RGB", (64, 64), (11, 24, 33)).save(png, format="PNG")
+    store = V10PreviewStore(db, create=True)
+    store.put_many({preview_key(row): png.getvalue()})
+    monkeypatch.setattr(ks, "_open_dino", lambda *args: object())
+    monkeypatch.setattr(ks, "_subject_cls", lambda session, rgb, box: tuple(rgb[0, 0]))
+    monkeypatch.setattr(ks, "subject_box", lambda row: (0., 0., 1., 1.))
+    monkeypatch.setenv("OTIS_DINO_WORKERS", "2")
+    enc = ks.SubjectEncoder(ks.Pixels(db))
+    try:
+        assert enc.pixels.fetch(row)[1] == "look_preview"
+        for kind in ("subject", "layout"):
+            enc.prefetch(row, kind)
+            get = enc.vector if kind == "subject" else enc.layout
+            assert get(row) == (11, 24, 33)
+        db.execute("UPDATE v10_preview_v1 SET png_sha256 = 'corrupt'")
+        assert enc.pixels.rgb(row) is None
+        db.execute("DELETE FROM v10_preview_v1")
+        assert enc.pixels.rgb(row) is None
+    finally:
+        if enc._pool is not None:
+            enc._pool.shutdown()
+        db.close()
+
+
 def test_dino_prefetch_resolves_same_value_and_cancel():
     from otis_culling.culling import keep_series as ks
     from otis_culling.sources.fingerprints import FingerprintCancelled

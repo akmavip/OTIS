@@ -1,6 +1,7 @@
 """Consent-bound local studio ledger and advisory predictions for v3 snapshots."""
 from __future__ import annotations
 
+from ..sources.verification import fast_key, member_key
 import json
 import re
 from statistics import mean
@@ -23,7 +24,9 @@ def scene_id(photo):
 
 
 def digest(photo):
-    value = (photo.get("primary", {}).get("analysis_fingerprint") or {}).get("sha256", "")
+    value = member_key(photo.get("primary", {}).get("analysis_fingerprint"))
+    if fast_key(value):
+        return value
     return value.lower() if isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{64}", value) else None
 
 
@@ -67,6 +70,16 @@ class StudioPreferences:
                          INSERT OR IGNORE INTO studio_members
                             SELECT NEW.run_id,lower(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.sha256'))
                             WHERE length(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.sha256'))=64;
+                       END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS studio_enrolled_fast_v1
+                       AFTER INSERT ON run_photo_snapshots WHEN EXISTS(
+                          SELECT 1 FROM session_catalog JOIN studio_shoots USING(project_id)
+                          WHERE run_id=NEW.run_id AND json_extract(settings_json,'$.workflow_version')=3
+                          AND json_extract(settings_json,'$.learn_preferences')=1)
+                       BEGIN
+                         INSERT OR IGNORE INTO studio_members
+                            SELECT NEW.run_id,lower(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.cache_key'))
+                            WHERE length(json_extract(NEW.payload_json,'$.primary.analysis_fingerprint.cache_key'))=72;
                        END""")
             db.execute("""CREATE TABLE IF NOT EXISTS studio_learning_flags (
                        run_id TEXT NOT NULL, asset_id TEXT NOT NULL, protected INTEGER NOT NULL,
@@ -136,6 +149,13 @@ class StudioPreferences:
                      AND json_extract(r.settings_json,'$.workflow_version')=3
                      AND json_extract(r.settings_json,'$.learn_preferences')=1
                      AND length(json_extract(a.payload_json,'$.primary.analysis_fingerprint.sha256'))=64""", (run_id,))
+            self.db.execute("""INSERT OR IGNORE INTO studio_members
+                     SELECT a.run_id,lower(json_extract(a.payload_json,'$.primary.analysis_fingerprint.cache_key'))
+                     FROM run_photo_snapshots a JOIN session_catalog r USING(run_id)
+                     WHERE r.project_id=(SELECT project_id FROM session_catalog WHERE run_id=?)
+                     AND json_extract(r.settings_json,'$.workflow_version')=3
+                     AND json_extract(r.settings_json,'$.learn_preferences')=1
+                     AND length(json_extract(a.payload_json,'$.primary.analysis_fingerprint.cache_key'))=72""", (run_id,))
 
     def photos(self, run_id):
         return [json.loads(row[0]) for row in self.db.execute(

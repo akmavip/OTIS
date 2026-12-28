@@ -25,6 +25,7 @@ from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
 from .desktop.issue_presentation import (
     ISSUE_ORDER, ISSUE_MEANINGS, decision_label, displayed_outcome, dominant_issue, issue_badges, measured_face_rectangles,
+    raw_preview_label,
 )
 
 
@@ -598,9 +599,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QColor("#FFFFFF" if high_contrast else "#8792a0"))
                 placeholder = {
                     "PENDING": "Chưa phân tích",
-                    "UNSUPPORTED": "RAW không hỗ trợ",
                     "UNREADABLE": "Không đọc được",
                 }.get(item.status, "Không có ảnh xem trước")
+                if item.status == "UNSUPPORTED":
+                    placeholder = raw_preview_label(item)
                 history_status = grid.history_preview_status(item.asset.asset_id)
                 if history_status is not None:
                     placeholder = history_status
@@ -1127,7 +1129,7 @@ class PhotoGrid(QListView):
         ids = frozenset(self.model().get(i).asset.asset_id for i in self.selectedIndexes())
         if len(ids) < 2:
             return False
-        menu.setStyleSheet("QMenu::item:disabled {color:#ffcf59;}")
+        menu.setStyleSheet("QMenu::item:disabled {color:#7f8999;}")
         header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
         header.setEnabled(False)
         menu.addSeparator()

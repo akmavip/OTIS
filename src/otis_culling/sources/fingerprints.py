@@ -63,13 +63,19 @@ def _hash_member(path, before, digest, should_cancel):
 
 def capture_source_fingerprints(
     paths: Iterable[Path], should_cancel: Callable[[], bool] | None = None,
-    *, purpose: str = "unspecified",
+    *, purpose: str = "unspecified", fast_roots=(), saved=None,
 ) -> dict[str, dict]:
-    """Full SHA-256 per member. ``purpose`` only labels PR-00 counters:
+    """Strong by default. Fast roots or saved fast evidence select metadata only. ``purpose`` only labels PR-00 counters:
     hash_calls and logical bytes actually read, per freshness boundary.
     It never changes what is verified."""
     from ..diagnostics import timing
 
+    from .verification import capture_fast, saved_roots
+    roots = fast_roots or saved_roots(saved)
+    if roots:
+        result = capture_fast(paths, roots, should_cancel, saved)
+        timing.perf_count("metadata_checks", len(result), purpose=purpose)
+        return result
     result = {}
     for path in dict.fromkeys(Path(member) for member in paths):
         before = _safe_stat(path)
@@ -99,6 +105,13 @@ def capture_source_fingerprints(
 
 def preview_metadata_matches(paths: Iterable[Path], saved: dict[str, dict]) -> bool:
     """Cheap rejection before hashing; metadata alone never verifies content."""
+    from .verification import capture_fast, saved_roots
+    try:
+        roots = saved_roots(saved)
+        if roots:
+            return capture_fast(paths, roots) == saved
+    except (OSError, ValueError):
+        return False
     paths = {str(path): Path(path) for path in paths}
     if not saved or paths.keys() != saved.keys():
         return False

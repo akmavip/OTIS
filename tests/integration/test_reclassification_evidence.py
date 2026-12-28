@@ -2,7 +2,7 @@
 from hashlib import sha256
 import json
 import os
-from threading import Event
+from threading import Barrier, Event, get_ident
 
 import pytest
 
@@ -55,6 +55,113 @@ def updated(record, contexts):
         [record], CullingSettings(dark_warning_enabled=True, tilt_enabled=True, duplicate_sensitivity=0),
         contexts=contexts,
     )[0]
+
+
+def raw_records(root, count=5):
+    records = []
+    for i in range(count):
+        path = root / f"{i}.ARW"
+        path.write_bytes(b"fixture")
+        records.append(PhotoAnalysis(
+            PhotoAsset(path.name, path, root, path.name, media_type="RAW"),
+            PhotoDecision(path.name), source_fingerprints=capture_source_fingerprints([path]),
+        ))
+    return records
+
+
+def test_raw_pair_preserves_perf_context_and_order(tmp_path, monkeypatch):
+    from otis_culling.diagnostics.timing import perf_run
+    from otis_culling.workflows import reclassification_evidence as evidence
+
+    records = raw_records(tmp_path)
+    original = evidence.source_matches_saved
+    threads = set()
+    both = Barrier(2, timeout=3)
+
+    def verify(record, **kwargs):
+        threads.add(get_ident())
+        if record in records[:2]:
+            both.wait()
+        return original(record, **kwargs)
+
+    monkeypatch.setattr(evidence, "source_matches_saved", verify)
+    with perf_run() as counters:
+        result = build_reclassification_contexts(records, face_path=None)
+    assert len(threads) == 2 and get_ident() not in threads
+    assert list(result) == [r.asset.asset_id for r in records]
+    assert all(c.source_valid for c in result.values())
+    assert counters.snapshot() == {"hash_calls|purpose=verify": 5, "logical_bytes|purpose=verify": 35}
+
+
+def test_raw_pair_checks_primary_and_companion_even_with_same_metadata(tmp_path):
+    records = raw_records(tmp_path, 3)
+    side = tmp_path / "1.xmp"
+    side.write_bytes(b"fixture")
+    records[1].asset.companions = (side,)
+    records[1].source_fingerprints.update(capture_source_fingerprints([side]))
+    for path in (records[0].asset.path, side):
+        stat = path.stat()
+        path.write_bytes(b"changed")
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert path.stat().st_mtime_ns == stat.st_mtime_ns and path.stat().st_size == stat.st_size
+    result = build_reclassification_contexts(records, face_path=None)
+    assert [ctx.source_valid for ctx in result.values()] == [False, False, True]
+
+
+def test_raw_pair_keeps_source_proof_on_caller(tmp_path, monkeypatch):
+    from otis_culling.workflows import reclassification_evidence as evidence
+
+    records = raw_records(tmp_path, 2)
+    caller = get_ident()
+
+    class Proof:
+        def covers(self, record):
+            assert get_ident() == caller
+            return record is records[0]
+
+    monkeypatch.setattr(evidence, "source_matches_saved", lambda *a, **kw: pytest.fail("unexpected rehash"))
+    result = build_reclassification_contexts(records, face_path=None, source_proof=Proof())
+    assert [ctx.source_valid for ctx in result.values()] == [True, False]
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_raw_pair_worker_never_publishes_success_on_cancel_or_read_error(tmp_path, qtbot, monkeypatch, cancel):
+    from otis_culling.sources import fingerprints
+
+    records = raw_records(tmp_path, 4)
+    worker = ReclassificationWorker(records, model_paths=(None, None), require_current_evidence=True)
+    original = fingerprints._hash_member
+    started = []
+    completed = []
+    worker.completed.connect(completed.append)
+
+    def read(path, before, digest, should_cancel):
+        started.append(path)
+        if path == records[0].asset.path:
+            if not cancel:
+                raise PermissionError("denied")
+            # Cancel between blocks. The next read must see the cancellation.
+            update = digest.update
+
+            class CancelAfterBlock:
+                def update(self, block):
+                    update(block)
+                    worker.cancel_token.cancel()
+
+            digest = CancelAfterBlock()
+        return original(path, before, digest, should_cancel)
+
+    monkeypatch.setattr(fingerprints, "_hash_member", read)
+    terminal = worker.cancelled if cancel else worker.failed
+    with qtbot.waitSignal(terminal, timeout=5000):
+        worker.start()
+    assert not worker.isRunning() and not completed and worker.updated_records is None
+    if cancel:
+        assert worker.contexts is None and worker.error is None
+        assert set(started) <= {r.asset.path for r in records[:2]}
+    else:
+        assert worker.evidence_unavailable and not worker.contexts[records[0].asset.asset_id].source_valid
+        assert "ảnh nguồn hoặc tệp đi kèm" in worker.error and "quyền đọc" in worker.error
 
 
 def test_valid_family_and_optional_provider_absence_keep_real_measurements(tmp_path):
@@ -191,6 +298,7 @@ def test_strict_refilter_abstains_on_unsigned_pose(tmp_path, qtbot, monkeypatch,
     with qtbot.waitSignal(worker.finished, timeout=4000):
         worker.start()
     assert worker.evidence_unavailable
+    assert "không còn khớp" in worker.error and "quyền đọc" not in worker.error
     assert worker.updated_records is None
     assert record.quality_evidence["variant_observation"] == pose
 
