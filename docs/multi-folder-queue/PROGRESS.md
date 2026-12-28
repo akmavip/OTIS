@@ -765,3 +765,17 @@ PLAN_CONTRACT_ACK=v1.1. Pham vi ap dung M8 / Q6 / G5 cho `desktop/folder_queue_p
 - Regression risk duoc gioi han o bo cuc footer, horizontal scroll, va animation visibility. Hanh vi intent X, enqueue, history va notification khong doi.
 - Targeted checks: `23 passed in 7.66s` cho `test_folder_queue.py`, `test_gu_cache.py`, `test_gu_copy.py`; `py_compile` hai file thay doi; `git diff --check` PASS.
 - GUI owner acceptance: PENDING_OWNER. Chua build EXE, chua chay Qt automation, chua chay album.
+
+
+### UI compact queue DEV_CANDIDATE build - 2026-12-28 14:55 +07
+
+Build mode `DEV_CANDIDATE`. Source commit `a0942c9f75963825beec6da1265bfee50099f113`.
+
+- `build.cmd --check` on this T3 worktree was `BLOCKED_ENV` because the worktree has no local `.venv-build` or portable build tree.
+- Existing pinned Python `3.12.10 AMD64` and PyInstaller `6.22.3` from the previously verified candidate environment were reused without installing packages. The packager ran on this source tree and verified the committed inputs.
+- Output `dist/dev-candidate-a0942c9f7596-ui2/OTIS_CULLING.exe`.
+- Package report status `PACKAGE_CONTENTS_VERIFIED`.
+- EXE size `163,889,999` bytes, SHA-256 `d0cb31858eb7ae14f60237b6d7d12e41d0e893a2b3657db6885741e895fea268`.
+- Build report SHA-256 `8fe00862b7cbe23f5499038f5ee376e36aedbe6ed09833c353baa56dbA73be39`.
+- Runtime model layout `SHARED_CHECKOUT`, relative model path `../../models`, candidate-local models directory absent. The missing ignored SFace file in this worktree was provided as a hardlink to the existing canonical model store, with no model copy or model modification.
+- Native GUI smoke `NOT_RUN`. Owner must open the EXE and accept the compact queue UI manually. No album run was started.
