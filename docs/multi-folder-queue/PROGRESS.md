@@ -752,3 +752,16 @@ Merge va test sau merge da hoan tat tren branch `v9/update`.
 - Trong run nay khong doi account thu cong va khong doi provider thread. Khong co log quota/usage error. Failover an toan nen de Cockpit auto-switch, sau moi lan switch doc lai metadata provider/instance va quota. Chi dung khi quota con tren nguong va dung khi xac minh `5h<=10%` hoac `7d<=5%`, hoac co loi quota/usage thuc te. Khong bao gio in credential metadata.
 
 Post-merge status: `WAIT_MUSE_QC`. Merge commit da push, focused tests PASS, GUI va typing feel NOT_TESTED.
+
+
+### UI queue compact status-bar update - 2026-12-28 14:35 +07
+
+PLAN_CONTRACT_ACK=v1.1. Pham vi ap dung M8 / Q6 / G5 cho `desktop/folder_queue_panel.py` va `desktop/otis_shell.py`. Build mode `NO_BUILD`. Chi edit hai file UI nay va checkpoint nay. Khong doi storage, scheduler, worker, source, cache, model, threshold hoac receipt.
+
+- Queue panel duoc dua vao `otisFooter`, thanh trang thai duoi cung, thay vi mot khoi doc ben duoi gallery.
+- Moi queue row hien theo dong ngang nho, gom ten folder, trang thai, progress nho, `M?` va `?`.
+- Chi cac state `WAITING`, `RUNNING`, `YIELDED`, `INTERRUPTED`, `CANCEL_REQUESTED` con hien trong panel. Khi tat ca job o `DONE`, `FAILED`, `CANCELLED` hoac khong con job dang chay, cac row bi bo khoi view va panel thu chieu cao ve 0 trong 180 ms truoc khi an.
+- Khi co job moi, panel mo lai bang animation 180 ms. `Thu g?n` / `M? r?ng` van giu de xem an/hien dong chi tiet.
+- Regression risk duoc gioi han o bo cuc footer, horizontal scroll, va animation visibility. Hanh vi intent X, enqueue, history va notification khong doi.
+- Targeted checks: `23 passed in 7.66s` cho `test_folder_queue.py`, `test_gu_cache.py`, `test_gu_copy.py`; `py_compile` hai file thay doi; `git diff --check` PASS.
+- GUI owner acceptance: PENDING_OWNER. Chua build EXE, chua chay Qt automation, chua chay album.

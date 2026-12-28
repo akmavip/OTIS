@@ -77,6 +77,10 @@ QSlider::sub-page:horizontal {background:#ad925c;}
 QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; border-radius:5px;}
 QWidget#otisBatch {background:#171b21; border-top:1px solid #494232;}
 QWidget#otisFooter {border-top:1px solid #232831;}
+QFrame#folderQueue {background:transparent; border:0;}
+QFrame#folderQueue QLabel#queueTitle {font:11px 'Segoe UI'; color:#a6aebc;}
+QFrame#folderQueue QScrollArea {background:transparent; border:0;}
+QFrame#folderQueue QFrame#queueRow {background:transparent; border:0;}
 QLabel#otisEmptyTitle {font:600 16px 'Segoe UI'; color:#c6ccd6;}
 QScrollBar:vertical {background:#13161b; width:9px;}
 QScrollBar::handle:vertical {background:#3a414d; border-radius:4px; min-height:20px;}
@@ -914,6 +918,10 @@ def make_gallery(window, layout):
     window.footer_stats = QLabel()
     window.footer_stats.setObjectName("otisStats")
     footer.addWidget(window.footer_stats)
+    if window.launch_workflow_version == 3:
+        from .folder_queue_panel import QueuePanel
+        window.folder_queue_panel = QueuePanel(window)
+        footer.addWidget(window.folder_queue_panel, 0)
     layout.addWidget(frame)
 
 
@@ -1105,10 +1113,6 @@ def build_shell(window):
     make_toolbar(window, layout)
     make_progress(window, layout)
     make_gallery(window, layout)
-    if window.launch_workflow_version == 3:
-        from .folder_queue_panel import QueuePanel
-        window.folder_queue_panel = QueuePanel(window)
-        layout.addWidget(window.folder_queue_panel, 0, Qt.AlignmentFlag.AlignRight)
     window._shell_state = ShellState(window)
     window._shell_state.view(window.grid.display_mode)
     from .accessibility import CompactReviewLayout

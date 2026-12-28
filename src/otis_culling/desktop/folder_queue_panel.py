@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QDir, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QDir, QObject, QPropertyAnimation, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QListWidget,
     QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QTreeView, QVBoxLayout, QWidget,
@@ -18,13 +18,15 @@ from .folder_queue_controller import RECOVERY_LABELS, start_worker
 
 
 _ACTION = {"withdraw": "Rút khỏi hàng đợi", "cancel": "Hủy lọc…", "hide": "Đóng thẻ", None: "Đang hủy"}
+_ACTIVE_STATES = frozenset(("WAITING", "RUNNING", "YIELDED", "INTERRUPTED", "CANCEL_REQUESTED"))
 _STATE = {"WAITING": "Đang chờ", "RUNNING": "Đang lọc", "YIELDED": "Nhường thao tác chính",
           "INTERRUPTED": "Đã gián đoạn", "CANCEL_REQUESTED": "Đang hủy",
           "CANCELLED": "Đã hủy", "FAILED": "Lỗi", "DONE": "Hoàn tất"}
 _PHASE = {"SCAN": "Chuẩn bị", "SCANNING": "Quét", "VERIFY": "Xác minh",
           "ANALYZING": "Phân tích", "GROUPING": "Gom nhóm", "SAVING": "Đang lưu"}
 _STYLE = """
-QFrame#folderQueue, QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
+QFrame#folderQueue { background:transparent; border:0; }
+QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
 QLabel { color:#dce3ec; background:transparent; font:12px 'Segoe UI'; }
 QLabel#queueTitle { color:#f2d399; font:700 13px 'Segoe UI'; }
 QPushButton { background:#2a323d; color:#e6ebf3; border:1px solid #475362; border-radius:5px;
@@ -35,7 +37,7 @@ QPushButton#filterBatch { background:#ebc888; color:#201c16; padding:6px 20px; }
 QTreeView, QListWidget, QComboBox, QAbstractItemView { background:#20262f; color:#ecf0f6;
               selection-background-color:#55452d; border:1px solid #404956; border-radius:4px; padding:4px; }
 QWidget#queueRows, QScrollArea { background:transparent; border:none; }
-QFrame#queueRow { background:#242b35; border-radius:6px; }
+QFrame#queueRow { background:transparent; border-radius:4px; }
 QProgressBar { background:#404956; border:0; border-radius:2px; }
 QProgressBar::chunk { background:#edcb84; border-radius:2px; }
 """
@@ -190,30 +192,30 @@ class QueueRow(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("queueRow")
-        body = QVBoxLayout(self)
-        body.setContentsMargins(10, 6, 8, 7)
-        body.setSpacing(3)
-        top = QHBoxLayout()
+        self.setMinimumHeight(26)
+        body = QHBoxLayout(self)
+        body.setContentsMargins(6, 1, 4, 1)
+        body.setSpacing(5)
         self.name = _label()
-        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        top.addWidget(self.name, 1)
-        self.open = QueueButton("Mở")
-        self.open.clicked.connect(lambda: self.opened.emit(self.card.run_id))
-        top.addWidget(self.open)
-        self.x = QueueButton("×")
-        self.x.setFixedSize(27, 25)
-        self.x.setStyleSheet("padding:0; font:17px 'Segoe UI';")
-        self.x.pressed.connect(self._capture)
-        self.x.clicked.connect(lambda: self.action.emit(self.pressed_card))
-        top.addWidget(self.x)
-        body.addLayout(top)
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        body.addWidget(self.name, 1)
         self.status = _label()
-        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        body.addWidget(self.status)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        body.addWidget(self.status, 1)
         self.bar = QProgressBar()
-        self.bar.setFixedHeight(4)
+        self.bar.setFixedSize(56, 4)
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
+        self.open = QueueButton("Mở")
+        self.open.clicked.connect(lambda: self.opened.emit(self.card.run_id))
+        self.open.setFixedHeight(23)
+        body.addWidget(self.open)
+        self.x = QueueButton("×")
+        self.x.setFixedSize(23, 23)
+        self.x.setStyleSheet("padding:0; font:15px 'Segoe UI';")
+        self.x.pressed.connect(self._capture)
+        self.x.clicked.connect(lambda: self.action.emit(self.pressed_card))
+        body.addWidget(self.x)
 
     def _capture(self):
         self.pressed_card = self.card
@@ -269,12 +271,14 @@ class QueuePanel(QFrame):
         super().__init__(window)
         self.setObjectName("folderQueue")
         self.setStyleSheet(_STYLE)
-        self.setMaximumWidth(420)
-        self.setMinimumWidth(310)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMaximumWidth(470)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self._hide_animation = None
+        self._show_animation = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(9, 6, 9, 8)
-        layout.setSpacing(5)
+        layout.setContentsMargins(4, 1, 4, 1)
+        layout.setSpacing(2)
         top = QHBoxLayout()
         self.title = _label("Hàng đợi", "queueTitle")
         top.addWidget(self.title, 1)
@@ -292,18 +296,59 @@ class QueuePanel(QFrame):
         layout.addWidget(self.pending)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setAccessibleName("Tiến độ từng thư mục")
         content = QWidget()
         content.setObjectName("queueRows")
-        self.rows = QVBoxLayout(content)
+        self.rows = QHBoxLayout(content)
         self.rows.setContentsMargins(0, 0, 3, 0)
-        self.rows.setSpacing(5)
-        self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.rows.setSpacing(4)
+        self.rows.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.scroll.setWidget(content)
         layout.addWidget(self.scroll)
         self.widgets = {}
         self.hide()
+
+    def _animate_visibility(self, visible):
+        animation = self._hide_animation or self._show_animation
+        if animation is not None:
+            animation.stop()
+            if animation is self._hide_animation:
+                self._hide_animation = None
+            if animation is self._show_animation:
+                self._show_animation = None
+        if visible:
+            if self.isVisible() and self._hide_animation is None:
+                self.setMaximumHeight(16777215)
+                return
+            self.setMaximumHeight(0)
+            self.show()
+            target = max(28, self.sizeHint().height())
+            animation = QPropertyAnimation(self, b"maximumHeight", self)
+            animation.setDuration(180)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            animation.setStartValue(0)
+            animation.setEndValue(target)
+            self._show_animation = animation
+            animation.finished.connect(lambda: self.setMaximumHeight(16777215))
+            animation.finished.connect(lambda: setattr(self, "_show_animation", None))
+            animation.start()
+        else:
+            if self.isHidden():
+                return
+            animation = QPropertyAnimation(self, b"maximumHeight", self)
+            animation.setDuration(180)
+            animation.setEasingCurve(QEasingCurve.Type.InCubic)
+            animation.setStartValue(max(28, self.height()))
+            animation.setEndValue(0)
+            self._hide_animation = animation
+            def finish():
+                self.hide()
+                self.setMaximumHeight(16777215)
+                self._hide_animation = None
+            animation.finished.connect(finish)
+            animation.start()
 
     def sizeHint(self):
         size = super().sizeHint()
@@ -315,6 +360,15 @@ class QueuePanel(QFrame):
         self.scroll.setVisible(not collapsed and bool(self.widgets))
 
     def render(self, cards, message=""):
+        cards = tuple(card for card in cards if card.state in _ACTIVE_STATES)
+        if not cards and not message and self.pending.isHidden():
+            for row in self.widgets.values():
+                self.rows.removeWidget(row)
+                row.hide()
+                row.deleteLater()
+            self.widgets.clear()
+            self._animate_visibility(False)
+            return
         keys = {card.ticket.job_id for card in cards}
         for key in self.widgets.keys() - keys:
             row = self.widgets.pop(key)
@@ -335,9 +389,9 @@ class QueuePanel(QFrame):
         self.notice.setVisible(bool(message))
         self.toggle.setVisible(bool(cards))
         self._collapse(self.toggle.isChecked())
-        height = 82 if len(cards) <= 1 or self.window().height() < 760 else 170
+        height = 30
         self.scroll.setFixedHeight(height)
-        self.setVisible(bool(cards or message or not self.pending.isHidden()))
+        self._animate_visibility(bool(cards or message or not self.pending.isHidden()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
