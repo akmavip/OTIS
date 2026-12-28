@@ -545,3 +545,9 @@ Quota trước 11:35:12 13%/86%, sau 12:06:59 11%/86%, usage 112.251.371. Candid
 | JPG_PLUS_RAW [private-id] / [private-id] | 506 / 1.103 / 80 | 1.367,709 s | [private-id] · [private-digest] |
 
 Dưới build/g5 lưu queueOn/{validated.json,supervisor.log,events.jsonl,load.log,exits.json,running-0.png,running-1.png,done.png}, queueOn-raw.json, queueOn-jpg.json, ondata/local/OTIS_CULLING/diagnostics/{v9-*.jsonl,v9-*.log,refilter-parity-*.json}. Hai job DONE, snapshot ảnh OK toàn bộ, metadata nguồn khớp trước/sau, counts khớp parity và notice 1/2, 1 SUMMARY, mở lại đúng từng R và số ảnh qua panel. Chưa chứng minh diff album. S-ON RAW tiếp theo chỉ khi quota đạt, dùng EXE native profile mới làm đối chứng cùng build. Không chạy lại Q-ON.
+
+### P9 · WAIT_QUOTA trước S-ON RAW · 12:08:20 +07
+
+Cockpit codex available, binding khớp, 10% ngắn / 86% tuần, usage 113.051.422. Chạm ngưỡng ≤10% giữa hai lượt, dừng sạch theo GO. Không còn run QA đang chạy, không đổi tài khoản. Remote đã xác nhận ffcea86 G4 và 44fa695 Q-ON. Candidate P9 giữ nguyên detached c876d3f và toàn bộ evidence, P7a2 không đổi. Không build lại, không chạy lại Q-ON. ask_muse NOT_AVAILABLE, không tính PASS.
+
+**G5 chưa đạt.** NOT_TESTED S-ON riêng RAW rồi JPG và diff từng ảnh, Q-OFF RAW + diff/0 SHA/tốc độ, Gu cache, COPY OFF tạm và chống ghi đè, GUI chủ/typing feel. Chờ Muse giao tiếp. Sau preflight quota, HEAD và hash, từ gốc P9 dùng .venv-build/Scripts/python.exe -B build/g5/guard.py singleRaw sRawProfile raw 3000, kiểm build/p9/evidence.py singleRaw sRawProfile rồi build/g5/compare.py raw singleRaw. Chỉ khi đạt mới tiếp JPG với tên mới, rồi offRaw offdata queueQA 3000, Gu và COPY theo GO. Kiểm metadata nguồn, quota trước từng lượt, checkpoint sau mỗi lượt, giữ trần tổng, dừng ngay khi gate đỏ. Không merge, không phát hành.
