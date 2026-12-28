@@ -93,7 +93,8 @@ class SceneReviewDialog(QDialog):
                  on_set_decision, on_undo, on_redo, initial_asset_id=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('So ảnh cùng cảnh')
-        self.resize(940,690)
+        from .theme import dialog_layout
+        from .photo_actions import style_decision
         self.current_records = current_records
         self.group_id = group_id
         self.members = {r.asset.asset_id:r for r in records if r.decision.group_id==group_id}
@@ -106,7 +107,7 @@ class SceneReviewDialog(QDialog):
         self.finished.connect(lambda _:self.cancelled.set())
         self.results = _Images()
         self.results.ready.connect(self._crop_ready)
-        layout = QVBoxLayout(self)
+        layout, bar = dialog_layout(self, 980, 670, review=True)
         self.scene_picker = QComboBox()
         self.scene_picker.setAccessibleName("Chọn nhóm ảnh để so")
         layout.addWidget(self.scene_picker)
@@ -130,14 +131,21 @@ class SceneReviewDialog(QDialog):
             label.setTextFormat(Qt.TextFormat.PlainText)
             pic=QLabel(); pic.setMinimumSize(120,160); pic.setAlignment(Qt.AlignmentFlag.AlignCenter); col.addWidget(pic,1); self.photos.append(pic)
         self.reason=QLabel(); self.reason.setWordWrap(True); compare.addWidget(self.reason)
-        bar=QHBoxLayout(); layout.addLayout(bar)
+        self.summary.setObjectName("studioHint")
+        self.summary.setWordWrap(True)
+        for photo in self.photos:
+            photo.setObjectName("reviewPreview")
+        self.names[0].setObjectName("sectionTitle")
+        self.reason.setTextFormat(Qt.TextFormat.PlainText)
         self.choose=QPushButton('Chọn tấm này'); bar.addWidget(self.choose)
+        self.choose.setObjectName("primary")
         self.choose.clicked.connect(lambda:self._edit(on_representative,self.current_id()))
         self.decision_buttons = []
         for title,call in [('Giữ ảnh',lambda:on_set_decision(self.current_id(),True)),('Bỏ ảnh',lambda:on_set_decision(self.current_id(),False)),
                            ('Hoàn tác',on_undo),('Làm lại',on_redo),('Đóng',self.accept)]:
             button=QPushButton(title); bar.addWidget(button); button.clicked.connect(lambda _,f=call:self._edit(f))
             if title in ("Giữ ảnh", "Bỏ ảnh"):
+                style_decision(button, title == "Giữ ảnh")
                 self.decision_buttons.append(button)
         self.list.currentRowChanged.connect(self._selected)
         self.partner.currentIndexChanged.connect(self._show)

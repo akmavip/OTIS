@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
+from .theme import dialog_layout
 from ..culling import merge_review as merge
 from ..culling.scenes import has_deliverable_source
 from ..workflows.reclassification_evidence import source_matches_saved
@@ -172,8 +173,7 @@ class MergeDialog(QDialog):
         self.plan = None
         self.current_entry = None
         self.setWindowTitle("Nhóm cần ghép")
-        self.resize(990, 630)
-        outer = QVBoxLayout(self)
+        outer, footer = dialog_layout(self, 1010, 680, review=True)
         body = QHBoxLayout()
         outer.addLayout(body, 1)
         self.group_list = QListWidget()
@@ -186,10 +186,13 @@ class MergeDialog(QDialog):
         layout = QVBoxLayout()
         body.addLayout(layout, 1)
         self.matrix = QTableWidget()
+        self.matrix.setMinimumHeight(126)
         self.matrix.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.matrix, 1)
         self.note = QLabel()
         self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setObjectName("studioHint")
         layout.addWidget(self.note)
         self.pairs = QComboBox()
         self.pairs.setAccessibleName("Cặp mặt trong kế hoạch")
@@ -206,6 +209,7 @@ class MergeDialog(QDialog):
         for label in self.crops:
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setFixedHeight(85)
+            label.setObjectName("reviewPreview")
             crops.addWidget(label)
         layout.addLayout(crops)
         buttons = QHBoxLayout()
@@ -216,10 +220,13 @@ class MergeDialog(QDialog):
             button.clicked.connect(fn)
             buttons.addWidget(button)
             self.edit_actions.append(button)
-        layout.addLayout(buttons)
+        self.edit_actions[0].setObjectName("primary")
+        footer.addLayout(buttons)
+        footer.addStretch()
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
-        outer.addWidget(close)
+        close.button(QDialogButtonBox.StandardButton.Close).setText("Đóng")
+        footer.addWidget(close)
         self.group_list.currentRowChanged.connect(self._load_entry)
         self.base.currentIndexChanged.connect(self.choose_base)
         self.donor.currentIndexChanged.connect(self.choose_donor)
@@ -248,11 +255,11 @@ class MergeDialog(QDialog):
         for entry in self.entries:
             records = [row for key in entry["asset_ids"] if (row := self.window.model.find(key)) is not None]
             cover = self.window.model.find(entry["base_id"]) or (records[0] if records else None)
-            names = ", ".join(row.asset.path.name for row in records)
-            title = f"{names}\n{STATES[entry['state']]}"
+            names = ", ".join(row.asset.relative_path for row in records)
+            title = f"{STATES[entry['state']]}\n{names}"
             item = QListWidgetItem(title)
             item.setToolTip(title)
-            item.setSizeHint(QSize(218, 60))
+            item.setSizeHint(QSize(218, 82))
             if cover is not None:
                 png = cover.thumbnail_png
                 if not png and entry["state"] != "SOURCE_RECHECK":
@@ -466,7 +473,7 @@ def open_active_merge_review(window):
         return
     picker = QDialog(window)
     picker.setWindowTitle("Nhóm cần ghép (0)")
-    layout = QVBoxLayout(picker)
+    layout, footer = dialog_layout(picker, 610, 350, review=True)
     layout.addWidget(QLabel("Chưa có cặp mặt phù hợp"))
     choices = [(frame_label(r), r.asset.asset_id) for r in window.model.analyses
                if r.status == "OK" and r.decision.override is not False and merge.faces(r)]
@@ -487,10 +494,13 @@ def open_active_merge_review(window):
     if len(choices) < 2:
         layout.addWidget(QLabel("Cần hai ảnh có vùng mặt đã đo để đối chiếu."))
     compare.clicked.connect(picker.accept)
-    layout.addWidget(compare)
+    compare.setObjectName("primary")
+    footer.addWidget(compare)
+    footer.addStretch()
     close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     close.rejected.connect(picker.reject)
-    layout.addWidget(close)
+    close.button(QDialogButtonBox.StandardButton.Close).setText("Đóng")
+    footer.addWidget(close)
     if picker.exec() == QDialog.DialogCode.Accepted:
         rows = [window.model.find(combo.currentData()) for combo in (base, donor)]
         MergeDialog(window, [("Vùng chọn", rows)]).exec()

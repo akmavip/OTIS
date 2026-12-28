@@ -4,7 +4,7 @@ import sqlite3
 
 from PySide6.QtCore import QObject, QRectF, QThread, Qt, Slot
 from PySide6.QtGui import QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from ..culling.scenes import has_deliverable_source
 from ..culling.table_toast import (
@@ -83,24 +83,32 @@ class TableToastDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Xác nhận đoạn mời bàn")
         self.setModal(True)
-        layout = QVBoxLayout(self)
-        heading = QLabel(f"{len(records)} ảnh · {records[0].asset.path.name} đến {records[-1].asset.path.name}")
+        from .theme import dialog_layout
+        layout, footer = dialog_layout(self, 930, 602, review=True)
+        heading = QLabel(f"{len(records)} ảnh · {records[0].asset.relative_path} đến {records[-1].asset.relative_path}")
         heading.setTextFormat(Qt.TextFormat.PlainText)
         heading.setWordWrap(True)
         layout.addWidget(heading)
 
-        anchor_label = QLabel(f"Ảnh mẫu {anchor.asset.path.name}")
+        anchor_label = QLabel(f"Ảnh mẫu · {anchor.asset.relative_path}")
+        anchor_label.setObjectName("sectionTitle")
+        anchor_label.setWordWrap(True)
         anchor_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(anchor_label)
         photo = QLabel()
         photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(photo)
+        photo.setObjectName("reviewPreview")
+        content = QHBoxLayout()
+        layout.addLayout(content, 1)
+        content.addWidget(photo, 1)
+        choices = QVBoxLayout()
+        content.addLayout(choices)
         faces = list(usable_faces(anchor).items())
         suggested = central_upper_faces(anchor)[:3]
         faces.sort(key=lambda item: suggested.index(item[0]) if item[0] in suggested else len(suggested))
         pixmap = QPixmap.fromImage(QImage.fromData(png))
         if not pixmap.isNull():
-            pixmap = pixmap.scaled(660, 425, Qt.AspectRatioMode.KeepAspectRatio,
+            pixmap = pixmap.scaled(610, 390, Qt.AspectRatioMode.KeepAspectRatio,
                                   Qt.TransformationMode.SmoothTransformation)
             painter = QPainter(pixmap)
             try:
@@ -121,10 +129,13 @@ class TableToastDialog(QDialog):
         self.bride, self.groom = QComboBox(), QComboBox()
         form.addRow("Cô dâu", self.bride)
         form.addRow("Chú rể", self.groom)
-        layout.addLayout(form)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        choices.addLayout(form)
         guidance = QLabel("Các mặt gần tâm ảnh và nằm cao được ưu tiên. Xác nhận sẽ áp quy tắc chất lượng theo đôi chính.")
         guidance.setWordWrap(True)
-        layout.addWidget(guidance)
+        guidance.setMaximumWidth(216)
+        choices.addWidget(guidance)
+        choices.addStretch()
         for selector, title in ((self.bride, "Cô dâu"), (self.groom, "Chú rể")):
             selector.setAccessibleName(title)
             selector.addItem("Chọn số trên ảnh", None)
@@ -132,8 +143,11 @@ class TableToastDialog(QDialog):
                 suffix = " · gợi ý" if key in suggested else ""
                 selector.addItem(f"Mặt số {number}{suffix}", key)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         confirm = buttons.addButton("Xác nhận đoạn mời bàn", QDialogButtonBox.ButtonRole.AcceptRole)
-        layout.addWidget(buttons)
+        guidance.setObjectName("studioHint")
+        confirm.setObjectName("primary")
+        footer.addWidget(buttons)
 
         def refresh(*_):
             a, b = self.lead_ids()

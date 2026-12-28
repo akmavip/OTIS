@@ -70,3 +70,9 @@ So với ebb8876, chạy ảnh và tương tác Qt trên dữ liệu riêng ở 
 Phase 6 chạy lại nhóm kiểm xác minh, gồm test_companions_and_expiry. Ca gốc Phase 3 lỗi fixture, chỉ sửa khi có quyền. Ghi riêng ngoại lệ và phần NOT_TESTED nếu chưa xử lý.
 
 Bổ sung cùng giới hạn phi Qt hai ca test_aggregate_variant_filter_only và test_unified_filter_choices_and_mask trong test_v9_ui_export_hotfix.py để bao phủ biến thể và tìm kiếm.
+
+## GO Phase 5 · NO_BUILD
+
+Qt cô lập ba tỷ lệ với fixture riêng, tái dùng ảnh Phase 4 đúng mốc. Kiểm ID, mask ẩn, hai nguồn cùng tên, click nền, chọn đại diện, cặp, đời worker và kết quả muộn. Mỗi case Qt tối đa 90 giây. Chạy có chọn lọc các hàm test_detail_outside_click, test_detail_live_decision, test_otis_detail_shutdown, test_v3_representative, test_v3_subject_controls, test_v3_merge_review. Phi Qt giới hạn 60 giây với test_table_toast và test_v3_merge_review. AST, LF, staged privacy. GUI_PENDING_OWNER. Phase 6/7 cần đo lại p95 cuộn và popup trên DEV nếu đủ điều kiện, giữ ngoại lệ fixture Phase 3.
+
+Bổ sung test_group_review_actions. Các ca logic gọi riêng qua runpy, có import PySide6 gián tiếp trong test_v3_merge_review, không dựng ứng dụng trong process logic. Giữ tách biệt với test Qt mô phỏng.

@@ -137,7 +137,27 @@ def filter_style(t):
     """
 
 
-def dialog_layout(dialog, width, height, *, filter_controls=False):
+def review_style(t):
+    return filter_style(t) + f"""
+    QListWidget, QTableWidget {{
+        background:{t.background}; color:{t.foreground}; gridline-color:{t.edge};
+        border:1px solid {t.edge}; border-radius:8px; outline:none;
+        selection-background-color:#393127; selection-color:{t.accent};
+    }}
+    QListWidget::item {{padding:6px; border-bottom:1px solid {t.panel};}}
+    QListWidget::item:hover {{background:{t.field};}}
+    QListWidget::item:selected {{background:#393127; color:{t.accent};}}
+    QListWidget:focus, QTableWidget:focus {{border-color:{t.focus};}}
+    QHeaderView {{background:{t.panel};}}
+    QHeaderView::section, QTableCornerButton::section {{
+        background:{t.panel}; color:{t.muted}; border:0; padding:5px;
+    }}
+    QLabel#reviewPreview {{background:{t.background}; border-radius:8px;}}
+    QPushButton {{padding:4px 9px; border-radius:7px;}}
+    """
+
+
+def dialog_layout(dialog, width, height, *, filter_controls=False, review=False):
     """Keep title and actions reachable when the content needs to scroll."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -155,7 +175,7 @@ def dialog_layout(dialog, width, height, *, filter_controls=False):
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     dialog.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    style = filter_style if filter_controls else dialog_style
+    style = review_style if review else filter_style if filter_controls else dialog_style
     dialog.setStyleSheet(style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
     outer = QGridLayout(dialog)
     outer.setContentsMargins(0, 0, 0, 0)
@@ -195,8 +215,9 @@ def dialog_layout(dialog, width, height, *, filter_controls=False):
         body.setObjectName("studioBody")
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setSpacing(12)
+        if not review:
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setSpacing(10 if review else 12)
         scroll.setWidget(body)
         stack.addWidget(scroll, 1)
     footer = QHBoxLayout()

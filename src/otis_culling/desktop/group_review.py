@@ -35,15 +35,14 @@ class GroupReviewDialog(QDialog):
         self.on_redo=on_redo
         self.on_quota=on_quota
         self.setWindowTitle("Đánh giá nhóm ảnh gần giống")
-        self.resize(760,530)
-        self.setStyleSheet(
-            "QDialog{background:#111419;color:#f3f4fa;}"
-            "QListWidget,QSpinBox,QComboBox {background:#1f242d;color:#f1f4fc;}"
-            "QPushButton{background:#2c3650;color:white;padding:8px;"
-            "border:1px solid #536382;border-radius:5px;}"
-        )
-        layout=QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Nhóm: {group_id}"))
+        from .theme import dialog_layout
+        from .photo_actions import style_decision
+        layout, actions = dialog_layout(self, 820, 580, review=True)
+        title = QLabel(f"Nhóm · {group_id}")
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setObjectName("sectionTitle")
+        title.setWordWrap(True)
+        layout.addWidget(title)
         self.summary_label = QLabel()
         layout.addWidget(self.summary_label)
         toolbar=QHBoxLayout()
@@ -64,7 +63,8 @@ class GroupReviewDialog(QDialog):
         layout.addLayout(toolbar)
         self.apply_quota_button=QPushButton("Áp dụng hạn mức")
         self.apply_quota_button.clicked.connect(self.apply_quota)
-        layout.addWidget(self.apply_quota_button)
+        self.apply_quota_button.setObjectName("primary")
+        toolbar.addWidget(self.apply_quota_button)
         self.validation_label = QLabel()
         self.validation_label.setWordWrap(True)
         self.validation_label.setStyleSheet("color:#ffcf7d;")
@@ -74,7 +74,7 @@ class GroupReviewDialog(QDialog):
         self.members_list.setWordWrap(True)
         self._refresh()
         layout.addWidget(self.members_list,1)
-        actions=QHBoxLayout()
+        self.members_list.setMinimumHeight(135)
         self.keep_button=QPushButton("Giữ đã chọn")
         self.reject_button=QPushButton("Bỏ đã chọn")
         self.undo_button=QPushButton("Hoàn tác")
@@ -88,7 +88,8 @@ class GroupReviewDialog(QDialog):
         for button in (self.keep_button,self.reject_button,
                        self.undo_button,self.redo_button,self.close_button):
             actions.addWidget(button)
-        layout.addLayout(actions)
+        style_decision(self.keep_button, True)
+        style_decision(self.reject_button, False)
 
     def apply_quota(self):
         active_input = (self.keep_percent if self.quota_type.currentText() == "PERCENT"
@@ -171,7 +172,7 @@ class GroupReviewDialog(QDialog):
             if preview.isNull():
                 reason += " Chưa có ảnh xem trước."
             item = QListWidgetItem(
-                f"{rank_label} | {record.asset.path.name}\n{metric}\n{reason} | {decision}")
+                f"{rank_label} | {record.asset.relative_path}\n{metric}\n{reason} | {decision}")
             item.setToolTip(item.text())
             if not preview.isNull():
                 item.setIcon(QIcon(preview.scaled(

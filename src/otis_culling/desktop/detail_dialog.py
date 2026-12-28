@@ -187,16 +187,23 @@ class PhotoDetailDialog(DetailOverlay):
         self.resize(1100, 760)
         if parent is None:
             self.setMinimumSize(680, 520)
-        self.setStyleSheet(
-            "QWidget#photoDetailPanel {background:#111318;color:#e5eaf0;border-radius:7px;}"
-            "QLabel {color:#e5eaf0;}"
-            "QPushButton {background:#262b35;color:white;"
-            "border:1px solid #454c58;border-radius:5px;padding:6px 10px;}"
-            "QPushButton:checked {background:#354d62;border-color:#83aecb;}"
-            "QPushButton:focus {border:2px solid #e5eaf0;}"
-        )
+        from .theme import STUDIO, ThemeTokens, dialog_style
+        from .accessibility import windows_high_contrast
+        t = ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO
+        self.setStyleSheet(dialog_style(t) + f"""
+            QWidget#photoDetailPanel {{background:{t.side}; border:1px solid {t.edge}; border-radius:14px;}}
+            QWidget#photoDetailEvidence {{background:{t.panel}; border-radius:8px;}}
+            QLabel#reviewTarget {{color:{t.accent}; font-weight:600;}}
+            QPushButton, QToolButton {{padding:4px 8px; border-radius:7px;}}
+            QToolButton {{background:{t.field}; color:{t.foreground}; border:1px solid {t.edge};}}
+            QPushButton:checked, QToolButton:checked {{color:{t.accent}; border-color:{t.accent};}}
+            QPushButton:focus, QToolButton:focus {{border-color:{t.focus};}}
+            QComboBox {{background:{t.field}; color:{t.foreground}; padding:4px;}}
+        """)
 
         layout = QVBoxLayout(self.panel)
+        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setSpacing(8)
         toolbar = QHBoxLayout()
         self.previous_button = QPushButton("← Ảnh trước")
         self.next_button = QPushButton("Ảnh sau →")
@@ -221,6 +228,7 @@ class PhotoDetailDialog(DetailOverlay):
             toolbar.addWidget(button)
         toolbar.addWidget(self.zoom_label)
         self.full_status_label = QLabel("")
+        self.full_status_label.setWordWrap(True)
         toolbar.addWidget(self.full_status_label)
         toolbar.addStretch()
         from .photo_actions import close_photo
@@ -267,7 +275,7 @@ class PhotoDetailDialog(DetailOverlay):
         evidence_area.setStyleSheet("QScrollArea { border:0; background:transparent; }")
         evidence_content = QWidget()
         evidence_content.setObjectName("photoDetailEvidence")
-        evidence_content.setStyleSheet("QWidget#photoDetailEvidence { background:#171a20; }")
+        self.main_caption.setObjectName("reviewTarget")
         evidence_details = QVBoxLayout(evidence_content)
         evidence_area.setWidget(evidence_content)
         layout.addWidget(evidence_area)
@@ -284,7 +292,7 @@ class PhotoDetailDialog(DetailOverlay):
         self.issues_label = QLabel()
         self.issues_label.setTextFormat(Qt.TextFormat.PlainText)
         self.issues_label.setWordWrap(True)
-        self.issues_label.setStyleSheet("color:#b8c4d1;")
+        self.issues_label.setObjectName("studioHint")
         self.technical_toggle = QToolButton()
         self.technical_toggle.setText("Chi tiết kỹ thuật ▸")
         self.technical_toggle.setCheckable(True)
@@ -336,6 +344,8 @@ class PhotoDetailDialog(DetailOverlay):
         self.reject_button = QPushButton("Bỏ ảnh")
         footer.addStretch()
         self.decision_target = QLabel()
+        self.decision_target.setObjectName("reviewTarget")
+        self.decision_target.setWordWrap(True)
         self.decision_target.setTextFormat(Qt.TextFormat.PlainText)
         footer.addWidget(self.decision_target)
         for control, keep in ((self.keep_button, True), (self.reject_button, False)):
@@ -377,7 +387,7 @@ class PhotoDetailDialog(DetailOverlay):
         image = QLabel()
         image.setTextFormat(Qt.TextFormat.PlainText)
         image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        image.setStyleSheet("background:#0a0b0f;")
+        image.setStyleSheet("background:#101113; color:#F4F3F1;")
         image.installEventFilter(self)
         scroll.setWidget(image)
         column.addWidget(scroll, 1)
@@ -552,7 +562,13 @@ class PhotoDetailDialog(DetailOverlay):
             self.main_caption.setText(self.main_caption.text() + "   ·   " + relation)
         from .photo_actions import label_choices
         label_choices(self.keep_button, self.reject_button, name, comparing=not self.peer_pane.isHidden(),
-                      pair=bool(rec.quality_evidence.get("merge_protected")), shortcuts=self._keep_only_keyboard)
+                      pair=bool(rec.quality_evidence.get("merge_protected")),
+                      shortcuts=self._keep_only_keyboard, inline_shortcuts=False)
+        target_scope = "ảnh bên trái khi so sánh" if not self.peer_pane.isHidden() else "ảnh đang xem"
+        shortcut_hint = " Space = Giữ, Del = Bỏ" if self._keep_only_keyboard else ""
+        self.decision_target.setToolTip(
+            f"{name} · Hai nút quyết định tác động lên {target_scope}.{shortcut_hint}."
+        )
         self.image_label.setAccessibleName(self.main_caption.text())
         scene_action = "So cảnh · " + display_name(peer) if peer else "So ảnh cùng cảnh"
         if rec.quality_evidence.get("burst_v3", {}).get("set_id"):
