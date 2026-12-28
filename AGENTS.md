@@ -4,11 +4,12 @@ Applies to **every AI coding agent, every new plan, every resume, and every buil
 
 ## Mandatory preflight, in order
 
-1. Read `docs/engineering-contract/00-START-HERE.md` in full, then `01-SOURCE-SAFETY.md`, `02-LEAN-QA-LOGS.md`, `03-BUILD-HANDOFF.md`, `06-DECISION-REGISTRY.md` and `07-REVIEW-GATES.md`. Read `04-PLAN-TEMPLATE.md` before creating/revising a plan. Read `05-V5-V9-AUDIT.md` when handling migration/build/process regressions.
-2. Read the current plan master, its impact map/QA manifest and checkpoint. Inspect actual Git branch, HEAD, status and code paths; never assume the historical plan baseline is still current.
-3. In the plan/checkpoint, record: `PLAN_CONTRACT_ACK=v1.1`, applicable D IDs, build mode (DEV_CANDIDATE / HANDOFF_PORTABLE / NO_BUILD), allowed files, regression risks, targeted checks, owner GUI/log acceptance and blockers.
+1. Read `docs/engineering-contract/00-START-HERE.md` in full, then `01-SOURCE-SAFETY.md`, `02-LEAN-QA-LOGS.md`, `03-BUILD-HANDOFF.md`, `06-DECISION-REGISTRY.md`, `07-REVIEW-GATES.md` and `08-PRIVACY-GIT.md`. Read `04-PLAN-TEMPLATE.md` before creating/revising a plan. Read `05-V5-V9-AUDIT.md` when handling migration/build/process regressions.
+2. Read [PROJECT_BRIEF](PROJECT_BRIEF.md), [CURRENT_STATE](CURRENT_STATE.md), the relevant [SPEC](docs/README.md), then the owner-approved plan master, impact map, QA manifest and checkpoint. If no plan is active, use the new request and 04 to define scope. Never resume a historical task on the strength of its old header. Inspect actual Git branch, HEAD, status and code paths; never assume the historical plan baseline is still current.
+3. In the plan/checkpoint, record: `PLAN_CONTRACT_ACK=v1.2`, applicable D IDs, build mode (DEV_CANDIDATE / HANDOFF_PORTABLE / NO_BUILD), allowed files, regression risks, targeted checks, owner GUI/log acceptance and blockers.
 4. If a plan or prompt conflicts with the shared contract, **do not silently follow the weaker rule**. Apply the stricter safe rule and report the conflict; only an explicit newer owner instruction can approve an exception. Missing contract/read receipt means PREFLIGHT_BLOCKED.
 5. Follow the execution gates. Do not claim PASS based only on code edits or an old test receipt.
+6. Before each authorized commit, run `python -B tools/check_staged_privacy.py`, inspect staged changes and check author, committer and message for private information. Keep real evidence outside Git. Follow [D017 and D018](docs/engineering-contract/08-PRIVACY-GIT.md) for privacy and documentation updates. This is an explicit check, not an installed hook.
 
 ## Non-negotiable defaults
 
@@ -17,8 +18,8 @@ Applies to **every AI coding agent, every new plan, every resume, and every buil
 - Owner performs **100% GUI acceptance**. AI performs bounded static/focused non-Qt checks, then diagnoses owner's actual runs from logs/evidence. Do not run GUI/Qt automation, full suites, whole-album reruns or benchmarks by default.
 - **DEV_CANDIDATE:** model files are shared from repository `models/`. Never copy a new `models/` directory beside a development EXE. Do not generate a separate handoff.
 - **HANDOFF_PORTABLE:** only when owner explicitly requests a handoff; see formal definition in `03-BUILD-HANDOFF.md`. An ordinary request to build/test an EXE is NOT a handoff request.
-- DEV packaging was fixed in `6b5f7b6`. `tools/package_windows.py` validates the embedded resolver, pinned shared hashes and absence of a local models directory; `build.cmd` uses a new DEV path only, never installs packages or replaces the root EXE. Recheck actual tools and block with BUILD_BLOCKED_CONTRACT if they regress. Do not automatically clean historical candidates. No new EXE was built by the process-hardening patch.
+- DEV packaging was fixed in `fcc9c3a`. `tools/package_windows.py` validates the embedded resolver, pinned shared hashes and absence of a local models directory; `build.cmd` uses a new DEV path only, never installs packages or replaces the root EXE. Recheck actual tools and block with BUILD_BLOCKED_CONTRACT if they regress. Do not automatically clean historical candidates.
 - Distinguish CODE / TARGETED_CHECKS / BUILD / GUI_OWNER / REAL_RUN_EFFECTIVENESS / PERFORMANCE_EVIDENCE. A check not run is NOT_TESTED, not PASS.
 - Do not automatically create commits/push/hand-off archives unless consistent with the approved plan or user instruction. If permitted, stage only owned files and use normal pushes on the current approved branch.
 
-Historical V5–V9 plans are references for their specific requirements. This contract overrides their old defaults for future or resumed work; it does not retroactively change their completed evidence.
+Historical plans and briefs are references for their specific requirements. This contract overrides their old defaults for future or resumed work; it does not retroactively change their completed evidence.

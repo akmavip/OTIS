@@ -1,3 +1,9 @@
+# Hồ sơ lịch sử · Overnight 27/12/2026 · Đã kết thúc
+
+> Chỉ dùng để tra cứu bối cảnh. Quyền tự chủ, hạn mức, lịch làm việc và lệnh thực thi bên dưới đã hết hiệu lực. Đọc [brief hiện hành](../../PROJECT_BRIEF.md) và [trạng thái](../../CURRENT_STATE.md) trước khi lập kế hoạch mới.
+
+---
+
 # OTIS overnight 2026-12-27 — quality + performance, evidence-first
 
 Owner approved this brief at 2026-12-27 02:31 +07 and delegated full approval

@@ -1,5 +1,7 @@
 # 05 — V5–V9 planning drift audit (evidence as of 2026-11-30)
 
+> Historical audit only. This record predates the history rewrite. Original references and build observations are preserved as written. For current rules see [00](00-START-HERE.md) and [state](../../CURRENT_STATE.md).
+
 **Scope:** compare written execution plans, existing Git code history and actual V9 candidate layout. This is a process audit, not a claim that every V7–V9 algorithm change is wrong.
 
 | Version | Evidence read | What was strong | What weakened or should NOT be inherited |

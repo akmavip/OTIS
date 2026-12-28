@@ -1,11 +1,11 @@
-# 06 — Permanent decision registry (owner contract v1.1)
+# 06 — Permanent decision registry (owner contract v1.2)
 
-Status: owner-approved process decisions, not a new algorithm specification. IDs are stable across versions. Every plan cites the relevant IDs; a conflict is a blocker unless the owner explicitly approves a scoped exception. Do not silently change or recycle an ID. Add decisions only when approved; record date, source, exact changed scope and superseded decision.
+Status: owner-approved process decisions, not a new algorithm specification. IDs are stable across versions. Every plan cites the relevant IDs; a conflict is a blocker unless the owner explicitly approves a scoped exception. Do not silently change or recycle an ID. Version 1.2 adds D017 and D018 under the owner-approved 2026-12-28 documentation and privacy update. D001–D016 remain in force. Add decisions only when approved; record date, source, exact changed scope and superseded decision.
 
 | ID | Decision / invariant | Evidence or origin | Exception condition |
 | --- | --- | --- | --- |
 | D001 | One authoritative checkout OTIS_CULLING; do not clone, create shadow worktrees, reset/rebase/force-push or merge main | V5/V6 and owner correction | Explicit owner request for exact operation |
-| D002 | DEV candidates resolve repo/models; no copied folder, model symlink/junction, download or hidden duplicate | V6 caa3177; owner correction V9; 6b5f7b6 | Only explicit portable handoff may copy required approved assets outside checkout |
+| D002 | DEV candidates resolve repo/models; no copied folder, model symlink/junction, download or hidden duplicate | V6 b965822; owner correction V9; fcc9c3a | Only explicit portable handoff may copy required approved assets outside checkout |
 | D003 | New candidate per build; never replace root EXE or delete older candidates implicitly | V5 Task 5.5; owner 2026-11-30 | Separate explicit release/cleanup approval, verified scope |
 | D004 | Owner accepts GUI 100%; no AI Qt/native GUI or automated screenshot tests by default | V6/V7 and owner request | Explicit bounded test request |
 | D005 | Owner runs app for real filtering/performance; AI diagnoses exact linked logs, not surrogate benchmarks | Owner 2026-11-30 | Specific authorized real run; record protocol |
@@ -20,5 +20,7 @@ Status: owner-approved process decisions, not a new algorithm specification. IDs
 | D014 | One issue budget: initial witness, up to two reasoned attempts; stop after two timeouts or unresolved attempts | V6/V7 | Explicit bounded extension justified by new evidence |
 | D015 | Commit/push only exact approved scope on approved branch; preserve concurrent changes | V6/V7, owner | Explicit separate authorization |
 | D016 | Future plan/prompt reads current contract and registry before work; old plans are historical | Owner 2026-11-30 | Explicit owner exception, recorded; do not falsify ACK |
+| D017 | Keep real photo evidence, identifiers and private metadata outside Git. Review staged content, paths and commit metadata per [08](08-PRIVACY-GIT.md) | Owner privacy and documentation request, 2026-12-28 | Only non-identifying synthetic data or reviewed summaries. Never publish secrets |
+| D018 | Keep brief, SPEC, status and active checkpoint aligned with changed behavior. Verify branch and remote scope before publishing | Owner documentation sync, 2026-12-28 | Record why a document is unaffected. No standing main or rewrite permission |
 
 Feature-level defaults are recorded in the relevant approved plan/checkpoint, not invented or silently promoted to permanent policy. Retain a feature decision's ID, applicability (mode/version), source, value and rollback/compatibility rule when carrying it forward. If unsure what changed, inspect actual source and Git; do not use an old spec as permission to reset current behavior.

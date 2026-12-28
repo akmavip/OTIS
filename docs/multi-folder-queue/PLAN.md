@@ -1,3 +1,11 @@
+# Lọc nhiều thư mục và Xác thực ảnh · Đã tích hợp
+
+> Cập nhật ngày 28/12/2026 sau khi đổi lịch sử Git. QC P9 G5 đã được chấp nhận tại mốc 1894299. Sau đó có 80afc4b, 455c66e, d4bc6e9 và 55a8469. Hai thay đổi giao diện cuối bỏ tiêu đề ở thanh gọn và sửa bảng tiến trình. Chưa nghiệm thu GUI của giao diện này. Không tự chạy lại. Xem [trạng thái mới](../../CURRENT_STATE.md).
+>
+> Phần dưới giữ nguyên ghi chép theo thời điểm. Các nhãn WAIT, NO_BUILD, mã commit cũ và quyền theo từng giai đoạn không điều khiển lần làm việc mới.
+
+---
+
 # Lọc nhiều thư mục và Xác thực ảnh · 28/12/2026 · 0C · WAIT_MUSE_QC
 
 [Hợp đồng v1.1](../engineering-contract/00-START-HERE.md) · 01/02/03/06/07 · PLAN_CONTRACT_ACK=v1.1 · D001–D016 · **NO_BUILD**

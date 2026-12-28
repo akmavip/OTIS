@@ -1,4 +1,4 @@
-# 07 — Review gates and regression matrix (v1.1)
+# 07 — Review gates and regression matrix (v1.2)
 
 V5 safety discipline + V6 symbol impact map/checkpoint + V7 lean checks. This is a mandatory review checklist, NOT a test manifest. Plan-specific QA manifest controls actual executions. Use READ_ONLY / EDIT / CONDITIONAL / NOT_APPLICABLE with a reason. Do not run a separate test for every row.
 
@@ -6,12 +6,13 @@ V5 safety discipline + V6 symbol impact map/checkpoint + V7 lean checks. This is
 
 | Gate | Evidence / decision | Stop condition |
 | --- | --- | --- |
-| G0 contract / Git | Current AGENTS and contract 00–04, 06–07 read; PLAN_CONTRACT_ACK=v1.1; branch, HEAD, status, upstream and owner scope; D IDs | Missing contract, scope conflict, concurrent overlap, wrong branch: PREFLIGHT_BLOCKED |
+| G0 contract / Git | Current AGENTS and contract 00–04, 06–08 read; PLAN_CONTRACT_ACK=v1.2; branch, HEAD, status, upstream and owner scope; D IDs | Missing contract, scope conflict, concurrent overlap, wrong branch: PREFLIGHT_BLOCKED |
 | G1 impact | Current exact file/symbol/caller, allowed behavior, protected invariants, conditional dependencies, data/cache version, owner decisions | Unapproved semantic or architecture change: stop affected work |
 | G2 implementation | Small scoped change; old path preserved where required; no hidden new dependency/model; one checkpoint | Unexpected impact: document and narrow, no opportunistic fixes |
 | G3 lean review | Static diff/AST; exact necessary non-Qt checks; valid exit, bounded receipt, one final scoped review | Invalid evidence: FAIL / BLOCKED / NOT_VERIFIED; no forced green |
 | G4 build | NO_BUILD or DEV_CANDIDATE or explicit HANDOFF_PORTABLE; exact source commit, pinned toolchain, new folder, hashes, actual frozen lookup/layout | BUILD_BLOCKED_CONTRACT if violation; no root EXE copy or model sidecar in DEV |
 | G5 owner run | Manual GUI, exact run ID / settings / source / timing and outcome; AI read-only analysis | GUI_PENDING_OWNER, EFFECTIVENESS_NOT_TESTED, PERFORMANCE_NOT_TESTED until observed |
+| D017/D018 before commit | [Privacy check](08-PRIVACY-GIT.md), manual staged review, safe attribution, relevant docs and links aligned | Sensitive or unreviewed material, conflicting state or upstream drift |
 | G6 delivery | Exact commit/push authorization; portable package only if explicit; preserve reports and old binaries | No automatic release, archive or claims of product PASS |
 
 ## Regression matrix (inspect only relevant paths)

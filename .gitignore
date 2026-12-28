@@ -18,3 +18,40 @@ data/
 
 # Local optional Phase 2 weight: copy verified official asset, never private research data.
 /models/face_recognition_sface_2021dec.onnx
+
+# Private evidence and developer-only exports. Keep published assets explicit.
+/private-qa-input/
+/evidence/
+/reports/
+/snapshots/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-*
+*.db-*
+*.jsonl
+*.arw
+*.ARW
+*.CR2
+*.cr2
+*.CR3
+*.cr3
+*.nef
+*.NEF
+*.dng
+*.DNG
+*.raf
+*.RAF
+*.rw2
+*.RW2
+*.orf
+*.ORF
+*.xmp
+*.XMP
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+.env
+.env.*
+!.env.example

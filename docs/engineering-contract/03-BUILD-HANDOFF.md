@@ -34,7 +34,7 @@ OTIS_CULLING/
 - The packager must *support this mode without copying sidecar files*. If it does not, record BUILD_BLOCKED_CONTRACT and scope a separate small packaging patch; never run a known-incompatible build and call it compliant.
 - Keep build timeouts bounded and verify actual process exit, PE/hash, PyInstaller payload dependencies, source build commit, model path check and build report. No native GUI smoke by AI.
 
-**Historical V9 violation, resolved in source by 6b5f7b6 (2026-11-30):** f976c8c had copied shared models into each candidate and preferred that manifest. 6b5f7b6 removed copying, restored checkout-first dist resolution and introduced archive-level shared-model and hash verification. Four verified V9 sidecars were consolidated (808,853,808 duplicate bytes); historical manifests/reports preserved. See the shared-model plan/PROGRESS and 05 audit. Six focused non-Qt tests passed in that earlier patch; no new EXE has been built from the fixed packager yet. Do not repeat cleanup automatically. The failed V6 candidate junction and older V5/release resolvers are historical exceptions, not templates for new builds.
+**Historical V9 violation, resolved in source by fcc9c3a (2026-11-30):** 6d65c22 had copied shared models into each candidate and preferred that manifest. fcc9c3a removed copying, restored checkout-first dist resolution and introduced archive-level shared-model and hash verification. Four verified V9 sidecars were consolidated (808,853,808 duplicate bytes); historical manifests/reports preserved. See the shared-model plan/PROGRESS and 05 audit. That patch recorded six focused checks. See [current build status](../../CURRENT_STATE.md) for later changes. Do not repeat cleanup automatically. The failed V6 candidate junction and older V5/release resolvers are historical exceptions, not templates for new builds.
 
 **Supported entrypoint:** run `build.cmd` with an already configured pinned environment; it creates a new `dist/dev-candidate-<commit12>-<unique-suffix>` and delegates to `tools/package_windows.py`. `build.cmd --check` checks interpreter, PyInstaller availability and proposed path without building. It neither installs packages nor deletes/overwrites candidates or root EXE. Existing pinned portable CPython with existing site-packages is a fallback on the current checkout. Missing/incompatible dependencies: BLOCKED_ENV; setup only when explicitly authorized. Actual packager still requires committed tracked inputs and validates pinned versions/hashes. Do not bypass these checks. AI build commands, when requested, use the existing bounded supervisor or equivalent owned deadline; the wrapper is not a watchdog.
 
@@ -58,7 +58,7 @@ mcp-workspace/
 ~~~
 
 - This is the **only permitted time** to copy runtime model assets adjacent to an EXE. Include only the required verified runtime assets and license/provenance; no hidden model download or unverified weights.
-- No whole source copy/ZIP, giant QA-run directory, logs containing private photos/embeddings, installer, second handoff or archive unless owner specifically requests it. Link to evidence paths/checkpoint as appropriate instead.
+- No whole source copy/ZIP, giant QA-run directory, logs containing private photos/embeddings, installer, second handoff or archive unless owner specifically requests it. Link only to sanitized checkpoints. Keep evidence paths private.
 - Verify from a fresh new folder that relative model resolution targets its own `candidate/models` and does not depend on the source checkout. A *static layout/hash/path* check is required; only owner runs GUI to confirm runtime.
 - Immutable provenance: executable hash, source commit, package commit if different, model hashes, build date and dependency lock. An old candidate copied into a new directory without matching manifest is not a new build.
 - Handoff report cannot say PRODUCT_PASS before owner GUI/real-run acceptance; use UI_PENDING_OWNER and EFFECTIVENESS_NOT_TESTED when appropriate.
@@ -66,9 +66,9 @@ mcp-workspace/
 
 ## Current implementation and remaining portable work
 
-- DEV is implemented in `tools/package_windows.py` as of 6b5f7b6; no separate model-copy entrypoint. Both wrapper and direct packager use this contract.
+- DEV is implemented in `tools/package_windows.py` as of fcc9c3a; no separate model-copy entrypoint. Both wrapper and direct packager use this contract.
 - PORTABLE is a separate conditional delivery workflow; do not add or run a portable exporter now. When requested, copy only the approved model set, manifest and docs outside the checkout, verify actual relocated resolver/hash, and preserve source/build provenance.
 - Legacy `tools/verify_v3_windows_release.py` performs full QA/album/GUI and requires explicit `--legacy-full-qa` opt-in plus owner approval. Never use it as a normal build or QA shortcut; other native/smoke/benchmark tools are historical or explicit-only.
 - If either mode violates its layout, stop with BUILD_BLOCKED_CONTRACT; no silent fallback, root replacement or unapproved cleanup. A future change to portable packaging needs a tiny scoped non-Qt layout/hash check, not a full suite.
 
-The model-copy blocker is resolved at source level; actual build/runtime remains unverified until the next requested candidate/owner run. This contract does not claim an automatic CI policy gate for every AI action.
+Revalidate each requested build separately. The workflow 3 queue currently requires a frozen DEV executable under checkout dist, a matching report and shared models. Verify portable compatibility separately before promising the queue on a handoff. Never edit old build receipts to match rewritten Git history. This contract does not claim an automatic CI policy gate for every AI action.

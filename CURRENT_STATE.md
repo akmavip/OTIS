@@ -1,0 +1,30 @@
+# Trạng thái tích hợp · 28/12/2026
+
+[Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
+
+## Mốc để đối chiếu
+
+- Mã ứng dụng được rà tại **`55a8469`**. Đây là mốc source sau khi làm sạch lịch sử. Commit tài liệu và công cụ kiểm tra Git ở sau mốc này. Dùng `git rev-parse HEAD` để lấy phiên bản đang mở.
+- Nhánh tích hợp mặc định là `main`. Lần đồng bộ này áp dụng cùng lịch sử cho `main`, `v9/update` và `overnight/2026-12-27-quality-perf`. Ba nhánh có thể phát triển độc lập về sau. Không tự chuyển nhánh hoặc đồng bộ các nhánh khác.
+- Kiểm tra checkout chính với `git rev-parse --show-toplevel`, `git status -sb` và `git log -1 --oneline`. Muốn biết trạng thái máy chủ, dùng `git ls-remote --heads origin main v9/update overnight/2026-12-27-quality-perf`. Không suy ra trạng thái remote từ tên thư mục.
+- Việc viết lại lịch sử thay đổi mã commit và chữ ký. Các mã, đường dẫn, nhãn chờ và số liệu trong hồ sơ cũ chỉ có giá trị lịch sử. Không khôi phục định danh đã ẩn. Không sửa biên nhận cũ để khớp mã mới.
+
+## Đã có trong source
+
+| Mốc Git | Nội dung | Giới hạn bằng chứng |
+|---|---|---|
+| `fcc9c3a` | Dùng chung model trong DEV, kiểm tra layout | Phải kiểm lại khi build |
+| `5ee44e8`, `c1d43e6` | Các mốc P7 và P9 sau đổi lịch sử | Thư mục kiểm thử cũ không còn là đầu vào sẵn có |
+| `1894299`, `80afc4b` | Tích hợp hàng đợi, ghi nhận QC P9 G5 và kiểm tra sau tích hợp | Hồ sơ lịch sử, không phải lần chạy mới |
+| `455c66e`, `d4bc6e9`, `55a8469` | Thu gọn hàng đợi, bỏ tiêu đề ở thanh gọn, thiết kế lại bảng tiến trình | GUI mới chờ chủ dự án nghiệm thu |
+
+## Cần lưu ý trước khi tiếp tục
+
+**Không có lệnh chạy lại P7/P9.** Hồ sơ [multi-folder-queue](docs/multi-folder-queue/PROGRESS.md) đã kết thúc phần tích hợp. Đợt [chuẩn hóa tài liệu](docs/superpowers/plans/2026-12-28-otis-docs-sync/PROGRESS.md) dùng NO_BUILD. Chưa có kế hoạch tính năng tiếp theo được kích hoạt qua trang này.
+
+- **Gói chạy** · EXE gốc có lịch sử riêng tại `d7f0916`. Candidate DEV cũ được tạo trước khi đổi lịch sử. Không khẳng định gói đó được build từ SHA hiện hành. Không đổi tên, sửa report hoặc thay EXE. Khi có yêu cầu build, tạo candidate mới từ commit sạch.
+- **GUI_PENDING_OWNER** · Kiểm tra luồng đơn, chọn nhiều thư mục, thu gọn/mở bảng tiến trình, thông báo, mở đúng lịch sử và vị trí Xác thực ảnh. [Danh sách nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md).
+- **EFFECTIVENESS_NOT_TESTED · PERFORMANCE_NOT_TESTED** trong đợt tài liệu. Không có lần chạy ảnh thật hoặc benchmark mới.
+- **Riêng tư** · Bảng từng ảnh và mã nhận diện đã được loại khỏi lịch sử được xử lý. Không bảo đảm bản sao cũ, cache máy chủ hoặc nội dung binary ngoài phạm vi quét. Một số công cụ QA cũ cần đầu vào riêng. Không đưa dữ liệu đó trở lại Git.
+
+Khi thay đổi hành vi, cập nhật trang này cùng SPEC liên quan và checkpoint. Không chép nguyên log hoặc lưu đường dẫn máy cá nhân.

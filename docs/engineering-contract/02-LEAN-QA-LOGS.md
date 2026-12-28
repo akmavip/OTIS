@@ -13,6 +13,10 @@ Goal: **reduce costly synthetic QA** without confusing code correctness with evi
 
 A plan chooses exact non-Qt selectors and timeout only for changed logic. No full suite/Qt tests/screenshot/native GUI E2E, no repeating V5/V6 campaigns by default. Test failures: narrow the actual changed path, not broaden the suite to get a green dashboard. No per-assertion TDD ceremony for purely visual/UI layout work.
 
+## Private evidence and public summaries
+
+Exact identifiers, input fingerprints, timing traces, source paths and screenshots mentioned below stay in a private record outside the repository. Never place a raw receipt in Git, a commit message or a shared summary. Use locally assigned neutral case labels and record only approved non-identifying outcomes. The readable report may contain file names. Even an automatically redacted report requires review. See [08](08-PRIVACY-GIT.md).
+
 ## Owner-run workflow — evidence first
 
 For a bug, apply 07-REVIEW-GATES: capture actual failure, trace source, document one scoped hypothesis and hard negative, patch and verify within the shared retry budget. Missing logs are not a reason to invent a result or run the owner album yourself.
@@ -41,7 +45,7 @@ If required fields are absent, first inspect existing sources read-only; then pr
 
 ## Evidence validity and report format
 
-Record EXACT run linkage; logs/source and saved catalog must agree. For one discrepancy, include: Expected; observed value; run ID / asset reference; effective settings; reason/evidence; confidence (CONFIRMED / NOT_VERIFIED); minimal patch or next observation. If a run has no saved ID, state LIVE_UNLINKED and which phase can be independently proven.
+Record EXACT run linkage privately outside Git; logs/source and saved catalog must agree. For one discrepancy, include: Expected; observed value; run ID / asset reference; effective settings; reason/evidence; confidence (CONFIRMED / NOT_VERIFIED); minimal patch or next observation. If a run has no saved ID, state LIVE_UNLINKED and which phase can be independently proven.
 
 End reports with separate statuses:
 - CODE_COMPLETE / CODE_BLOCKED

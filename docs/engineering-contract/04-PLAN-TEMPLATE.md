@@ -14,18 +14,19 @@ This is a **plan authoring checklist**, not an instruction to repeat old V6 test
 
 ### Header (must be present before Task 1)
 
-**Contract:** `docs/engineering-contract/00-START-HERE.md` v1.1 + 01,02,03,06,07; agent must read before work. Cite applicable D IDs from 06.
+**Contract:** `docs/engineering-contract/00-START-HERE.md` v1.2 + 01,02,03,06,07,08; agent must read before work. Cite applicable D IDs from 06.
+**Privacy and documentation:** D017 and D018. Identify sensitive inputs, approved aggregate output, affected SPEC and state updates. Do not include real identifiers in this template.
 **Owner scope:** exact approved request and explicit out-of-scope.
 **Baseline:** verified branch, HEAD, upstream and current status (historical hashes are references, never forced reset).
 **Build mode:** one of `NO_BUILD` / `DEV_CANDIDATE` / `HANDOFF_PORTABLE` (portable only by owner's explicit request).
 **GUI/real-run:** owner does GUI and runs the app for functional/performance observation. AI analyzes actual logs after run.
 **QA:** named targeted non-Qt nodes only for changed logic; no Qt/native GUI/full suite/album/benchmark by default.
-**Known blockers:** check actual current environment, tools and prior receipts. DEV packager fixed at 6b5f7b6; actual new build remains unverified. Block if layout regresses.
+**Known blockers:** check actual current environment, tools and prior receipts. DEV packager fixed at fcc9c3a; actual new build remains unverified. Block if layout regresses.
 
 ### Gates / tasks
 
 **G0 Preflight**
-- [ ] Read `AGENTS.md` and contract 00/01/02/03/06/07; read plan, impact map, QA manifest and checkpoint. Record `PLAN_CONTRACT_ACK=v1.1`, applicable D IDs, file list and build mode.
+- [ ] Read `AGENTS.md` and contract 00/01/02/03/06/07/08; read plan, impact map, QA manifest and checkpoint. Record `PLAN_CONTRACT_ACK=v1.2`, applicable D IDs, file list and build mode.
 - [ ] Verify Git status/branch/HEAD, owner changes, model layout/resolution, data/cache and diagnostics paths. Resolve conflicting old rules by explicit stricter scope and record differences.
 
 **G1 Impact/contract**
@@ -36,6 +37,8 @@ This is a **plan authoring checklist**, not an instruction to repeat old V6 test
 
 **G3 Lean code verification**
 - [ ] AST + diff, one minimal bounded non-Qt check per changed contract group; reuse existing receipts where valid. No GUI/Qt tests or benchmark; no repeated full test campaigns. UI remains owner pending.
+
+- [ ] Before an authorized commit, run the staged privacy check in 08 and review the diff, message and Git identity. Verify affected links and status.
 
 **G4 Build (conditional)**
 - [ ] If NO_BUILD, skip. If DEV_CANDIDATE, verify **no copied model sidecar** and resolved `repo/models`. If incompatible packager, `BUILD_BLOCKED_CONTRACT`. If HANDOFF_PORTABLE, follow explicit request and formal layout.
@@ -57,8 +60,8 @@ This is a **plan authoring checklist**, not an instruction to repeat old V6 test
 | Owner performance logs | Owner runs actual workload | OWNER | PERFORMANCE_NOT_TESTED | Stage throughput/late slowdown |
 | Dev build gate | Only when requested | bounded | NOT_REQUESTED | Model reuse and EXE integrity |
 
-For every run, record command/selector, exit, receipt path, source/build hash, data identity and whether evidence was actually created. A mock/fabricated record proves deterministic logic only, not model accuracy or output on a real album.
+Keep the full command, receipt path, source/build hash and data identity privately outside Git. Commit only sanitized selectors, exit status, source revision and non-identifying conclusions. A mock/fabricated record proves deterministic logic only, not model accuracy or output on a real album.
 
 ## Hand-off to another AI session / minimal execution prompt
 
-"Open the existing OTIS_CULLING repo. First read AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md and 07-REVIEW-GATES.md; acknowledge contract v1.1 and applicable D IDs in the checkpoint. Then follow the CURRENT approved plan master + QA manifest and resume its next unfinished gate. Do not revive legacy plans' automatic handoff, heavy Qt tests or model-sidecar copies. Only owner runs GUI/real album; inspect their run logs later. Do not perform HANDOFF_PORTABLE unless explicitly requested."
+"Open the existing OTIS_CULLING repo. First read AGENTS.md and docs/engineering-contract/00-START-HERE.md, 01-SOURCE-SAFETY.md, 02-LEAN-QA-LOGS.md, 03-BUILD-HANDOFF.md, 06-DECISION-REGISTRY.md, 07-REVIEW-GATES.md and 08-PRIVACY-GIT.md; acknowledge contract v1.2 and applicable D IDs in the checkpoint. Then read PROJECT_BRIEF.md, CURRENT_STATE.md and the relevant SPEC. Follow the CURRENT approved plan master + QA manifest and resume its next unfinished gate. Do not revive legacy plans' automatic handoff, heavy Qt tests or model-sidecar copies. Only owner runs GUI/real album; inspect their run logs later. Do not perform HANDOFF_PORTABLE unless explicitly requested."

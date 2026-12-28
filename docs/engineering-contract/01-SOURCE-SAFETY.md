@@ -42,3 +42,7 @@ Cite applicable decisions in 06-DECISION-REGISTRY and review the matrix in 07-RE
 ## Explicit regression boundary
 
 Before closing a change, inspect (at least at source-call level) potentially affected: analysis worker and model lifecycle; scene/set/context grouping; representative and final decision; Gu serialization; saved history and cache; manual/reclassify; source protection; gallery counts and detail reason; copy/transfer; packaging. Only add active tests when a changed path makes them necessary.
+
+## Git and documentation boundary
+
+Apply [D017–D018](08-PRIVACY-GIT.md) to plans, code, fixtures, logs and history. Confirm checkout identity, target branch and remote before publishing. A clean status alone says nothing about upstream parity. The last approved sync sets no precedent for a future main update.
