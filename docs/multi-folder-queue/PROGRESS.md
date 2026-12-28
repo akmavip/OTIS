@@ -656,3 +656,21 @@ Quota preflight ngay truoc leg dat 68% short / 95% weekly, workspace van dung du
 - Chan doan tam thoi: OFF checkpoint co 396 row `v10_preview_v1`, trong khi ON checkpoint co 1011 row. Day la thieu du lieu QA trong cache isolated, chua chung minh defect san pham. Se kiem tra schema/key va bo sung tu cache cung candidate truoc khi retry bounded quality.
 
 Trang thai Gu-cache hien tai: PARTIAL / NOT_PASS. Khong ha nguong va khong chay lai Q-ON.
+
+
+### P9 - Gu-cache PASS after bounded harness correction - 2026-12-28 13:31 +07
+
+Quota metadata truoc retry cuoi dat `5h=57%` va `7d=93%`, provider `codex_[private-id]`, workspace khong bao loi. Khong co quota error trong leg.
+
+Initial Gu attempt da duoc checkpoint o tren. Hai lan retry trung gian chi gap loi harness va da dung lai ngay khi loi xuat hien: guard thu nhat goi nham `gu.py` khi tao ten output moi, guard thu hai dung `target.values()` lam key dict khong hop le, va quality subset dau tien bi full-album scope chan truoc khi chay. Khong co gate product fail va khong co source/product edit.
+
+Sau khi sua helper QA isolated, retry cuoi PASS:
+
+- Guard: `guMatrix` equivalent, output `%USERPROFILE%/OTIS-P9-c876d3f/build/g5/guQuality/`, profile `offdata`, cap `2400 s`.
+- Prime full-album reuse baseline: `576/576`, path `full`, diff `0`, counts giu nguyen `172 keep / 336 reject / 68 review`, 62.515 s.
+- Quantity/ratio/cluster parity da PASS truoc do trong cung Gu evidence: count reuse hit `4.750 s`, independent full diff `0`; percent reuse hit `4.797 s`, independent full diff `0`; cap reuse hit `8.093 s`, independent full diff `0`. Cac case nay khong rerun o retry quality.
+- Quality spot-check: 1 asset `[private-id]` co V10 preview trong OFF cache. Reuse `full` 1.562 s, independent `full` 1.438 s, decision diff `0`, counts `1 reject` ca hai phia. Preview/thumbnail da co trong cache, source SHA 0 theo OFF design.
+- Quality spot-check khong dung full-album scan voi 1 mau. Helper van giu `require_current_evidence=True` va current evidence validation, chi dung subset scope de khong doi 576 rows cho mau bounded.
+- Evidence hash `guQuality/evidence.jsonl=[private-digest]`.
+
+Gu-cache gate: PASS bounded theo yeu cau quantity / ratio / cluster + 1 quality spot-check. Khong sua product code, khong ha threshold, khong rerun Q-ON.
