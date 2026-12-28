@@ -9,7 +9,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from ..workflows.folder_queue import Snapshot, digest, encode
+from ..workflows.folder_queue import Snapshot, digest, encode, scan_digest
 from ..workflows.folder_scope import Folder, foreground_folders, require_free
 from .maintenance import expired_run
 from .notification_snapshot import insert_notification, result_snapshot
@@ -46,6 +46,21 @@ _SCHEMA = (
             WHERE run_id=OLD.run_id;
         END""",
 )
+
+
+def _valid_digest(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def recovery_stage(row):
+    """Only durable evidence can authorize a rescan of an attempted job."""
+    if row["finished"]:
+        return "TERMINAL"
+    if not row["attempt"]:
+        return "WAITING"
+    if not _valid_digest(row["scan_v1"]):
+        return "SCAN"
+    return "VERIFIED" if _valid_digest(row["manifest"]) else "VERIFY"
 
 
 def _now():
@@ -153,6 +168,8 @@ class FolderQueue:
         with self._write():
             for sql in _SCHEMA:
                 self.db.execute(sql)
+            if not any(col[1] == "scan_v1" for col in self.db.execute("PRAGMA table_info(folder_jobs_v1)")):
+                self.db.execute("ALTER TABLE folder_jobs_v1 ADD COLUMN scan_v1 TEXT")
             self.db.execute("""UPDATE folder_batches_v1 SET paused=1
                 WHERE batch_id IN (SELECT batch_id FROM folder_jobs_v1 WHERE finished IS NULL)""")
             self.db.execute("""UPDATE folder_jobs_v1 SET state='INTERRUPTED',reason='RESTART'
@@ -190,11 +207,13 @@ class FolderQueue:
 
     def next_ticket(self):
         """Return a candidate only. claim() repeats the FIFO check under the writer."""
-        row = self.db.execute("""SELECT j.job_id,j.attempt FROM folder_jobs_v1 j
+        row = self.db.execute("""SELECT j.job_id,j.attempt,j.finished,j.scan_v1,j.manifest FROM folder_jobs_v1 j
             JOIN folder_batches_v1 b USING(batch_id)
             WHERE j.finished IS NULL AND b.started=1 AND b.paused=0
             ORDER BY b.rowid,j.position LIMIT 1""").fetchone()
-        return Ticket(*row, self.owner.epoch) if row else None
+        if row and recovery_stage(row) in ("WAITING", "VERIFIED"):
+            return Ticket(row["job_id"], row["attempt"], self.owner.epoch)
+        return None
 
     def _ticket_row(self, ticket):
         row = self.job(ticket.job_id)
@@ -269,6 +288,12 @@ class FolderQueue:
             return tuple((batch, self.tickets(batch)) for batch, in self.db.execute(
                 "SELECT batch_id FROM folder_batches_v1 WHERE paused AND summary IS NULL ORDER BY rowid"))
 
+    def _require_resumable(self, batch):
+        for row in self.db.execute("""SELECT attempt,finished,scan_v1,manifest FROM folder_jobs_v1
+                WHERE batch_id=? AND finished IS NULL""", (batch,)):
+            if recovery_stage(row) not in ("WAITING", "VERIFIED"):
+                raise ValueError("QUEUE_INCOMPLETE_MANIFEST")
+
     def decide_restart(self, prompt, *, resume):
         batch, tickets = prompt
         with self._write():
@@ -276,6 +301,8 @@ class FolderQueue:
                     """UPDATE folder_batches_v1 SET paused=0
                     WHERE batch_id=? AND paused AND summary IS NULL""", (batch,)).rowcount):
                 raise ValueError("QUEUE_STALE_PROMPT")
+            if resume:
+                self._require_resumable(batch)
             for ticket in tickets:
                 row = self.job(ticket.job_id)
                 if row["finished"]:
@@ -290,6 +317,7 @@ class FolderQueue:
     def start(self, batch_id, *, resume=False):
         with self._write():
             if resume:
+                self._require_resumable(batch_id)
                 self.db.execute("""UPDATE folder_jobs_v1 SET state='YIELDED'
                     WHERE batch_id=? AND state='INTERRUPTED'""", (batch_id,))
             if not self.db.execute("""UPDATE folder_batches_v1 SET started=1,paused=0
@@ -328,18 +356,46 @@ class FolderQueue:
             self.db.execute("UPDATE folder_jobs_v1 SET phase=?,processed=?,total=? WHERE job_id=?",
                             (_code(phase), processed, total, ticket.job_id))
 
-    def checkpoint(self, ticket, records, *, scan_codes=()):
+    def record_scan(self, ticket, assets, check):
+        mark = scan_digest(assets)
+        with self._write():
+            row = self._current(ticket, "RUNNING")
+            check()
+            if row["scan_v1"] is not None and row["scan_v1"] != mark:
+                raise ValueError("QUEUE_SOURCE_CHANGED")
+            if not assets:
+                raise ValueError("QUEUE_EMPTY_SOURCE")
+            if row["scan_v1"] is None:
+                self.db.execute("UPDATE folder_jobs_v1 SET scan_v1=? WHERE job_id=?", (mark, ticket.job_id))
+
+    @staticmethod
+    def _check_scan(row, records):
+        if row["scan_v1"] != scan_digest(r.asset for r in records):
+            raise ValueError("QUEUE_SOURCE_CHANGED")
+
+    def checkpoint(self, ticket, records, *, scan_codes=(), check=None):
         """First complete manifest wins, including across retries and restarts."""
         codes = sorted({_code(code) for code in scan_codes})
         if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO"}.intersection(codes):
             raise ValueError("QUEUE_INCOMPLETE_SCAN")
-        mark = self.inputs(ticket).manifest(records)
+        before = self._current(ticket, "RUNNING")
+        self._check_scan(before, records)
+        mark = self._inputs(before).manifest(records)
         with self._write():
             row = self._current(ticket, "RUNNING")
-            if row["manifest"] not in (None, mark):
+            if check is not None:
+                check()
+            if row["scan_v1"] != before["scan_v1"] or row["manifest"] not in (None, mark):
                 raise ValueError("QUEUE_SOURCE_CHANGED")
-            self.db.execute("UPDATE folder_jobs_v1 SET manifest=?,total=?,detail=? WHERE job_id=?",
+            self.db.execute("""UPDATE folder_jobs_v1 SET manifest=coalesce(manifest,?),total=?,detail=?
+                            WHERE job_id=?""",
                             (mark, len(records), encode({"scan_codes": codes}), ticket.job_id))
+
+    def check_manifest(self, ticket, records):
+        row = self._current(ticket, "RUNNING")
+        self._check_scan(row, records)
+        if self._inputs(row).manifest(records) != row["manifest"]:
+            raise ValueError("QUEUE_SOURCE_CHANGED")
 
     def stop(self, ticket, reason, *, interrupted=False):
         """Call only after teardown. Neither yield nor close is a cancellation."""
@@ -441,10 +497,12 @@ class FolderQueue:
         version = self.db.execute("PRAGMA data_version").fetchone()[0]
         if self._ledger(job, ids) != ledger:
             raise ValueError("QUEUE_LEDGER_CHANGED")
+        self._check_scan(row, records)
         job.verify(records, row["manifest"], cancel)
         with self._write():
             latest = self._current(ticket, "RUNNING")
-            if (latest["manifest"] != row["manifest"] or latest["checksum"] != row["checksum"]
+            if (latest["manifest"] != row["manifest"] or latest["scan_v1"] != row["scan_v1"]
+                    or latest["checksum"] != row["checksum"]
                     or latest["snapshot"] != row["snapshot"] or cancel.is_cancelled()):
                 raise ValueError("QUEUE_STALE_ATTEMPT")
             job.folder.check()
@@ -471,7 +529,7 @@ class FolderQueue:
                                  mode=spec["settings"]["source_mode"], verify=spec["settings"]["verify_images"]))
         rid = entry.run_id if entry else None
         changed = self.db.execute("""UPDATE folder_jobs_v1 SET state=?,reason=?,finished=?,run_id=?,
-            snapshot=NULL,checksum=NULL,manifest=NULL,detail=?,hidden=?,
+            snapshot=NULL,checksum=NULL,manifest=NULL,scan_v1=NULL,detail=?,hidden=?,
             processed=coalesce(?,processed),total=coalesce(?,total)
             WHERE job_id=? AND attempt=? AND state=? AND finished IS NULL""",
             (state, reason, stamp, rid, detail, state == "WITHDRAWN",
@@ -498,7 +556,7 @@ class FolderQueue:
 
     def cards(self):
         rows = self.db.execute("""SELECT j.job_id,j.attempt,j.state,j.phase,j.processed,j.total,j.run_id,
-                j.reason,j.detail,b.paused,
+                j.reason,j.detail,b.paused,j.finished,j.scan_v1,j.manifest,
                 coalesce(json_extract(j.snapshot,'$.root.path'),r.source_root,r.raw_root) AS path,
                 json_extract(j.snapshot,'$.settings.decision_policy.name') AS gu,
                 json_extract(j.snapshot,'$.settings.source_mode') AS mode,
@@ -513,7 +571,7 @@ class FolderQueue:
                        row["run_id"], row["reason"], bool(row["paused"]),
                        detail.get("folder") or Path(row["path"] or "").name, row["path"],
                        detail.get("gu", row["gu"]), detail.get("mode", row["mode"]),
-                       detail.get("verify", row["verify"]), tuple(detail.get("scan_codes", ())))
+                       detail.get("verify", row["verify"]), tuple(detail.get("scan_codes", ())), recovery_stage(row))
 
     def deliver_next(self):
         """A notice transaction never changes the outcome or poisons the analysis writer."""
@@ -557,6 +615,7 @@ class Card:
     mode: str | None
     verify: bool | None
     scan_codes: tuple
+    recovery: str
 
     @property
     def intent(self):

@@ -14,7 +14,7 @@ from ..workflows.folder_queue import Snapshot
 from ..workflows.folder_run import prepare_settings
 from ..workflows.folder_scope import guard_window
 from .background_tasks import queue_problem
-from .folder_queue_controller import start_worker
+from .folder_queue_controller import RECOVERY_LABELS, start_worker
 
 
 _ACTION = {"withdraw": "Rút khỏi hàng đợi", "cancel": "Hủy lọc…", "hide": "Đóng thẻ", None: "Đang hủy"}
@@ -237,8 +237,14 @@ class QueueRow(QFrame):
                 detail += " · quét lại sau khi tiếp tục"
         elif card.state == "FAILED":
             detail += " · " + queue_problem(card.reason)
-        elif card.paused and action != "hide":
-            detail = "Chờ xác nhận tiếp tục"
+        elif card.state in ("YIELDED", "INTERRUPTED") or (card.paused and card.state == "WAITING"):
+            detail = RECOVERY_LABELS[card.recovery]
+            if card.recovery in ("SCAN", "VERIFY"):
+                detail += " · Hủy và thêm lại"
+            elif card.paused:
+                detail += " · Chờ xác nhận tiếp tục"
+            else:
+                detail += " · Nhường thao tác chính"
         if card.total is not None or card.processed:
             detail += f"  ·  {card.processed}/{card.total or '…'} ảnh"
         if card.percent is not None:
@@ -396,7 +402,10 @@ class QueueSession(QObject):
                 self._cards = tuple(q.cards())
                 self._stamp = stamp
                 message = ""
-                if any(c.state == "YIELDED" for c in self._cards):
+                if any(c.state in ("YIELDED", "INTERRUPTED") and c.recovery in ("SCAN", "VERIFY")
+                       for c in self._cards):
+                    message = "Chưa đủ mốc đối chiếu nguồn. Hãy hủy thẻ thiếu mốc và thêm lại thư mục."
+                elif any(c.state == "YIELDED" for c in self._cards):
                     message = ("Đang chờ thao tác chính kết thúc. Sẽ quét lại khi rảnh."
                                if stamp[-1] == 10 else "Đang nhường tài nguyên. Sẽ quét lại khi rảnh.")
                 if w._active_catalog_run_id and any(c.intent[1] != "hide" for c in self._cards):

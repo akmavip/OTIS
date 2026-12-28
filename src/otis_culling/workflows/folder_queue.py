@@ -19,6 +19,12 @@ def digest(value):
     return sha256(encode(value).encode()).hexdigest()
 
 
+def scan_digest(assets):
+    """Ordered families, independent of mutable analysis fields and photo bytes."""
+    return digest([(a.asset_id, str(a.root), a.media_type, str(a.path),
+                    sorted(map(str, a.companions)), a.pair_conflict) for a in assets])
+
+
 @dataclass(frozen=True)
 class Runtime:
     app: str

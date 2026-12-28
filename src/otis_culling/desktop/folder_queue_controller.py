@@ -13,6 +13,8 @@ from ..diagnostics import timing
 from ..diagnostics.delivery_patch import fresh_cache_path
 from ..diagnostics.shoot_trace_v3 import RunTraceV3
 from ..sources.fingerprints import FingerprintCancelled
+from ..sources.verification import CHANGED
+from ..storage.folder_queue import recovery_stage
 from ..storage.review_locks import ReviewLocks
 from ..workflows.adaptive_prefetch import RunStrategy
 from ..workflows.cancel import CancelToken
@@ -85,7 +87,8 @@ class _Attempt:
         self._last_write = 0.
         self._streaming = False
         self._thread = current_thread()
-        self._manifest = None
+        self._total = None
+        self._verified = False
         self._seen = set()
         self._codes = ()
 
@@ -113,21 +116,29 @@ class _Attempt:
         self._codes = tuple(dict.fromkeys(d.partition(":")[0] for d in diagnostics))
         if {"SOURCE_SCAN_IO", "SOURCE_ENTRY_IO", "SCAN_CANCELLED"}.intersection(self._codes):
             raise ValueError("QUEUE_INCOMPLETE_SCAN")
-        self._manifest = tuple(a.asset_id for a in assets)
+        self._check()
+        self.queue.record_scan(self.ticket, assets, self._check)
+        self._total = len(assets)
         self._seen.clear()
-        if not self._manifest:
-            raise ValueError("QUEUE_EMPTY_SOURCE")
-        self._progress("VERIFY", 0, len(assets))
+        self._progress("VERIFY", 0, self._total)
+
+    def _checkpoint(self, rows):
+        self._check()
+        if not self._streaming or current_thread() is not self._thread or self._total is None:
+            raise ValueError("QUEUE_INCOMPLETE_SCAN")
+        self.queue.checkpoint(self.ticket, rows, scan_codes=self._codes, check=self._check)
+        self._check()
+        self._verified = True
 
     def _sample(self, sample):
-        if self._streaming and current_thread() is self._thread and self._manifest is None:
+        if self._streaming and current_thread() is self._thread and self._total is None:
             self._seen.add(sample[0])
             self._progress("ANALYZING", len(self._seen))
 
     def _grouping(self, *_):
         # Group callbacks count scenes. The durable count is always photos.
-        if self._streaming and self._manifest is not None:
-            self._progress("GROUPING", len(self._manifest), len(self._manifest))
+        if self._streaming and self._total is not None:
+            self._progress("GROUPING", self._total, self._total)
 
     def _analyze(self, analyzer, checkpoint):
         roots = source_roots(*self.source_roots, self.settings.source_mode)
@@ -139,14 +150,15 @@ class _Attempt:
             rows = analyze_stream(
                 roots, self.settings, face_analyzer=analyzer, checkpoint_store=checkpoint,
                 strategy=self.strategy, progress_clock=self.progress_clock, should_cancel=self.should_cancel,
-                on_manifest=self._scanned, on_progress=lambda i, n: self._progress("VERIFY", i, n),
+                on_manifest=self._scanned, on_verified=self._checkpoint,
+                on_progress=lambda i, n: self._progress("VERIFY", i, n),
                 on_sample=self._sample, on_phase=self._grouping, on_group_progress=self._grouping)
         finally:
             self._streaming = False
         self._check()
-        if self._manifest != tuple(row.asset.asset_id for row in rows):
+        if not self._verified:
             raise ValueError("QUEUE_INCOMPLETE_SCAN")
-        self.queue.checkpoint(self.ticket, rows, scan_codes=self._codes)
+        self.queue.check_manifest(self.ticket, rows)
         self._check()
         return rows
 
@@ -310,7 +322,7 @@ class FolderQueueController:
                 "QUEUE_ROOT_CHANGED", "QUEUE_UNSAFE_ROOT", "QUEUE_UNVERIFIED_VOLUME"
             }:
                 raise
-            queue.fail(expected, "QUEUE_ROOT_CHANGED")
+            queue.fail(expected, "QUEUE_SOURCE_CHANGED" if expected.attempt else "QUEUE_ROOT_CHANGED")
             return True, None
         if ticket is None:
             return queue.next_ticket() != expected, None
@@ -338,6 +350,8 @@ class FolderQueueController:
             code = str(exc).partition(":")[0]
             if code in {"MODEL_HEALTH_BLOCKED", "QUEUE_RUNTIME_REQUIRED", "QUEUE_INCOMPATIBLE_SNAPSHOT"}:
                 raise QueueBlocked(code) from exc
+            if code == CHANGED or (code == "QUEUE_ROOT_CHANGED" and queue.job(ticket.job_id)["manifest"]):
+                code = "QUEUE_SOURCE_CHANGED"
             if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
                 raise QueueBlocked("QUEUE_DISK_FULL") from exc
             problem = code if code in {
@@ -524,6 +538,14 @@ def enable_queue(window, session, build):
     return True
 
 
+RECOVERY_LABELS = {
+    "WAITING": "Chưa quét",
+    "SCAN": "Thiếu danh sách quét",
+    "VERIFY": "Đã quét, thiếu mốc xác minh",
+    "VERIFIED": "Đã lưu mốc xác minh",
+}
+
+
 def prompt_restart(window, controller):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
@@ -545,8 +567,17 @@ def prompt_restart(window, controller):
         first = Path(pending[0]["root"]["path"]).name
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(f"Còn {len(pending)} thư mục chưa lọc xong, bắt đầu từ {first}.")
-        box.setInformativeText("Tiếp tục sẽ quét lại thư mục dở dang. Các phiên đã lưu được giữ nguyên."
-                               if compatible else "Phiên bản hoặc mô hình đã đổi. Hãy hủy và thêm lại.")
+        stages = [recovery_stage(j) for j in jobs if not j["finished"]]
+        details = [f"{label} ({stages.count(stage)})" for stage, label in RECOVERY_LABELS.items() if stage in stages]
+        if any(stage in ("SCAN", "VERIFY") for stage in stages):
+            compatible = False
+            message = ("Thiếu mốc đối chiếu nguồn. Chọn Để sau để hủy riêng thẻ thiếu mốc rồi thêm lại. "
+                       "Hủy sẽ bỏ tất cả thư mục chưa xong.")
+        elif not compatible:
+            message = "Phiên bản hoặc mô hình đã đổi. Hãy hủy và thêm lại."
+        else:
+            message = "Tiếp tục sẽ quét lại và đối chiếu các thư mục dở dang. Các phiên đã lưu được giữ nguyên."
+        box.setInformativeText(" · ".join(details) + "\n" + message)
         resume = box.addButton("Tiếp tục", QMessageBox.ButtonRole.AcceptRole)
         resume.setEnabled(compatible)
         cancel = box.addButton("Hủy", QMessageBox.ButtonRole.DestructiveRole)

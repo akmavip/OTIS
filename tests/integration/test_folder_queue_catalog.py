@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import sqlite3
 from threading import Barrier
 from types import SimpleNamespace
@@ -55,8 +56,13 @@ def _counts(db):
         "ui_review_history", "local_preference_votes", "studio_reviews"))
 
 
-def _ready(q, ticket, rows):
+def _seal(q, ticket, rows):
+    q.record_scan(ticket, [r.asset for r in rows], lambda: None)
     q.checkpoint(ticket, rows)
+
+
+def _ready(q, ticket, rows):
+    _seal(q, ticket, rows)
     return dict(settings=q.inputs(ticket).settings, ledger=q.ledger(ticket, rows), cancel=CANCEL)
 
 
@@ -184,7 +190,7 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="INCOMPLETE"):
                 q.checkpoint(first, ra, scan_codes=["SOURCE_ENTRY_IO"])
             assert not q.job(first.job_id)["manifest"]
-            q.checkpoint(first, ra)
+            _seal(q, first, ra)
             q.stop(first, "FOREGROUND")
             active = other.claim(first)
             assert active.attempt == 2
@@ -294,6 +300,7 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             (pending,) = q.enqueue("bad", [sc])
             q.start("bad")
             bad = q.claim(pending)
+            q.record_scan(bad, [r.asset for r in rc], lambda: None)
             with pytest.raises(ValueError, match="NO_READABLE"):
                 q.checkpoint(bad, [replace(r, status="UNREADABLE") for r in rc])
             with pytest.raises(ValueError, match="EXPECTED_CODE"):
@@ -305,6 +312,407 @@ def test_atomic_outcome(tmp_path, monkeypatch):
             assert q.deliver_next() is None
     finally:
         catalog.close()
+
+
+class _Cut(Exception):
+    """Simulate losing the process at a stream boundary."""
+
+
+def _stream_fixture(tmp_path, monkeypatch, on=True):
+    from otis_culling.workflows import stream_analysis
+
+    path = tmp_path / "sessions-v3.db"
+    catalog = SessionCatalog(path)
+    db = catalog.connection
+    ReviewHistory(path, connection=db)
+    ensure_schema(db)
+    base = CullingSettings(workflow_version=3, recursive_scan=False, verify_images=on)
+    policy = ProfileStore(db, base, enable_shoot_v4=True).snapshot(FACTORY, "less_review")
+    settings = enable_raw_quality_revision(snapshot_settings(base, policy))
+    root = tmp_path / "fixture"
+    _album(root, settings, "fixture", on)
+    snapshot = Snapshot.freeze(root, settings, RUNTIME, auto=False, max_resources=False)
+    catalog.close()
+
+    def measure(asset, settings, **kwargs):
+        if kwargs.get("on_sample"):
+            kwargs["on_sample"]((asset.asset_id, 0, 1, "reject", "INFERENCE"))
+        members = (asset.path, *asset.companions)
+        return PhotoAnalysis(asset, PhotoDecision(asset.asset_id, auto_keep=False), workflow_version=3,
+                             source_fingerprints=capture_source_fingerprints(members, fast_roots=asset.fast_roots))
+
+    monkeypatch.setattr(stream_analysis, "analyze_asset", measure)
+    monkeypatch.setattr(stream_analysis, "finalize_groups", lambda *args, **kwargs: None)
+    return path, root, snapshot
+
+
+def _stream(q, ticket):
+    from otis_culling.desktop.folder_queue_controller import _Attempt
+
+    return _Attempt(q, ticket, CANCEL, q.inputs(ticket), tuple)._analyze(None, None)
+
+
+def test_grouping_fence(tmp_path, monkeypatch):
+    from otis_culling.workflows import stream_analysis
+
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+
+        def cut(*args, **kwargs):
+            assert q.job(job.job_id)["phase"] == "GROUPING"
+            assert not q.db.in_transaction
+            raise _Cut
+
+        monkeypatch.setattr(stream_analysis, "finalize_groups", cut)
+        with pytest.raises(_Cut):
+            _stream(q, ticket)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        row = q.job(job.job_id)
+        assert row["state"] == "INTERRUPTED" and row["processed"] == row["total"] == 2
+        assert _counts(q.db)[:3] == (0, 0, 0)
+        assert row["manifest"] is not None
+
+
+def _dispatch(owner, q, monkeypatch):
+    from otis_culling.desktop import folder_queue_controller as fifo
+
+    monkeypatch.setattr(fifo, "probe_hardware", lambda worker: None)
+    monkeypatch.setattr(fifo, "measure_folder", lambda worker, analyze, **kw: analyze(None, None))
+    controller = fifo.FolderQueueController(owner, occupied=tuple)
+    assert controller._next(q, fifo.CancelToken()) == (True, None)
+
+
+def _outcome(q, ticket, status):
+    row = q.job(ticket.job_id)
+    assert row["state"] == status
+    saved = int(status == "DONE")
+    assert _counts(q.db)[:3] == (saved, 2 * saved, 2)
+    event = q.deliver_next()
+    assert event["status"] == ("COMMITTED" if saved else status)
+    assert event["run_id"] == row["run_id"]
+    summary = q.deliver_next()
+    assert summary["status"] == "SUMMARY" and json.loads(summary["diagnostic"]) == {status: 1}
+    assert q.deliver_next() is None and q.next_ticket() is None
+
+
+def _change(root, change):
+    if change == "root":
+        root.rename(root.with_name("previous"))
+        root.mkdir()
+    elif change == "empty":
+        for child in root.iterdir():
+            child.unlink()
+    elif change == "add_primary":
+        (root / "c.jpg").write_bytes(png([]))
+    elif change == "add_companion":
+        (root / "a.xmp").write_bytes(b"new")
+    elif change != "same":
+        path = root / ("b.xmp" if change.endswith("companion") else "a.jpg")
+        if change.startswith("remove"):
+            path.unlink()
+        elif change.startswith("resize"):
+            path.write_bytes(path.read_bytes() + b"x")
+        else:
+            old = path.stat()
+            data = path.read_bytes()
+            if change.startswith("replace"):
+                other = root.parent / "replacement"
+                other.write_bytes(data)
+                other.replace(path)
+            else:
+                path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+            new = path.stat()
+            assert (old.st_size, old.st_mtime_ns) == (new.st_size, new.st_mtime_ns)
+            assert (old.st_ino != new.st_ino) == change.startswith("replace")
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("change", [
+    "same", "root", "empty", "add_primary", "remove_primary", "add_companion", "remove_companion",
+    "resize_primary", "resize_companion", "replace_primary", "replace_companion", "bytes_primary", "bytes_companion",
+])
+def test_verified_restart(tmp_path, monkeypatch, on, change):
+    from otis_culling.diagnostics import timing
+
+    path, root, snap = _stream_fixture(tmp_path, monkeypatch, on)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+        mark = timing.mark
+
+        def cut(name, *args, **kw):
+            if name == "FINAL_VERIFY_END":
+                assert not q.db.in_transaction
+                with owner.connect() as reader:
+                    row = reader.job(job.job_id)
+                    assert row["phase"] == "VERIFY" and row["manifest"] and row["scan_v1"]
+                raise _Cut
+            return mark(name, *args, **kw)
+
+        with monkeypatch.context() as patch, pytest.raises(_Cut):
+            patch.setattr(timing, "mark", cut)
+            _stream(q, ticket)
+    _change(root, change)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        assert next(q.cards()).recovery == "VERIFIED"
+        prompt, = q.pending_restart()
+        q.decide_restart(prompt, resume=True)
+        with pytest.raises(ValueError, match="STALE"):
+            q.progress(ticket, "VERIFY", 1)
+        _dispatch(owner, q, monkeypatch)
+        # fast-v1 binds identity and metadata, never bytes.
+        if change == "same" or (not on and change.startswith("bytes")):
+            _outcome(q, ticket, "DONE")
+        else:
+            assert q.job(job.job_id)["reason"] == "QUEUE_SOURCE_CHANGED"
+            _outcome(q, ticket, "FAILED")
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("stage", ["SCAN", "VERIFY"])
+def test_unverified_restart(tmp_path, monkeypatch, on, stage):
+    from otis_culling.desktop import folder_queue_controller as fifo
+
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch, on)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        assert next(q.cards()).recovery == "WAITING"
+        ticket = q.claim(job)
+        progress = fifo._Attempt._progress
+
+        def stop(worker, phase, done=0, total=None):
+            progress(worker, phase, done, total)
+            if (stage == "SCAN" and phase == "ANALYZING") or (stage == phase == "VERIFY" and done == 1):
+                raise _Cut
+
+        monkeypatch.setattr(fifo._Attempt, "_progress", stop)
+        with pytest.raises(_Cut):
+            _stream(q, ticket)
+        q.stop(ticket, "FOREGROUND")
+        assert next(q.cards()).recovery == stage
+        assert not q.next_ticket() and not q.claim(ticket)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        prompt, = q.pending_restart()
+        assert next(q.cards()).recovery == stage
+        assert not q.job(job.job_id)["manifest"]
+        with pytest.raises(ValueError, match="INCOMPLETE_MANIFEST"):
+            q.decide_restart(prompt, resume=True)
+        with pytest.raises(ValueError, match="INCOMPLETE_MANIFEST"):
+            q.start("batch", resume=True)
+        assert not q.next_ticket() and not q.claim(prompt[1][0])
+        q.decide_restart(prompt, resume=False)
+        _outcome(q, ticket, "CANCELLED")
+        assert next(q.cards()).recovery == "TERMINAL"
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_fence_ack(tmp_path, monkeypatch, after):
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+        atomic = storage.atomic_write
+
+        @contextmanager
+        def fault(db):
+            with atomic(db):
+                yield
+                if not q.job(job.job_id)["manifest"]:
+                    return
+                if not after:
+                    raise sqlite3.OperationalError("before_commit")
+            raise sqlite3.OperationalError("lost_ack")
+
+        error = "lost_ack" if after else "before_commit"
+        with monkeypatch.context() as patch, pytest.raises(sqlite3.OperationalError, match=error):
+            patch.setattr(storage, "atomic_write", fault)
+            _stream(q, ticket)
+        assert owner.blocked and _counts(q.db)[:3] == (0, 0, 0)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        prompt, = q.pending_restart()
+        assert bool(q.job(job.job_id)["manifest"]) == after
+        q.decide_restart(prompt, resume=after)
+        if after:
+            _dispatch(owner, q, monkeypatch)
+        _outcome(q, job, "DONE" if after else "CANCELLED")
+
+
+@pytest.mark.parametrize("race", ["yield", "cancel", "stale", "io"])
+def test_fence_race(tmp_path, monkeypatch, race):
+    from otis_culling.desktop import folder_queue_controller as fifo
+
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+        token = fifo.CancelToken()
+        manifest = JobInputs.manifest
+
+        def race_write(inputs, rows):
+            assert not q.db.in_transaction
+            mark = manifest(inputs, rows)
+            if race == "io":
+                raise OSError("fixture")
+            if race == "yield":
+                token.cancel()
+            else:
+                with owner.connect() as other:
+                    if race == "cancel":
+                        other.cancel(ticket)
+                    else:
+                        other.stop(ticket, "FOREGROUND")
+            return mark
+
+        monkeypatch.setattr(JobInputs, "manifest", race_write)
+        expected = {"yield": fifo.FingerprintCancelled, "io": OSError}.get(race, ValueError)
+        with pytest.raises(expected, match="STALE" if expected is ValueError else None):
+            fifo._Attempt(q, ticket, token, q.inputs(ticket), tuple)._analyze(None, None)
+        assert not q.job(job.job_id)["manifest"] and _counts(q.db)[:3] == (0, 0, 0)
+        if race == "yield":
+            q.stop(ticket, "FOREGROUND")
+        if race in ("yield", "stale"):
+            assert not q.next_ticket()
+            q.cancel(ticket)
+        else:
+            q.settle(ticket, "SOURCE_ENTRY_IO")
+        _outcome(q, job, "FAILED" if race == "io" else "CANCELLED")
+
+
+@pytest.mark.parametrize("where", ["before", "after"])
+@pytest.mark.parametrize("change", ["order", "missing", "extra", "id", "role", "path", "members", "conflict"])
+def test_fence_members(tmp_path, monkeypatch, where, change):
+    from otis_culling.desktop import folder_queue_controller as fifo
+    from otis_culling.workflows import stream_analysis
+
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+
+    def mutate(rows, *args, **kwargs):
+        if change == "order":
+            rows.reverse()
+        elif change == "missing":
+            rows.pop()
+        elif change == "extra":
+            rows.append(rows[0])
+        else:
+            asset = rows[0].asset
+            fields = {"id": dict(asset_id="unexpected"), "role": dict(media_type="RAW"),
+                      "path": dict(path=rows[1].asset.path), "members": dict(companions=(asset.path,)),
+                      "conflict": dict(pair_conflict=not asset.pair_conflict)}
+            rows[0].asset = replace(asset, **fields[change])
+
+    stream = fifo.analyze_stream
+
+    def intercept(*args, **kw):
+        verified = kw["on_verified"]
+
+        def inject(rows):
+            altered = list(rows)
+            mutate(altered)
+            verified(tuple(altered))
+
+        return stream(*args, **dict(kw, on_verified=inject))
+
+    if where == "before":
+        monkeypatch.setattr(fifo, "analyze_stream", intercept)
+    else:
+        monkeypatch.setattr(stream_analysis, "finalize_groups", mutate)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+        with pytest.raises(ValueError, match="QUEUE_SOURCE_CHANGED"):
+            _stream(q, ticket)
+        assert bool(q.job(job.job_id)["manifest"]) == (where == "after")
+        assert _counts(q.db)[:3] == (0, 0, 0)
+
+
+def test_legacy_fence(tmp_path, monkeypatch):
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        done, = q.enqueue("done", [snap], start=True)
+        _dispatch(owner, q, monkeypatch)
+        _outcome(q, done, "DONE")
+        old = dict(q.job(done.job_id))
+        del old["scan_v1"]
+        pending, = q.enqueue("partial", [snap], start=True)
+        t = q.claim(pending)
+        q.progress(t, "GROUPING", 2, 2)
+        q.db.execute("ALTER TABLE folder_jobs_v1 DROP COLUMN scan_v1")
+    for _ in range(2):
+        with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+            assert dict(q.job(done.job_id)) == dict(old, scan_v1=None)
+            row = q.job(pending.job_id)
+            assert row["snapshot"] == snap.payload and row["checksum"] == snap.checksum
+            assert row["scan_v1"] is row["manifest"] is None
+            prompt, = q.pending_restart()
+            with pytest.raises(ValueError, match="INCOMPLETE_MANIFEST"):
+                q.decide_restart(prompt, resume=True)
+            assert not q.next_ticket() and _counts(q.db)[:3] == (1, 2, 2)
+
+
+def test_fence_postflight(tmp_path, monkeypatch):
+    from otis_culling.desktop import folder_queue_controller as fifo
+    from otis_culling.models import health, isolated_face
+    from otis_culling.storage import observation_cache
+    from otis_culling.storage.analysis_checkpoints import AnalysisCheckpointStore
+
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    model = dict(name="test", path="fixture", sha256="b"*64, required=False, status="OK")
+    monkeypatch.setattr(fifo, "probe_hardware", lambda worker: None)
+    monkeypatch.setattr(health, "worker_health_provider", lambda *a, **kw: [model])
+    monkeypatch.setattr(health, "check_model_health", lambda *a, **kw: [dict(model, sha256="a"*64)])
+    monkeypatch.setattr(Runtime, "from_health", staticmethod(
+        lambda entries: RUNTIME if entries == [model] else replace(RUNTIME, models="changed")))
+    monkeypatch.setattr(isolated_face, "IsolatedFaceAnalyzer", lambda *a, **kw: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(observation_cache, "production_measurement_signature", lambda *a, **kw: {"test": 1})
+    monkeypatch.setattr(AnalysisCheckpointStore, "publish_observations", lambda *a, **kw: pytest.fail("published"))
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        controller = fifo.FolderQueueController(owner, occupied=tuple)
+        with pytest.raises(fifo.QueueBlocked, match="QUEUE_RUNTIME_CHANGED"):
+            controller._next(q, fifo.CancelToken())
+        assert q.job(job.job_id)["manifest"] and _counts(q.db)[:3] == (0, 0, 0)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_yield_fence(tmp_path, monkeypatch, on):
+    path, root, snap = _stream_fixture(tmp_path, monkeypatch, on)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        first = q.claim(job)
+        _stream(q, first)
+        before = q.job(job.job_id)
+        q.stop(first, "FOREGROUND")
+        second = q.claim(q.next_ticket())
+        assert second.attempt == first.attempt + 1
+        _change(root, "replace_companion")
+        with pytest.raises(ValueError, match="QUEUE_SOURCE_CHANGED"):
+            _stream(q, second)
+        after = q.job(job.job_id)
+        for key in ("scan_v1", "manifest", "snapshot", "checksum"):
+            assert before[key] and before[key] == after[key]
+        q.settle(second, "QUEUE_SOURCE_CHANGED")
+        _outcome(q, second, "FAILED")
+
+
+@pytest.mark.parametrize("column", ["scan_v1", "manifest"])
+def test_damaged_fence(tmp_path, monkeypatch, column):
+    path, _, snap = _stream_fixture(tmp_path, monkeypatch)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        job, = q.enqueue("batch", [snap], start=True)
+        ticket = q.claim(job)
+        _stream(q, ticket)
+        q.stop(ticket, "FOREGROUND")
+        q.db.execute(f"UPDATE folder_jobs_v1 SET {column}='broken' WHERE job_id=?", (job.job_id,))
+        assert not q.next_ticket() and not q.claim(ticket)
+    with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
+        prompt, = q.pending_restart()
+        with pytest.raises(ValueError, match="INCOMPLETE_MANIFEST"):
+            q.decide_restart(prompt, resume=True)
+        assert q.job(job.job_id)[column] == "broken"
+        assert _counts(q.db)[:3] == (0, 0, 0)
 
 
 def test_restart(tmp_path, monkeypatch):
@@ -335,7 +743,7 @@ def test_restart(tmp_path, monkeypatch):
         t, q = self.ticket, self.queue
         calls.append((self.settings.verify_images, self.settings.decision_policy["name"]))
         if len(calls) == 1:
-            q.checkpoint(t, ra)
+            _seal(q, t, ra)
             slow.set()
             assert finish.wait(5)
             self._check()
@@ -349,11 +757,11 @@ def test_restart(tmp_path, monkeypatch):
         first, second, third = q.enqueue("run", [sa, sb, sc])
         q.start("run")
         partial = q.claim(first)
-        q.progress(partial, "SCANNING", 1)
+        _seal(q, partial, ra)
     with storage.own_queue(path, RUNTIME) as owner, owner.connect() as q:
         controller = fifo.FolderQueueController(owner, occupied=tuple, work=work)
         assert not controller.recover(lambda prompt: None)
-        assert not q.next_ticket() and q.job(first.job_id)["manifest"] is None
+        assert not q.next_ticket() and q.job(first.job_id)["manifest"] is not None
         assert controller.recover(lambda prompt: True)
         assert not controller.busy() and q.next_ticket().attempt == 1
         settings.decision_policy["name"] = "edited after enqueue"
@@ -428,6 +836,7 @@ def test_restart(tmp_path, monkeypatch):
         q.decide_restart(prompt, resume=True)
         t = q.claim(q.next_ticket())
         assert t.job_id == second.job_id and not q.inputs(t).settings.verify_images
+        _seal(q, t, rb)
         q.stop(t, "FOREGROUND")
         t = q.claim(q.next_ticket())
         assert not q.inputs(t).settings.verify_images and q.inputs(t).settings.decision_policy["name"] == "Gu B"

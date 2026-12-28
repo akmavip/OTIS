@@ -161,7 +161,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                    resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
                    scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
-                   progress_clock=None, on_discovery_complete=None, strategy=None):
+                   progress_clock=None, on_discovery_complete=None, strategy=None, on_verified=None):
     """Score known primaries as entries arrive and verify the final exact member set."""
     def run_assets(report, roots):
         assets = to_legacy_assets(report, roots)
@@ -355,6 +355,9 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 score(asset, final=True)
                 if on_progress:
                     on_progress(i, len(manifest))
+        if on_verified is not None:
+            # Seal membership outside the batch, without exposing the grouping list.
+            on_verified(tuple(records[a.asset_id] for a in manifest))
         timing.mark("FINAL_VERIFY_END", photos=len(manifest))
         ordered = [records[a.asset_id] for a in manifest]
         timing.mark("FINALIZE_START", photos=len(ordered))
