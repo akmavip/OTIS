@@ -18,13 +18,14 @@ from ..storage.folder_queue import recovery_stage
 from ..storage.review_locks import ReviewLocks
 from ..workflows.adaptive_prefetch import RunStrategy
 from ..workflows.cancel import CancelToken
-from ..workflows.events import ActivePipelineClock
+from ..workflows.events import ActivePipelineClock, RunPhase
 from ..workflows.folder_queue import Runtime
 from ..workflows.folder_run import (TeardownError, analysis_slot, finalize_results, measure_folder,
                                     probe_hardware, restore_choices)
 from ..workflows.folder_scope import require_free
 from ..workflows.work_scheduler import Foreground, WorkScheduler, scheduler
 from ..workflows.stream_analysis import analyze_stream, source_roots
+from .progress_page import LiveProgressController
 
 
 class QueueBlocked(RuntimeError):
@@ -91,6 +92,7 @@ class _Attempt:
         self._verified = False
         self._seen = set()
         self._codes = ()
+        self.live_progress = LiveProgressController()
 
     def should_cancel(self):
         return self.cancel_token.is_cancelled()
@@ -120,6 +122,10 @@ class _Attempt:
         self.queue.record_scan(self.ticket, assets, self._check)
         self._total = len(assets)
         self._seen.clear()
+        if self.live_progress.current_phase != RunPhase.ANALYZING:
+            self.live_progress.phase(RunPhase.ANALYZING, total=self._total)
+        else:
+            self.live_progress.set_total(self._total)
         self._progress("VERIFY", 0, self._total)
 
     def _checkpoint(self, rows):
@@ -131,9 +137,18 @@ class _Attempt:
         self._verified = True
 
     def _sample(self, sample):
-        if self._streaming and current_thread() is self._thread and self._total is None:
+        if self._streaming and current_thread() is self._thread:
+            if self.live_progress.current_phase != RunPhase.ANALYZING:
+                self.live_progress.phase(RunPhase.ANALYZING)
+            try:
+                self.live_progress.record_sample(*sample)
+            except ValueError:
+                # A progress sample is observational UI data. An older or
+                # synthetic callback must never change the queue outcome.
+                pass
             self._seen.add(sample[0])
-            self._progress("ANALYZING", len(self._seen))
+            if self._total is None:
+                self._progress("ANALYZING", len(self._seen))
 
     def _grouping(self, *_):
         # Group callbacks count scenes. The durable count is always photos.
@@ -231,6 +246,7 @@ class FolderQueueController:
         self.owner, self.occupied, self.work = owner, occupied, work
         self._lock = Lock()
         self._active = self._thread = self._token = None
+        self._active_attempt = None
         self._closing = Event()
         self.blocker = None
 
@@ -276,6 +292,17 @@ class FolderQueueController:
                 with self._lock:
                     if self._active and self._active[0] == ticket:
                         self._active[1].cancel()
+
+    def progress_snapshot(self):
+        with self._lock:
+            attempt = self._active_attempt
+            if attempt is None:
+                return None
+            return {
+                "job_id": attempt.ticket.job_id,
+                "speed": attempt.live_progress.speed_per_second,
+                "origin": attempt.live_progress.sample_origin,
+            }
 
     def drain(self):
         try:
@@ -343,7 +370,14 @@ class FolderQueueController:
             job = queue.inputs(ticket)
             if self.owner.path.is_relative_to(job.folder.path):
                 raise QueueBlocked("QUEUE_CATALOG_INSIDE_SOURCE")
-            _Attempt(queue, ticket, token, job, self.occupied).run()
+            attempt = _Attempt(queue, ticket, token, job, self.occupied)
+            with self._lock:
+                self._active_attempt = attempt
+            try:
+                attempt.run()
+            finally:
+                with self._lock:
+                    self._active_attempt = None
         except (TeardownError, QueueBlocked, sqlite3.Error):
             raise
         except (ValueError, OSError, RuntimeError, FingerprintCancelled) as exc:

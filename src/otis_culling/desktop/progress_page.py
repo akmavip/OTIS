@@ -16,7 +16,7 @@ def percent_text(percent):
     return f"{progress_value(percent) / 10:.1f}%".replace(".", ",")
 
 
-def measurement_text(rate, eta, origin, *, approximate_eta=False):
+def speed_text(rate, origin):
     if rate is None:
         speed = "--"
     else:
@@ -24,12 +24,17 @@ def measurement_text(rate, eta, origin, *, approximate_eta=False):
         speed = f"{value:.1f}".replace(".", ",") + f" {unit}"
         source = {"INFERENCE": "đo mới", "CACHE": "dữ liệu đã lưu", "MIXED": "mẫu hỗn hợp"}.get(origin, "chưa rõ loại mẫu")
         speed += f" ({source})"
+    return f"Tốc độ {speed}"
+
+
+def measurement_text(rate, eta, origin, *, approximate_eta=False):
+    speed = speed_text(rate, origin)
     remaining = "--"
     if eta is not None:
         remaining = f"{max(1, round(eta))} giây" if eta < 60 else f"{round(eta / 60)} phút"
         if approximate_eta:
             remaining = "khoảng " + remaining
-    return f"Tốc độ {speed} · Phân tích còn {remaining}"
+    return f"{speed} · Phân tích còn {remaining}"
 
 
 PROGRESS_INTERVAL = 2.

@@ -921,7 +921,7 @@ def make_gallery(window, layout):
     if window.launch_workflow_version == 3:
         from .folder_queue_panel import QueuePanel
         window.folder_queue_panel = QueuePanel(window)
-        footer.addWidget(window.folder_queue_panel, 0)
+        window.folder_queue_panel.raise_()
     layout.addWidget(frame)
 
 
