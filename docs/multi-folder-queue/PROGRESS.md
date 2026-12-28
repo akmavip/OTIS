@@ -729,3 +729,26 @@ Tat ca leg G5 trong pham vi run nay da co checkpoint va push tren branch `featur
 - Product code khong thay doi, chi PROGRESS.md duoc them checkpoint. Khong build lai, khong merge, khong main/public push, khong root EXE/installer/Drive overwrite.
 
 Muse QC da phan bien o moc QC cuoi. Cac diem can giu ro khi review la Gu quality chi bounded spot-check theo yeu cau, va ba muc GUI tren la NOT_TESTED. Trang thai dung de ban giao: `WAIT_MUSE_QC`.
+
+
+### P9 post-merge checkpoint - v9/update - 2026-12-28 13:48 +07
+
+Merge va test sau merge da hoan tat tren branch `v9/update`.
+
+- Quota metadata-only truoc merge/test: provider `codex_[private-id]`, `5h=51%`, `7d=92%`, updated `2026-12-28 13:42:25 +07`. Tren nguong, khong co quota error.
+- Feature `652da29de4547fdeeca73c17e85c9dd9c992f337` merge vao `v9/update` bang merge commit `5cda02737ed8f99176170407f718e6e7832a69d1`.
+- Da push thanh cong `origin/v9/update` tu `f220b9795701a8ba309d05e564e19b9003bbd5ea` den `5cda02737ed8f99176170407f718e6e7832a69d1`.
+- Product-tree doi chieu `git diff --name-status c876d3f..HEAD -- src tests installer` rong. `git diff --stat c876d3f..HEAD` chi co `docs/multi-folder-queue/PROGRESS.md`, vi vay evidence G5 diff 0/576 va 0/1,689 duoc tai su dung dung candidate, khong loc lai.
+- Focused post-merge test command chay voi `PYTHONPATH=src` bang Python candidate venv. Ket qua `127 passed in 27.55s` cho folder queue, Gu-cache, Gu COPY, image verification, QC presentation, folder queue catalog va reclassification evidence.
+- Hai lan test dau khong phai product fail. Lan 1 khong co `.venv-build` trong v9/update worktree. Lan 2 thieu `PYTHONPATH=src` nen collection ImportError. Lan chay dung sau do PASS.
+- GUI post-merge automation khong chay. Ly do la flow se can EXE/offscreen run nang va khong can thiet sau khi product tree da doi chieu rong. Panel bottom-right, multi-select entry, single-folder unchanged va typing feel tiep tuc `NOT_TESTED`, khong suy dien tu screenshot crop truoc merge.
+
+### Cockpit failover investigation - metadata only
+
+- Safe metadata path da dung la `cockpit-cli-bundled.exe t3code providers --driver codex --json` va `cockpit-cli-bundled.exe account quota codex <bound-account> --refresh --json`. Chi doc provider/instance id, quota labels, percentages, reset time va quotaUpdatedAt. Khong doc token, cookie hoac `auth.json`.
+- Thread/provider instance la `codex_[private-id]`. Metadata cung cho thay cac instance Codex khac, nhung day la chuyen provider instance cua thread. No khac voi viec doi account gan vao cung provider instance.
+- Quota account la cac cua so `5h` va `7d` cua account dang gan voi instance. Day la quota account, khong phai usage workspace. Muc cuoi da ghi o tren.
+- Workspace usage khong co truong an toan ro rang trong metadata path nay. Ghi `UNKNOWN`, khong suy dien tu quota account.
+- Trong run nay khong doi account thu cong va khong doi provider thread. Khong co log quota/usage error. Failover an toan nen de Cockpit auto-switch, sau moi lan switch doc lai metadata provider/instance va quota. Chi dung khi quota con tren nguong va dung khi xac minh `5h<=10%` hoac `7d<=5%`, hoac co loi quota/usage thuc te. Khong bao gio in credential metadata.
+
+Post-merge status: `WAIT_MUSE_QC`. Merge commit da push, focused tests PASS, GUI va typing feel NOT_TESTED.
