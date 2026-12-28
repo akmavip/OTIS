@@ -280,7 +280,7 @@ class QueuePanel(QFrame):
         layout.setContentsMargins(4, 1, 4, 1)
         layout.setSpacing(2)
         top = QHBoxLayout()
-        self.title = _label("Hàng đợi", "queueTitle")
+        self.title = _label("", "queueTitle")
         top.addWidget(self.title, 1)
         self.toggle = QueueButton("Thu gọn")
         self.toggle.setCheckable(True)
@@ -384,7 +384,7 @@ class QueuePanel(QFrame):
                 self.widgets[key] = row
                 self.rows.addWidget(row)
             self.widgets[key].render(card)
-        self.title.setText(f"Hàng đợi  ·  {len(cards)} thư mục" if cards else "Hàng đợi")
+        self.title.setText(f"{len(cards)} thư mục" if cards else "")
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
         self.toggle.setVisible(bool(cards))
