@@ -598,3 +598,22 @@ Quota preflight tr??c leg ?? ??t 95% short / 99% weekly. Ch?y c?ng candidate c87
 - Evidence hashes: `singleRaw/validated.json=[private-digest]`, `singleRaw-raw.json=[private-digest]`, `diff-raw-singleRaw.json=[private-digest]`
 
 S-ON RAW PASS. Kh?ng ch?y l?i Q-ON. Tr??c S-ON JPG s? ??c l?i quota b?ng c?ng Cockpit CLI path v? d?ng n?u c? l?i quota th?c t? ho?c quota ?? xu?ng ng??ng.
+
+
+### P9 ? S-ON JPG PASS ? 2026-12-28 13:00 +07
+
+Quota preflight tr??c leg ??t 88% short / 98% weekly. Ch?y c?ng candidate c876d3f, profile c?ch ly `sJpgProfile`, kh?ng ??ng ngu?n. Leg ch?ng minh control m?t th? m?c JPG v?i X?c th?c ?nh ON v? t?o v? fresh 1.689 ?nh ?? so v?i Q-ON JPG.
+
+- Guard: `singleJpg sJpgProfile jpg 7200`
+- Run ID: `[private-id]`
+- Trace: `v9-[private-id].jsonl`
+- Th?i gian guard: `1477.438 s`; ANALYSIS_START ? RUN_COMMITTED: `1468.949 s`
+- 1.689/1.689 worker results, 10 worker PIDs, `ORDINARY_POOL`, 0 fallback, 0 serial scored asset
+- Receipt: `[private-digest]`
+- Counts: 506 ??t / 1.103 Lo?i / 80 Xem l?i, t?t c? 1.689 status OK
+- Notices: 1 COMMITTED, history/session linkage h?p l?
+- CPU median: 39.7%, 291 m?u
+- So v?i Q-ON JPG: diff t?ng ?nh `0/1.689`, diff action `0`, counts v? th? t? gi? nguy?n
+- Evidence hashes: `singleJpg/validated.json=[private-digest]`, `singleJpg-jpg.json=[private-digest]`, `diff-jpg-singleJpg.json=[private-digest]`
+
+S-ON JPG PASS. Hai control S-ON ??u parity 0 v?i Q-ON theo t?ng ?nh. Tr??c Q-OFF RAW s? ??c l?i quota b?ng c?ng Cockpit CLI path. Q-OFF ph?i ch?ng minh diff 0/576, kh?ng c? SHA n?i dung ngu?n v? th?i gian so s?nh v?i ON. Kh?ng ?p d?ng gate byte-change-preserving-ID/size/mtime theo gi?i h?n owner ?? ch?t.
