@@ -674,3 +674,25 @@ Sau khi sua helper QA isolated, retry cuoi PASS:
 - Evidence hash `guQuality/evidence.jsonl=[private-digest]`.
 
 Gu-cache gate: PASS bounded theo yeu cau quantity / ratio / cluster + 1 quality spot-check. Khong sua product code, khong ha threshold, khong rerun Q-ON.
+
+
+### P9 - COPY isolated PASS + notices/history/logs - 2026-12-28 13:34 +07
+
+Quota truoc COPY dat `5h=55%` va `7d=93%`, provider `codex_[private-id]`, khong co quota error. Leg chi ghi vao candidate temp, khong dung owner checkout va khong ghi source.
+
+- Guard: `copyOff offdata copyoff 1800`.
+- Snapshot run OFF: `[private-id]`, 172 keep / 336 reject / 68 review.
+- Collision safety: file dat san trong temp collision folder bi `ABORTED`, byte cu duoc giu nguyen.
+- COPY isolated: `172` files, `6,421,905,408` bytes, status `COMMITTED`, transaction `[private-id]`, elapsed `22.250 s`.
+- Post-copy byte verification: `172` files, `6,421,905,408` bytes, mismatch `0`, destination khong symlink va khong cung file voi source.
+- Evidence: `%USERPROFILE%/OTIS-P9-c876d3f/build/g5/copyOff/evidence.jsonl`, hash chua duoc chot rieng ngoai guard logs.
+
+Notices / history / logs da duoc kiem tra trong Q-OFF queueQA evidence:
+
+- `events.jsonl` co notice analysis `COMMITTED` cho run tren, notice queue `SUMMARY`, summary cung run_id, va history close `closed=true`, rc `0`, `failed=false`.
+- Events hash `offRaw/events.jsonl=[private-digest]`.
+- Validated hash `offRaw/validated.json=[private-digest]`.
+
+GUI evidence isolated da co `offRaw/off.png` cho toggle `Xac thuc anh` nam duoi `Boost toc do loc anh`, cung `done.png` va `running-0.png` cho queue panel. Vi tri panel bottom-right, muc multi-select entry, va so sanh single-folder UI unchanged chua duoc kiem tra. Cac muc nay ghi `NOT_TESTED`, khong suy dien tu screenshot crop.
+
+COPY gate: PASS. Notices/history/logs: PASS theo queueQA. GUI owner acceptance: PENDING / NOT_TESTED cho cac muc layout neu tren.
