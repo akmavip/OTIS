@@ -303,7 +303,9 @@ class IdentityRun:
         if adapter.failure:
             return done(result)
         from ..analysis import load_rgb
+        from ..diagnostics import timing
         from ..workflows.reclassification_evidence import source_matches_saved
+
         def measured(stage,fn,*args,**kwargs):
             return timing.measure_call(stage,fn,*args,**kwargs) if requested_face_ids is not None else fn(*args,**kwargs)
 
@@ -338,7 +340,6 @@ class IdentityRun:
         if not measured("SHOOT_SFACE_SOURCE_VERIFY",source_matches_saved,record,should_cancel=self.should_cancel):
             return done({})
         self.check()
-        from ..diagnostics import timing
         timing.mark("SFACE_COLLECT", candidates=len(keys), vectors=len(result), new_vectors=len(pending), source_fallback=attempted_full)
         return done(result, pending, no_match)
 

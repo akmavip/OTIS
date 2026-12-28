@@ -262,7 +262,10 @@ def test_target_profile_matches_fresh_pipeline(tmp_path, monkeypatch, source):
 def test_sface_replay_distinguishes_no_match_from_missing(tmp_path, monkeypatch, parallel):
     import json
     from types import SimpleNamespace
+
     import numpy as np
+
+    from otis_culling.diagnostics import timing
     from otis_culling.models.face_identity import IdentityRun, SFaceAdapter
     from otis_culling.workflows.reclassify import require_replay_evidence
 
@@ -294,14 +297,19 @@ def test_sface_replay_distinguishes_no_match_from_missing(tmp_path, monkeypatch,
 
     try:
         original = deepcopy(row)
-        if parallel:
-            future = fresh.prefetch(row, **request)
-            future.result(timeout=5)
-            assert row.quality_evidence == original.quality_evidence
-            result = fresh.resolve(future)
-        else:
-            result = fresh.collect(row, **request)
+        with timing.capture_events() as events:
+            if parallel:
+                future = fresh.prefetch(row, **request)
+                future.result(timeout=5)
+                assert row.quality_evidence == original.quality_evidence
+                result = fresh.resolve(future)
+            else:
+                result = fresh.collect(row, **request)
         assert set(result) == {"known"}
+        # The uncached face must be checked against the source on both sides of decoding.
+        stages = [name for name, _ in events if name.startswith("SHOOT_SFACE_")]
+        assert stages[0] == stages[-1] == "SHOOT_SFACE_SOURCE_VERIFY"
+        assert "SHOOT_SFACE_PREVIEW_DECODE" in stages[1:-1]
         row.quality_evidence = json.loads(json.dumps(row.quality_evidence))
         audit = replay(row)
         assert audit["sface_hits"] == 1 and audit["sface_no_match"] == 1

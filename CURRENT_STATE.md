@@ -2,6 +2,10 @@
 
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
 
+## Sửa lỗi chốt nhóm SFace trên main
+
+Lượt kiểm tra DEV từ `026756e` dừng khi cần tính bằng chứng khuôn mặt chưa có trong cache. [Bản sửa và ca hồi quy](docs/superpowers/plans/2026-12-28-otis-sface-timing/00-README.md) giữ nguyên chính sách chọn ảnh. 7 ca non-Qt đạt. Bản cài từ `9b1d1f2` cũng chứa lỗi này. Chỉ nghiệm thu bản sửa với DEV có biên nhận khớp commit mới. Kiểm tra lượt hoàn tất, lưu và mở lại lịch sử. Chưa nghiệm thu ảnh thật hoặc hiệu năng sau sửa.
+
 ## Bản cài đầu tiên 1.0.0 · main
 
 Chủ dự án duyệt tích hợp trên main và đóng gói Windows x64. Xem [thay đổi](CHANGELOG.md), [P2/P3](docs/RISKS.md), [đóng gói](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) và [nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md). Mã nguồn và trạng thái gói chạy được xác định riêng qua source_git_commit trong biên nhận của bản cài. Không suy ra trạng thái build từ HEAD. EXE gốc vẫn thuộc bản trước.

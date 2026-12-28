@@ -105,6 +105,8 @@ Kiểm checkout chính, Git root và một số điểm vào trong đúng module
 
 ### R08 · Vệ sinh mã
 
+Đính chính sau kiểm tra bản 1.0.0. Trong IdentityRun._collect, import timing đầu hàm bị xóa trong khi hàm con cần nó trước lần import cuối. Đã chuyển lần import còn lại lên trước khi dùng. Khi dọn import lặp, cần chạy cả đường trượt cache và kiểm thứ tự gán biến mà hàm con đọc. Xem [kiểm tra SFace](superpowers/plans/2026-12-28-otis-sface-timing/00-README.md).
+
 Đã bỏ 26 import dư, loại phép tính has_moments không dùng, bỏ import lặp, khai báo rõ SCENE_CODES dùng lại và gắn dữ liệu tại hai callback desktop. Hoãn bỏ hai import trong perf_probe vì scanner gắn cờ GUID hệ thống sẵn có. Giữ một import runtime và 23 cảnh báo B023 trên các closure thuật toán chạy đồng bộ. Không cố định vectors ở đầu vòng vì nó được thay khi chia đoạn. Kiểm lại khi chuyển callback sang xử lý trễ.
 
 ### R17 · Bản sao quyết định

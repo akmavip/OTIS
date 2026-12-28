@@ -2,6 +2,10 @@
 
 [Trạng thái](CURRENT_STATE.md) · [Sổ rủi ro](docs/RISKS.md)
 
+## Sau bản cài 1.0.0 · Chưa phát hành
+
+- Sửa lỗi `timing` khiến quá trình lọc có thể dừng ở 99% khi cần so sánh khuôn mặt chưa có trong cache.
+
 ## 1.0.0 · Bản cài đầu tiên · 28/12/2026
 
 - Bản Windows x64 kèm runtime CPU, model và xác minh hàng đợi độc lập với repo.
