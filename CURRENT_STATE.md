@@ -6,7 +6,11 @@
 
 Chủ dự án duyệt tích hợp trên main và đóng gói Windows x64. Xem [thay đổi](CHANGELOG.md), [P2/P3](docs/RISKS.md), [đóng gói](SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) và [nghiệm thu](SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md). Mã nguồn và trạng thái gói chạy được xác định riêng qua source_git_commit trong biên nhận của bản cài. Không suy ra trạng thái build từ HEAD. EXE gốc vẫn thuộc bản trước.
 
-G3 đã kiểm hợp đồng cấu hình, hàng đợi, biên nhận DEV và bản cài, COPY giả, lưu và mở lại, undo/redo, kiến trúc và kiểm tra công cụ. GUI_PENDING_OWNER, EFFECTIVENESS_NOT_TESTED, PERFORMANCE_NOT_TESTED. Không chạy GUI hoặc album thật. Không lặp lại dọn dữ liệu của đợt này khi tiếp tục.
+**G4 đã đóng gói từ commit `9b1d1f249522dfd05ddd9149e8dae5e4167f7f03`**. Bộ cài `OTIS_CULLING_Setup_v1.0.0.exe` cho Windows x64 chạy CPU, 325.659.684 byte, chưa ký số. SHA-256 `1b85e5f096715bb5d5ea7c51223b361123467985aa4675481efd2c65a16fa1a7`. Đã đối chiếu 37 phiên bản phụ thuộc, 5 tài sản nhúng, 12 tệp trong models, 61 tệp đầu vào trình biên dịch và 66 mã của bộ bàn giao. Giữ gói và biên nhận ngoài Git.
+
+**Tiếp tục tại G5**. Chủ dự án dùng MANUAL_REVIEW.md cạnh bộ cài, bắt đầu từ cài đặt trên Windows sạch có Media Foundation. Đối chiếu đúng mã trên, ghi từng lượt và thời điểm, kiểm tra cấu hình, Gu, duyệt, lịch sử, hàng đợi, hủy và phục hồi, Xác thực ảnh và COPY. Khi có kết quả, chỉ phân tích log liên quan rồi cập nhật [sổ rủi ro](docs/RISKS.md). Chưa nghiệm thu trên máy đích. Không build lại vì commit chỉ đổi tài liệu.
+
+G3 đạt 37 ca trọng điểm ngoài Qt, đã kiểm hợp đồng cấu hình, hàng đợi, biên nhận DEV và bản cài, COPY giả, lưu và mở lại, undo/redo, kiến trúc và kiểm tra công cụ. GUI_PENDING_OWNER, EFFECTIVENESS_NOT_TESTED, PERFORMANCE_NOT_TESTED. Không chạy GUI hoặc album thật. Không lặp lại dọn dữ liệu của đợt này khi tiếp tục.
 
 Đo lại theo [phương pháp cũ](docs/architecture/AI-REVIEW.md) cho 237 tệp Python, 57.875 dòng, 314 lớp và 2.899 hàm. 210/1.492 khai báo công khai có kiểu đầy đủ, 56 có cả kiểu và docstring. Còn 66 hàm dài trên 80 dòng và 96 hàm có độ phức tạp trên 15. Giữ R05 và R08 để theo dõi.
 
