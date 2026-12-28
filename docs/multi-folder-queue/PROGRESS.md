@@ -617,3 +617,25 @@ Quota preflight tr??c leg ??t 88% short / 98% weekly. Ch?y c?ng candidate c876d3
 - Evidence hashes: `singleJpg/validated.json=[private-digest]`, `singleJpg-jpg.json=[private-digest]`, `diff-jpg-singleJpg.json=[private-digest]`
 
 S-ON JPG PASS. Hai control S-ON ??u parity 0 v?i Q-ON theo t?ng ?nh. Tr??c Q-OFF RAW s? ??c l?i quota b?ng c?ng Cockpit CLI path. Q-OFF ph?i ch?ng minh diff 0/576, kh?ng c? SHA n?i dung ngu?n v? th?i gian so s?nh v?i ON. Kh?ng ?p d?ng gate byte-change-preserving-ID/size/mtime theo gi?i h?n owner ?? ch?t.
+
+
+### P9 ? Q-OFF RAW PASS ? 2026-12-28 13:08 +07
+
+Quota preflight tr??c leg ??t 78% short / 97% weekly. Leg n?y d?ng c?ng candidate c876d3f, `offdata` do guard t? t?o trong profile c?ch ly, kh?ng ??ng ngu?n. M?c ti?u m?i so v?i S-ON l? ki?m X?c th?c ?nh OFF, parity v? b?ng ch?ng kh?ng ??c SHA n?i dung ngu?n. Gate byte-change-preserving-ID/size/mtime kh?ng ch?y theo gi?i h?n owner ?? ch?t.
+
+- Guard: `offRaw offdata queueQA 3000`
+- Run ID: `[private-id]`
+- Trace: `v9-[private-id].jsonl`
+- Th?i gian guard: `443.938 s`; ANALYSIS_START ? RUN_COMMITTED: `433.282 s`
+- 576/576 worker results, 12 worker PIDs, `ORDINARY_POOL`, 0 fallback, 0 serial scored asset
+- `verify_images=false`, settings mode OFF, 1 notice COMMITTED + 1 queue SUMMARY
+- Counts: 172 ??t / 336 Lo?i / 68 Xem l?i, t?t c? 576 status OK
+- So v?i Q-ON RAW: diff t?ng ?nh `0/576`, diff action `0`, counts v? th? t? gi? nguy?n
+- So v?i S-ON RAW: analysis `484.697 - 433.282 = 51.415 s`, OFF nhanh h?n `10.608%`; guard `493.750 - 443.938 = 49.812 s`, nhanh h?n `10.089%`
+- Source-content SHA evidence: `0`. OFF trace c? 1.152 event `ASSET_SOURCE_HASH` nh?ng ??y l? capture metadata `fast-v1`, kh?ng c? tr??ng `sha256`. Instrumentation kh?ng c? `fingerprints.py::capture_source_fingerprints`, kh?ng c? `stream_matches` source SHA. C?c SHA c?n l?i l? hash metadata `verification.py::capture_fast`, model/pin v? queue receipt. `compare.py` x?c nh?n m?i fingerprint OFF ??u kh?ng c? `sha256`, c? `kind=fast-v1`.
+- Receipt: `9c36a2d072ccef99026172cc3df9bafcc841eeb0a3c25d5badfb4d952cad743b`
+- Evidence hashes: `offRaw/validated.json=[private-digest]`, `offRaw-raw.json=[private-digest]`, `diff-raw-offRaw.json=[private-digest]`
+
+C? m?t l?n ki?m tra th? c?ng ban ??u b?o thi?u `offdata` tr??c khi g?i guard. ??y l? ki?m tra sai v? guard y?u c?u profile ch?a t?n t?i v? t? t?o n?. Kh?ng c? heavy leg n?o ch?y trong l?n ??. L?nh guard ??ng sau ?? ch?y m?t l?n v? PASS.
+
+Q-OFF RAW PASS. Tr??c Gu-cache s? ??c l?i quota b?ng c?ng Cockpit CLI path. Gu-cache ph?i t?i d?ng cache OFF/ON hi?n c?, ki?m quantity/ratio/cluster v? m?t spot-check ch?t l??ng, kh?ng l?c l?i album ?? l?y s? ?? c?.
