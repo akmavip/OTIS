@@ -579,3 +579,22 @@ ask_muse đã gọi đúng một lần ở mốc QC này. Verdict đồng ý d�
 Theo ruling Muse QC, metadata thi?u kh?ng t? ch?n run. ?? ??c l?i b?ng `cockpit-cli-bundled.exe` qua Cockpit CLI metadata path, ch? l?y tr?ng th?i quota v? th?i gian c?p nh?t, kh?ng ??c token, cookie ho?c `auth.json`. Provider hi?n t?i `codex_[private-id]` c? `short=95%` v? `weekly=99%`, c?p nh?t l?c `2026-12-28 12:21:25 +07`. C? hai ??u tr?n ng??ng b?t bu?c. Workspace metadata kh?ng b?o l?i s? d?ng. ???c ph?p ti?p t?c c?c leg G5 theo th? t? D014. Q-ON gi? nguy?n, kh?ng rerun.
 
 S-ON RAW l? leg k? ti?p. Leg n?y ch? ch?ng minh control m?t th? m?c v?i X?c th?c ?nh ON tr?n c?ng candidate c876d3f v? t?o v? fresh ?? so t?ng ?nh v?i Q-ON. B?ng ch?ng c? ch?a c? single-folder control ho?c diff album tr?n candidate n?y. Tr?n D014 l? 3.000 gi?y. Sau leg s? checkpoint v? push tr??c khi ??c quota l?i.
+
+
+### P9 ? S-ON RAW PASS ? 2026-12-28 12:31 +07
+
+Quota preflight tr??c leg ?? ??t 95% short / 99% weekly. Ch?y c?ng candidate c876d3f, EXE SHA-256 `688bb70ee0475932924c2da20b8810771f1479236fd77af6f02c26fadbe74b6e`, profile c?ch ly `sRawProfile`, kh?ng ??ng ngu?n. M?c ti?u m?i c?a leg l? ch?ng minh control m?t th? m?c v?i X?c th?c ?nh ON v? t?o run ??c l?p ?? so t?ng ?nh v?i Q-ON. ??y l? b?ng ch?ng m? Q-ON multi-folder v? cache c? ch?a c?.
+
+- Guard: `singleRaw sRawProfile raw 3000`
+- Run ID: `[private-id]`
+- Trace: `v9-[private-id].jsonl`
+- Th?i gian guard: `493.750 s`; ANALYSIS_START ? RUN_COMMITTED: `484.697 s`
+- 576/576 worker results, 14 worker PIDs, `ORDINARY_POOL`, 0 fallback, 0 serial scored asset
+- Receipt: `[private-digest]`
+- Counts: 172 ??t / 336 Lo?i / 68 Xem l?i, t?t c? 576 status OK
+- Notices: 1 COMMITTED, history/session linkage h?p l?
+- CPU median: 39.6%, 97 m?u
+- So v?i Q-ON RAW: diff t?ng ?nh `0/576`, diff action `0`, counts v? th? t? gi? nguy?n
+- Evidence hashes: `singleRaw/validated.json=[private-digest]`, `singleRaw-raw.json=[private-digest]`, `diff-raw-singleRaw.json=[private-digest]`
+
+S-ON RAW PASS. Kh?ng ch?y l?i Q-ON. Tr??c S-ON JPG s? ??c l?i quota b?ng c?ng Cockpit CLI path v? d?ng n?u c? l?i quota th?c t? ho?c quota ?? xu?ng ng??ng.
