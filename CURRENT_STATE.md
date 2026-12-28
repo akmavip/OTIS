@@ -8,6 +8,9 @@
 
 Phase 3 đồng bộ [Cài đặt lọc và Gu](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md) trên cùng nhánh tính năng. Đã kiểm giao diện Qt cô lập ở ba mức hiển thị, lưu và đọc lại Gu, hủy và áp dụng trên phiên tổng hợp. Phép tính lại dùng kết quả mô phỏng. Ca kiểm hết hạn cũ thiếu thuộc tính nguồn trong dữ liệu giả, đã kiểm riêng bằng PhotoAsset. GUI_PENDING_OWNER, chưa đo hiệu năng hay hiệu quả lọc thực tế.
 
+Phase 4 trên nhánh tính năng đồng bộ vùng duyệt, bộ lọc và menu. Kiểm tra Qt cô lập trên dữ liệu tổng hợp ở ba mức hiển thị, đối chiếu ID quyết định, loại trừ, danh sách COPY và hoàn tác. GUI_PENDING_OWNER. Chưa kiểm trên màn hình thật, EXE, ảnh thật hoặc ma trận hàng đợi DEV. Phase 6 cần chạy lại các ca xác minh, ghi rõ ngoại lệ nếu dữ liệu giả của test_companions_and_expiry chưa được sửa theo phạm vi đã duyệt. Ca gốc Phase 3 vẫn thất bại.
+
+
 ## Mốc để đối chiếu
 
 - Mã ứng dụng được rà tại **`55a8469`**. Đây là mốc source sau khi làm sạch lịch sử. Commit tài liệu và công cụ kiểm tra Git ở sau mốc này. Dùng `git rev-parse HEAD` để lấy phiên bản đang mở.

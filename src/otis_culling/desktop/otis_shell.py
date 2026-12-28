@@ -5,7 +5,7 @@ from pathlib import Path
 import os
 
 from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPoint, QSortFilterProxyModel, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -362,6 +362,15 @@ def make_sidebar(window, body):
 
 
 def make_heading(window, layout):
+    from .detail_decision import review_shortcut_allowed
+
+    def bind_history(sequence, button):
+        def activate():
+            if review_shortcut_allowed(window):
+                button.click()
+
+        QShortcut(sequence, window, activated=activate)
+
     frame, heading = row(spacing=5)
     frame.setMinimumHeight(54)
     title = QLabel("Lọc ảnh")
@@ -373,10 +382,10 @@ def make_heading(window, layout):
     for control, sequence in ((window.undo_button, QKeySequence.StandardKey.Undo),
                               (window.redo_button, QKeySequence.StandardKey.Redo)):
         control.setToolTip(f"{control.accessibleName()} ({QKeySequence(sequence).toString()})")
-        QShortcut(sequence, window, activated=control.click)
+        bind_history(sequence, control)
         heading.addWidget(control)
     if QKeySequence("Ctrl+Y") not in QKeySequence.keyBindings(QKeySequence.StandardKey.Redo):
-        QShortcut(QKeySequence("Ctrl+Y"), window, activated=window.redo_button.click)
+        bind_history(QKeySequence("Ctrl+Y"), window.redo_button)
     from .merge_review import open_active_merge_review
     window.merge_button = action("Nhóm cần ghép (0)", lambda: open_active_merge_review(window), role="ghost")
     window.group_button = action("Nhóm trùng", window.open_group_review, glyph="layers", role="ghost")
@@ -439,6 +448,41 @@ def make_sourcebar(window, layout):
         layout.addWidget(controls)
 
 
+class _FilterCheckBox(QCheckBox):
+    """Keep native three-state input, including partial masks, on a dark surface."""
+
+    def sizeHint(self):
+        return QSize(28, 28)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(self.width() // 2, self.height() // 2)
+        state = self.checkState()
+        marked = state != Qt.CheckState.Unchecked
+        accent = "#EAC589" if marked else "#AEB3BE"
+        if not self.isEnabled():
+            accent = "#858A94"
+        elif self.underMouse():
+            accent = "#F5D6A6"
+        if self.hasFocus():
+            painter.setPen(QPen(QColor("#9ACBFF"), 2))
+            painter.drawRoundedRect(-12, -12, 24, 24, 5, 5)
+        painter.setPen(QColor(accent))
+        painter.setBrush(QColor(accent if marked else "#17181B"))
+        painter.drawRoundedRect(-8, -8, 16, 16, 3, 3)
+        painter.setPen(QPen(QColor("#251C10"), 2))
+        if state == Qt.CheckState.PartiallyChecked:
+            painter.drawLine(-4, 0, 4, 0)
+        elif marked:
+            painter.drawLine(-4, 0, -1, 3)
+            painter.drawLine(-1, 3, 4, -3)
+        painter.end()
+
+
 class GalleryFilterControls(QObject):
     """A single native checkbox per key; the gallery model owns the mask."""
 
@@ -457,12 +501,16 @@ class GalleryFilterControls(QObject):
         self.popup.setObjectName("otisFilterPopup")
         self.popup.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.popup.setStyleSheet("""
-            QFrame#otisFilterPopup { background:#20252d; border:1px solid #343b46; border-radius:6px; }
-            QWidget#otisFilterRows, QScrollArea#otisFilterScroll { background:#20252d; border:0; }
-            QLabel { color:#d6dce5; background:transparent; font:12px 'Segoe UI'; }
-            QLabel[filterHeading="true"] { color:#e8c986; font-weight:600; padding:5px 0; }
-            QLineEdit { background:#14171c; color:#e5e7eb; border:1px solid #505866; border-radius:4px; padding:6px; }
-            QCheckBox { color:#d6dce5; background:transparent; }
+            QFrame#otisFilterPopup {background:#17181B; border:1px solid #454850; border-radius:8px;}
+            QWidget#otisFilterRows, QScrollArea#otisFilterScroll {background:#17181B; border:0;}
+            QLabel {color:#F4F3F1; background:transparent; font:12px 'Segoe UI';}
+            QLabel[filterHeading="true"] {color:#EAC589; font-weight:600; padding:6px 0 3px;}
+            QLabel#filterHint, QLabel#filterCount {color:#AEB3BE;}
+            QLineEdit, QComboBox {background:#202126; color:#F4F3F1; border:1px solid #454850;
+                                  border-radius:6px; padding:6px;}
+            QLineEdit:focus, QComboBox:focus {border-color:#9ACBFF;}
+            QWidget#filterRow {background:#202126; border-radius:5px;}
+            QWidget#filterRow:hover {background:#27292F;}
         """)
         layout = QVBoxLayout(self.popup)
         layout.setContentsMargins(12, 10, 12, 10)
@@ -480,11 +528,15 @@ class GalleryFilterControls(QObject):
         self.active_label = QLabel()
         self.active_label.setWordWrap(True)
         layout.addWidget(self.active_label)
+        self.hint = QLabel()
+        self.hint.setObjectName("filterHint")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
         scroll = QScrollArea()
         scroll.setObjectName("otisFilterScroll")
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.viewport().setStyleSheet("background:#20252d;")
+        scroll.viewport().setStyleSheet("background:#17181B;")
         body = QWidget()
         body.setObjectName("otisFilterRows")
         self.rows_body = body
@@ -564,20 +616,22 @@ class GalleryFilterControls(QObject):
     def _row_for(self, key):
         if key in self._rows:
             return self._rows[key]
-        frame, layout = row(spacing=6)
+        frame, layout = row("filterRow", margins=(8, 2, 4, 2), spacing=8)
         frame.setParent(self.rows_body)
         name = QLabel()
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setWordWrap(True)
         layout.addWidget(name, 1)
         count = QLabel()
+        count.setObjectName("filterCount")
         count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(count)
         view = action("Xem", lambda checked=False, k=key: self._view_key(k), role="segment")
         view.setCheckable(True)
+        view.setMinimumHeight(28)
         view.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         layout.addWidget(view)
-        check = QCheckBox()
+        check = _FilterCheckBox()
         check.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         check.setToolTip("Bỏ tích để ẩn ảnh Đạt thuộc bộ lọc và không COPY ảnh đó.")
         # clicked is a native user assignment; setChecked during refresh never changes the mask.
@@ -654,8 +708,13 @@ class GalleryFilterControls(QObject):
                 if choice.key == selected:
                     active = choice.label
                     break
-        self.active_label.setText("Bỏ tích để ẩn và bỏ qua khi COPY trong phạm vi đã chọn."
-                                  if scope else "Đang xem: " + active)
+        self.active_label.setText("Đang xem · " + active)
+        self.hint.setVisible(category == "KEEP")
+        if scope:
+            self.hint.setText("Bỏ tích để ẩn ảnh và loại khỏi COPY trong phạm vi đã chọn.")
+        else:
+            self.hint.setText("Xem chỉ đổi danh sách hiển thị.\n"
+                              "Bỏ tích áp dụng cho tất cả ảnh Đạt, ẩn ảnh khớp và loại khỏi COPY.")
 
     def _reset(self):
         self.search.clear()

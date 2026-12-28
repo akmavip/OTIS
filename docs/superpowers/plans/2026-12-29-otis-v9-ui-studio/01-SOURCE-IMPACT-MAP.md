@@ -49,3 +49,11 @@ Phase 0–1 chỉ EDIT bốn tài liệu plan. Mọi source READ_ONLY. Sau GO t�
 
 - EDIT theo ba hàng Phase 3 ở trên. Thêm nhánh bố cục trong d/theme.py dialog_layout và kiểu riêng cho các hộp lọc. SettingsDialog cần cuộn biểu mẫu nhưng giữ lỗi và nút ở ngoài. ProfileEditor có hai vùng cuộn riêng, bản lưu, ví dụ và preview có vùng văn bản cuộn. Tránh lồng thêm thanh cuộn của Phase 2. Giữ mặc định cho GeneralSettingsDialog và StorageDialog. Đối chiếu nút, đường dẫn dài, focus, giới hạn màn hình và guard reject.
 - Chỉ sửa mô tả trạng thái ở ProfileEditor.update_diff và khi hiển thị kết quả Thử để phân biệt nháp, đã lưu và chưa áp dụng. Giữ so sánh, tín hiệu, danh sách, proof và giao dịch. Không đổi bộ lọc, dữ liệu hay nhánh menu. Nếu mất trường hoặc cần sửa logic, dừng phần này và báo QC.
+
+## GO Phase 4 · trước triển khai
+
+- Qt cô lập tại ebb8876 tái hiện nhấn ở Giữ/Bỏ, kéo 22 đơn vị rồi quay lại phát quyết định. EDIT PhotoGrid.mousePressEvent, mouseMoveEvent, mouseReleaseEvent, keyPressEvent, focusOutEvent và _begin_selection_reset để hủy theo ngưỡng kéo Qt, Esc, đổi focus hoặc reset. Giữ ExtendedSelection và ô chọn lúc nhấn.
+- Ctrl+Z/Y từ combo kích nút lịch sử. EDIT make_heading dùng lại review_shortcut_allowed với cửa sổ chính. Không đổi guard gốc, lịch sử hay phím quyết định.
+- Mỗi lượt chuyển thẻ hover yêu cầu vẽ cả viewport trên fixture 24 ảnh. EDIT PhotoGrid._set_hover_position chỉ cập nhật ô cũ và mới. Giữ cache, hàng, delegate và thứ tự viền. Dùng vùng hành động sẵn có ở phần trên ảnh để không đè nhãn lỗi và liên kết nhóm ở chân ảnh. Đồng bộ kiểu PhotoMenu, cả _pending_context_menu. Không thêm timer hoặc widget theo ảnh.
+- Kiểm tra hướng dẫn phạm vi và phân biệt Xem với COPY ở popup. Giữ các khóa, tìm kiếm, reset, lịch sử và trạng thái ba mức. Hộp xem ảnh chỉ kiểm mở/đóng qua mép ngoài. Trình bày bên trong thuộc Phase 5.
+- Ảnh kiểm đầu cho thấy dấu checked và partial thiếu tương phản trên nền tối. EDIT trong d/otis_shell.py, thêm _FilterCheckBox(QCheckBox) riêng cho _row_for. Vẽ ba trạng thái, focus và dùng cả ô 28 làm đích. Parent là hàng popup, dùng lại theo key. Giữ tín hiệu clicked và cách gán trạng thái gốc. Không tạo theo ảnh.

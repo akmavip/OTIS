@@ -10,6 +10,8 @@ Chỉ thực hiện khi có bản DEV phù hợp và bộ ảnh được phép d
 
 | Tình huống | Quan sát mong đợi | Trạng thái của lần chuẩn hóa |
 |---|---|---|
+| Duyệt ảnh | Kiểm tra độ mượt khi rê chuột, cuộn, kéo chọn, phím trong ô nhập và khi xem ảnh ở ba mức hiển thị. So danh sách ảnh theo từng ID sau Giữ, Bỏ, hoàn tác và làm lại. | Chờ chủ dự án |
+| Bộ lọc Đạt | Thử Xem, bỏ tích trên ảnh chọn, cả khoảng và toàn bộ. Đối chiếu ảnh còn lại với danh sách COPY, cả khi hai ảnh trùng tên. | Chờ chủ dự án |
 | Luồng đơn | Chọn nguồn, chế độ, phân tích và mở lịch sử không bị bảng hàng đợi che thao tác | Chờ chủ dự án |
 | Hộp nhiều thư mục | Chọn nhiều hàng, loại riêng theo nhóm, bỏ mục, báo trùng và giữ đúng thứ tự | Chờ chủ dự án |
 | Bảng tiến trình | Mặc định chỉ thanh không viền trong thanh dưới. Bấm để mở/thu, không che lưới hoặc làm giật khi cập nhật ở 100%, 125%, 150% | Chờ chủ dự án |

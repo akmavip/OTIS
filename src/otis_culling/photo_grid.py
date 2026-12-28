@@ -11,7 +11,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent
 )
-from PySide6.QtWidgets import QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
+from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
 from .desktop.detail_decision import review_shortcut_allowed
 from .desktop.review_order import capture_key, review_order
@@ -494,7 +494,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 and inner.height() - top - 5 >= len(badges) * 19
                 and all(metrics.horizontalAdvance(badge.label) + 10 <= width for badge in badges)):
             y = inner.bottom() - 4 - len(badges) * 19
-            return tuple((badge, badge.label, QRect(inner.x() + left, y + row * 19, width, 18))
+            return tuple((badge, badge.label, QRect(inner.x() + left, y + row * 19,
+                                                     metrics.horizontalAdvance(badge.label) + 10, 18))
                          for row, badge in enumerate(badges))
 
         rows = self._compact_badge_rows(badges, width, metrics)
@@ -574,13 +575,13 @@ class PhotoCardDelegate(QStyledItemDelegate):
         try:
             bounds = option.rect.adjusted(3, 3, -3, -3)
             list_mode = self.parent().display_mode == "LIST"
-            painter.setPen(QColor("#303641") if list_mode else Qt.PenStyle.NoPen)
+            painter.setPen(QColor("#34363D") if list_mode else Qt.PenStyle.NoPen)
             high_contrast = bool(self.parent().property("highContrastReview"))
-            painter.setBrush(QColor("#000000" if high_contrast else "#191d24" if list_mode else "#14171c"))
+            painter.setBrush(QColor("#000000" if high_contrast else "#202126" if list_mode else "#17181B"))
             painter.drawRoundedRect(QRectF(bounds), 8, 8)
             inner = self.image_rect(option.rect)
             controls = self.card_action_rects(option.rect)
-            painter.fillRect(inner, QColor("#000000" if high_contrast else "#0d0f13"))
+            painter.fillRect(inner, QColor("#000000" if high_contrast else "#101113"))
             target = None
             image = self._thumbnail_image(item) if item.thumbnail_png else QImage()
             if not image.isNull():
@@ -596,7 +597,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 if results and grid.display_mode == "GRID" and displayed_outcome(item) is False:
                     painter.fillRect(target, QColor(0, 0, 0, 92))
             else:
-                painter.setPen(QColor("#FFFFFF" if high_contrast else "#8792a0"))
+                painter.setPen(QColor("#FFFFFF" if high_contrast else "#AEB3BE"))
                 placeholder = {
                     "PENDING": "Chưa phân tích",
                     "UNREADABLE": "Không đọc được",
@@ -643,19 +644,19 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 and "MODEL_REVIEW_ONLY_NO_AUTO_REJECT" not in item.diagnostics,
                 rejected=outcome is False,
             )
-            colors = {"giu": "#2cc692", "xam": "#526070", "canh_bao": "#e39f4c"}
+            colors = {"giu": "#8CD9B2", "xam": "#686F7B", "canh_bao": "#EAC589"}
             # Selection/focus rings must never fill over the thumbnail.
             painter.setBrush(Qt.BrushStyle.NoBrush)
             if not results:
                 border_type = None
             if border_type or hovered:
-                painter.setPen(QPen(QColor(colors.get(border_type,"#3c414c")), 2))
+                painter.setPen(QPen(QColor(colors.get(border_type,"#777D88")), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
             if selected:
-                painter.setPen(QPen(QColor("#ffcf59" if marked else "#f0d79d"), 2))
+                painter.setPen(QPen(QColor("#FFD740" if high_contrast else "#EAC589"), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(3, 3, -3, -3), 7, 7)
             if focused:
-                focus_color = "#FFD740" if high_contrast else "#55C5FF"
+                focus_color = "#FFD740" if high_contrast else "#9ACBFF"
                 painter.setPen(QPen(QColor(focus_color), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(5, 5, -5, -5), 7, 7)
 
@@ -700,7 +701,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             if results and card_label and not list_mode:
                 tag = self.status_rect(option.rect, card_label)
                 painter.setBrush(QColor("#000000" if high_contrast else "#40321e" if review else "#214037"))
-                painter.setPen(QColor("#ffffff" if high_contrast else "#f4c27d" if review else "#82f0bd"))
+                painter.setPen(QColor("#ffffff" if high_contrast else "#EAC589" if review else "#8CD9B2"))
                 painter.drawRoundedRect(QRectF(tag), 4, 4)
                 painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
                 text_rect = tag.adjusted(6, 0, -6, 0)
@@ -714,15 +715,15 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
             if marked:
                 painter.save()
-                painter.setBrush(QColor("#ffcf59"))
+                painter.setBrush(QColor("#EAC589"))
                 painter.setPen(QColor("#191710"))
                 painter.drawEllipse(QRectF(controls["select"]))
                 painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
                 painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
                 painter.restore()
             if hovered or focused:
-                painter.setBrush(QColor("#13161b"))
-                painter.setPen(QColor("#dce3ea"))
+                painter.setBrush(QColor("#17181B"))
+                painter.setPen(QColor("#F4F3F1"))
                 chooser = controls["select"]
                 if not list_mode and not marked:
                     painter.drawEllipse(QRectF(chooser))
@@ -733,25 +734,25 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.drawText(expand, Qt.AlignmentFlag.AlignCenter, "⤢")
                 action = controls["keep"]
                 offer_keep = outcome is not True
-                painter.setBrush(QColor("#217e65") if offer_keep else QColor("#a5534f"))
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawRoundedRect(QRectF(action), 5, 5)
-                painter.setPen(QColor("#ffffff"))
+                painter.setBrush(QColor("#17382B" if offer_keep else "#40242A"))
+                painter.setPen(QColor("#8CD9B2" if offer_keep else "#F09D9D"))
+                painter.drawRoundedRect(QRectF(action), 6, 6)
+                painter.setPen(QColor("#FFFFFF"))
                 painter.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
                 painter.drawText(action, Qt.AlignmentFlag.AlignCenter,
-                                 "Giữ" if offer_keep else "Bỏ")
+                                 "✓ Giữ" if offer_keep else "× Bỏ")
 
             painter.setFont(self.badge_font)
             for badge, label, pill in self.badge_layout(option.rect, index.model().signs(item)):
                 painter.setPen(QColor(badge.color))
-                painter.setBrush(QColor(25, 29, 35, 230))
+                painter.setBrush(QColor(23, 24, 27, 242))
                 painter.drawRoundedRect(QRectF(pill), 4, 4)
                 painter.drawText(pill.adjusted(3, 0, -3, 0),
                                  Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
 
             if list_mode:
                 return
-            painter.setPen(QColor("#c3c6d1") if not results or outcome is not False else QColor("#737c86"))
+            painter.setPen(QColor("#F4F3F1") if not results or outcome is not False else QColor("#AEB3BE"))
             painter.setFont(QFont("Segoe UI", 9))
             caption = QRect(bounds.x() + 8, bounds.bottom() - 31,
                             bounds.width() - 16, 24)
@@ -769,11 +770,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                         card_relation = "Đã giữ " + rel["representative_name"]
                 if not results:
                     card_relation = "Ảnh cùng nhóm"
-                    painter.setPen(QColor("#a6afbd"))
+                    painter.setPen(QColor("#AEB3BE"))
                 label = painter.fontMetrics().elidedText(card_relation, Qt.TextElideMode.ElideRight, group_box.width())
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
                 painter.setFont(QFont("Segoe UI", 9))
-                painter.setPen(QColor("#c3c6d1"))
+                painter.setPen(QColor("#F4F3F1"))
             text = QFontMetrics(painter.font()).elidedText(
                 item.asset.path.name, Qt.TextElideMode.ElideMiddle,
                 caption.width())
@@ -804,10 +805,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
         if not interactive and not provenance:
             status.moveTop(bounds.center().y() - status.height() // 2)
         for rect, text, point_size, color in (
-            (columns["filename"], item.asset.path.name, 9, "#d8dde5"),
+            (columns["filename"], item.asset.path.name, 9, "#F4F3F1"),
             (columns["group"], _group_label(item) if results else
-              ("Ảnh cùng nhóm" if item.decision.group_id else ""), 8, "#a6afbd"),
-            (status, decision, 8, {"Giữ lại": "#82d2ac", "Cần duyệt": "#f4c27d"}.get(decision, "#acb5c2")),
+              ("Ảnh cùng nhóm" if item.decision.group_id else ""), 8, "#AEB3BE"),
+            (status, decision, 8, {"Giữ lại": "#8CD9B2", "Cần duyệt": "#EAC589"}.get(decision, "#AEB3BE")),
         ):
             painter.setFont(QFont("Segoe UI", point_size))
             painter.setPen(QColor("#ffffff" if high_contrast else color))
@@ -815,14 +816,14 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.drawText(rect, align, label)
         if results and provenance and not interactive:
             tag = QRect(status.x(), columns["keep"].y(), status.width(), 20)
-            painter.setPen(QColor("#ffffff" if high_contrast else "#82d2ac"))
+            painter.setPen(QColor("#ffffff" if high_contrast else "#8CD9B2"))
             painter.setBrush(QColor("#22352e"))
             painter.drawRoundedRect(QRectF(tag), 4, 4)
             label = painter.fontMetrics().elidedText(provenance, Qt.TextElideMode.ElideRight, tag.width() - 6)
             painter.drawText(tag.adjusted(3, 0, -3, 0), align, label)
         chooser = columns["select"]
-        painter.setPen(QColor("#f0d79d" if selected else "#9ca7b5"))
-        painter.setBrush(QColor("#d7b66d") if selected else Qt.BrushStyle.NoBrush)
+        painter.setPen(QColor("#EAC589" if selected else "#9ca7b5"))
+        painter.setBrush(QColor("#EAC589") if selected else Qt.BrushStyle.NoBrush)
         painter.drawEllipse(QRectF(chooser))
         if selected:
             painter.setPen(QColor("#201a10"))
@@ -830,9 +831,19 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
 
 class PhotoMenu(QMenu):
+    def __init__(self, title, parent):
+        super().__init__(title, parent)
+        self.setStyleSheet("""
+            QMenu {background:#202126; color:#F4F3F1; border:1px solid #454850; padding:5px;}
+            QMenu::item {padding:7px 16px; border-radius:5px;}
+            QMenu::item:selected {background:#393127; color:#EAC589;}
+            QMenu::item:disabled {color:#9FA5AF;}
+            QMenu::separator {height:1px; background:#454850; margin:4px 8px;}
+        """)
+
     def initStyleOption(self, option, action):
         super().initStyleOption(option, action)
-        color = {"keep": "#83e4b1", "reject": "#ff9999", "variants": "#ffffff"}.get(action.data())
+        color = {"keep": "#8CD9B2", "reject": "#F09D9D", "variants": "#ffffff"}.get(action.data())
         if color and action.isEnabled():
             from PySide6.QtGui import QPalette
             for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.HighlightedText):
@@ -1006,6 +1017,8 @@ class PhotoGrid(QListView):
                 self._selected_asset_ids.add(record.asset.asset_id)
 
     def _begin_selection_reset(self):
+        self._pressed_action = None
+        self._hover_row = None
         self._restoring_selection = True
         self._reset_anchor = self.currentIndex().data(Qt.ItemDataRole.UserRole)
 
@@ -1097,6 +1110,7 @@ class PhotoGrid(QListView):
                 event.accept()
                 return
             if key == Qt.Key.Key_Escape:
+                self._pressed_action = None
                 self.clearSelection()
                 event.accept()
                 return
@@ -1129,7 +1143,6 @@ class PhotoGrid(QListView):
         ids = frozenset(self.model().get(i).asset.asset_id for i in self.selectedIndexes())
         if len(ids) < 2:
             return False
-        menu.setStyleSheet("QMenu::item:disabled {color:#7f8999;}")
         header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
         header.setEnabled(False)
         menu.addSeparator()
@@ -1173,7 +1186,6 @@ class PhotoGrid(QListView):
             menu.clear()
 
         asset_id = record.asset.asset_id
-        menu.setStyleSheet("")
         if self._batch_menu(menu, index):
             menu.popup(self.viewport().mapToGlobal(self.visualRect(index).center()))
             return True
@@ -1249,8 +1261,11 @@ class PhotoGrid(QListView):
         index = self.indexAt(point) if point is not None else QModelIndex()
         row = index.row() if index.isValid() else None
         if row != self._hover_row:
+            previous = self._hover_row
             self._hover_row = row
-            self.viewport().update()
+            for changed in (previous, row):
+                if changed is not None:
+                    self.viewport().update(self.visualRect(self.model().index(changed, 0)))
 
     def eventFilter(self, watched, event):
         if watched is self.viewport():
@@ -1260,8 +1275,19 @@ class PhotoGrid(QListView):
                 self._set_hover_position(None)
         return super().eventFilter(watched,event)
 
+    def focusOutEvent(self, event):
+        self._pressed_action = None
+        super().focusOutEvent(event)
+
+    def _cancel_dragged_action(self, point):
+        # A drag may return to the original button before release.
+        if self._pressed_action is not None:
+            origin = self._pressed_action[-1]
+            if (point - origin).manhattanLength() >= QApplication.startDragDistance():
+                self._pressed_action = None
+
     def mouseMoveEvent(self, event):
-        self._set_hover_position(event.position().toPoint())
+        self._cancel_dragged_action(event.position().toPoint())
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):
@@ -1282,7 +1308,9 @@ class PhotoGrid(QListView):
             if action:
                 record = self.model().get(index)
                 self._pressed_action = (
-                    action, record.asset.asset_id, record.asset.asset_id if record.quality_evidence.get("burst_v3") else record.decision.group_id
+                    action, record.asset.asset_id,
+                    record.asset.asset_id if record.quality_evidence.get("burst_v3") else record.decision.group_id,
+                    event.position().toPoint(),
                 )
                 if action == "select":
                     self.selectionModel().select(
@@ -1298,7 +1326,7 @@ class PhotoGrid(QListView):
         record = self.model().get(index)
         if record is None or record.status != "PENDING":
             return
-        menu = QMenu(self)
+        menu = PhotoMenu("Ảnh chưa phân tích", self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose,True)
         reject = menu.addAction("Bỏ ảnh chưa phân tích")
         reject.triggered.connect(
@@ -1318,7 +1346,11 @@ class PhotoGrid(QListView):
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._pressed_action:
-            action, asset_id, group_id = self._pressed_action
+            self._cancel_dragged_action(event.position().toPoint())
+            if self._pressed_action is None:
+                event.accept()
+                return
+            action, asset_id, group_id, _ = self._pressed_action
             self._pressed_action = None
             index = self.indexAt(event.position().toPoint())
             record = self.model().get(index)

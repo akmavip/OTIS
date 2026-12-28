@@ -62,3 +62,11 @@ NO_BUILD. G3 bổ sung kiểm Boost cũ/mới và so AST của đường lưu, �
 ## GO Phase 3 · NO_BUILD
 
 So source với f4b67fa. Dùng lại ảnh trước hợp lệ. Qt cô lập theo protocol trên cho hai nhánh cài đặt, hai tab Gu, selector, budget, khóa, lưu, ví dụ, Thử, xác nhận và hủy. So từng ID, kiểm round-trip serialize với fixture và node migration nêu trên, thêm test_archived_profile_survives_rename_edit_delete và test_companions_and_expiry trên thư mục tạm riêng trong 60 giây. Giữ GUI_PENDING_OWNER. Chưa thử queue DEV, hiệu năng hoặc lọc thật.
+
+## GO Phase 4 · NO_BUILD
+
+So với ebb8876, chạy ảnh và tương tác Qt trên dữ liệu riêng ở ba mức hiển thị, gồm chân trang. Kiểm ID của quyết định, mask, COPY và hoàn tác, phím khi nhập, kéo, menu, mở và đóng ngoài. Smoke hover với 24 thumbnail theo protocol trên. Phi Qt trong 90 giây dùng test_tag_exclusion_export_exact_ids_and_revalidation và hai hàm trong tests/unit/test_gallery_selection.py. AST, LF, kiểm staged. GUI_PENDING_OWNER.
+
+Phase 6 chạy lại nhóm kiểm xác minh, gồm test_companions_and_expiry. Ca gốc Phase 3 lỗi fixture, chỉ sửa khi có quyền. Ghi riêng ngoại lệ và phần NOT_TESTED nếu chưa xử lý.
+
+Bổ sung cùng giới hạn phi Qt hai ca test_aggregate_variant_filter_only và test_unified_filter_choices_and_mask trong test_v9_ui_export_hotfix.py để bao phủ biến thể và tìm kiếm.
