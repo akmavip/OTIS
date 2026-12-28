@@ -269,7 +269,7 @@ class QueueRow(QFrame):
 
 
 class QueuePanel(QFrame):
-    """A footer control and a separate, in-layout disclosure above it."""
+    """The compact queue progress control and its footer disclosure."""
     action = Signal(object)
     opened = Signal(str)
 
@@ -281,8 +281,9 @@ class QueuePanel(QFrame):
         self.setMaximumWidth(360)
         self._expanded = False
         self.widgets = {}
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         self.compact = QueueButton()
         self.compact.setObjectName("queueCompact")
         self.compact.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -305,10 +306,10 @@ class QueuePanel(QFrame):
         bar_layout.addWidget(self.compact_bar)
         self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
 
-        self.detail = QFrame(self.parentWidget())
+        self.detail = QFrame(self)
         self.detail.setObjectName("folderQueueDetail")
         self.detail.setStyleSheet("""
-            QFrame#folderQueueDetail, QWidget#queueRows, QScrollArea {background:#17181B; border:0;}
+            QFrame#folderQueueDetail, QWidget#queueRows, QScrollArea {background:transparent; border:0;}
             QLabel#queueTitle {font:600 10pt 'Segoe UI'; color:#EAC589;}
             QPushButton {color:#F4F3F1; background:#27292F; border:1px solid #454850;
                          border-radius:6px; padding:3px 8px;}
@@ -353,6 +354,7 @@ class QueuePanel(QFrame):
         self.rows.setSpacing(3)
         self.scroll.setWidget(content)
         detail_layout.addWidget(self.scroll)
+        layout.addWidget(self.detail)
         self.detail.hide()
         self.hide()
 
@@ -384,22 +386,24 @@ class QueuePanel(QFrame):
 
     def render(self, cards, message="", progress=None):
         cards = tuple(cards)
-        active = tuple(card for card in cards if card.state in _ACTIVE_STATES)
-        terminal = sum(card.state in ("DONE", "FAILED", "CANCELLED") for card in cards)
-        total = len(cards)
-        if not active and not message and self.pending.isHidden():
+        visible = tuple(card for card in cards if card.state in _ACTIVE_STATES or card.state in
+                        ("DONE", "FAILED", "CANCELLED"))
+        active = tuple(card for card in visible if card.state in _ACTIVE_STATES)
+        terminal = sum(card.state in ("DONE", "FAILED", "CANCELLED") for card in visible)
+        total = len(visible)
+        if not visible and not message and self.pending.isHidden():
             self._clear_rows()
             self.hide()
             if self._expanded:
                 self._set_expanded(False)
             return
-        keys = {card.ticket.job_id for card in active}
+        keys = {card.ticket.job_id for card in visible}
         for key in self.widgets.keys() - keys:
             row = self.widgets.pop(key)
             self.rows.removeWidget(row)
             row.hide()
             row.deleteLater()
-        for card in active:
+        for card in visible:
             key = card.ticket.job_id
             if key not in self.widgets:
                 row = QueueRow()
@@ -422,7 +426,7 @@ class QueuePanel(QFrame):
             self.compact_bar.setStyleSheet(mark)
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
-        self.scroll.setVisible(bool(active))
+        self.scroll.setVisible(bool(visible))
         self._update_caption()
         if self.isHidden():
             self.show()
