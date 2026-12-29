@@ -864,7 +864,6 @@ class PhotoCardDelegate(QStyledItemDelegate):
         painter.drawText(x, y, stem)
         painter.setFont(ext)
         painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#9CA0A8"))
-        
         # State icon mirrors the four legacy outcomes while remaining visible
         # in every result tab and in Tất cả.
         color = {"KEEP": "#8CD9B2", "REVIEW": "#EAC589", "REJECT": "#F09D9D", "RESERVE": "#A8C7FF"}.get(state, "#C4C6CB")
@@ -883,11 +882,14 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
             painter.drawText(icon, Qt.AlignmentFlag.AlignCenter, "?")
         elif state == "RESERVE":
-            painter.drawLine(icon.left() + 5, icon.top() + 4, icon.left() + 5, icon.bottom() - 3)
-            painter.drawLine(icon.right() - 5, icon.top() + 4, icon.right() - 5, icon.bottom() - 3)
-            painter.drawLine(icon.left() + 5, icon.top() + 4, icon.right() - 5, icon.top() + 4)
-            painter.drawLine(icon.left() + 5, icon.bottom() - 3, icon.center().x(), icon.bottom() - 6)
-            painter.drawLine(icon.right() - 5, icon.bottom() - 3, icon.center().x(), icon.bottom() - 6)
+            bookmark = QPainterPath()
+            bookmark.moveTo(icon.left() + 9, icon.top() + 7)
+            bookmark.lineTo(icon.right() - 9, icon.top() + 7)
+            bookmark.lineTo(icon.right() - 9, icon.bottom() - 7)
+            bookmark.lineTo(icon.center().x(), icon.bottom() - 10)
+            bookmark.lineTo(icon.left() + 9, icon.bottom() - 7)
+            bookmark.closeSubpath()
+            painter.drawPath(bookmark)
         painter.restore()
 
     def scene_caption_rect(self, item_rect):
