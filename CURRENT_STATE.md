@@ -1,5 +1,7 @@
 # Trạng thái tích hợp · 29/12/2026
 
+**QC lần 1 · 29/12/2026** — [Kế hoạch](docs/superpowers/plans/2026-12-29-otis-studio-qc1/00-README.md) và [quyết định khóa](docs/superpowers/plans/2026-12-29-otis-studio-qc1/02-OWNER.md). Chủ dự án đã duyệt demo, bước 5–7 và code bước 8–11. [Bước 12 rà hồi quy](docs/superpowers/plans/2026-12-29-otis-studio-qc1/12-REGRESSION.md) đã đối chiếu B01–24. Theo phê duyệt sau bước 12, đã bỏ vùng bấm Giữ/Bỏ phụ (R1) và tách nhãn ảnh cùng cảnh khỏi nút điều hướng (R2). R3 giữ nguyên chờ kiểm chứng phục hồi. GUI sau QC1 từng ca và hiệu quả thực tế NOT_TESTED. Chủ dự án đã duyệt code R1/R2, cho phép commit, push và tạo DEV bước 13. Xem [checkpoint](docs/superpowers/plans/2026-12-29-otis-studio-qc1/PROGRESS.md).
+
 **OTIS Studio · [ST01–ST08](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. Đã nghiệm thu DEV f0ebedc với ngoại lệ E01–E04.
 
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)

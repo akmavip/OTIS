@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import Qt,QPoint,QRect
+from PySide6.QtCore import Qt,QRect
 from PySide6.QtWidgets import QMenu
 from otis_culling.app import MainWindow
 from otis_culling.core import PhotoAsset,PhotoDecision
@@ -39,9 +39,10 @@ def _setup(qtbot,tmp_path):
 
 
 def test_act059_hover_pending_is_explicit_keep_but_not_scored(qtbot,tmp_path):
-    window,rec,source,before,inner=_setup(qtbot,tmp_path)
+    window,rec,source,before,_=_setup(qtbot,tmp_path)
+    rect = window.grid.visualRect(window.model.index(0, 0))
     qtbot.mouseClick(window.grid.viewport(),Qt.MouseButton.LeftButton,
-                     pos=QPoint(inner.x()+40,inner.y()+50))
+                     pos=window.grid.card_delegate.card_action_rects(rect)["keep"].center())
     assert rec.decision.override is True
     assert rec.decision.is_kept
     assert rec.status=="PENDING"

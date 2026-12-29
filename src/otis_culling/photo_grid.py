@@ -9,20 +9,23 @@ from PySide6.QtCore import (
     QByteArray, QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
 )
 from PySide6.QtGui import (
-    QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent, QPainterPath
+    QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent, QPainterPath, QCursor
 )
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
+from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel, QToolTip
 
-from .desktop.result_icons import RESULT_SVG
+from .desktop import card_tags
+from .desktop.result_icons import RESULT_ICON_SIZE, RESULT_SVG
 from .desktop.theme import STUDIO
 from .desktop.detail_decision import review_shortcut_allowed
+from .desktop.gallery_order import filename_key, gallery_rows
 from .desktop.review_order import capture_key, review_order
 from .desktop.otis_gallery_layout import CAPTION_HEIGHT, GRID_MARGIN, GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
 from .desktop.review_filters import (
-    BATCH_ACTIONS, MaskHistory, VARIANT_KEY, DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, gallery_tags, keep_excluded, matches, reset_keep_exclusions,
+    BATCH_ACTIONS, MaskHistory, DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, batch_variant_mask,
+    gallery_tags, keep_excluded, matches, reset_keep_exclusions,
 )
 from .engine import PhotoAnalysis
 from .ui import original_removed_image, source_border_kind
@@ -57,6 +60,18 @@ def edge_boxes(item) -> list:
         return []
     return [region["box"] for region in (item.quality_evidence.get("edge_regions") or [])
             if isinstance(region, dict) and _valid_region_box(region.get("box"))]
+
+
+def _card_relation(record):
+    if record.decision.group_id is None:
+        return ""
+    label = relation_label(record)
+    rel = record.quality_evidence.get("burst_v3", {})
+    if label and rel.get("group_name") and rel.get("representative_id") and not rel.get("exception"):
+        if rel["representative_id"] == record.asset.asset_id:
+            return f"Chọn từ nhóm {rel['group_name']} · {rel['duplicate_count'] + 1} ảnh"
+        return "Đã giữ " + rel["representative_name"]
+    return label
 
 
 def _group_label(record):
@@ -123,13 +138,18 @@ class PhotoListModel(QAbstractListModel):
         return gallery_tags(record)
 
     def append(self, record: PhotoAnalysis):
-        self._album_order = None
         if self.filter_index is not None:
             self.filter_index.update(record)
         index = len(self.analyses)
         self.analyses.append(record)
         self._by_asset_id[record.asset.asset_id] = index
         self._order_signatures[record.asset.asset_id] = self._signature(record)
+        if self.strict_categories and self._album_order is not None:
+            # New live results can arrive out of order, including within a scene.
+            position = bisect_left(self._album_order, self._row_key(index), key=self._row_key)
+            self._album_order.insert(position, index)
+        else:
+            self._album_order = None
         if self._has_links or self._linked(record):
             self._sync_order()
         elif self._accept(record):
@@ -183,7 +203,8 @@ class PhotoListModel(QAbstractListModel):
                 self.recordUpdated.emit(key)
             return
         self._order_signatures[key] = signature
-        if previous_signature[:1] + previous_signature[2:] != signature[:1] + signature[2:]:
+        if previous_signature[0] != signature[0] or (
+                not self.strict_categories and previous_signature[2:] != signature[2:]):
             self._album_order = None
         if (self._has_links or self._linked(record) or
                 previous_signature[0] != signature[0]):
@@ -205,7 +226,12 @@ class PhotoListModel(QAbstractListModel):
         else:
             self.recordUpdated.emit(record.asset.asset_id)
 
+    def _row_key(self, index):
+        return self._order_signatures[self.analyses[index].asset.asset_id][0]
+
     def _insertion_row(self, index):
+        if self.strict_categories:
+            return bisect_left(self.visible, self._row_key(index), key=self._row_key)
         if not self.related_order:
             return bisect_left(self.visible, index)
         return bisect_left(self.visible, capture_key(self.analyses[index]),
@@ -218,51 +244,45 @@ class PhotoListModel(QAbstractListModel):
         )
 
     def _signature(self, record):
-        if not self.related_order:
+        if not self.related_order and not self.strict_categories:
             return (None, self._accept(record))
         rel = record.quality_evidence.get("burst_v3", {})
         plan = record.quality_evidence.get("merge_plan_v3") or {}
         membership = self.filter_index.photos[record.asset.asset_id] if self.filter_index else self._accept(record)
-        return (capture_key(record), membership, record.decision.group_id,
+        key = filename_key(record) if self.strict_categories else capture_key(record)
+        return (key, membership, record.decision.group_id,
                 rel.get("peer_id"), rel.get("representative_id"), plan.get("base"),
                 tuple(p.get("donor") for p in plan.get("assignments", ())))
 
     def album_order(self):
         """Gallery order before masks, including temporarily hidden variants."""
-        if self._album_order is None:
+        if self._album_order is None and self.strict_categories:
+            self._album_order = sorted(range(len(self.analyses)), key=self._row_key)
+        elif self._album_order is None:
             ordered, _ = review_order(self.analyses)
             self._album_order = [self._by_asset_id[r.asset.asset_id] for r in ordered]
         return self._album_order
 
-    def _category_rows(self):
-        return [i for i in self.album_order() if self._accept(self.analyses[i])]
+    def _visible_rows(self):
+        if self.strict_categories:
+            # In ALL/ANY every non-masked photo is already a member.
+            return gallery_rows(
+                self.analyses, self.album_order(), self._accept,
+                with_context=self.active_filter == "ALL" and self.issue_filter != "ANY",
+                excluded=self._keep_excluded,
+            )
+        if not self.related_order:
+            return [i for i, row in enumerate(self.analyses) if self._accept(row)], set()
+        rows, context = review_order(self.analyses, self._accept)
+        return [self._by_asset_id[r.asset.asset_id] for r in rows], context
 
     def _set_order(self):
         self._order_signatures = {r.asset.asset_id: self._signature(r) for r in self.analyses}
-        if self.filter_index is not None and self.active_filter != "ALL":
-            self.visible = self._category_rows()
-            self.context_ids = set()
-            self._has_links = any(self._linked(r) for r in self.analyses)
-            return
-        if not self.related_order:
-            self.visible = [i for i, row in enumerate(self.analyses) if self._accept(row)]
-            return
-        rows, self.context_ids = review_order(self.analyses, self._accept, include_context=not self.strict_categories or self.active_filter == "ALL")
-        if self.excluded_keep_keys:
-            rows = [r for r in rows if not self._keep_excluded(r)]
-            self.context_ids.intersection_update(r.asset.asset_id for r in rows)
-        self.visible = [self._by_asset_id[r.asset.asset_id] for r in rows]
+        self.visible, self.context_ids = self._visible_rows()
         self._has_links = any(self._linked(r) for r in self.analyses)
 
     def _sync_order(self):
-        if self.filter_index is not None and self.active_filter != "ALL":
-            visible, context = self._category_rows(), set()
-        else:
-            rows, context = review_order(self.analyses, self._accept)
-            if self.excluded_keep_keys:
-                rows = [r for r in rows if not self._keep_excluded(r)]
-                context.intersection_update(r.asset.asset_id for r in rows)
-            visible = [self._by_asset_id[r.asset.asset_id] for r in rows]
+        visible, context = self._visible_rows()
         if visible != self.visible or context != self.context_ids:
             self.beginResetModel()
             self.visible = visible
@@ -318,12 +338,11 @@ class PhotoListModel(QAbstractListModel):
         self._apply_filter()
 
     def _apply_filter(self):
-        if self.filter_index is None or self.active_filter == "ALL":
+        if self.filter_index is None:
             self.refilter()
             return
         self.beginResetModel()
-        self.visible = self._category_rows()
-        self.context_ids = set()
+        self.visible, self.context_ids = self._visible_rows()
         self.endResetModel()
 
     def refilter(self, *, changed=()):
@@ -371,6 +390,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
         self.card_height = self.CARD_H
         self.image_height = self.IMAGE_HEIGHT
         self.badge_font = QFont("Inter", 8)
+        self.tag_font = QFont("Inter")
+        self.tag_font.setPixelSize(12)
+        self.tag_font.setWeight(QFont.Weight.Medium)
 
     def set_card_size(self, width: int, height: int):
         self.card_width = int(width)
@@ -432,13 +454,14 @@ class PhotoCardDelegate(QStyledItemDelegate):
             return {"select": columns["select"], "group": columns["group"],
                     "keep": columns["keep"], "expand": QRect(thumb.right() - 20, thumb.top(), 21, 21)}
         inner = self.image_rect(item_rect)
-        # Narrow portrait cells need a second row to keep the full action
-        # outside both corner targets and above the first badge at y=63.
+        # A narrow portrait needs a second row clear of both corner buttons.
         keep = QRect(inner.right() - 99, inner.y() + 5, 67, 27)
-        if self.parent().display_mode == "GRID" and inner.width() < 132:
+        compact = self.parent().display_mode == "GRID"
+        if compact and inner.width() < 136:
             keep.moveTo(inner.center().x() - 33, inner.y() + 32)
         return {
-            "select": QRect(inner.x() + 5, inner.y() + 5, 23, 23),
+            "select": (QRect(inner.x() + 8, inner.y() + 8, 24, 24) if compact else
+                       QRect(inner.x() + 5, inner.y() + 5, 23, 23)),
             "expand": QRect(inner.right() - 27, inner.y() + 5, 23, 23),
             # Result actions live in the upper-right hover cluster so they
             # never cover the filename footer.
@@ -488,11 +511,44 @@ class PhotoCardDelegate(QStyledItemDelegate):
             used += width + 3
         return rows
 
-    def badge_layout(self, item_rect: QRect, issues):
+    def _grid_tags(self, item_rect, badges, record):
+        relation = ""
+        rel = {}
+        manual = None
+        context = False
+        if record is not None:
+            manual = visible_override(record)
+            context = record.asset.asset_id in self.parent().model().context_ids
+            decision = record.decision
+            relation = _card_relation(record)
+            rel = record.quality_evidence.get("burst_v3", {})
+            if not relation and decision.group_id is not None and decision.machine_rank is not None:
+                prefix = "Máy chọn" if displayed_outcome(record) is True else "Nhóm"
+                relation = f"{prefix} #{decision.machine_rank}"
+
+        tags = card_tags.ordered_tags(badges, manual=manual, relation=relation,
+                                      variant=rel.get("state") == "VARIANT", context=context)
+        if not tags:
+            return ()
+        inner = self.image_rect(item_rect)
+        metrics = QFontMetrics(self.tag_font, self.parent())
+        result = []
+        for badge, x, y, width in card_tags.pack_tags(tags, inner.width(), inner.height(), metrics.horizontalAdvance):
+            box = QRect(inner.x() + x, inner.y() + y, width, card_tags.HEIGHT)
+            space = max(0, width - 2 * card_tags.PAD)
+            label = badge.compact_label if badge.code == "MORE" else badge.label
+            if badge.code in ("MANUAL_KEEP", "MANUAL_REJECT") and metrics.horizontalAdvance(label) > space:
+                label = "Giữ" if badge.code == "MANUAL_KEEP" else "Bỏ"
+            result.append((badge, metrics.elidedText(label, Qt.TextElideMode.ElideRight, space), box))
+        return tuple(result)
+
+    def badge_layout(self, item_rect: QRect, issues, *, record=None):
         """Use the same text and box positions for painting, mouse and help."""
         if not self.parent().show_results:
             return ()
         badges = issue_badges(issues)
+        if self.parent().display_mode == "GRID":
+            return self._grid_tags(item_rect, badges, record)
         if not badges:
             return ()
         metrics = QFontMetrics(self.badge_font, self.parent())
@@ -509,8 +565,6 @@ class PhotoCardDelegate(QStyledItemDelegate):
             return tuple((badge, label, QRect(area.x() + offset, top + line * (height + 1), width, height))
                          for line, row in enumerate(rows) for badge, label, offset, width in row)
         inner = self.image_rect(item_rect)
-        if self.parent().display_mode == "GRID":
-            inner.adjust(0, 0, 0, -self._grid_overlay_height())
         left, top = self._badge_margins()
         width = inner.width() - left - 4
         if (metrics.height() <= 18
@@ -529,12 +583,20 @@ class PhotoCardDelegate(QStyledItemDelegate):
                      for row_index, row in enumerate(rows)
                      for badge, label, offset, size in row)
 
-    def badge_at(self, item_rect, issues, point):
-        return next((badge for badge, _, box in self.badge_layout(item_rect, issues)
+    def badge_at(self, item_rect, issues, point, *, record=None):
+        return next((badge for badge, _, box in self.badge_layout(item_rect, issues, record=record)
                      if box.contains(point)), None)
 
     def helpEvent(self, event, view, option, index):
         if event.type() == QEvent.Type.ToolTip:
+            record = index.model().get(index) if index.isValid() else None
+            if view.display_mode == "GRID" and view.show_results and record is not None:
+                layout = self.badge_layout(option.rect, index.model().signs(record), record=record)
+                for badge, label, box in layout:
+                    if box.contains(event.pos()) and label != badge.label:
+                        QToolTip.showText(event.globalPos(), badge.label, view.viewport(), box)
+                        return True
+            QToolTip.hideText()
             return True
         return super().helpEvent(event, view, option, index)
 
@@ -650,6 +712,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
             hovered = (bool(option.state & QStyle.StateFlag.State_MouseOver)
                        or (getattr(owner, "_hover_row", None) is not None
                            and owner._hover_row == index.row()))
+            if compact and hovered:
+                # A stationary pointer can move to another row during scrolling.
+                hovered = option.rect.contains(grid.viewport().mapFromGlobal(QCursor.pos()))
             focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
             selected = bool(option.state & QStyle.StateFlag.State_Selected)
             marked = selected and not (list_mode or compact) and index.model().active_filter == "KEEP"
@@ -724,22 +789,22 @@ class PhotoCardDelegate(QStyledItemDelegate):
                         clipped = rect.intersected(QRectF(target))
                         if not clipped.isEmpty():
                             painter.drawRect(clipped)
-            named_relation = relation_label(item) if item.decision.group_id else ''
+            large_results = results and not (compact or list_mode)
+            named_relation = _card_relation(item) if large_results else ""
             card_label = ""
-            if review:
-                card_label = "Cần duyệt"
-            elif visible_override(item) is not None:
-                card_label = "Bạn đã giữ" if item.decision.override else "Bạn đã bỏ"
-            elif reserve:
-                card_label = "Dự phòng"
-            elif outcome is False:
-                card_label = "Bỏ"
-            elif not named_relation and item.decision.group_id and item.decision.machine_rank is not None:
-                prefix = "Máy chọn" if outcome is True else "Nhóm"
-                card_label = f"{prefix} #{item.decision.machine_rank}"
-            if item.asset.asset_id in index.model().context_ids:
-                card_label = "Ảnh đối chiếu"
-            if results and card_label and not list_mode:
+            if large_results:
+                if item.asset.asset_id in index.model().context_ids:
+                    card_label = "Ảnh đối chiếu"
+                elif review:
+                    card_label = "Cần duyệt"
+                elif visible_override(item) is not None:
+                    card_label = "Bạn đã giữ" if item.decision.override else "Bạn đã bỏ"
+                elif outcome is False:
+                    card_label = "Bỏ"
+                elif not named_relation and item.decision.group_id and item.decision.machine_rank is not None:
+                    prefix = "Máy chọn" if outcome is True else "Nhóm"
+                    card_label = f"{prefix} #{item.decision.machine_rank}"
+            if card_label:
                 tag = self.status_rect(option.rect, card_label)
                 painter.setBrush(QColor("#000000" if high_contrast else "#40321e" if review else "#214037"))
                 painter.setPen(QColor("#ffffff" if high_contrast else "#EAC589" if review else "#8CD9B2"))
@@ -766,9 +831,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setBrush(QColor("#17181B"))
                 painter.setPen(QColor("#F4F3F1"))
                 chooser = controls["select"]
-                if not list_mode and not marked:
+                if compact:
+                    self._paint_selector(painter, chooser, selected)
+                elif not list_mode and not marked:
                     painter.drawEllipse(QRectF(chooser))
-                    if selected and not compact:
+                    if selected:
                         painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
                 expand = controls["expand"]
                 painter.drawRoundedRect(QRectF(expand), 4, 4)
@@ -783,8 +850,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.drawText(action, Qt.AlignmentFlag.AlignCenter,
                                  ("Giữ" if compact else "✓ Giữ") if offer_keep else "× Bỏ")
 
-            painter.setFont(self.badge_font)
-            for badge, label, pill in self.badge_layout(option.rect, index.model().signs(item)):
+            painter.setFont(self.tag_font if compact else self.badge_font)
+            for badge, label, pill in self.badge_layout(option.rect, index.model().signs(item), record=item):
+                if compact:
+                    self._paint_tag(painter, badge, label, pill, high_contrast)
+                    continue
                 painter.setPen(QColor(badge.color))
                 painter.setBrush(QColor(23, 24, 27, 242))
                 painter.drawRoundedRect(QRectF(pill), 4, 4)
@@ -797,19 +867,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 group_box = self.scene_caption_rect(option.rect)
                 painter.setFont(QFont("Inter", 8))
                 painter.setPen(QColor("#abe0c7"))
-                card_relation = named_relation
-                rel = item.quality_evidence.get("burst_v3", {})
-                if rel.get("group_name") and rel.get("representative_id") and not rel.get("exception"):
-                    if rel["representative_id"] == item.asset.asset_id:
-                        card_relation = f"Chọn từ nhóm {rel['group_name']} · {rel['duplicate_count'] + 1} ảnh"
-                    else:
-                        card_relation = "Đã giữ " + rel["representative_name"]
-                if not results:
-                    card_relation = "Ảnh cùng nhóm"
-                    painter.setPen(QColor("#AEB3BE"))
-                label = painter.fontMetrics().elidedText(card_relation, Qt.TextElideMode.ElideRight, group_box.width())
-                if compact:
-                    painter.fillRect(group_box, QColor(16, 17, 19, 225))
+                label = painter.fontMetrics().elidedText(named_relation, Qt.TextElideMode.ElideRight, group_box.width())
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             if compact:
                 # Reuse the gallery category: a budget reserve can have a false outcome.
@@ -822,16 +880,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 else:
                     caption_state = None
                 self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus,
-                                         high_contrast, caption_state)
+                                         high_contrast, caption_state if results else None)
                 gold = "#FFD740" if high_contrast else STUDIO.accent
-                if selected:
-                    chooser = controls["select"]
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(gold))
-                    painter.drawEllipse(QRectF(chooser))
-                    painter.setPen(QColor("#191710"))
-                    painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
-                    painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
                 edge = "#FFFFFF" if high_contrast else STUDIO.muted if hovered else STUDIO.edge
                 thickness = 2 if selected else 1
                 inset = thickness / 2
@@ -851,6 +901,37 @@ class PhotoCardDelegate(QStyledItemDelegate):
         finally:
             painter.restore()
 
+    @staticmethod
+    def _paint_selector(painter, box, selected):
+        painter.save()
+        painter.setBrush(QColor("#3B82F6" if selected else "#17181B"))
+        painter.setPen(Qt.PenStyle.NoPen if selected else QPen(QColor("#ffffff"), 1))
+        painter.drawEllipse(QRectF(box).adjusted(.5, .5, -.5, -.5) if not selected else QRectF(box))
+        if selected:
+            painter.translate(box.x() + 4, box.y() + 4)
+            tick = QPainterPath()
+            tick.moveTo(1.5, 8)
+            tick.lineTo(6, 12.5)
+            tick.lineTo(14.5, 3.5)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#ffffff"), 2.5, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.drawPath(tick)
+        painter.restore()
+
+    @staticmethod
+    def _paint_tag(painter, badge, label, box, high_contrast):
+        background = QColor(25, 29, 35, 230)
+        if badge.code == "MORE":
+            background = QColor("#35383e")
+        elif badge.code in ("MANUAL_KEEP", "MANUAL_REJECT", "CONTEXT"):
+            background = QColor("#214037")
+        painter.setBrush(QColor("#000000") if high_contrast else background)
+        painter.setPen(QColor("#ffffff" if high_contrast else badge.color))
+        painter.drawRoundedRect(QRectF(box).adjusted(.5, .5, -.5, -.5), 5, 5)
+        painter.drawText(box.adjusted(card_tags.PAD, 0, -card_tags.PAD, 0),
+                         Qt.AlignmentFlag.AlignCenter, label)
+
     def _paint_grid_caption(self, painter, inner, path, selected, keyboard_focus, high_contrast, state):
         box = QRect(inner.left(), inner.bottom() + 1, inner.width(), CAPTION_HEIGHT)
         painter.save()
@@ -865,12 +946,13 @@ class PhotoCardDelegate(QStyledItemDelegate):
         painter.setFont(font)
         gold = "#FFD740" if high_contrast else STUDIO.accent
         painter.setPen(QColor(gold if selected else "#FFFFFF" if high_contrast else "#E5E6EA"))
-        text_box = box.adjusted(10, 0, -32, 0)
+        text_box = box.adjusted(10, 0, -(RESULT_ICON_SIZE + 16) if state else -10, 0)
         stem = painter.fontMetrics().elidedText(path.stem, Qt.TextElideMode.ElideRight,
                                                 max(0, text_box.width()))
         painter.drawText(text_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, stem)
-        icon = QRectF(box.right() - 23, box.top() + (CAPTION_HEIGHT - 14) / 2, 14, 14)
         if state is not None:
+            size = RESULT_ICON_SIZE
+            icon = QRectF(box.right() - size - 7, box.top() + (CAPTION_HEIGHT - size) / 2, size, size)
             self._result_icons[state].render(painter, icon)
         painter.restore()
 
@@ -901,8 +983,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             status.moveTop(bounds.center().y() - status.height() // 2)
         for rect, text, point_size, color in (
             (columns["filename"], item.asset.path.name, 9, "#F4F3F1"),
-            (columns["group"], _group_label(item) if results else
-              ("Ảnh cùng nhóm" if item.decision.group_id else ""), 8, "#AEB3BE"),
+            (columns["group"], _group_label(item) if results else "", 8, "#AEB3BE"),
             (status, decision, 8, {"Giữ lại": "#8CD9B2", "Cần duyệt": "#EAC589"}.get(decision, "#AEB3BE")),
         ):
             painter.setFont(QFont("Inter", point_size))
@@ -936,6 +1017,10 @@ class PhotoMenu(QMenu):
             QMenu::separator {height:1px; background:#454850; margin:4px 8px;}
         """)
 
+    def close_variant_menu(self):
+        if self.isVisible() and any(action.data() == "variants" for action in self.actions()):
+            self.close()
+
     def initStyleOption(self, option, action):
         super().initStyleOption(option, action)
         color = {"keep": "#8CD9B2", "reject": "#F09D9D", "variants": "#ffffff"}.get(action.data())
@@ -954,6 +1039,7 @@ class PhotoGrid(QListView):
     keepOnlyRequested = Signal(str)
     rejectOnlyRequested = Signal(str)
     openRequested = Signal(str)
+    detailsRequested = Signal(str)
     groupRequested = Signal(str)
     manualDecisionRequested = Signal(str,bool)
     issueRequested = Signal(str,str)
@@ -961,6 +1047,7 @@ class PhotoGrid(QListView):
     def __init__(self, model: PhotoListModel, parent=None):
         super().__init__(parent)
         self.keep_only_keyboard = False
+        self.variant_batch_ready = None
         self.setModel(model)
         self.display_mode = "GRID"
         self._history_generation = None
@@ -1172,6 +1259,8 @@ class PhotoGrid(QListView):
         shown = bool(shown)
         if self.show_results != shown:
             self.show_results = shown
+            if not shown:
+                QToolTip.hideText()
             self.viewport().update()
 
     def set_thumbnail_size(self, width: int):
@@ -1232,10 +1321,11 @@ class PhotoGrid(QListView):
             selection.setCurrentIndex(target, flags.NoUpdate)
 
     def _batch_menu(self, menu, index):
-        category = self.model().active_filter
+        model = self.model()
+        category = model.active_filter
         if category not in BATCH_ACTIONS or not self.selectionModel().isSelected(index):
             return False
-        ids = frozenset(self.model().get(i).asset.asset_id for i in self.selectedIndexes())
+        ids = frozenset(model.get(i).asset.asset_id for i in self.selectedIndexes())
         if len(ids) < 2:
             return False
         header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
@@ -1243,13 +1333,22 @@ class PhotoGrid(QListView):
         menu.addSeparator()
         labels = {"keep": "Giữ ảnh", "reject": "Bỏ ảnh", "variants": "Tắt biến thể khác"}
         for key in BATCH_ACTIONS[category]:
-            if key == "variants" and self.model().filter_index is None:
+            if key == "variants" and model.filter_index is None:
                 continue
             action = menu.addAction(labels[key])
             action.setData(key)
             if key == "variants":
-                photos = self.model().filter_index.photos
-                action.setEnabled(any(aid in photos and VARIANT_KEY in photos[aid].keys for aid in ids))
+                menu.setToolTipsVisible(True)
+                ready = self.variant_batch_ready is None or self.variant_batch_ready()
+                current = model.excluded_keep_keys
+                enabled = ready and batch_variant_mask(model.filter_index, category, ids, current) != current
+                action.setEnabled(enabled)
+                if not ready:
+                    action.setToolTip("Chờ phiên lọc sẵn sàng để tắt biến thể.")
+                elif not enabled:
+                    action.setToolTip("Không có biến thể Đạt hợp lệ trong vùng chọn.")
+                else:
+                    action.setToolTip("Chỉ loại biến thể Đạt đã chọn khỏi COPY. Giữ nguyên quyết định.")
             action.triggered.connect(
                 lambda checked=False, value=key: self.batchRequested.emit(category, value, ids))
         return True
@@ -1275,10 +1374,12 @@ class PhotoGrid(QListView):
         if menu is None:
             menu = PhotoMenu("Thao tác với ảnh", self)
             menu.setObjectName("photoKeyboardMenu")
+            self.model().modelAboutToBeReset.connect(menu.close_variant_menu)
         elif menu.isVisible():
             return True
         else:
             menu.clear()
+            menu.setToolTipsVisible(False)
 
         asset_id = record.asset.asset_id
         if self._batch_menu(menu, index):
@@ -1321,7 +1422,7 @@ class PhotoGrid(QListView):
         record = self.model().get(index)
         if record is None:
             return None
-        badge = self.card_delegate.badge_at(self.visualRect(index), self.model().signs(record), pos)
+        badge = self.card_delegate.badge_at(self.visualRect(index), self.model().signs(record), pos, record=record)
         return badge.code if badge is not None else None
 
     def _hit_card_action(self, index: QModelIndex, pos) -> str | None:
@@ -1334,7 +1435,18 @@ class PhotoGrid(QListView):
             return "select"
         if controls["expand"].contains(pos):
             return "expand"
-        if record.decision.group_id and relation_label(record):
+        if self.display_mode == "GRID":
+            if controls["keep"].contains(pos):
+                return "keep"
+            issue = self._issue_at(index, pos)
+            if issue == "MORE":
+                return "details"
+            if issue in ("GROUP", "POSE"):
+                return "group"
+            if issue is not None:
+                return "issue:" + issue
+            return None
+        if self.show_results and record.decision.group_id and relation_label(record):
             zone = controls["group"] if self.display_mode == "LIST" else self.card_delegate.scene_caption_rect(self.visualRect(index))
             if zone.contains(pos):
                 return "group"
@@ -1347,12 +1459,6 @@ class PhotoGrid(QListView):
             return "group"
         if controls["keep"].contains(pos):
             return "keep"
-        # Preserve the legacy compact-card hit zone while the visible action
-        # button moves to the upper-right hover cluster.
-        if self.display_mode == "GRID":
-            inner = self.card_delegate.image_rect(self.visualRect(index))
-            if QRect(inner.x() + 5, inner.y() + 35, 67, 27).contains(pos):
-                return "keep"
         issue = self._issue_at(index,pos)
         if issue is not None:
             return "issue:"+issue
@@ -1390,6 +1496,14 @@ class PhotoGrid(QListView):
     def mouseMoveEvent(self, event):
         self._cancel_dragged_action(event.position().toPoint())
         super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.display_mode == "GRID" and event.button() == Qt.MouseButton.LeftButton:
+            point = event.position().toPoint()
+            if self._hit_card_action(self.indexAt(point), point) in ("details", "select"):
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def leaveEvent(self, event):
         self._set_hover_position(None)
@@ -1461,6 +1575,9 @@ class PhotoGrid(QListView):
                     self.keepRequested.emit(asset_id)
                 elif action == "expand":
                     self.openRequested.emit(asset_id)
+                elif action == "details":
+                    QToolTip.hideText()
+                    self.detailsRequested.emit(asset_id)
                 elif action == "group" and group_id is not None:
                     self.groupRequested.emit(group_id)
                 elif action.startswith("issue:"):

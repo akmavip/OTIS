@@ -70,10 +70,24 @@ def test_click_group_tag_opens_group_review(qtbot,tmp_path):
 
 def test_hover_keep_action_is_clickable_without_selecting_card(qtbot,tmp_path):
     record=_record(tmp_path,"a")
-    model,grid,inner=_setup(qtbot,tmp_path,record)
+    model,grid,_=_setup(qtbot,tmp_path,record)
     seen=[]
     grid.keepRequested.connect(seen.append)
-    point=QPoint(inner.x()+40,inner.y()+50)
+    rect = grid.visualRect(model.index(0, 0))
+    point = grid.card_delegate.card_action_rects(rect)["keep"].center()
     qtbot.mouseClick(grid.viewport(),Qt.MouseButton.LeftButton,pos=point)
     assert seen==["a"]
     assert not grid.selectedIndexes()
+
+
+def test_old_keep_position_selects_card_without_manual_action(qtbot, tmp_path):
+    model, grid, _ = _setup(qtbot, tmp_path, _record(tmp_path, "a"))
+    index = model.index(0, 0)
+    rect = grid.visualRect(index)
+    point = grid.card_delegate.image_rect(rect).topLeft() + QPoint(20, 45)
+    assert not grid.card_delegate.card_action_rects(rect)["keep"].contains(point)
+    requests = []
+    grid.keepRequested.connect(requests.append)
+    qtbot.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert not requests
+    assert grid.selectedIndexes() == [index]

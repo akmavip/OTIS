@@ -8,7 +8,7 @@ from .issue_presentation import DELIVERY_LABELS, ISSUE_MEANINGS, _LABEL, dominan
 VARIANT_KEY = "tag/VARIANT"
 
 BATCH_ACTIONS = {
-    "ALL": ("keep", "reject"),
+    "ALL": ("keep", "reject", "variants"),
     "KEEP": ("reject", "variants"),
     "REVIEW": ("keep", "reject"),
     "REJECT": ("keep",),
@@ -76,6 +76,22 @@ def keep_excluded(entry, aid, mask):
     return entry.category == "KEEP" and (
         not entry.keys.isdisjoint(mask) or any(_prefix(k) + aid in mask for k in entry.keys)
     )
+
+
+def batch_variant_mask(index, category, selected, current):
+    """Preview or apply the same local exclusion for a visible multi-selection."""
+    current = frozenset(current)
+    if index is None or "variants" not in BATCH_ACTIONS.get(category, ()) or len(selected) < 2:
+        return current
+    variants = set()
+    for aid in selected:
+        entry = index.photos.get(aid)
+        if entry is None:
+            return current  # Stale selection. Do not partially apply it.
+        if (entry.category == "KEEP" and VARIANT_KEY in entry.keys
+                and not keep_excluded(entry, aid, current)):
+            variants.add(aid)
+    return variant_mask(current, variants, selected, included=False)
 
 
 def filter_counts(index, mask, scope=None):

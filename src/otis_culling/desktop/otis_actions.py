@@ -9,11 +9,12 @@ from PySide6.QtCore import QObject, QThread, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QStyle,
+    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSizePolicy, QStyle,
     QVBoxLayout,
 )
 
 from ..core import record_outcome
+from .gallery_action_policy import actions_available, run_refilter
 
 
 SIDEBAR_STYLE = """
@@ -281,6 +282,16 @@ class GalleryActions(QObject):
         w = self.window
         return not (w._close_pending or w._history_loading or w._source_refresh_timer.isActive() or w._active_workers())
 
+    def _result_idle(self, workers=None):
+        w = self.window
+        if w.launch_workflow_version < 3:
+            return self._idle()
+        return actions_available(
+            w._active_workers() if workers is None else workers, w._gallery_display_workers(),
+            blocked=(w._close_pending or w._history_loading or w._source_refresh_timer.isActive()
+                     or w._refilter_busy or w._transfer_dialog is not None),
+        )
+
     def _has_preview(self):
         w = self.window
         return bool(w.preview_complete and self.folders.active_source() and w.model.analyses
@@ -289,7 +300,7 @@ class GalleryActions(QObject):
     def can_analyze(self):
         w = self.window
         if w.launch_workflow_version >= 3:
-            return w._has_selected_sources() and self._idle()
+            return w._has_selected_sources() and not w._refilter_busy and self._idle()
         return self._has_preview() and self._idle()
 
     def _can_choose_sources(self):
@@ -335,7 +346,7 @@ class GalleryActions(QObject):
         return bool(w.analysis_finished and w._active_catalog_run_id and w._active_source_folder())
 
     def can_transfer(self):
-        if not self._has_saved_run() or not self._idle():
+        if not self._has_saved_run() or not self._result_idle():
             return False
         self._refresh_outcomes()
         self._refresh_gates()
@@ -355,6 +366,7 @@ class GalleryActions(QObject):
                 self.watched_workers.add(worker)
                 worker.finished.connect(self._refresh_gates)
         idle = not workers and not w._history_loading and not w._source_refresh_timer.isActive()
+        result_idle = self._result_idle(workers) if w.launch_workflow_version >= 3 else idle
         if w.launch_workflow_version >= 3:
             available = w._has_selected_sources() and idle
             # v11.18 PD-12: Phân tích stays clickable while a stopped run winds down.
@@ -363,8 +375,9 @@ class GalleryActions(QObject):
                 workers, w._analysis_worker if w._analysis_stopping else None,
                 has_sources=w._has_selected_sources(),
                 busy=w._history_loading or w._source_refresh_timer.isActive())
-            w.analyze_button.setEnabled(available or queue)
-            w.rescan_button.setEnabled(available and w.analysis_finished and w._selected_source_matches_run())
+            w.analyze_button.setEnabled((available or queue) and not w._refilter_busy)
+            w.rescan_button.setEnabled(result_idle and w.analysis_finished
+                                       and w._has_selected_sources() and w._selected_source_matches_run())
         else:
             w.rescan_button.setEnabled(self._has_preview() and idle)
         keep = w.settings.transfer_target == "KEEP"
@@ -381,7 +394,7 @@ class GalleryActions(QObject):
                   if stale else label)
         w.transfer_button.setToolTip(reason)
         w.transfer_button.setAccessibleDescription(reason)
-        w.transfer_button.setEnabled(idle and count > 0 and not stale and self._has_saved_run())
+        w.transfer_button.setEnabled(result_idle and count > 0 and not stale and self._has_saved_run())
         w.recovery_button.setEnabled(idle)
         self.history_card.setEnabled(not w._other_history_workers() if w.launch_workflow_version >= 3 else idle)
         if self.table_toast is not None:
@@ -475,16 +488,63 @@ class GalleryActions(QObject):
 
     def analyze(self):
         w = self.window
-        if self.can_analyze():
-            fast = (w.analysis_finished and w._active_catalog_run_id is not None and w.launch_workflow_version >= 3
-                    and w._selected_source_matches_run() and len(w._preview_assets) == len(w.model.analyses))
-            if not fast:
+        if w.launch_workflow_version < 3:
+            if self.can_analyze():
                 w.start_analysis()
-            elif w.refilter_saved_run() is False:
-                from ..diagnostics.delivery_patch import saved_fresh_token
-                # Reanalysis of an isolated run remains isolated.
-                w.start_analysis(fresh=bool(saved_fresh_token(w.model.analyses)))
-        self._refresh_gates()
+            self._refresh_gates()
+            return
+        if not (self._result_idle() and w.analysis_finished and w._has_selected_sources()
+                and w._selected_source_matches_run()):
+            return
+
+        def confirm():
+            answer = QMessageBox.question(
+                w, "Lọc lại", "Dữ liệu đã lưu không đủ để lọc lại. "
+                "Bạn có muốn phân tích lại toàn bộ thư mục không?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            return answer == QMessageBox.StandardButton.Yes
+
+        w._refilter_busy = True
+        try:
+            self._refresh_gates()
+            if not run_refilter(w, idle=self._idle, wait=self._wait_for_previews, confirm=confirm):
+                if not w._close_pending:
+                    w.status_label.setText("Đã hủy yêu cầu lọc lại.")
+        finally:
+            w._refilter_busy = False
+            if not w._close_pending:
+                w.grid.viewport().update()
+                self._refresh_gates()
+
+    def _wait_for_previews(self):
+        """Yield display leases and let their original queued finish slots retire them."""
+        w = self.window
+        if not w._gallery_display_workers():
+            return True
+        w._yield_gallery_previews()
+        dialog = QDialog(w)
+        dialog.setWindowTitle("Lọc lại")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Đang chuẩn bị lọc lại…"))
+        cancel = QPushButton("Hủy")
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        timer = QTimer(dialog)
+
+        def check():
+            if w._close_pending or w._history_loading or w._source_refresh_timer.isActive():
+                dialog.reject()
+            elif not w._gallery_display_workers():
+                dialog.accept()
+
+        timer.timeout.connect(check)
+        timer.start(35)
+        try:
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            timer.stop()
+            dialog.deleteLater()
 
     def analyze_fresh(self):
         if self.can_analyze() and self.window.launch_workflow_version >= 3:

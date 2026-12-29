@@ -8,7 +8,7 @@ from PySide6.QtCore import QByteArray, QDir, QModelIndex, QObject, QPoint, QSort
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QButtonGroup, QCheckBox, QComboBox, QFileSystemModel, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedLayout, QTreeView,
     QVBoxLayout, QWidget,
 )
@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
 from ..photo_grid import PhotoGrid
 from .live_lanes import LiveLanePanel
 from .progress_page import progress_value
+from .progress_visibility import show_strip
 from ..workflows.events import RunPhase
 from .switch_control import SwitchControl
 from .theme import STUDIO, tooltip_style
-from .result_icons import RESULT_SVG
+from .result_icons import RESULT_ICON_SIZE, RESULT_SVG
 
 
 BUTTON_STYLE = """
@@ -238,6 +239,15 @@ def make_header(window, outer):
 class SourceDirectoryProxy(QSortFilterProxyModel):
     """Filter dot-prefixed directory basenames, including nested folders."""
 
+    def __init__(self, parent, *, name_tooltips=False):
+        super().__init__(parent)
+        self.name_tooltips = name_tooltips
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if self.name_tooltips and role == Qt.ItemDataRole.ToolTipRole and index.isValid() and index.column() == 0:
+            return self.sourceModel().fileName(self.mapToSource(index))
+        return super().data(index, role)
+
     def filterAcceptsRow(self, source_row, source_parent):
         fs = self.sourceModel()
         index = fs.index(source_row, 0, source_parent)
@@ -348,12 +358,74 @@ class SourceTree(QTreeView):
         super().keyPressEvent(event)
 
 
+class SidebarGrip(QFrame):
+    """Drag inside the sidebar gutter without taking space from the gallery."""
+
+    dragged = Signal(int)
+    resetRequested = Signal()
+    committed = Signal()
+
+    def __init__(self, sidebar):
+        super().__init__(sidebar)
+        self.setObjectName("sidebarGrip")
+        self.setFixedWidth(8)
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setAccessibleName("Điều chỉnh chiều rộng thanh bên")
+        self.setToolTip("Kéo để đổi chiều rộng. Nhấp đúp để khôi phục tự động.")
+        self.setStyleSheet("QFrame#sidebarGrip:hover {border-right: 2px solid #D6B477;}")
+        self._start = None
+        self._moved = False
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
+        self._start = event.globalPosition().x()
+        self._width = self.parentWidget().width()
+        self._moved = False
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._start is None or not event.buttons() & Qt.MouseButton.LeftButton:
+            return super().mouseMoveEvent(event)
+        delta = round(event.globalPosition().x() - self._start)
+        if delta or self._moved:
+            self._moved = True
+            self.dragged.emit(self._width + delta)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseReleaseEvent(event)
+        if self._start is not None and self._moved:
+            self.committed.emit()
+        self._start = None
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseDoubleClickEvent(event)
+        self._start = None
+        self.resetRequested.emit()
+        self.committed.emit()
+        event.accept()
+
+
 def make_sidebar(window, body):
     sidebar = QWidget()
     sidebar.setObjectName("otisSidebar")
     window.sidebar = sidebar
-    side = QVBoxLayout(sidebar)
-    side.setContentsMargins(14, 16, 14, 14)
+    if window.launch_workflow_version >= 3:
+        columns = QHBoxLayout(sidebar)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(0)
+        side = QVBoxLayout()
+        columns.addLayout(side, 1)
+        window.sidebar_grip = SidebarGrip(sidebar)
+        columns.addWidget(window.sidebar_grip)
+        side.setContentsMargins(14, 16, 14 - window.sidebar_grip.width(), 14)
+    else:
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 16, 14, 14)
     side.setSpacing(8)
     title = QLabel("This PC")
     title.setObjectName("otisSideHeading")
@@ -363,7 +435,7 @@ def make_sidebar(window, body):
     window.folder_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Drives | QDir.Filter.NoDotAndDotDot)
     window.folder_model.setRootPath("")
     window.tree = SourceTree()
-    window.folder_proxy = SourceDirectoryProxy(window.tree)
+    window.folder_proxy = SourceDirectoryProxy(window.tree, name_tooltips=window.launch_workflow_version >= 3)
     window.folder_proxy.setSourceModel(window.folder_model)
     window.tree.setModel(window.folder_proxy)
     window.tree.setAccessibleName("This PC")
@@ -374,6 +446,12 @@ def make_sidebar(window, body):
         window.tree.hideColumn(column)
     window.tree.sourceSelected.connect(window._tree_clicked)
     if window.launch_workflow_version >= 3:
+        # A stretched last column would elide the name instead of scrolling.
+        header = window.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        window.tree.setHorizontalScrollMode(QTreeView.ScrollMode.ScrollPerPixel)
+        window.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         window.tree.expand_startup_path(window)
     side.addWidget(window.tree, 1)
 
@@ -620,6 +698,20 @@ class GalleryFilterControls(QObject):
         return (w.model.active_filter == "KEEP" and w.analysis_finished
                 and not w._history_loading)
 
+    def variant_batch_ready(self):
+        w = self.window
+        return (w.model.active_filter in ("ALL", "KEEP") and w.analysis_finished
+                and not w._history_loading and not w._close_pending)
+
+    def apply_variant_batch(self, ids):
+        from .review_filters import batch_variant_mask
+        if not self.variant_batch_ready():
+            return
+        model = self.window.model
+        keys = batch_variant_mask(model.filter_index, model.active_filter, ids, model.excluded_keep_keys)
+        if keys != model.excluded_keep_keys:
+            self._commit_exclusions(keys)
+
     def _show_popup(self):
         if self.popup.isVisible():
             self.popup.hide()
@@ -755,6 +847,10 @@ class GalleryFilterControls(QObject):
         if not replay and not self._editable():
             w._refresh_issue_counts()
             return
+        self._commit_exclusions(keys, reset_view=reset_view, replay=replay)
+
+    def _commit_exclusions(self, keys, *, reset_view=False, replay=False):
+        w = self.window
         changed = keys != w.model.excluded_keep_keys
         if changed and not replay:
             w.model.mask_history.record(w.model.excluded_keep_keys, keys)
@@ -814,7 +910,7 @@ class GalleryFilterControls(QObject):
 
 def _result_filter_icon(category):
     # Render once per button. Use the same vectors as the gallery caption.
-    pixmap = QPixmap(42, 42)
+    pixmap = QPixmap(RESULT_ICON_SIZE * 3, RESULT_ICON_SIZE * 3)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     try:
@@ -847,7 +943,7 @@ def make_toolbar(window, layout):
         for key, control in (("KEEP", window.keep_btn), ("REVIEW", window.review_btn),
                              ("REJECT", window.rej_btn), ("RESERVE", window.reserve_btn)):
             control.setIcon(_result_filter_icon(key))
-            control.setIconSize(QSize(14, 14))
+            control.setIconSize(QSize(RESULT_ICON_SIZE, RESULT_ICON_SIZE))
         segments(bar, [window.all_btn, window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn], spacing=8)
         filter_style = f"""
             QPushButton {{
@@ -987,6 +1083,8 @@ def make_gallery(window, layout):
     stack.setStackingMode(QStackedLayout.StackingMode.StackAll)
     stack.setContentsMargins(0, 0, 0, 0)
     window.grid = PhotoGrid(window.model)
+    if window.model.filter_index is not None:
+        window.grid.variant_batch_ready = window.filter_controls.variant_batch_ready
     window.grid.set_show_results(False)
     window.grid.keepRequested.connect(window.toggle_keep)
     window.grid.batchRequested.connect(window.apply_gallery_batch)
@@ -995,6 +1093,7 @@ def make_gallery(window, layout):
     window.grid.rejectOnlyRequested.connect(lambda key: window.set_manual_choice(key, False, single=True))
     window.grid.manualDecisionRequested.connect(window.set_manual_choice)
     window.grid.openRequested.connect(window.open_photo)
+    window.grid.detailsRequested.connect(lambda key: window.open_photo(key, show_details=True))
     window.grid.groupRequested.connect(window.open_group_review)
     window.grid.issueRequested.connect(window.open_issue_evidence)
     stack.addWidget(window.grid)
@@ -1044,15 +1143,15 @@ def make_gallery(window, layout):
     footer.addWidget(window.footer_stats)
     frame.setFixedHeight(36)
     if window.launch_workflow_version == 3:
-        from .folder_queue_panel import QueuePanel
+        from .folder_queue_panel import PendingAlbum, QueuePanel
+        window.pending_album = PendingAlbum(window)
+        footer.insertWidget(0, window.pending_album, 1)
         window.folder_queue_panel = QueuePanel(window)
         panel = window.folder_queue_panel
-        layout.addWidget(panel.detail)
-        footer.insertWidget(1, panel, 1)
+        footer.insertWidget(2, panel)
     layout.addWidget(frame)
     if window.launch_workflow_version == 3:
         QWidget.setTabOrder(panel.compact, panel.close_panel)
-        QWidget.setTabOrder(panel.close_panel, panel.pending)
 
 
 class ShellState(QObject):
@@ -1063,7 +1162,7 @@ class ShellState(QObject):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.sync)
         # Native QEvent wrappers in this filter reproducibly crashed Qt during
-        # repeated window/worker lifetimes. Observe only the five cheap flags
+        # repeated window/worker lifetimes. Observe only the cheap flags
         # in the GUI thread; model/layout work happens only when they change.
         self._closed = False
         self._state_signature = None
@@ -1088,7 +1187,7 @@ class ShellState(QObject):
         w = self.window
         return (w.pause_button.isEnabled(), w.resume_button.isEnabled(),
                 w.cancel_button.isEnabled(), w.analyze_button.isEnabled(),
-                w.live_lanes.isHidden())
+                w.live_lanes.isHidden(), w.analysis_finished)
 
     def _observe_state(self):
         if not self._closed and self._flags() != self._state_signature:
@@ -1098,6 +1197,9 @@ class ShellState(QObject):
         self._closed = True
         self.timer.stop()
         self._state_timer.stop()
+        if hasattr(self.window, "folder_queue_panel"):
+            self.window.folder_queue_panel.shutdown()
+            self.window.pending_album.clear_request()
 
     def filters(self):
         if self._closed:
@@ -1197,18 +1299,23 @@ class ShellState(QObject):
             w.analyze_button.setVisible(not w.analysis_finished and not analyzing)
             w.rescan_button.setVisible(w.analysis_finished)
         w.pause_button.setVisible(w.pause_button.isEnabled())
-        w.resume_button.setVisible(w.resume_button.isEnabled())
+        studio = w.launch_workflow_version >= 3
+        resume = w.resume_button.isEnabled() and not (studio and w.analysis_finished)
+        w.resume_button.setVisible(resume)
         w.cancel_button.setVisible(analyzing)
         finished = (w.analysis_finished and not w._history_active
                     and w.live_progress.current_phase == RunPhase.COMPLETE)
         summary_page = progress_page and w.live_lanes.summary_only
-        w.live_lanes.set_controls(pause=w.pause_button.isEnabled(), resume=w.resume_button.isEnabled(),
+        w.live_lanes.set_controls(pause=w.pause_button.isEnabled(), resume=resume,
                                   stop=analyzing)
         # v11.18: the summary card already shows the bar and controls; no duplicate strip.
         # v11.18: after a v3 run the "Đã lưu kết quả 100%" strip is not kept on screen.
-        w.progress_panel.setVisible(not summary_page and (
-            analyzing or scanning or w.resume_button.isEnabled()
-            or (finished and not w.live_lanes.summary_only)))
+        if studio:
+            w.progress_panel.setVisible(show_strip(running=analyzing, scanning=scanning, resume=resume,
+                                                  complete=w.analysis_finished, summary=summary_page))
+        else:
+            w.progress_panel.setVisible(not summary_page and (
+                analyzing or scanning or resume or (finished and not w.live_lanes.summary_only)))
         self.empty()
 
     def counts(self, total, kept, rejected, review, reserve=0):

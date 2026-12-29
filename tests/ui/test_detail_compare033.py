@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+
+import pytest
 from PIL import Image
 from PySide6.QtWidgets import QLabel
 
@@ -18,6 +21,36 @@ def open_detail(qtbot, rows, **options):
     qtbot.addWidget(dialog)
     dialog.show()
     return dialog
+
+
+@pytest.mark.parametrize("numbers", [(2,), (12,), (2, 12)])
+def test_live_scene_notice_is_independent_of_navigation(qtbot, tmp_path, numbers):
+    from otis_culling.app import MainWindow
+    from otis_culling.photo_grid import PhotoListModel
+
+    rows = [photo(tmp_path, f"frame{n}.png", "#737373") for n in (10, *numbers)]
+    for row in rows:
+        row.decision.group_id = "scene"
+    model = PhotoListModel(strict_categories=True)
+    model.replace(rows)
+    detail = open_detail(qtbot, rows[:1], review_model=model)
+    owner = SimpleNamespace(model=model)
+    MainWindow._append_live_scene(owner, detail, rows[:1])
+    assert detail.scene_notice.isHidden()
+    MainWindow._append_live_scene(owner, detail, rows)
+    assert detail.active_asset_id == "frame10.png"
+    assert detail.scene_notice.isVisible()
+    assert detail.scene_notice.text() == f"+{len(numbers)} ảnh cùng cảnh"
+    for button, label, enabled in (
+        (detail.previous_button, "← Ảnh trước", 2 in numbers),
+        (detail.next_button, "Ảnh sau →", 12 in numbers),
+    ):
+        assert button.text() == button.accessibleName() == label
+        assert button.isEnabled() == enabled
+    (detail.previous_button if 2 in numbers else detail.next_button).click()
+    assert detail.active_asset_id == f"frame{numbers[0]}.png"
+    assert detail.scene_notice.isHidden()
+    detail.close()
 
 
 def test_kept_variant_shows_two_large_photos_and_only_expands_measurements_on_request(qtbot, tmp_path):

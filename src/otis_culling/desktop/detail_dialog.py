@@ -130,6 +130,7 @@ class PhotoDetailDialog(DetailOverlay):
                  parent=None):
         super().__init__(parent, start_asset_id)
         self._related_order = review_model is None or review_model.related_order
+        self._filename_order = review_model is not None and review_model.strict_categories
         self.records = self._review_records(records)
         ids = [rec.asset.asset_id for rec in self.records]
         if not ids or start_asset_id not in ids:
@@ -269,6 +270,11 @@ class PhotoDetailDialog(DetailOverlay):
         options.addWidget(self.evidence_button)
         options.addWidget(self.relation_button)
         options.addStretch()
+        self.scene_notice = QLabel()
+        self.scene_notice.setWordWrap(True)
+        self.scene_notice.hide()
+        self._scene_notice_anchor = None
+        options.addWidget(self.scene_notice)
         layout.addLayout(options)
 
         evidence_area = QScrollArea()
@@ -418,10 +424,29 @@ class PhotoDetailDialog(DetailOverlay):
             self.records = [model.find(r.asset.asset_id) or r for r in self.records]
             self.refresh_current()
 
-    def append_scene_records(self, additions):
+    def append_scene_records(self, additions, *, live=False):
         self._order_navigation([*self.records, *additions])
+        if live:
+            self._update_navigation(added=len(additions))
+
+    def _update_navigation(self, *, added=0):
+        self.previous_button.setEnabled(self.index > 0)
+        self.next_button.setEnabled(self.index + 1 < len(self.records))
+        # New frames can sort on either side of the current photo.
+        current = self.records[self.index]
+        anchor = (current.asset.asset_id, current.decision.group_id)
+        if added:
+            self._scene_notice_anchor = anchor
+            self.scene_notice.setText(f"+{added} ảnh cùng cảnh")
+            self.scene_notice.show()
+        elif anchor != self._scene_notice_anchor:
+            self._scene_notice_anchor = None
+            self.scene_notice.hide()
 
     def _review_records(self, records):
+        if self._filename_order:
+            from .gallery_order import filename_key
+            return sorted(records, key=filename_key)
         if not self._related_order:
             return list(records)
         from .review_order import review_order
@@ -581,8 +606,7 @@ class PhotoDetailDialog(DetailOverlay):
             scene_action, Qt.TextElideMode.ElideMiddle, 200))
         self.relation_button.setVisible(bool(rec.decision.group_id) and (bool(rec.quality_evidence.get("burst_v3", {}).get("set_id")) or self.evidence_button.isChecked()))
         self.setWindowTitle(f"Chi tiết ảnh — {rec.asset.path.name}")
-        self.previous_button.setEnabled(self.index > 0)
-        self.next_button.setEnabled(self.index < len(self.records) - 1)
+        self._update_navigation()
         enabled = rec.status in ("OK", "PENDING")
         self.keep_button.setEnabled(enabled)
         self.reject_button.setEnabled(enabled)

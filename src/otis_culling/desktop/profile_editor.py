@@ -4,8 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 import sqlite3
 
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .theme import dialog_layout
+from .profile_save import write_profile
 from ..otis_profiles import (
     ACTIONS, FACTORY, MODE_LABELS, MODES, PARAMS, RULES, ProfileStore,
     compact_cap, factory_snapshot, less_review_v7, mode_key, policy_schema, rule_actions, snapshot_settings,
@@ -661,20 +661,14 @@ class ProfileEditor(QDialog):
         self.impact.setObjectName("studioHint")
         self.impact.setWordWrap(True)
         outer.addWidget(self.impact)
-        tools = QHBoxLayout()
-        tools.setSpacing(8)
-        outer.addLayout(tools)
-        tools.addWidget(button("Khôi phục mặc định", self.reset))
-        tools.addWidget(button("Xem ảnh ví dụ", self.examples))
-        tools.addStretch()
-        self.preview_button = button("Thử trên phiên đang xem", self.preview)
-        self.preview_button.setEnabled(bool(self.win.analysis_finished and self.win._active_catalog_run_id))
-        tools.addWidget(self.preview_button)
-        footer.addWidget(button("Đóng", self.reject))
+        footer.addWidget(button("Khôi phục mặc định", self.reset))
         footer.addStretch()
-        footer.addWidget(button("Lưu cho lần quét sau", lambda: self.save(default=True)))
-        save = button("Lưu gu", self.save)
+        self.preview_button = button("Thử trên phiên này", self.preview)
+        self.preview_button.setEnabled(bool(self.win.analysis_finished and self.win._active_catalog_run_id))
+        footer.addWidget(self.preview_button)
+        save = button("Lưu gu", lambda: self.save())
         save.setObjectName("primary")
+        save.setToolTip("Lưu gu và đặt làm mặc định cho lần lọc sau. Giữ nguyên kết quả đang xem.")
         footer.addWidget(save)
         self.styles.setFocus()
         self.loading = False
@@ -735,6 +729,19 @@ class ProfileEditor(QDialog):
                 choose(self.modes, mode_key(self.original))
                 self.modes.blockSignals(False)
             self.fill(self.original)
+            # Compare against the values actually rendered, including legacy controls.
+            self._clean_draft = self.draft()
+
+    def reject(self):
+        if self.isVisible() and (self.draft() != self._clean_draft
+                                 or self.learn_preferences.isChecked() != self.saved_learning):
+            answer = QMessageBox.question(
+                self, "Bỏ thay đổi chưa lưu?", "Bạn có muốn bỏ các thay đổi chưa lưu và đóng Cài đặt lọc?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        super().reject()
 
     def upgrade_profile(self):
         try:
@@ -1026,37 +1033,28 @@ class ProfileEditor(QDialog):
             delivery_only = factory_delivery_only(self.original, snapshot)
         except ValueError as exc:
             QMessageBox.warning(self,"Không thể lưu gu",str(exc))
-            return
+            return False
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
         needs_name = new or custom_factory or title == "Đổi tên"
         name, ok = (QInputDialog.getText(self, title, "Tên gu", text="" if new or custom_factory else snapshot["name"])
                     if needs_name else (snapshot["name"], True))
         if not ok:
-            return
+            return False
         try:
-            with atomic_write(self.store.db):
-                if snapshot["id"] == FACTORY and not (new or custom_factory):
-                    identifier = (self.store.save_factory_delivery(snapshot, expected=self.original)
-                                  if delivery_only and snapshot != self.original else FACTORY)
-                else:
-                    identifier = self.store.save(snapshot, name, copy=new)
-                if default:
-                    self.store.set_default(identifier, mode_key(snapshot))
-                if learn_preferences is not None:
-                    prior = self.win.session_store.load_settings()
-                    if prior.learn_preferences != self.saved_learning:
-                        raise ValueError("Tùy chọn học gu đã thay đổi. Hãy mở lại.")
-                    if not self.win.session_store.save_settings(replace(prior, learn_preferences=learn_preferences)):
-                        raise OSError("Không thể lưu tùy chọn học gu.")
+            identifier = write_profile(
+                self.store, self.original, snapshot, name, new=new or custom_factory, default=default,
+                preferences=self.win.session_store, saved_learning=self.saved_learning,
+                learn_preferences=learn_preferences)
         except (ValueError, OSError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Không thể lưu gu", str(exc))
-            return
+            return False
         if learn_preferences is not None:
             self.saved_learning = learn_preferences
         self.c.identifier, self.c.mode = identifier, mode_key(snapshot)
         self.c.refresh()
         self.select_profile(identifier, mode_key(snapshot))
         self.changes.setPlainText("Đã lưu cho lần quét sau." if default else "Đã lưu gu.")
+        return True
 
     def create(self):
         self.persist(self.store.snapshot(FACTORY, self.modes.currentData()), "Tạo từ mặc định", new=True)
@@ -1091,102 +1089,13 @@ class ProfileEditor(QDialog):
         self.c.refresh()
         self.select_profile(FACTORY, self.modes.currentData())
 
-    def save(self, default=False):
-        draft = self.draft()
+    def save(self, *, default=True):
         learning = self.learn_preferences.isChecked()
-        self.persist(draft, "Lưu gu", new=(draft["id"] == FACTORY and draft != self.original and not factory_delivery_only(self.original, draft)),
-                     default=default, learn_preferences=learning if learning != self.saved_learning else None)
-
-    def examples(self):
-        rows = list(self.win.model.analyses)
-        if not rows:
-            QMessageBox.information(self, "Xem ảnh ví dụ", "Mở một phiên ảnh để xem ảnh và số đo của phiên.")
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Ảnh ví dụ · Số đo đã lưu (chỉ đọc)")
-        layout, footer = dialog_layout(dialog, 680, 620, filter_controls=True)
-        picker = QComboBox()
-        picker.setAccessibleName("Ảnh ví dụ")
-        picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        picker.currentTextChanged.connect(picker.setToolTip)
-        picker.view().setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        for row in rows:
-            picker.addItem(row.asset.relative_path)
-        layout.addWidget(picker)
-        image = QLabel()
-        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        image.setAccessibleName("Ảnh xem trước và vùng đo")
-        layout.addWidget(image)
-        evidence = QPlainTextEdit()
-        evidence.setAccessibleName("Đường dẫn và số đo của ảnh")
-        evidence.setReadOnly(True)
-        layout.addWidget(evidence, 1)
-        footer.addStretch()
-        footer.addWidget(button("Đóng", dialog.reject))
-        picker.setFocus()
-        def display(index):
-            row = rows[index]
-            pix = QPixmap()
-            if row.thumbnail_png and pix.loadFromData(row.thumbnail_png):
-                from .subject_controls import group_regions
-                pix = pix.scaled(540, 280, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                paint = QPainter(pix)
-                for label, person, region in group_regions(row, (pix.width(), pix.height())):
-                    paint.setPen(QPen(QColor("#ffb46c" if label == "Tách cụm" else "#78e4bd"), 2))
-                    paint.drawRect(QRectF(*region))
-                    paint.drawText(int(region[0]), max(13, int(region[1])), f"{label} · {person}")
-                paint.end()
-                image.setPixmap(pix)
-            else:
-                image.setText("Chưa có ảnh xem trước.")
-            from ..models.face_observations import scene_eye_status
-            from ..face import _tau
-            old = self.win.settings
-            draft = snapshot_settings(old, self.draft())
-            lines = [row.asset.relative_path]
-            roles = {"SUBJECT": "Chủ thể", "PINNED": "Chủ thể đã ghim", "BACKGROUND": "Người ở hậu cảnh"}
-            eyes = {"OPEN": "Mở mắt", "CLOSED": "Nhắm mắt", "HEAD_DOWN": "Nhìn xuống",
-                    "SQUINT_SMILE": "Nheo mắt khi cười", "UNKNOWN": "Chưa xác định"}
-            for index, face in enumerate(row.face_evidence.get("face_observations", []), 1):
-                def state(settings):
-                    return scene_eye_status(face, settings.eye_sensitivity, settings.minimum_eye_openness,
-                                            settings.studio_pitch_deg if settings.learn_preferences else None)
-                factor = 1.
-                reference = face.get("open_ear_baseline")
-                if face.get("match_confidence") == "HIGH" and isinstance(reference, (int,float)) and .09 <= reference <= .55:
-                    factor = max(.55, min(1.3, reference / .25))
-                ref = "tham chiếu riêng theo người" if factor != 1. else "ngưỡng của gu"
-                lines.extend([
-                    f"Người {index} · {roles.get(face.get('significance'), 'Chưa rõ vai trò')} · {eyes.get(state(old), 'Chưa xác định')} → {eyes.get(state(draft), 'Chưa xác định')}",
-                    f"Độ mở mắt trái / phải: {face.get('left_ear','—')} / {face.get('right_ear','—')}",
-                    f"Độ mở mắt tối thiểu: {old.minimum_eye_openness * factor:.3f} → {draft.minimum_eye_openness * factor:.3f} ({ref})",
-                    f"Điểm nhắm mắt trái / phải: {face.get('left_blink_score','—')} / {face.get('right_blink_score','—')} · ngưỡng {_tau(draft.eye_sensitivity)}",
-                    f"Độ nét vùng mặt: {face.get('normalized_face_blur','—')}",
-                ])
-            quality = row.quality_evidence
-            tilt = (quality.get("frame_tilt") or {}).get("measured_degrees")
-            lines.append(f"Góc khung: {tilt if tilt is not None else 'Chưa đo'} · giới hạn {old.intentional_tilt_deg:g}° → {draft.intentional_tilt_deg:g}°")
-            exposure = quality.get("exposure") or {}
-            histogram = exposure.get("luma_histogram") or []
-            params = draft.decision_policy["params"]
-            level = params["dark_pixel_level"]
-            dark = (sum(histogram[:level])/sum(histogram) if len(histogram)==256 and sum(histogram) else
-                    exposure.get("low_luma_fraction") if level==30 else None)
-            lines.append(f"Tỷ lệ điểm ảnh dưới mức {level}: " + (f"{dark:.1%}" if dark is not None else "Chưa đo") +
-                         f" · ngưỡng {params['dark_fraction']:.1%}")
-            outside = quality.get("outsider_group") or {}
-            if outside:
-                lines.append(f"Nhóm chính: {len(outside.get('members') or [])} người · "
-                             f"Tách khỏi nhóm: {len(outside.get('outsiders') or [])} người")
-                if outside.get("reason"):
-                    lines.append(str(outside["reason"]))
-            rel = quality.get("burst_v3") or {}
-            if rel.get("representative_name"):
-                lines.append("Đại diện: " + rel["representative_name"])
-            evidence.setPlainText("\n".join(lines))
-        picker.currentIndexChanged.connect(display)
-        display(0)
-        dialog.exec()
+        saved = self.persist(self.draft(), "Lưu gu", default=default,
+                             learn_preferences=learning if learning != self.saved_learning else None)
+        if saved and default:
+            self.accept()
+            self.win.notification_toast.show_notice("Đã lưu gu và đặt làm mặc định cho lần lọc sau.")
 
     def _verified_draft(self, settings, updated, proof, cache, metrics, operation):
         from .reclassification_worker import ReclassificationWorker

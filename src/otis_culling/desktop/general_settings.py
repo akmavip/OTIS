@@ -139,6 +139,11 @@ class GeneralSettingsDialog(QDialog):
             saved_scale = 100
         self.scale = saved_scale if 50 <= saved_scale <= 110 else 100
         if window.launch_workflow_version >= 3:
+            layout = window._compact_layout
+            layout.restore_sidebar_width(self.store.value("gallery/sidebar-width"))
+            window.sidebar_grip.dragged.connect(layout.drag_sidebar)
+            window.sidebar_grip.resetRequested.connect(layout.reset_sidebar)
+            window.sidebar_grip.committed.connect(self._save_sidebar_width)
             # INI booleans can be returned as strings after a restart.
             saved = self.store.value("gallery/sidebar-collapsed", False)
             self._show_sidebar(saved is True or saved == "true")
@@ -327,6 +332,9 @@ class GeneralSettingsDialog(QDialog):
                 widget.setProperty('otisScaledStyle', updated)
                 if updated != current:
                     widget.setStyleSheet(updated)
+
+    def _save_sidebar_width(self):
+        self._store({"gallery/sidebar-width": self.review._compact_layout.sidebar_width.preferred})
 
     def _show_sidebar(self, collapsed):
         self.review.sidebar.setVisible(not collapsed)

@@ -657,7 +657,7 @@ class TransferPlanDialog(QDialog):
         records = self.records_provider() if self.records_provider is not None else self.records
         expected_keep = self.selection_box.currentData()
         from .review_filters import select_export_records
-        if expected_keep is True and self.keep_excluded_keys and self.keep_scope_validator is not None:
+        if expected_keep is True and self.keep_scope_validator is not None:
             self.keep_scope_validator(records)
         return select_export_records(records, keep=expected_keep, excluded_keys=self.keep_excluded_keys,
                                      expected_keep_ids=self.expected_keep_ids)

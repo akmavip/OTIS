@@ -1,5 +1,7 @@
 """Approved Studio result vectors, available in source and frozen builds."""
 
+RESULT_ICON_SIZE = 20
+
 RESULT_SVG = {
     "KEEP": (
         b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'

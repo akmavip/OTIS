@@ -1,0 +1,128 @@
+﻿<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OTIS Studio · QC 01</title>
+<link rel="stylesheet" href="../2026-12-29-studio-v9-review/04-landscape.css">
+<link rel="stylesheet" href="../2026-12-29-studio-v9-review/04-portrait.css">
+<style>
+@font-face{font-family:Inter;src:url(../../../../assets/fonts/Inter-Variable-Latin.woff2);font-weight:100 900}
+#mode{font:inherit;border-radius:6px;padding:5px;background:#303030;color:white}
+#options{margin-bottom:10px;flex-wrap:wrap}
+#menu{position:absolute;z-index:4;min-width:195px;background:#252525;border:1px solid #505050;box-shadow:0 8px 22px #0007;padding:8px;border-radius:8px}
+#menu button{display:block;width:100%;text-align:left;margin-top:4px}
+#menu small{padding:6px;display:block}
+#desk footer small{margin-left:auto}#desk footer #meter:not([hidden])+small{margin-left:0}
+*{box-sizing:border-box}body{margin:0;font:13px Inter,"Segoe UI",sans-serif;color:var(--foreground,#ededed);color-scheme:dark}
+main{max-width:1300px;margin:auto}section{background:#101113;color:#f0f0f0;padding:16px;border-radius:var(--radius,10px);position:relative}
+h2{font-size:14px;margin:18px 0 8px}button{font:inherit;background:#303030;border:1px solid #494949;color:inherit;padding:7px 10px;border-radius:7px;cursor:pointer}
+button:hover{border-color:#d6b477}button:focus-visible{outline:2px solid #73baff}button:disabled{opacity:.5;cursor:default}
+.gold{background:#d6b477;color:#191715;font-weight:650}.row,header,footer,.tools{display:flex;align-items:center;gap:8px}.end{margin-left:auto}
+header{margin-bottom:14px;flex-wrap:wrap}strong{font-size:17px}small{color:#b8bbc1;font-size:12px}
+.grid{display:grid;gap:8px;grid-template-columns:3fr 1.3333fr 3fr 1.3333fr}
+figure{position:relative;min-width:0;margin:0;overflow:hidden;border-radius:8px;background:#0c0e12;box-shadow:inset 0 0 0 1px #444}
+figure.chosen{outline:2px solid #EFD3A1;outline-offset:-2px;color:#efd3a1;font-weight:700}
+.shot{background-size:400% 400%;aspect-ratio:3/2;position:relative;isolation:isolate;z-index:-1}
+figure{isolation:isolate}.portrait{aspect-ratio:2/3}
+figcaption{height:28px;display:flex;align-items:center;padding:0 8px;gap:4px}figcaption svg{margin-left:auto;flex:none}
+.pick{position:absolute;top:8px;left:8px;border:1.5px solid white;width:24px;height:24px;border-radius:50%;background:#15171acc;display:grid;place-items:center;padding:0;opacity:0}
+figure:is(:hover,:focus-within,.sample) .pick{opacity:1}.chosen .pick{border:0;background:#3b82f6}figure:not(.chosen) .pick svg{visibility:hidden}
+.tags{position:absolute;bottom:36px;left:8px;right:8px;display:flex;gap:4px;flex-wrap:wrap;align-items:end}
+.tags span,.tags button{font:500 12px/18px Inter,"Segoe UI",sans-serif;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px;border-radius:5px;background:#101113ed;color:var(--ink,#a8dad1);border:1px solid currentColor;height:20px}
+.tags button{background:#35383e;color:white;border-color:#777}.off .tags,.off figcaption svg,[hidden]{display:none!important}
+.tools{background:#252525;overflow:auto;white-space:nowrap}.tools button{flex:none}
+footer{background:#252525;padding:6px 10px;margin-top:14px;flex-wrap:wrap}
+.track{width:120px;height:6px;background:#47494d;border-radius:4px;overflow:hidden}.track i{display:block;height:6px;background:#d6b477;width:33.333%}
+#meter{background:transparent;border:0;padding:6px}.pop{position:absolute;bottom:64px;right:16px;width:min(380px,calc(100% - 32px));background:#252525;border:1px solid #505050;padding:16px;border-radius:10px;box-shadow:0 10px 30px #0008;z-index:3;max-height:320px;overflow:auto}
+.pop .row+.row{border-top:1px solid #414141;padding-top:10px;margin-top:10px}.pop b{color:#efd3a1}.pop button,footer button{padding:4px 8px}
+#info{padding:10px;background:#252525;color:#eee;border-radius:6px;margin-top:8px}
+aside{width:222px;min-width:180px;overflow:auto;white-space:nowrap;line-height:28px;background:#252525;padding:10px}
+#grip{cursor:ew-resize;width:7px;align-self:stretch;background:#484848;touch-action:none}#grip:hover{background:#d6b477}
+.split{display:flex;align-items:center;gap:0}.split div:last-child{padding-left:16px;line-height:1.7}
+@media(max-width:970px){.grid{grid-template-columns:3fr 1.3333fr}main{max-width:740px}}
+@media(max-width:590px){.grid{grid-template-columns:1fr}.tall{width:64%}.split{overflow:auto}.split div:last-child{min-width:140px}}
+</style></head><body><main>
+<h2>01　Thẻ ảnh · Rê chuột hoặc bấm để chọn</h2>
+<div id="options" class="row"><label>Mô phỏng　<select id="mode"><option>Lọc nhiều thư mục</option><option>Hoàn tất</option><option>Đang tải thumbnail</option></select></label><span class="end">Bấm thanh 33% hoặc chuột phải ảnh</span></div>
+<section id="desk">
+<header><strong>Lọc ảnh</strong><label class="end"><input type="checkbox" checked id="results"> Hiện kết quả lọc</label><button id="again">Lọc lại</button><button class="gold" id="copy">Chuyển ảnh đạt · 1</button></header>
+<div class="grid" id="cards"></div>
+<div id="menu" hidden><small></small><button>Giữ ảnh</button><button>Bỏ ảnh</button><button id="variant">Tắt biến thể khác</button></div>
+<div id="info" role="status" hidden></div>
+<footer><span id="wait" class="row"><span id="pending">Chờ mở · Tiệc tối</span> <button id="open" hidden>Mở</button> <button id="cancel">Hủy</button></span>
+<button id="meter" class="row end" aria-expanded="false" title="1 trong 3 thư mục đã kết thúc"><span class="track"><i></i></span>33% · 1/3</button><small>4 ảnh · 1 đạt</small></footer>
+<div class="pop" id="jobs" hidden>
+<div class="row"><b>Tiến trình lọc</b><small>1/3 thư mục</small><button class="end" id="close">Thu gọn</button></div>
+<div class="row">Đón khách <span class="end" style="color:#82c7a2">Hoàn tất</span></div>
+<div class="row">Lễ cưới <span class="track end"><i style="width:64%"></i></span>64% <button id="stop">Hủy</button></div>
+<div class="row" id="third">Sân vườn <small class="end">Đang chờ</small><button id="remove">Hủy</button></div>
+</div></section>
+<h2>02　Cài đặt lọc · Hàng nút cuối</h2>
+<section class="tools"><button>Khôi phục mặc định</button><button class="end">Thử trên phiên này</button><button class="gold">Lưu gu</button></section>
+<h2>03　Nguồn ảnh · Kéo vạch dọc, nhấp đúp để đặt lại</h2>
+<section class="split"><aside id="tree">▾　Ảnh cưới<br>　 ▾　Tháng mười hai<br>　　 ▾　Lễ cưới<br>　　　　 <span title="Máy ảnh thứ hai · Đón khách">Máy ảnh thứ hai · Đón khách</span></aside><div id="grip"></div>
+<div><b id="size">222 px</b><br><small>Cuộn ngang để xem trọn tên thư mục.</small></div></section>
+<script>
+const el=id=>document.getElementById(id)
+const rows=[
+['Đạt','#82c7a2','M6 10l3 3 5-6','0% 0%',[['Giữ thủ công','#8cd9b2'],['Biến thể khác','#a8dad1']]],
+['Cần duyệt','#d4b36f','M10 5.5v5M10 14v.1','33.333% 0%',[['Mờ / rung','#f28a4b'],['Hướng nhìn','#a47af4'],['+2','#ddd']]],
+['Bỏ','#d98282','M7 7l6 6m0-6-6 6','66.667% 33.333%',[['Nhắm mắt','#ef5350'],['Trùng','#f2c94c'],['Đã giữ frame00002','#a8dad1']]],
+['Dự phòng','#86aeda','M7 6h6v9l-3-2-3 2Z','100% 66.667%',[['Biến thể khác','#a8dad1'],['Khác dáng thân','#a8dad1']]]]
+const extra='Vùng mặt bị che · Ảnh mời bàn cần kiểm tra'
+function note(s){el('info').hidden=false;el('info').textContent=s}
+rows.forEach(([name,color,path,pos,tags],i)=>{
+ const f=document.createElement('figure')
+ f.className=(i%2?'tall ':'')+(i===0?'chosen sample':i===2?'chosen':'')
+ f.innerHTML='<div class="shot '+(i%2?'portrait':'tile')+'" style="background-position:'+pos+'"></div><button class="pick" aria-label="Chọn ảnh '+(i+1)+'"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 8.5 6 12 13.5 4" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="tags"></div><figcaption>frame0000'+(i+1)+'<svg width="20" height="20" viewBox="0 0 20 20" stroke="'+color+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><title>'+name+'</title><circle cx="10" cy="10" r="8.5"/><path d="'+path+'"/></svg></figcaption>'
+ tags.forEach(([s,c])=>{const n=document.createElement(s==='+2'?'button':'span');n.textContent=s;n.title=s==='+2'?extra:s;n.style.setProperty('--ink',c);if(s==='+2')n.onclick=e=>{e.stopPropagation();note(extra)};f.querySelector('.tags').append(n)})
+ const pick=f.querySelector('.pick')
+ function sync(){pick.setAttribute('aria-pressed',f.classList.contains('chosen'))}
+ sync();f.onclick=()=>{f.classList.toggle('chosen');sync()};el('cards').append(f)
+})
+el('desk').onpointermove=()=>document.querySelector('.sample')?.classList.remove('sample')
+el('results').onchange=e=>{el('cards').classList.toggle('off',!e.target.checked);el('info').hidden=true}
+function popup(show){el('jobs').style.maxHeight=Math.floor(innerHeight*.4)+'px';el('jobs').hidden=!show;el('meter').setAttribute('aria-expanded',show)}
+el('meter').onclick=()=>popup(el('jobs').hidden);el('close').onclick=()=>popup(false)
+document.addEventListener('click',e=>{if(!el('jobs').hidden&&!e.target.closest('#jobs,#meter')){e.preventDefault();e.stopPropagation();popup(false)}},true)
+document.onkeydown=e=>{if(e.key==='Escape'){popup(false);el('menu').hidden=true;el('info').hidden=true}}
+let withdrawn=false
+el('cancel').onclick=()=>{withdrawn=true;el('wait').hidden=true}
+el('remove').onclick=()=>{el('remove').parentElement.hidden=true;el('meter').innerHTML='<span class="track"><i style="width:50%"></i></span>50% · 1/2';el('meter').title='1 trong 2 thư mục đã kết thúc';el('jobs').querySelector('small').textContent='1/2 thư mục'}
+el('stop').onclick=()=>{popup(false);note('Cần xác nhận trước khi hủy tác vụ đang chạy.')}
+el('again').onclick=()=>note('Mô phỏng · Đang chuẩn bị lọc lại')
+el('copy').onclick=()=>note('Mô phỏng · Kiểm tra lại ảnh đủ điều kiện trước khi sao chép')
+document.querySelectorAll('.tools button').forEach((b,i)=>b.onclick=()=>note(['Đặt lại bản nháp','Xem trước thay đổi của phiên','Lưu và đặt làm mặc định, giữ kết quả đang xem'][i]))
+const g=el('grip'),t=el('tree')
+function resize(w){t.style.width=w+'px';el('size').textContent=t.offsetWidth+' px'}
+g.onpointerdown=e=>g.setPointerCapture(e.pointerId)
+g.onpointermove=e=>{if(g.hasPointerCapture(e.pointerId))resize(Math.max(180,Math.min(innerWidth*.4,e.clientX-t.getBoundingClientRect().left)))}
+g.ondblclick=()=>resize(222)
+const meter=el('meter').innerHTML,menu=el('menu')
+function stage(){
+ const n=el('mode').selectedIndex,busy=n===0
+ popup(false);menu.hidden=true;el('info').hidden=true
+ el('again').disabled=el('copy').disabled=busy
+ el('meter').hidden=!busy;el('meter').innerHTML=meter;el('meter').title='1 trong 3 thư mục đã kết thúc'
+ el('third').hidden=false;el('jobs').querySelector('small').textContent='1/3 thư mục'
+ if(busy)withdrawn=false
+ el('wait').hidden=n===2||withdrawn;el('open').hidden=busy
+ el('pending').textContent=busy?'Chờ mở · Tiệc tối':'Tiệc tối'
+}
+el('mode').onchange=stage;stage()
+el('open').onclick=()=>{el('wait').hidden=true;note('Đang mở Tiệc tối…')}
+el('cards').oncontextmenu=e=>{
+ e.preventDefault();popup(false)
+ const f=e.target.closest('figure')
+ if(!f)return
+ if(!f.classList.contains('chosen'))f.click()
+ const selected=document.querySelectorAll('.chosen')
+ menu.querySelector('small').textContent='Đã chọn '+selected.length+' ảnh'
+ const ok=selected.length>1&&el('cards').firstElementChild.classList.contains('chosen')
+ el('variant').disabled=!ok;el('variant').title=ok?'Chỉ loại biến thể Đạt đã chọn khỏi COPY':'Không có biến thể Đạt hợp lệ trong vùng chọn nhiều ảnh'
+ menu.hidden=false
+ const r=el('desk').getBoundingClientRect()
+ menu.style.left=Math.min(e.clientX-r.left,r.width-menu.offsetWidth-8)+'px'
+ menu.style.top=Math.min(e.clientY-r.top,r.height-menu.offsetHeight-8)+'px'
+}
+menu.onclick=e=>{if(e.target.tagName==='BUTTON'){menu.hidden=true;note(e.target.id==='variant'?'Mô phỏng · Loại một biến thể khỏi COPY, giữ quyết định Đạt':'Mô phỏng · '+e.target.textContent)}}
+document.addEventListener('click',e=>{if(!menu.hidden&&!menu.contains(e.target)){e.stopPropagation();e.preventDefault();menu.hidden=true}},true)
+</script></main></body></html>

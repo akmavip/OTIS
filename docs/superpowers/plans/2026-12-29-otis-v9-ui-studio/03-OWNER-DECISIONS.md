@@ -1,5 +1,13 @@
 # OTIS Studio · Quyết định do chủ dự án khóa ngày 29/12/2026
 
+## Ngoại lệ đã khóa ngày 29/12/2026 · Q69 của QC lần 1
+
+Đọc [QC01–QC13](../2026-12-29-otis-studio-qc1/02-OWNER.md) cùng ST01–ST08. Áp dụng cùng quyền bảo vệ. Chủ dự án duyệt các thay đổi dưới đây cho Studio và bản kế thừa. Giữ lịch sử bên dưới và mọi điều kiện ngoài ngoại lệ.
+
+- ST01–02 · Chiều rộng tự động → thêm kéo và ghi nhớ. Vùng queue trong layout → popup được che ảnh tạm thời. Mở khi rảnh trong queue → yêu cầu riêng ở footer, chỉ cho hủy trước khi nạp (Q68A). Giữ phục hồi và ưu tiên lọc.
+- ST03–05 · Icon 14 → 20px, tích cố định → chỉ hover, nhãn trùng → tag nguyên nhân bo góc. Thứ tự liên quan → tăng tự nhiên ở lớp hiển thị. Cho tắt biến thể hợp lệ trong Tất cả. Tải thuần hiển thị không khóa hai nút QC06–07. Giữ ID, kiểm tra COPY và quyết định tay.
+- ST07 · Bỏ Xem ảnh ví dụ và Đóng ở footer. Hai cách lưu → Lưu gu đặt mặc định, tách khỏi Áp dụng. ST06 và ST08 giữ nguyên.
+
 Chủ dự án yêu cầu giữ checklist từ 19 commit `a8e29a3..3353743` cho Studio và mọi phiên bản kế thừa. Mốc mã là `3353743`. Việc khóa hôm nay không xác nhận từng chi tiết đã được duyệt trước đây hoặc GUI đã đạt nghiệm thu.
 
 ## Quyền thay đổi

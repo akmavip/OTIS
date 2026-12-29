@@ -1,5 +1,7 @@
 # OTIS CULLING · Mục tiêu và phạm vi
 
+[QC01–QC13](docs/superpowers/plans/2026-12-29-otis-studio-qc1/02-OWNER.md) là yêu cầu đã khóa cho Studio và bản kế thừa. Chỉ chủ dự án được yêu cầu đổi. Xem [checkpoint](docs/superpowers/plans/2026-12-29-otis-studio-qc1/PROGRESS.md).
+
 [Trạng thái đã kiểm chứng](CURRENT_STATE.md) · [Đặc tả và lịch sử](docs/README.md) · [Quy tắc agent](AGENTS.md)
 
 ## Bài toán
