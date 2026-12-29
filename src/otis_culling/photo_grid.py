@@ -428,7 +428,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
         return {
             "select": QRect(inner.x() + 5, inner.y() + 5, 23, 23),
             "expand": QRect(inner.right() - 27, inner.y() + 5, 23, 23),
-            "keep": QRect(inner.x() + 5, inner.y() + 35, 67, 27),
+            # Result actions live in the upper-right hover cluster so they
+            # never cover the filename footer.
+            "keep": QRect(inner.right() - 99, inner.y() + 5, 67, 27),
             "group": QRect(inner.x() + 35, inner.y() + 5,
                            min(96, max(1, inner.width() - 70)), 20),
         }
@@ -585,6 +587,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
             bounds = option.rect.adjusted(3, 3, -3, -3)
             list_mode = self.parent().display_mode == "LIST"
             compact = grid.display_mode == "GRID"
+            if compact:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(QColor("#34363D") if list_mode else Qt.PenStyle.NoPen)
             high_contrast = bool(self.parent().property("highContrastReview"))
             painter.setBrush(QColor("#000000" if high_contrast else "#202126" if list_mode else "#17181B"))
@@ -676,7 +680,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
             if not results:
                 border_type = None
             if border_type or (hovered and not compact):
-                painter.setPen(QPen(QColor(colors.get(border_type,"#777D88")), 2))
+                border_color = colors.get(border_type, "#777D88")
+                if compact and selected:
+                    border_color = {"giu": "#8CD9B2", "canh_bao": "#EAC589", "xam": "#686F7B"}.get(border_type, "#686F7B")
+                painter.setPen(QPen(QColor(border_color), 2))
                 if compact:
                     painter.drawRect(QRectF(inner).adjusted(1, 1, -1, -1))
                 else:
@@ -841,39 +848,37 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(box.adjusted(0, 2, -1, -1))
         font = QFont("Segoe UI")
-        font.setPixelSize(12)
+        font.setPixelSize(13)
         font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
         ext = QFont(font)
         ext.setPixelSize(11)
         ext.setWeight(QFont.Weight.Normal)
         metrics = QFontMetrics(font, self.parent())
-        suffix = path.suffix
-        suffix_width = QFontMetrics(ext, self.parent()).horizontalAdvance(suffix)
-        if suffix_width > box.width() // 2:
-            suffix, suffix_width = "", 0
-        stem = metrics.elidedText(path.stem if suffix else path.name, Qt.TextElideMode.ElideMiddle,
-                                  max(0, box.width() - suffix_width - 4))
-        x = box.left() + (box.width() - metrics.horizontalAdvance(stem) - suffix_width) // 2
+        suffix, suffix_width = "", 0
+        stem = metrics.elidedText(path.stem, Qt.TextElideMode.ElideRight,
+                                  max(0, box.width() - 38))
+        x = box.left() + 12
         y = box.top() + 2 + (box.height() - 2 - metrics.height()) // 2 + metrics.ascent()
         painter.setFont(font)
         painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#E5E6EA"))
         painter.drawText(x, y, stem)
         painter.setFont(ext)
         painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#9CA0A8"))
-        painter.drawText(x + metrics.horizontalAdvance(stem), y, suffix)
+        
         # State icon mirrors the four legacy outcomes while remaining visible
         # in every result tab and in Tất cả.
         color = {"KEEP": "#8CD9B2", "REVIEW": "#EAC589", "REJECT": "#F09D9D", "RESERVE": "#A8C7FF"}.get(state, "#C4C6CB")
-        icon = QRect(box.right() - 24, box.top() + 2, 16, 16)
-        painter.setPen(QPen(QColor(color), 2))
+        icon = QRect(box.right() - 34, box.top() - 1, 28, 28)
+        painter.setPen(QPen(QColor(color), 3))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(icon)
         if state == "KEEP":
-            painter.drawLine(icon.left() + 4, icon.center().y(), icon.left() + 7, icon.bottom() - 4)
-            painter.drawLine(icon.left() + 7, icon.bottom() - 4, icon.right() - 3, icon.top() + 4)
+            painter.drawLine(icon.left() + 7, icon.center().y(), icon.left() + 12, icon.bottom() - 7)
+            painter.drawLine(icon.left() + 12, icon.bottom() - 7, icon.right() - 6, icon.top() + 7)
         elif state == "REJECT":
-            painter.drawLine(icon.left() + 4, icon.top() + 4, icon.right() - 4, icon.bottom() - 4)
-            painter.drawLine(icon.right() - 4, icon.top() + 4, icon.left() + 4, icon.bottom() - 4)
+            painter.drawLine(icon.left() + 7, icon.top() + 7, icon.right() - 7, icon.bottom() - 7)
+            painter.drawLine(icon.right() - 7, icon.top() + 7, icon.left() + 7, icon.bottom() - 7)
         elif state == "REVIEW":
             painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
             painter.drawText(icon, Qt.AlignmentFlag.AlignCenter, "?")
@@ -1358,6 +1363,12 @@ class PhotoGrid(QListView):
             return "group"
         if controls["keep"].contains(pos):
             return "keep"
+        # Preserve the legacy compact-card hit zone while the visible action
+        # button moves to the upper-right hover cluster.
+        if self.display_mode == "GRID":
+            inner = self.card_delegate.image_rect(self.visualRect(index))
+            if QRect(inner.x() + 5, inner.y() + 35, 67, 27).contains(pos):
+                return "keep"
         issue = self._issue_at(index,pos)
         if issue is not None:
             return "issue:"+issue
