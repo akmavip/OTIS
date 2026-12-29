@@ -1,5 +1,7 @@
 # 02 · Giao diện và tương tác
 
+**OTIS Studio · [ST01–ST08](../docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. GUI_PENDING_OWNER.
+
 [Brief](../PROJECT_BRIEF.md) · [Trạng thái](../CURRENT_STATE.md) · [Mục lục](../docs/README.md) · [Bản lịch sử](history/02_GIAO_DIEN_VA_TUONG_TAC.md)
 
 ## Cửa sổ chính

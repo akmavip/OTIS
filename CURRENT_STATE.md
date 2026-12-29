@@ -1,5 +1,7 @@
 # Trạng thái tích hợp · 28/12/2026
 
+**OTIS Studio · [ST01–ST08](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. GUI_PENDING_OWNER.
+
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
 
 ## OTIS Studio · nhánh tính năng 29/12/2026

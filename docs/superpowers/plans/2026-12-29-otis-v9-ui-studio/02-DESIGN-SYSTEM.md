@@ -1,4 +1,6 @@
 # OTIS Studio · hệ thiết kế cho PySide6 Widgets
+
+**OTIS Studio · [ST01–ST08](03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. GUI_PENDING_OWNER.
 [Hợp đồng v1.2](../../../engineering-contract/00-START-HERE.md) · [Phạm vi](01-SOURCE-IMPACT-MAP.md) · [QA](QA-MANIFEST.md)
 
 ## Hướng thị giác

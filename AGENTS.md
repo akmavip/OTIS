@@ -1,5 +1,7 @@
 # OTIS CULLING — Mandatory agent instructions
 
+**Mandatory for OTIS Studio and successors.** Read [ST01–ST08](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md) during preflight. Only an explicit project owner request may change these decisions or this protection. Preserve them across refactors, merges and rollbacks. Stop affected work and ask the owner if scope conflicts or is unclear.
+
 Applies to **every AI coding agent, every new plan, every resume, and every build** in this repository. This file is an entrypoint, not a replacement for reading the actual rules.
 
 ## Default development branch

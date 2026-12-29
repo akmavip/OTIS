@@ -1,4 +1,8 @@
 # OTIS Studio · kế hoạch bảo toàn thao tác v9
+
+**OTIS Studio · [ST01–ST08](03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. GUI_PENDING_OWNER.
+
+29/12/2026 · PLAN_CONTRACT_ACK=v1.2 · D001–D018 · NO_BUILD. Chỉ sửa AGENTS, 06, CURRENT_STATE, SPEC 02 và tài liệu 00, 02, 03 của kế hoạch để tránh mất quyết định. Kiểm tra diff, ID và liên kết. Không đổi mục tiêu, mã hoặc QA. Không có chặn tài liệu. GUI và log chờ chủ dự án. Không mở lại phase cũ.
 [Hợp đồng v1.2](../../../engineering-contract/00-START-HERE.md) · [Quyết định](../../../engineering-contract/06-DECISION-REGISTRY.md) · [Gate](../../../engineering-contract/07-REVIEW-GATES.md) · [Riêng tư](../../../engineering-contract/08-PRIVACY-GIT.md)
 
 PLAN_CONTRACT_ACK=v1.2 · NO_BUILD · D001–D018. Muse đã duyệt Phase 5 từ 9ebb04f, gồm kiểm tương tác Qt cô lập và ảnh ba DPI. Dừng trước Phase 6. [Ảnh hưởng](01-SOURCE-IMPACT-MAP.md) · [Thiết kế](02-DESIGN-SYSTEM.md) · [QA](QA-MANIFEST.md).
