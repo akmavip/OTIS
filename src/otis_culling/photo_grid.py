@@ -5,12 +5,14 @@ from bisect import bisect_left
 from collections import OrderedDict
 from math import isfinite
 from numbers import Real
+from pathlib import Path
 from PySide6.QtCore import (
     QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
 )
 from PySide6.QtGui import (
     QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent, QPainterPath
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
 from .desktop.detail_decision import review_shortcut_allowed
@@ -679,10 +681,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             if not results:
                 border_type = None
-            if border_type or (hovered and not compact):
+            if border_type or (hovered and not compact) or (selected and compact):
                 border_color = colors.get(border_type, "#777D88")
                 if compact and selected:
-                    border_color = {"giu": "#8CD9B2", "canh_bao": "#EAC589", "xam": "#686F7B"}.get(border_type, "#686F7B")
+                    border_color = "#EFD3A1"
                 painter.setPen(QPen(QColor(border_color), 2))
                 if compact:
                     painter.drawRect(QRectF(inner).adjusted(1, 1, -1, -1))
@@ -867,29 +869,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
         # State icon mirrors the four legacy outcomes while remaining visible
         # in every result tab and in Tất cả.
         color = {"KEEP": "#8CD9B2", "REVIEW": "#EAC589", "REJECT": "#F09D9D", "RESERVE": "#A8C7FF"}.get(state, "#C4C6CB")
-        icon = QRect(box.right() - 34, box.top() - 1, 28, 28)
-        painter.setPen(QPen(QColor(color), 3))
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(icon)
-        if state == "KEEP":
-            painter.drawLine(icon.left() + 7, icon.center().y(), icon.left() + 12, icon.bottom() - 7)
-            painter.drawLine(icon.left() + 12, icon.bottom() - 7, icon.right() - 6, icon.top() + 7)
-        elif state == "REJECT":
-            painter.drawLine(icon.left() + 7, icon.top() + 7, icon.right() - 7, icon.bottom() - 7)
-            painter.drawLine(icon.right() - 7, icon.top() + 7, icon.left() + 7, icon.bottom() - 7)
-        elif state == "REVIEW":
-            painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
-            painter.drawText(icon, Qt.AlignmentFlag.AlignCenter, "?")
-        elif state == "RESERVE":
-            bookmark = QPainterPath()
-            bookmark.moveTo(icon.left() + 9, icon.top() + 7)
-            bookmark.lineTo(icon.right() - 9, icon.top() + 7)
-            bookmark.lineTo(icon.right() - 9, icon.bottom() - 7)
-            bookmark.lineTo(icon.center().x(), icon.bottom() - 10)
-            bookmark.lineTo(icon.left() + 9, icon.bottom() - 7)
-            bookmark.closeSubpath()
-            painter.drawPath(bookmark)
+        icon = QRect(box.right() - 22, box.top() + 3, 13, 13)
+        icon_path = Path(__file__).resolve().parents[2] / "assets" / "icons" / f"{state}.svg"
+        renderer = QSvgRenderer(str(icon_path)) if icon_path.is_file() else None
+        if renderer is not None and renderer.isValid():
+            renderer.render(painter, QRectF(icon))
         painter.restore()
 
     def scene_caption_rect(self, item_rect):
