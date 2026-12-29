@@ -8,6 +8,7 @@ from .issue_presentation import DELIVERY_LABELS, ISSUE_MEANINGS, _LABEL, dominan
 VARIANT_KEY = "tag/VARIANT"
 
 BATCH_ACTIONS = {
+    "ALL": ("keep", "reject"),
     "KEEP": ("reject", "variants"),
     "REVIEW": ("keep", "reject"),
     "REJECT": ("keep",),

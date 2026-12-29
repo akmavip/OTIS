@@ -801,10 +801,8 @@ def make_toolbar(window, layout):
     window.reserve_btn.setToolTip("Ảnh dư sau khi chọn theo ngân sách. OTIS không chuyển các ảnh này cùng ảnh Đạt.")
     compact = window.launch_workflow_version >= 3
     if compact:
-        segments(bar, [window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn], spacing=8)
+        segments(bar, [window.all_btn, window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn], spacing=8)
         window.reserve_btn.hide()
-        window.all_btn.setParent(frame)
-        window.all_btn.hide()
     else:
         segments(bar, [window.all_btn, window.review_btn, window.rej_btn, window.keep_btn])
     window._issue_button_labels = {"ANY": "Mọi ảnh"} if compact else {

@@ -2190,8 +2190,6 @@ class MainWindow(QMainWindow):
             has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
         self.all_btn.setText(f"Tất cả {total}")
         compact = self.launch_workflow_version >= 3
-        if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):
-            self.model.set_filter("KEEP" if kept else "REVIEW" if review else "REJECT")
         # v11.18: the rejected bucket is "Bỏ" (mostly duplicates), not "Lỗi".
         self.rej_btn.setText(f"Bỏ {rejected}")
         self.keep_btn.setText(f"Đạt {kept}")
