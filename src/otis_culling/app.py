@@ -1952,8 +1952,6 @@ class MainWindow(QMainWindow):
         self.phase_label.repaint()
         from .storage.review_locks import restore_scan_choice
         from .workflows.folder_run import finalize_results, mark_fresh_results, restore_choices
-        restore_choices(results, choice=lambda item: restore_scan_choice(self, item, final=True),
-                        lookup=self.model.find)
         if self.settings.workflow_version >= 3 and not results:
             self.live_progress.phase(RunPhase.FAILED)
             self._show_progress()
@@ -1974,8 +1972,11 @@ class MainWindow(QMainWindow):
         source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
         run_settings = getattr(self._analysis_worker, "settings", self.settings)
         fresh_token = getattr(self._analysis_worker,"fresh_cache_token",None)
-        mark_fresh_results(results, fresh_token)
         try:
+            # Restoring verified review choices can itself require a SQLite write.
+            restore_choices(results, choice=lambda item: restore_scan_choice(self, item, final=True),
+                            lookup=self.model.find)
+            mark_fresh_results(results, fresh_token)
             results = finalize_results(results, run_settings)
             if source_root is None and raw_root is None:
                 raise ValueError("MISSING_SOURCE_SCOPE")
@@ -2001,9 +2002,14 @@ class MainWindow(QMainWindow):
             self.live_lanes.hide()
             timing.ui_checkpoint(self._analysis_worker, "SESSION_SAVE_FAILED", error=type(exc).__name__)
             self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
-            if hasattr(self, "profiles"):
-                self.profiles.finish_running_policy()
             self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
+            if hasattr(self, "profiles"):
+                try:
+                    self.profiles.finish_running_policy()
+                except sqlite3.Error as refresh_error:
+                    # The profile refresh also uses the unavailable catalog.
+                    timing.ui_checkpoint(self._analysis_worker, "PROFILE_REFRESH_FAILED",
+                                         error=type(refresh_error).__name__)
             return
         self._active_catalog_run_id = entry.run_id
         current = self.model.get(self.grid.currentIndex())
