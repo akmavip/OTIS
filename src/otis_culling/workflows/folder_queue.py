@@ -37,7 +37,9 @@ class Runtime:
         """Same identity for probed and hash-only reports, no raw model paths in J."""
         from .. import __version__
         from ..diagnostics.timing import build_identity
+        from ..models import bundled
         from ..models.pilot_assets import configured_group_mode
+        import sys
 
         build = build_identity()["build_commit"]
         if build == "UNKNOWN" or not entries:
@@ -50,7 +52,17 @@ class Runtime:
                         "hand": "MediaPipe CPU", "pca": "NumPy CPU"}.get(entry["name"], "CPUExecutionProvider")
             if provider and provider != expected:
                 raise ValueError("QUEUE_RUNTIME_REQUIRED")
-        models = sorted((e["name"], e["path"], e["sha256"]) for e in entries)
+        def model_identity(entry):
+            path = entry["path"]
+            # One-file extraction changes directories on every launch. Only
+            # the pinned embedded asset has a build-relative identity.
+            if (hasattr(sys, "_MEIPASS") and entry["name"] == "face"
+                    and entry["sha256"] == bundled.FACE_SHA256
+                    and Path(path) == bundled.bundled_face_candidate()):
+                path = "bundled://assets/models/face_landmarker.task"
+            return entry["name"], path, entry["sha256"]
+
+        models = sorted(map(model_identity, entries))
         return cls(__version__, build, digest((configured_group_mode(), models)), "CPUExecutionProvider")
 
     def __post_init__(self):

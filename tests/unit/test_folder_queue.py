@@ -71,6 +71,28 @@ def _snapshot(rows, settings):
             [r.asset.asset_id for r in select_export_records(rows, keep=True)])
 
 
+def test_frozen_queue_identity_survives_reextraction_only_for_bundled_face(tmp_path, monkeypatch):
+    import sys
+    from otis_culling.diagnostics import timing
+    from otis_culling.models import bundled
+    from otis_culling.workflows.folder_queue import Runtime
+
+    monkeypatch.setattr(timing, "build_identity", lambda: {"build_commit": "same"})
+
+    def identity(root, *, custom=None, digest=bundled.FACE_SHA256):
+        monkeypatch.setattr(sys, "_MEIPASS", str(root), raising=False)
+        path = custom or bundled.bundled_face_candidate()
+        return Runtime.from_health([dict(name="face", path=str(path), sha256=digest)])
+
+    first, second = tmp_path / "_MEI1", tmp_path / "_MEI2"
+    expected = identity(first)
+    assert identity(second) == expected
+    assert identity(second, digest="a" * 64) != expected
+    custom = tmp_path / "custom" / "face_landmarker.task"
+    assert identity(second, custom=custom) != expected
+    assert identity(second, custom=custom) != identity(second, custom=tmp_path / custom.name)
+
+
 def test_single_parity(tmp_path, monkeypatch):
     monkeypatch.setattr(keep_series, "_open_dino", lambda: object())
     monkeypatch.setattr(keep_series, "_subject_cls", lambda *a: None)
