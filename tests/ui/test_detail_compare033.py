@@ -38,7 +38,7 @@ def test_kept_variant_shows_two_large_photos_and_only_expands_measurements_on_re
     qtbot.waitUntil(lambda: detail.peer_image.pixmap().height() > 425, timeout=5000)
     assert detail.image_label.pixmap().height() > 425
     assert detail.peer_image.pixmap().toImage().pixelColor(10, 10).name() == "#885435"
-    assert detail.peer_caption.text().endswith(peer.asset.path.name)
+    assert detail.peer_caption.text().split(" · ")[1] == peer.asset.path.name
     assert detail.image_label.mapTo(detail, detail.image_label.rect().center()).x() < detail.peer_image.mapTo(
         detail, detail.peer_image.rect().center()).x()
     detail.preview_size_button.click()
@@ -185,9 +185,11 @@ def test_opening_eye_issue_crops_only_the_person_who_triggered_the_decision(qtbo
     detail.close()
 
 
-def test_oversized_stored_raw_peer_never_enters_comparison(qtbot, tmp_path):
+def test_oversized_stored_raw_peer_never_enters_comparison(qtbot, tmp_path, monkeypatch):
     from dataclasses import replace
     from io import BytesIO
+    from types import SimpleNamespace
+    from otis_culling.desktop.detail_dialog import ThumbnailService
 
     left = photo(tmp_path, "left.png", "#828282")
     peer = photo(tmp_path, "peer.png", "#292929")
@@ -196,8 +198,21 @@ def test_oversized_stored_raw_peer_never_enters_comparison(qtbot, tmp_path):
     with BytesIO() as buf:
         Image.new("RGB", (1601, 1), "#12c345").save(buf, format="PNG")
         peer.thumbnail_png = buf.getvalue()
+    # Force the stored-preview fallback. A successful source decode otherwise
+    # bypasses the oversized thumbnail entirely.
+    original = ThumbnailService.get
+    fallback = []
+
+    def decode(service, asset, *args, **kwargs):
+        if asset.asset_id == peer.asset.asset_id:
+            fallback.append(asset.asset_id)
+            return SimpleNamespace(png=None)
+        return original(service, asset, *args, **kwargs)
+
+    monkeypatch.setattr(ThumbnailService, "get", decode)
     detail = open_detail(qtbot, [left, peer])
     qtbot.waitUntil(lambda: "Đang" not in detail.peer_image.text(), timeout=5000)
+    assert fallback == [peer.asset.asset_id]
     assert detail.peer_image.pixmap().isNull() and not detail.image_label.pixmap().isNull()
     detail.close()
 
@@ -210,7 +225,7 @@ def test_summary_explains_retained_group_gesture_and_unconfirmed_subject_quality
     detail = open_detail(qtbot, [bow, uncertain])
     assert "đồng loạt" in detail.summary.text() and "duyệt" not in detail.summary.text()
     detail.next_photo()
-    assert "bằng chứng lỗi trên chủ thể" in detail.summary.text() and "duyệt" not in detail.summary.text()
+    assert "Chưa đủ bằng chứng xác nhận lỗi" in detail.summary.text() and "duyệt" not in detail.summary.text()
     detail.close()
 
 
@@ -233,7 +248,7 @@ def test_visibility_review_uses_the_link_for_the_affected_subject(qtbot, tmp_pat
         detail = open_detail(qtbot, [current, neighbor, witness])
         try:
             qtbot.waitUntil(lambda: not detail.peer_image.pixmap().isNull())
-            assert detail.peer_caption.text().endswith("face-visible.png")
+            assert detail.peer_caption.text().split(" · ")[1] == "face-visible.png"
             assert detail.peer_image.pixmap().toImage().pixelColor(3, 3).name() == "#4d94bf"
             people[1]["comparison_asset_id"] = "source-no-longer-present"
             detail.refresh_current()
@@ -256,7 +271,7 @@ def test_review_question_and_peer_follow_the_same_persons_eye_alternative(qtbot,
     detail = open_detail(qtbot, [subject, neighbor, eyes_open])
     try:
         qtbot.waitUntil(lambda: not detail.peer_image.pixmap().isNull())
-        assert detail.peer_caption.text().endswith("open.png")
+        assert detail.peer_caption.text().split(" · ")[1] == "open.png"
         assert detail.peer_image.pixmap().toImage().pixelColor(5, 5).name() == "#784256"
         assert prompt in detail.summary.text()
         subject.decision.set_manual(True)
