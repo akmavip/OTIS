@@ -3,9 +3,10 @@ from bisect import bisect_right
 from struct import unpack_from
 
 
-# The delegate reserves nine pixels on either side for focus rings and controls.
-HORIZONTAL_INSET = 18
-VERTICAL_INSET = 50
+GRID_MARGIN = 4
+CAPTION_HEIGHT = 20
+HORIZONTAL_INSET = 2 * GRID_MARGIN
+VERTICAL_INSET = CAPTION_HEIGHT + 2 * GRID_MARGIN
 MIN_IMAGE_WIDTH = 96
 
 

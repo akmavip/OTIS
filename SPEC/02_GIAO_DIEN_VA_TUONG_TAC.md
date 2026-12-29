@@ -27,6 +27,8 @@ Với workflow 3, mở **Thiết lập gu** hoặc **Quyết định theo gu** t
 
 Ở workflow 3, chọn **Đạt**, **Duyệt**, **Bỏ** hoặc **Dự phòng** khi có. Chọn Lưới, Danh sách hoặc Xem lớn. **Hiện kết quả lọc** bật hoặc ẩn nhãn và dấu hiệu trên ảnh. Chế độ hiển thị không sửa quyết định.
 
+Ở chế độ **Lưới**, tên tệp nằm giữa dòng cao 20 px dưới ảnh. Ảnh đang chọn có một đường vàng mảnh 2 px ngay trên tên tệp. Dấu chọn này độc lập với quyết định Đạt hay Bỏ. Nhãn nhóm và trạng thái nằm trong vùng xem trước. Chọn nhiều ảnh bằng Ctrl + bấm vẫn giữ nguyên thao tác cũ.
+
 - **Thêm bộ lọc** cho tìm theo tên, nhóm, lý do chính hoặc dấu hiệu. **Xem** chỉ thu hẹp danh sách. Trong Đạt, bỏ tích sẽ ẩn ảnh khớp và loại chúng khỏi tập COPY. Nếu chọn nhiều ảnh, kiểm tra phạm vi trước khi đổi dấu tích. Có thể chọn cả khoảng gồm ảnh Đạt đang ẩn hoặc tất cả ảnh Đạt. Dấu gạch ngang cho biết chỉ một phần ảnh khớp còn được chọn trong bộ lọc này. **Đặt lại** gỡ bộ lọc và các loại trừ tạm thời.
 - Kéo từ nền hoặc thân ảnh để chọn vùng. Dùng Ctrl để chọn thêm từng ảnh, Shift để chọn khoảng. Rê chuột lên thẻ để Giữ hoặc Bỏ. Nhấn chuột phải, Menu hoặc Shift+F10 để mở thao tác theo ảnh hoặc vùng chọn. Lệnh **Tắt biến thể khác** chỉ tác động lên các ảnh đã chọn.
 - Khi tiêu điểm ở vùng duyệt, Space giữ, Delete bỏ, Ctrl+Z hoàn tác và Ctrl+Y làm lại. Enter hoặc nhấp đúp trên thẻ để mở ảnh. Esc hoặc bấm nền trống để đóng. Ở Xem lớn, dùng mũi tên trái và phải để chuyển ảnh, Esc để trở về chế độ trước.

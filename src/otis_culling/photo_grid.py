@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QSty
 
 from .desktop.detail_decision import review_shortcut_allowed
 from .desktop.review_order import capture_key, review_order
-from .desktop.otis_gallery_layout import GalleryRows, preview_ratio
+from .desktop.otis_gallery_layout import CAPTION_HEIGHT, GRID_MARGIN, GalleryRows, preview_ratio
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
 from .desktop.review_filters import (
@@ -385,15 +385,20 @@ class PhotoCardDelegate(QStyledItemDelegate):
         badges = issue_badges(self.parent().model().signs(record))
         metrics = QFontMetrics(self.badge_font, self.parent())
         lines = self._compact_badge_rows(badges, max(1, width - 8), metrics)
-        return 68 + len(lines) * (max(18, metrics.height() + 2) + 1)
+        return 68 + self._grid_overlay_height() + len(lines) * (max(18, metrics.height() + 2) + 1)
+
+    def _grid_overlay_height(self):
+        # Reserve space inside the preview for both the group link and status.
+        return self.status_height() + 20
 
     def image_rect(self, item_rect: QRect) -> QRect:
         if self.parent().display_mode == "LIST":
             return self.list_columns(item_rect)["thumbnail"]
+        if self.parent().display_mode == "GRID":
+            return item_rect.adjusted(GRID_MARGIN, GRID_MARGIN, -GRID_MARGIN, -GRID_MARGIN - CAPTION_HEIGHT)
         bounds = item_rect.adjusted(3, 3, -3, -3)
         height = bounds.height() - 48 - self.status_height()
-        if self.parent().display_mode != "GRID":
-            height = min(height, self.image_height)
+        height = min(height, self.image_height)
         return QRect(bounds.x() + 6, bounds.y() + 6,
                      max(1, bounds.width() - 12), max(1, height))
 
@@ -408,6 +413,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
         width = min(rect.width() - 2 * margins,
                     QFontMetrics(font, self.parent()).horizontalAdvance(label) + 12)
         left = min(11, rect.width() - width - margins)
+        if self.parent().display_mode == "GRID":
+            return QRect(rect.left() + left, self.image_rect(rect).bottom() - height - 2, width, height)
         return QRect(rect.left() + left, rect.bottom() - 44 - height, width, height)
 
     def card_action_rects(self, item_rect: QRect) -> dict[str, QRect]:
@@ -488,6 +495,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
             return tuple((badge, label, QRect(area.x() + offset, top + line * (height + 1), width, height))
                          for line, row in enumerate(rows) for badge, label, offset, width in row)
         inner = self.image_rect(item_rect)
+        if self.parent().display_mode == "GRID":
+            inner.adjust(0, 0, 0, -self._grid_overlay_height())
         left, top = self._badge_margins()
         width = inner.width() - left - 4
         if (metrics.height() <= 18
@@ -551,7 +560,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             width = grid.gallery_layout_width()
             target = max(80, self.card_width - (self.CARD_W - self.IMAGE_HEIGHT))
             size = grid.gallery_rows.size(index.row(), index.model().rowCount(), width, target)
-            return QSize(size[0], size[1] + self.status_height() + 4)
+            return QSize(*size)
         if self.parent().display_mode == "LIST":
             view = self.parent()
             width = max(1, view.viewport().width() - 2 * view.spacing())
@@ -575,10 +584,12 @@ class PhotoCardDelegate(QStyledItemDelegate):
         try:
             bounds = option.rect.adjusted(3, 3, -3, -3)
             list_mode = self.parent().display_mode == "LIST"
+            compact = grid.display_mode == "GRID"
             painter.setPen(QColor("#34363D") if list_mode else Qt.PenStyle.NoPen)
             high_contrast = bool(self.parent().property("highContrastReview"))
             painter.setBrush(QColor("#000000" if high_contrast else "#202126" if list_mode else "#17181B"))
-            painter.drawRoundedRect(QRectF(bounds), 8, 8)
+            if not compact:
+                painter.drawRoundedRect(QRectF(bounds), 8, 8)
             inner = self.image_rect(option.rect)
             controls = self.card_action_rects(option.rect)
             painter.fillRect(inner, QColor("#000000" if high_contrast else "#101113"))
@@ -587,11 +598,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
             if not image.isNull():
                 scaled = image.size()
                 scaled.scale(inner.size(), Qt.AspectRatioMode.KeepAspectRatio)
-                target = QRect(
-                    inner.center().x() - scaled.width() // 2,
-                    inner.center().y() - scaled.height() // 2,
-                    scaled.width(), scaled.height()
-                )
+                target = QRect(inner.center().x() - scaled.width() // 2,
+                               inner.center().y() - scaled.height() // 2,
+                               scaled.width(), scaled.height())
+                if compact:
+                    target.moveCenter(inner.center())
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                 painter.drawImage(QRectF(target), image)
                 if results and grid.display_mode == "GRID" and displayed_outcome(item) is False:
@@ -607,6 +618,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 history_status = grid.history_preview_status(item.asset.asset_id)
                 if history_status is not None:
                     placeholder = history_status
+                if compact:
+                    placeholder = painter.fontMetrics().elidedText(
+                        placeholder, Qt.TextElideMode.ElideRight, max(0, inner.width() - 4))
                 painter.drawText(inner, Qt.AlignmentFlag.AlignCenter,
                                  "—" if list_mode and history_status is None else placeholder)
             if grid._history_paint_ids is not None and grid.viewport().rect().intersects(option.rect):
@@ -618,7 +632,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                            and owner._hover_row == index.row()))
             focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
             selected = bool(option.state & QStyle.StateFlag.State_Selected)
-            marked = selected and not list_mode and index.model().active_filter == "KEEP"
+            marked = selected and not (list_mode or compact) and index.model().active_filter == "KEEP"
             if marked and target is not None:
                 painter.fillRect(target, QColor(0, 0, 0, 38))
             # Source-fidelity: outer border describes decision/review state,
@@ -649,13 +663,18 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             if not results:
                 border_type = None
-            if border_type or hovered:
+            if border_type or (hovered and not compact):
                 painter.setPen(QPen(QColor(colors.get(border_type,"#777D88")), 2))
-                painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
-            if selected:
+                if compact:
+                    painter.drawRect(QRectF(inner).adjusted(1, 1, -1, -1))
+                else:
+                    painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
+            if selected and not compact:
                 painter.setPen(QPen(QColor("#FFD740" if high_contrast else "#EAC589"), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(3, 3, -3, -3), 7, 7)
-            if focused:
+            keyboard_focus = focused and (high_contrast or bool(
+                option.state & QStyle.StateFlag.State_KeyboardFocusChange))
+            if focused and not compact:
                 focus_color = "#FFD740" if high_contrast else "#9ACBFF"
                 painter.setPen(QPen(QColor(focus_color), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(5, 5, -5, -5), 7, 7)
@@ -721,13 +740,13 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
                 painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
                 painter.restore()
-            if hovered or focused:
+            if hovered or (focused and not compact):
                 painter.setBrush(QColor("#17181B"))
                 painter.setPen(QColor("#F4F3F1"))
                 chooser = controls["select"]
                 if not list_mode and not marked:
                     painter.drawEllipse(QRectF(chooser))
-                    if selected:
+                    if selected and not compact:
                         painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
                 expand = controls["expand"]
                 painter.drawRoundedRect(QRectF(expand), 4, 4)
@@ -740,7 +759,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QColor("#FFFFFF"))
                 painter.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
                 painter.drawText(action, Qt.AlignmentFlag.AlignCenter,
-                                 "✓ Giữ" if offer_keep else "× Bỏ")
+                                 ("Giữ" if compact else "✓ Giữ") if offer_keep else "× Bỏ")
 
             painter.setFont(self.badge_font)
             for badge, label, pill in self.badge_layout(option.rect, index.model().signs(item)):
@@ -752,12 +771,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
             if list_mode:
                 return
-            painter.setPen(QColor("#F4F3F1") if not results or outcome is not False else QColor("#AEB3BE"))
-            painter.setFont(QFont("Segoe UI", 9))
-            caption = QRect(bounds.x() + 8, bounds.bottom() - 31,
-                            bounds.width() - 16, 24)
             if named_relation:
-                caption.moveTop(bounds.bottom() - 39)
                 group_box = self.scene_caption_rect(option.rect)
                 painter.setFont(QFont("Segoe UI", 8))
                 painter.setPen(QColor("#abe0c7"))
@@ -772,9 +786,16 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     card_relation = "Ảnh cùng nhóm"
                     painter.setPen(QColor("#AEB3BE"))
                 label = painter.fontMetrics().elidedText(card_relation, Qt.TextElideMode.ElideRight, group_box.width())
+                if compact:
+                    painter.fillRect(group_box, QColor(16, 17, 19, 225))
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
-                painter.setFont(QFont("Segoe UI", 9))
-                painter.setPen(QColor("#F4F3F1"))
+            if compact:
+                self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus, high_contrast)
+                return
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.setPen(QColor("#F4F3F1" if named_relation or not results or outcome is not False else "#AEB3BE"))
+            caption = QRect(bounds.x() + 8, bounds.bottom() - (39 if named_relation else 31),
+                            bounds.width() - 16, 24)
             text = QFontMetrics(painter.font()).elidedText(
                 item.asset.path.name, Qt.TextElideMode.ElideMiddle,
                 caption.width())
@@ -783,7 +804,43 @@ class PhotoCardDelegate(QStyledItemDelegate):
         finally:
             painter.restore()
 
+    def _paint_grid_caption(self, painter, inner, path, selected, keyboard_focus, high_contrast):
+        box = QRect(inner.left(), inner.bottom() + 1, inner.width(), CAPTION_HEIGHT)
+        gold = QColor("#FFD740" if high_contrast else "#EFD3A1")
+        if selected:
+            painter.fillRect(box, QColor(224, 180, 120, 14))
+            painter.fillRect(box.left(), box.top(), box.width(), 2, gold)
+        if keyboard_focus:
+            painter.setPen(QPen(QColor("#9ACBFF"), 1, Qt.PenStyle.DotLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(box.adjusted(0, 2, -1, -1))
+        font = QFont("Segoe UI")
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
+        ext = QFont(font)
+        ext.setPixelSize(11)
+        ext.setWeight(QFont.Weight.Normal)
+        metrics = QFontMetrics(font, self.parent())
+        suffix = path.suffix
+        suffix_width = QFontMetrics(ext, self.parent()).horizontalAdvance(suffix)
+        if suffix_width > box.width() // 2:
+            suffix, suffix_width = "", 0
+        stem = metrics.elidedText(path.stem if suffix else path.name, Qt.TextElideMode.ElideMiddle,
+                                  max(0, box.width() - suffix_width - 4))
+        x = box.left() + (box.width() - metrics.horizontalAdvance(stem) - suffix_width) // 2
+        y = box.top() + 2 + (box.height() - 2 - metrics.height()) // 2 + metrics.ascent()
+        painter.setFont(font)
+        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#C4C6CB"))
+        painter.drawText(x, y, stem)
+        painter.setFont(ext)
+        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#9CA0A8"))
+        painter.drawText(x + metrics.horizontalAdvance(stem), y, suffix)
+
     def scene_caption_rect(self, item_rect):
+        if self.parent().display_mode == "GRID":
+            inner = self.image_rect(item_rect)
+            y = inner.bottom() - (self.status_height() if self.parent().show_results else 0) - 20
+            return QRect(inner.left() + 3, y, inner.width() - 6, 17)
         bounds = item_rect.adjusted(3, 3, -3, -3)
         return QRect(bounds.left()+8, bounds.bottom()-18, max(1,bounds.width()-16), 17)
 

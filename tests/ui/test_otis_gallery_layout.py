@@ -34,7 +34,9 @@ def test_rows_share_image_height_and_cache_layout_until_affected():
 
     layout = GalleryRows(read, lambda index, width: 70)
     sizes = [layout.size(i, len(ratios), 720, 183) for i in range(len(ratios))]
-    assert abs(sum(width for width, _ in sizes[:3]) - 720) < 2
+    first_row = sizes[:layout.starts[1]]
+    assert len(first_row) == 4
+    assert abs(sum(width for width, _ in first_row) - 720) < 2
     assert sizes[1][0] > sizes[0][0]
     assert sizes[0][1] == sizes[1][1]
     initial = len(calls)
@@ -64,9 +66,22 @@ def test_mixed_aspect_native_gallery_preserves_hit_targets_and_reflows(qtbot):
     for i, ratio in ((0, 2 / 3), (1, 1.5)):
         image = grid.card_delegate.image_rect(grid.visualRect(model.index(i, 0)))
         assert abs(image.width() / image.height() - ratio) < .05
+        assert grid.visualRect(model.index(i, 0)).height() - image.height() == 28
     controls = grid.card_delegate.card_action_rects(first)
     qtbot.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=controls["select"].center())
     assert model.get(grid.selectedIndexes()[0]).asset.asset_id == "0"
+    image = grid.card_delegate.image_rect(first)
+    capture = grid.viewport().grab()
+    pixels = capture.toImage()
+    scale = capture.devicePixelRatio()
+    # At fractional scale either edge can round to the adjacent device pixel.
+    start = (image.bottom() + 1) * scale
+    column = round(image.center().x() * scale)
+    gold = [y for y in range(int(start) - 2, int(start + 2 * scale) + 3)
+            if pixels.pixelColor(column, y).name() == "#efd3a1"]
+    assert abs(len(gold) - 2 * scale) <= .5
+    assert abs(gold[0] - start) <= .5
+    assert gold == list(range(gold[0], gold[-1] + 1))
     grid.resize(520, 480)
     qtbot.waitUntil(lambda: grid.visualRect(model.index(1, 0)) != second)
     assert model.get(grid.selectedIndexes()[0]).asset.asset_id == "0"
