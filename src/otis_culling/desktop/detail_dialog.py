@@ -191,18 +191,21 @@ class PhotoDetailDialog(DetailOverlay):
         from .accessibility import windows_high_contrast
         t = ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO
         self.setStyleSheet(dialog_style(t) + f"""
-            QWidget#photoDetailPanel {{background:{t.side}; border:1px solid {t.edge}; border-radius:14px;}}
+            QWidget#photoDetailPanel {{background:{t.side}; border:1px solid {t.edge}; border-radius:12px;}}
             QWidget#photoDetailEvidence {{background:{t.panel}; border-radius:8px;}}
             QLabel#reviewTarget {{color:{t.accent}; font-weight:600;}}
-            QPushButton, QToolButton {{padding:4px 8px; border-radius:7px;}}
+            QPushButton, QToolButton {{padding:4px 8px; border-radius:8px;}}
             QToolButton {{background:{t.field}; color:{t.foreground}; border:1px solid {t.edge};}}
             QPushButton:checked, QToolButton:checked {{color:{t.accent}; border-color:{t.accent};}}
             QPushButton:focus, QToolButton:focus {{border-color:{t.focus};}}
-            QComboBox {{background:{t.field}; color:{t.foreground}; padding:4px;}}
+            QComboBox {{background:{t.field}; color:{t.foreground}; padding:4px; border:1px solid {t.edge}; border-radius:8px;}}
+            QComboBox:focus {{border-color:{t.focus};}}
+            QToolButton:hover:enabled:!focus:!checked {{border-color:{t.muted};}}
+            QToolButton:disabled {{background:{t.side}; color:{t.muted};}}
         """)
 
         layout = QVBoxLayout(self.panel)
-        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(8)
         toolbar = QHBoxLayout()
         self.previous_button = QPushButton("← Ảnh trước")

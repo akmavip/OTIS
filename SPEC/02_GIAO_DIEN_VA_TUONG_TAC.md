@@ -27,6 +27,10 @@ Với workflow 3, mở **Thiết lập gu** hoặc **Quyết định theo gu** t
 
 ## Duyệt kết quả trong OTIS Studio
 
+Khung Cài đặt, Gu và các hộp thoại duyệt dùng viền điều khiển 1 px và màu focus theo theme. Chi tiết ảnh có khung bo 12 px, lề 20 px. Giữ điều hướng trái/phải và cơ chế trả focus về ảnh gốc nếu còn hiển thị. Hộp thoại COPY dùng chung kiểu bảng, danh sách và nút của Studio. Xác nhận mặc định là Không, kiểm tra lại quyết định sau khi người dùng đồng ý.
+
+Header Studio giữ logo cũ và thứ tự nút. Chuông hiện tối đa **99+**, tên trợ năng và tooltip cho biết số chưa đọc thực tế. Trong bảng thông báo, vạch vàng bên trái đánh dấu mục chưa đọc, viền vàng bao quanh mục đang chọn và viền xanh đánh dấu focus bàn phím ở chế độ màu thường.
+
 Ở workflow 3, dùng nút cạnh tên OTIS Studio để **Thu thanh bên** hoặc **Mở thanh bên**. Lần đầu thanh bên hiện sẵn. Studio nhớ lựa chọn trong general-settings.ini ở khóa `gallery/sidebar-collapsed`, độc lập với cỡ ảnh `gallery/width-GRID`. Thu thanh bên chỉ ẩn vùng nguồn và lịch sử, giữ nguyên phiên đang xem.
 
 Ở workflow 3 trên nhánh Studio, chọn **Tất cả**, **Đạt**, **Cần duyệt**, **Bỏ** hoặc **Dự phòng** khi có. Sau khi lưu thành công lượt phân tích mới, Studio ưu tiên tab Đạt, sau đó Cần duyệt rồi Bỏ theo nhóm có ảnh. Nếu cả ba trống, giữ tab hiện tại. Cập nhật bộ đếm không ép đổi tab khi đang xem Tất cả. Vùng thao tác hàng loạt giữ chỗ trong gallery có dữ liệu và chỉ hiện nút khi có lựa chọn. Chọn Lưới, Danh sách hoặc Xem lớn. **Hiện kết quả lọc** bật hoặc ẩn nhãn và dấu hiệu trên ảnh. Chế độ hiển thị không sửa quyết định.

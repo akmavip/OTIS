@@ -43,3 +43,15 @@ F07 · Nhóm 3 thay move/raise_ bằng vùng riêng 152px trên footer cố đ�
 ### Nhóm 4 · F06, B15, B22
 
 Chỉ thêm kết nối clicked của nút sidebar. Các phương thức mở lại, xóa và xử lý nguồn giữ nguyên. Mô phỏng khóa thiếu, hai boolean, chuỗi true/false và giá trị lỗi. Không ghi khi khởi động, giữ cỡ GRID sau 12 lượt đổi. Chưa kiểm QSettings trên đĩa, co giãn cửa sổ, focus, click xuyên overlay hay DPI thật.
+
+## F09 · KEEP / REDESIGN · Nhóm 5, B07–08, B19, COPY
+
+Chi tiết ảnh dùng bo 14 px và lề không đều, COPY có bảng màu riêng. Đổi về 12/20 px, tái sử dụng review_style cho COPY và đồng bộ Xem lớn. Giữ dialog_layout, các trường và cách đóng. So a8e29a3, detail_overlay giống nguyên văn sau chuẩn hóa xuống dòng. Chi tiết, Xem lớn, overlay và giao file giữ connect/emit và các handler keyPressEvent, eventFilter, reject, accept, closeEvent, _restore_origin có ở v9. Các phương thức lớp giao file ngoài khởi tạo giữ nguyên AST.
+
+Kiểm phi Qt 4 kiểu QSS × 2 palette ở mức chuỗi, 6 ca trả focus/cuộn (ảnh còn thấy, ngoài vùng, mất index, widget ẩn, cửa sổ đóng, widget tái sử dụng), 4 ca phím trái/phải và 6 ca chặn COPY (thiếu plan, sai mode, bận, quyết định cũ, từ chối, quyết định đổi khi xác nhận). Chưa chạy Qt hoặc sao chép thật. Chủ dự án kiểm thêm click xuyên, focus, độ vừa chữ, phím và bản nháp ở 100/125/150%.
+
+## F10 · KEEP / REDESIGN · Nhóm 6, C01/C08/C10, B18–19
+
+Tại fba4a2f mở chuông, đối chiếu QSS với Q3/Q11. Nền xanh xám cũ và viền focus vàng khó phân biệt với chọn. Đồng bộ header, chuông, bảng thông báo và nút Cài đặt chung. Phân biệt chưa đọc bằng vạch trái. Giữ logo, wordmark, lệnh, chiều rộng tối đa 350 và giới hạn danh sách 420.
+
+Compile bốn module, so AST signal với fba4a2f. NotificationBell ngoài khởi tạo và kết nối activated giữ nguyên so a8e29a3. So logo và thứ tự widget với fba4a2f. Mock hai palette, đếm 0/1/99/100/999, bốn vị trí popup gồm màn hình hẹp và tọa độ âm, ba trạng thái rỗng/có mục/chọn. Chưa xác minh hiển thị thực tế, bàn phím, DPI hay click xuyên.

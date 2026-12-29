@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
 )
 
+from .accessibility import windows_high_contrast
 from .error_messages import transfer_message
+from .theme import STUDIO, ThemeTokens, transfer_style
 from .folder_queue_controller import start_worker, worker_busy
 from ..core import record_outcome
 from ..engine import PhotoAnalysis
@@ -29,46 +31,6 @@ from ..transfers.multi_root_copy import (
 from ..transfers.copy_transaction import CopyOutcome, VerifiedCopyService
 from ..transfers.preflight import TransferPreflightError, _reject_reparse
 from ..transfers.move_transaction import MoveService, MoveOutcome
-
-
-# Shared native dialog colors and focus states from the approved OTIS review UI.
-CULL_DIALOG_STYLE = """
-QDialog, QWidget#dialogBody, QScrollArea { background:#15191f; color:#e5e7eb; }
-QLabel, QCheckBox, QRadioButton { color:#c8ced8; }
-QLabel#dialogTitle { padding:12px; font-size:18px; font-weight:600; color:#edf0f4; border-bottom:1px solid #303641; }
-QLabel#sectionTitle { padding-top:5px; font-size:14px; font-weight:600; color:#e4e8ef; }
-QLabel#rangeValue { color:#ecdcba; } QLabel#muted { color:#aab4c2; }
-QLabel#pill { color:#c4cedb; background:#242a34; border-radius:4px; padding:3px 8px; }
-QLabel#formError { color:#f4a5ad; background:#352128; padding:7px 18px; }
-QWidget#dialogFooter { background:#171b21; border-top:1px solid #303641; }
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTableWidget { background:#1d222a; color:#e5e7eb;
-    selection-color:#17130d; selection-background-color:#d7b66d; border:1px solid #3b4350; border-radius:5px; padding:5px; }
-QComboBox QAbstractItemView { color:#e5e7eb; background:#20242c; selection-background-color:#49402b; selection-color:#f1dcae; }
-QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { background:#181d24; color:#8590a0; border-color:#303640; }
-QPushButton { color:#d9dfe7; background:#20242c; border:1px solid #373e49; border-radius:5px; padding:6px 9px; }
-QPushButton:hover { background:#2a3039; border-color:#56606d; }
-QPushButton:checked { background:#30291b; border-color:#75603a; color:#efcf8f; }
-QWidget#presetBox { background:#20242c; border-radius:5px; }
-QPushButton#preset { padding:4px 3px; font-size:11px; border-color:transparent; }
-QPushButton#preset:checked { border-color:#75603a; }
-QPushButton#preset:focus { border-color:#e1bd75; }
-QPushButton#primary { color:#201a0d; background:#d7b66d; border-color:#d7b66d; font-weight:600; }
-QPushButton#primary:hover { background:#e5c788; }
-QPushButton:disabled, QPushButton#primary:disabled { color:#858b96; background:#252a31; border-color:#343a43; }
-QPushButton:focus, QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus,
-QCheckBox:focus, QRadioButton:focus { border:1px solid #e1bd75; }
-QScrollBar:vertical { background:#15191f; border:0; width:9px; margin:2px 0; }
-QScrollBar::handle:vertical { background:#48515e; min-height:25px; border-radius:4px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
-QSlider { background:transparent; min-height:18px; border:0; }
-QSlider::groove:horizontal { height:4px; border-radius:2px; background:#3b424e; }
-QSlider::sub-page:horizontal { border-radius:2px; background:#d7b66d; }
-QSlider::handle:horizontal { width:14px; margin:-5px 0; background:#dcbb75; border-radius:7px; }
-QSlider::handle:horizontal:focus { background:#ffe0a0; border:1px solid #f0e9d8; }
-QHeaderView::section { background:#232932; color:#bdc7d4; border:0; padding:5px; text-align:left; }
-QTableWidget { gridline-color:#333a44; }
-"""
 
 
 def validate_output_name(name: str) -> str:
@@ -225,15 +187,10 @@ class TransferBusyDialog(QDialog):
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setWindowTitle(title)
         self.setObjectName("transferBusy")
-        self.setStyleSheet("""
-            QDialog#transferBusy { background:#161a20; border:1px solid #596270; }
-            QLabel { color:#f4f5fa; font-size:15px; font-weight:600; }
-            QProgressBar { background:#343a44; border:0; border-radius:3px; }
-            QProgressBar::chunk { background:#edbe62; border-radius:3px; }
-        """)
+        self.setStyleSheet(transfer_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 26)
-        layout.setSpacing(18)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(16)
         label = QLabel(title)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(label)
@@ -301,9 +258,9 @@ class TransferPlanDialog(QDialog):
         self.setWindowTitle("Chuyển ảnh đã chọn — xác nhận trước khi ghi file")
         self.setMinimumSize(650, 500)
         self.resize(760, 650)
-        self.setStyleSheet(CULL_DIALOG_STYLE)
+        self.setStyleSheet(transfer_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(22, 12, 22, 16)
+        outer.setContentsMargins(20, 20, 20, 20)
         outer.setSpacing(10)
         header = QHBoxLayout()
         self.heading = QLabel()
@@ -382,7 +339,6 @@ class TransferPlanDialog(QDialog):
         outer.addWidget(self.review_files)
         self.file_list = QListWidget()
         self.file_list.setAccessibleName("Danh sách ảnh cần chuyển")
-        self.file_list.setStyleSheet("QListWidget{background:#1b2028;color:#d9dfe7;border:1px solid #373e49;}")
         self.file_list.setMaximumHeight(140)
         self.file_list.hide()
         outer.addWidget(self.file_list)

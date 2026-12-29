@@ -415,6 +415,9 @@ def install_general_settings(window, global_header_layout):
     from .otis_shell import action
     button = action('Cài đặt chung', dialog.show_settings, glyph='gear')
     button.setObjectName('generalSettingsButton')
+    if window.launch_workflow_version >= 3:
+        from .otis_shell import header_palette, style_header_button
+        style_header_button(button, 'gear', header_palette())
     global_header_layout.addWidget(button)
     window.general_settings_button = button
     if dialog.scale != 100:

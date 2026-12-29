@@ -178,6 +178,28 @@ def segments(parent_layout, controls, *, spacing=1):
     return frame
 
 
+def header_palette():
+    from .accessibility import windows_high_contrast
+    from .theme import ThemeTokens
+    return ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO
+
+
+def style_header_button(control, glyph, palette):
+    control.setMinimumHeight(32)
+    control.setIcon(icon(glyph, palette.accent))
+    control.setStyleSheet(f"""
+        QAbstractButton {{
+            background:{palette.panel}; color:{palette.foreground}; font:500 13px 'Inter';
+            border:1px solid {palette.edge}; border-radius:8px; padding:0 4px;
+        }}
+        QPushButton#generalSettingsButton {{padding:0 12px;}}
+        QAbstractButton:hover:enabled {{border-color:{palette.muted};}}
+        QAbstractButton:pressed {{background:{palette.background};}}
+        QAbstractButton:focus:enabled {{border-color:{palette.focus};}}
+        QAbstractButton:disabled {{background:{palette.side}; color:{palette.muted};}}
+    """)
+
+
 def make_header(window, outer):
     frame, header = row("otisHeader", margins=(20, 0, 18, 0))
     frame.setMinimumHeight(54)
@@ -186,6 +208,10 @@ def make_header(window, outer):
     wordmark.setAccessibleName("OTIS_CULLING")
     if window.launch_workflow_version >= 3:
         from .brand import application_icon
+        palette = header_palette()
+        frame.setStyleSheet(f"QWidget#otisHeader {{background:{palette.side}; border-bottom:1px solid {palette.edge};}}")
+        header.setContentsMargins(16, 0, 16, 0)
+        header.setSpacing(8)
         logo = QLabel()
         logo.setObjectName("otisBrandIcon")
         logo.setAccessibleName("OTIS_CULLING")
@@ -195,6 +221,7 @@ def make_header(window, outer):
         header.addWidget(wordmark)
         window.sidebar_toggle = action("Thu thanh bên", glyph="sidebar", role="ghost", icon_only=True)
         window.sidebar_toggle.setObjectName("sidebarToggle")
+        style_header_button(window.sidebar_toggle, "sidebar", palette)
         header.addWidget(window.sidebar_toggle)
     else:
         header.addWidget(wordmark)  # the legacy header has no icon, so it keeps the name

@@ -80,8 +80,8 @@ def dialog_style(t, *, primary="gsSave"):
     QLabel#studioHint {{color:{t.muted}; font-size:12px;}}
     QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}
     QLineEdit, QPushButton {{
-        color:{t.foreground}; background:{t.field}; border:2px solid {t.edge};
-        border-radius:8px; padding:5px 12px; font:500 13px 'Inter';
+        color:{t.foreground}; background:{t.field}; border:1px solid {t.edge};
+        border-radius:8px; padding:6px 12px; font:500 13px 'Inter';
     }}
     QLineEdit {{background:{t.background}; placeholder-text-color:{t.muted}; selection-background-color:#705a34;}}
     QPushButton:hover {{background:{t.panel}; border-color:{t.muted};}}
@@ -92,7 +92,8 @@ def dialog_style(t, *, primary="gsSave"):
     QPushButton#studioClose {{padding:0; border-color:transparent; background:transparent; font-size:16pt;}}
     QPushButton#studioClose:hover {{background:{t.field};}}
     QPushButton:focus, QPushButton#studioClose:focus, QLineEdit:focus {{border-color:{t.focus};}}
-    QPushButton#{primary}:focus {{border-color:{t.ink};}}
+    QPushButton#{primary}:focus {{border-color:{t.focus};}}
+    QPushButton#{primary}:disabled, QLineEdit:disabled {{background:{t.side}; color:{t.muted}; border-color:{t.edge};}}
     QPushButton:disabled {{color:{t.muted}; background:{t.side}; border-color:{t.edge};}}
     QScrollBar:vertical {{background:transparent; width:8px;}}
     QScrollBar::handle:vertical {{background:{t.edge}; border-radius:4px; min-height:24px;}}
@@ -115,7 +116,7 @@ def filter_style(t):
     QLabel#formError {{color:#D98282;}}
     QPlainTextEdit, QComboBox, QAbstractSpinBox {{
         background:{t.background}; color:{t.foreground}; font:14px 'Inter';
-        border:2px solid {t.edge}; border-radius:8px; padding:4px 8px;
+        border:1px solid {t.edge}; border-radius:8px; padding:5px 8px;
         selection-background-color:#705a34; selection-color:{t.foreground};
     }}
     QPlainTextEdit {{padding:8px;}}
@@ -170,6 +171,14 @@ def review_style(t):
     }}
     QLabel#reviewPreview {{background:{t.background}; border-radius:8px;}}
     QPushButton {{padding:4px 9px; border-radius:8px;}}
+    """
+
+
+def transfer_style(t):
+    return review_style(t) + f"""
+    QDialog {{background:{t.side}; color:{t.foreground};}}
+    QLabel#muted {{color:{t.muted}; font-size:12px;}}
+    QDialog#transferBusy QLabel {{font:600 16px 'Inter';}}
     """
 
 
