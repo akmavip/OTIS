@@ -24,7 +24,7 @@ from .theme import STUDIO
 BUTTON_STYLE = """
 QPushButton {
     color:#d5dbe3; background:#27292F; border:1px solid #454850;
-    border-radius:8px; padding:4px 9px; font:600 9pt 'Segoe UI';
+    border-radius:8px; padding:4px 9px; font:600 9pt 'Inter';
 }
 QPushButton:hover { background:#33353B; border-color:#505866; }
 QPushButton:pressed { background:#171b22; }
@@ -52,20 +52,20 @@ QPushButton:focus {border:2px solid #9ACBFF;}
 
 ROOT_STYLE = """
 QWidget#root {background:#101113;}
-QLabel {color:#F4F3F1; font:9pt 'Segoe UI'; background:transparent;}
+QLabel {color:#F4F3F1; font:9pt 'Inter'; background:transparent;}
 QWidget#otisHeader {background:#17181B; border-bottom:1px solid #2d323c;}
-QLabel#otisWordmark {font:700 17px 'Segoe UI'; color:#f0f1f3;}
+QLabel#otisWordmark {font:700 17px 'Inter'; color:#f0f1f3;}
 QWidget#otisSidebar {background:#17181B; border-right:1px solid #292e37;}
-QTreeView {background:#17181B; color:#b9c1cd; border:0; outline:0; font:9pt 'Segoe UI';}
+QTreeView {background:#17181B; color:#b9c1cd; border:0; outline:0; font:9pt 'Inter';}
 QTreeView::item {height:28px; padding:0px 2px; border-radius:6px;}
 QTreeView::item:selected {background:#30291b; color:#ecd39f;}
-QLabel#otisSideHeading {font:600 13px 'Segoe UI'; color:#dde2e9;}
-QLabel#otisTitle {font:600 16pt 'Segoe UI'; color:#f0f1f3;}
-QLabel#otisMuted, QLabel#otisFooterStatus {color:#AEB3BE; font:9pt 'Segoe UI';}
-QLabel#otisStats {color:#a7b0bd; font:9pt 'Segoe UI';}
+QLabel#otisSideHeading {font:600 13px 'Inter'; color:#dde2e9;}
+QLabel#otisTitle {font:600 16pt 'Inter'; color:#f0f1f3;}
+QLabel#otisMuted, QLabel#otisFooterStatus {color:#AEB3BE; font:9pt 'Inter';}
+QLabel#otisStats {color:#a7b0bd; font:9pt 'Inter';}
 QLineEdit, QComboBox {
     background:#202126; color:#d6dce5; border:1px solid #343b46;
-    border-radius:8px; padding:4px 7px; font:9pt 'Segoe UI'; selection-background-color:#705a34;
+    border-radius:8px; padding:4px 7px; font:9pt 'Inter'; selection-background-color:#705a34;
 }
 QComboBox QAbstractItemView, QMenu {background:#20252d; color:#d6dce5; selection-background-color:#54472e;}
 QLineEdit#otisSourcePath {background:#17181B; border-color:#252a33;}
@@ -81,10 +81,10 @@ QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; borde
 QWidget#otisBatch {background:#171b21; border-top:1px solid #494232;}
 QWidget#otisFooter {border-top:1px solid #232831;}
 QFrame#folderQueue {background:transparent; border:0;}
-QFrame#folderQueue QLabel#queueTitle {font:9pt 'Segoe UI'; color:#AEB3BE;}
+QFrame#folderQueue QLabel#queueTitle {font:9pt 'Inter'; color:#AEB3BE;}
 QFrame#folderQueue QScrollArea {background:transparent; border:0;}
 QFrame#folderQueue QFrame#queueRow {background:transparent; border:0;}
-QLabel#otisEmptyTitle {font:600 16px 'Segoe UI'; color:#c6ccd6;}
+QLabel#otisEmptyTitle {font:600 16px 'Inter'; color:#c6ccd6;}
 QScrollBar:vertical {background:#13161b; width:9px;}
 QScrollBar::handle:vertical {background:#3a414d; border-radius:6px; min-height:20px;}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}
@@ -503,7 +503,7 @@ class GalleryFilterControls(QObject):
         self.popup.setStyleSheet("""
             QFrame#otisFilterPopup {background:#17181B; border:1px solid #454850; border-radius:8px;}
             QWidget#otisFilterRows, QScrollArea#otisFilterScroll {background:#17181B; border:0;}
-            QLabel {color:#F4F3F1; background:transparent; font:12px 'Segoe UI';}
+            QLabel {color:#F4F3F1; background:transparent; font:12px 'Inter';}
             QLabel[filterHeading="true"] {color:#EAC589; font-weight:600; padding:6px 0 3px;}
             QLabel#filterHint, QLabel#filterCount {color:#AEB3BE;}
             QLineEdit, QComboBox {background:#202126; color:#F4F3F1; border:1px solid #454850;

@@ -58,14 +58,14 @@ def dialog_style(t, *, primary="gsSave"):
     QScrollArea#studioScroll, QWidget#studioBody, QWidget#studioViewport {{
         background:transparent; border:0;
     }}
-    QLabel {{background:transparent; color:{t.foreground}; font:10pt 'Segoe UI';}}
-    QLabel#studioTitle {{font:600 16pt 'Segoe UI';}}
+    QLabel {{background:transparent; color:{t.foreground}; font:10pt 'Inter';}}
+    QLabel#studioTitle {{font:600 16pt 'Inter';}}
     QLabel#studioLabel {{font-weight:600;}}
     QLabel#studioHint {{color:{t.muted}; font-size:9pt;}}
     QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}
     QLineEdit, QPushButton {{
         color:{t.foreground}; background:{t.field}; border:2px solid {t.edge};
-        border-radius:10px; padding:5px 12px; font:10pt 'Segoe UI';
+        border-radius:10px; padding:5px 12px; font:10pt 'Inter';
     }}
     QLineEdit {{background:{t.background}; placeholder-text-color:{t.muted}; selection-background-color:#705a34;}}
     QPushButton:hover {{background:#33353B; border-color:{t.muted};}}
@@ -88,17 +88,17 @@ def filter_style(t):
     return dialog_style(t, primary="primary") + f"""
     QTabWidget::pane, QWidget#filterPage {{background:{t.panel}; border:0; border-radius:10px;}}
     QTabBar::tab {{
-        color:{t.muted}; background:{t.side}; padding:8px 16px; font:600 10pt 'Segoe UI';
+        color:{t.muted}; background:{t.side}; padding:8px 16px; font:600 10pt 'Inter';
         border-bottom:2px solid transparent;
     }}
     QTabBar::tab:hover {{color:{t.foreground};}}
     QTabBar::tab:selected {{color:{t.accent}; border-bottom-color:{t.accent};}}
     QTabBar::tab:selected:focus {{border-bottom-color:{t.focus};}}
-    QLabel#sectionTitle {{color:{t.accent}; font:600 11pt 'Segoe UI';}}
+    QLabel#sectionTitle {{color:{t.accent}; font:600 11pt 'Inter';}}
     QLabel#rangeValue {{color:{t.accent}; font-weight:600;}}
     QLabel#formError {{color:#F09D9D;}}
     QPlainTextEdit, QComboBox, QAbstractSpinBox {{
-        background:{t.background}; color:{t.foreground}; font:10pt 'Segoe UI';
+        background:{t.background}; color:{t.foreground}; font:10pt 'Inter';
         border:2px solid {t.edge}; border-radius:8px; padding:4px 8px;
         selection-background-color:#705a34; selection-color:{t.foreground};
     }}
@@ -110,7 +110,7 @@ def filter_style(t):
     QSlider::sub-page:horizontal {{background:{t.accent};}}
     QSlider::handle:horizontal {{background:{t.accent}; width:14px; margin:-5px 0; border-radius:7px;}}
     QComboBox, QAbstractSpinBox {{min-height:20px;}}
-    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:10pt 'Segoe UI';}}
+    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:10pt 'Inter';}}
     QCheckBox::indicator, QRadioButton::indicator {{
         width:14px; height:14px; border:2px solid {t.muted}; border-radius:5px; background:{t.background};
     }}

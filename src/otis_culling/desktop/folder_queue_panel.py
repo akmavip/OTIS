@@ -28,10 +28,10 @@ _PHASE = {"SCAN": "Chuẩn bị", "SCANNING": "Quét", "VERIFY": "Xác minh",
           "ANALYZING": "Phân tích", "GROUPING": "Gom nhóm", "SAVING": "Đang lưu"}
 _STYLE = """
 QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
-QLabel { color:#dce3ec; background:transparent; font:12px 'Segoe UI'; }
-QLabel#queueTitle { color:#f2d399; font:700 13px 'Segoe UI'; }
+QLabel { color:#dce3ec; background:transparent; font:12px 'Inter'; }
+QLabel#queueTitle { color:#f2d399; font:700 13px 'Inter'; }
 QPushButton { background:#2a323d; color:#e6ebf3; border:1px solid #475362; border-radius:5px;
-              padding:4px 9px; font:600 12px 'Segoe UI'; }
+              padding:4px 9px; font:600 12px 'Inter'; }
 QPushButton:hover, QPushButton:focus, QComboBox:focus { border-color:#edcb84; color:#ffdf9e; }
 QPushButton:disabled { color:#929eac; }
 QPushButton#filterBatch { background:#ebc888; color:#201c16; padding:6px 20px; }
@@ -222,7 +222,7 @@ class QueueRow(QFrame):
         body.addWidget(self.open)
         self.x = QueueButton("×")
         self.x.setFixedSize(25, 24)
-        self.x.setStyleSheet("padding:0; font:15px 'Segoe UI';")
+        self.x.setStyleSheet("padding:0; font:15px 'Inter';")
         self.x.pressed.connect(self._capture)
         self.x.clicked.connect(lambda: self.action.emit(self.pressed_card))
         body.addWidget(self.x)
@@ -324,10 +324,10 @@ class QueuePanel(QFrame):
         self.detail.setStyleSheet("""
             QFrame#folderQueueDetail {background:#191B20; border:1px solid #42454D; border-radius:10px;}
             QWidget#queueRows, QScrollArea {background:#191B20; border:0;}
-            QLabel {color:#E0E3EA; background:transparent; font:9pt 'Segoe UI';}
+            QLabel {color:#E0E3EA; background:transparent; font:9pt 'Inter';}
             QProgressBar {background:#454850; border:0; border-radius:2px;}
             QProgressBar::chunk {background:#EAC589; border-radius:2px;}
-            QLabel#queueTitle {font:600 10pt 'Segoe UI'; color:#EAC589;}
+            QLabel#queueTitle {font:600 10pt 'Inter'; color:#EAC589;}
             QPushButton {color:#F4F3F1; background:#27292F; border:1px solid #454850;
                          border-radius:6px; padding:3px 8px;}
             QPushButton:hover {background:#33353B;}
@@ -346,7 +346,7 @@ class QueuePanel(QFrame):
         self.close_panel.setObjectName("queueClose")
         self.close_panel.setFixedSize(26, 24)
         self.close_panel.setStyleSheet("""
-            QPushButton {padding:0; font:16px 'Segoe UI'; border:none; background:transparent;}
+            QPushButton {padding:0; font:16px 'Inter'; border:none; background:transparent;}
             QPushButton:hover, QPushButton:focus {color:#EAC589; background:#292C32;}
         """)
         self.close_panel.setAccessibleName("Thu gọn danh sách thư mục")

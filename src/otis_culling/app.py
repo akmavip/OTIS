@@ -53,16 +53,17 @@ _FONT_READY = False
 
 
 def ensure_windows_fonts():
-    """Use already installed Windows fonts, never redistribute font files."""
+    """Register the bundled Inter family and use it consistently."""
     global _FONT_READY
     if _FONT_READY:
         return
-    for path in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
+    bundled = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+    for path in (bundled, r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
         if Path(path).is_file():
-            QFontDatabase.addApplicationFont(path)
+            QFontDatabase.addApplicationFont(str(path))
     app = QApplication.instance()
     if app is not None:
-        app.setFont(QFont("Segoe UI", 10))
+        app.setFont(QFont("Inter", 10))
     _FONT_READY = True
 
 

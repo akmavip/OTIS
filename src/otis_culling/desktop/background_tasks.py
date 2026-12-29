@@ -464,7 +464,7 @@ class NotificationBell(QToolButton):
         self.badge = QLabel(self)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.badge.setStyleSheet("color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Segoe UI';")
+        self.badge.setStyleSheet("color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Inter';")
 
         self.popup = QFrame(self, Qt.WindowType.Popup)
         self.popup.setObjectName("otisNotificationPopup")
@@ -472,12 +472,12 @@ class NotificationBell(QToolButton):
         self.popup.hide()
         self.popup.setStyleSheet("""
             QFrame#otisNotificationPopup {background:#20252d; border:1px solid #39424f; border-radius:6px;}
-            QLabel {color:#e2e7ef; background:transparent; font:12px 'Segoe UI';}
-            QLabel#noticeTitle {font:700 14px 'Segoe UI';}
-            QLabel#noticeHeading {font:700 13px 'Segoe UI';}
-            QLabel#noticeTime, QLabel#noticeEmpty {color:#b5becb; font:11px 'Segoe UI';}
+            QLabel {color:#e2e7ef; background:transparent; font:12px 'Inter';}
+            QLabel#noticeTitle {font:700 14px 'Inter';}
+            QLabel#noticeHeading {font:700 13px 'Inter';}
+            QLabel#noticeTime, QLabel#noticeEmpty {color:#b5becb; font:11px 'Inter';}
             QPushButton {color:#ecd39f; background:#2d333d; border:1px solid #495464;
-                         border-radius:5px; padding:5px 8px; font:700 12px 'Segoe UI';}
+                         border-radius:5px; padding:5px 8px; font:700 12px 'Inter';}
             QPushButton:hover, QPushButton:focus {border-color:#e9cb8a;}
             QPushButton:disabled {color:#89919d; background:#252b34; border-color:#35404d;}
             QListWidget {background:transparent; border:0; outline:0;}

@@ -363,7 +363,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         self.card_width = self.CARD_W
         self.card_height = self.CARD_H
         self.image_height = self.IMAGE_HEIGHT
-        self.badge_font = QFont("Segoe UI", 8)
+        self.badge_font = QFont("Inter", 8)
 
     def set_card_size(self, width: int, height: int):
         self.card_width = int(width)
@@ -403,11 +403,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                      max(1, bounds.width() - 12), max(1, height))
 
     def status_height(self):
-        font = QFont("Segoe UI", 8, QFont.Weight.Bold)
+        font = QFont("Inter", 8, QFont.Weight.Bold)
         return QFontMetrics(font, self.parent()).height() + 6
 
     def status_rect(self, rect, label):
-        font = QFont("Segoe UI", 8, QFont.Weight.Bold)
+        font = QFont("Inter", 8, QFont.Weight.Bold)
         height = self.status_height()
         margins = min(3, max(0, (rect.width() - 1) // 2))
         width = min(rect.width() - 2 * margins,
@@ -741,7 +741,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setBrush(QColor("#000000" if high_contrast else "#40321e" if review else "#214037"))
                 painter.setPen(QColor("#ffffff" if high_contrast else "#EAC589" if review else "#8CD9B2"))
                 painter.drawRoundedRect(QRectF(tag), 4, 4)
-                painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+                painter.setFont(QFont("Inter", 8, QFont.Weight.Bold))
                 text_rect = tag.adjusted(6, 0, -6, 0)
                 text = painter.fontMetrics().elidedText(
                     card_label, Qt.TextElideMode.ElideRight, text_rect.width()
@@ -756,7 +756,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setBrush(QColor("#EAC589"))
                 painter.setPen(QColor("#191710"))
                 painter.drawEllipse(QRectF(controls["select"]))
-                painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+                painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
                 painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
                 painter.restore()
             if hovered or (focused and not compact):
@@ -776,7 +776,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QColor("#8CD9B2" if offer_keep else "#F09D9D"))
                 painter.drawRoundedRect(QRectF(action), 6, 6)
                 painter.setPen(QColor("#FFFFFF"))
-                painter.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+                painter.setFont(QFont("Inter", 9, QFont.Weight.DemiBold))
                 painter.drawText(action, Qt.AlignmentFlag.AlignCenter,
                                  ("Giữ" if compact else "✓ Giữ") if offer_keep else "× Bỏ")
 
@@ -792,7 +792,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 return
             if named_relation:
                 group_box = self.scene_caption_rect(option.rect)
-                painter.setFont(QFont("Segoe UI", 8))
+                painter.setFont(QFont("Inter", 8))
                 painter.setPen(QColor("#abe0c7"))
                 card_relation = named_relation
                 rel = item.quality_evidence.get("burst_v3", {})
@@ -820,7 +820,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     caption_state = "RESERVE" if record is not None and record.category == "RESERVE" else "REVIEW"
                 self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus, high_contrast, caption_state)
                 return
-            painter.setFont(QFont("Segoe UI", 9))
+            painter.setFont(QFont("Inter", 9))
             painter.setPen(QColor("#F4F3F1" if named_relation or not results or outcome is not False else "#AEB3BE"))
             caption = QRect(bounds.x() + 8, bounds.bottom() - (39 if named_relation else 31),
                             bounds.width() - 16, 24)
@@ -847,7 +847,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor("#9ACBFF"), 1, Qt.PenStyle.DotLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(box.adjusted(0, 2, -1, -1))
-        font = QFont("Segoe UI")
+        font = QFont("Inter")
         font.setPixelSize(13)
         font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
         ext = QFont(font)
@@ -879,7 +879,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.drawLine(icon.left() + 7, icon.top() + 7, icon.right() - 7, icon.bottom() - 7)
             painter.drawLine(icon.right() - 7, icon.top() + 7, icon.left() + 7, icon.bottom() - 7)
         elif state == "REVIEW":
-            painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
             painter.drawText(icon, Qt.AlignmentFlag.AlignCenter, "?")
         elif state == "RESERVE":
             bookmark = QPainterPath()
@@ -923,7 +923,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
               ("Ảnh cùng nhóm" if item.decision.group_id else ""), 8, "#AEB3BE"),
             (status, decision, 8, {"Giữ lại": "#8CD9B2", "Cần duyệt": "#EAC589"}.get(decision, "#AEB3BE")),
         ):
-            painter.setFont(QFont("Segoe UI", point_size))
+            painter.setFont(QFont("Inter", point_size))
             painter.setPen(QColor("#ffffff" if high_contrast else color))
             label = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, rect.width())
             painter.drawText(rect, align, label)

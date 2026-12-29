@@ -20,12 +20,12 @@ SIDEBAR_STYLE = """
 QListWidget#otis-folder-results:focus, QPushButton#otis-history-card:focus
 {border:1px solid #d7b66d;}
 QLineEdit#otis-folder-search {min-height:25px; padding:4px 8px;}
-QListWidget#otis-folder-results {background:#101318; color:#c1c9d5; border:0; font:12px 'Segoe UI';}
+QListWidget#otis-folder-results {background:#101318; color:#c1c9d5; border:0; font:12px 'Inter';}
 QListWidget#otis-folder-results::item {height:28px; padding:0 5px;}
 QListWidget#otis-folder-results::item:selected {background:#282d36; color:#ecd39f;}
 QPushButton#otis-history-card {background:#1a1e25; border:1px solid #353c47; border-radius:5px;}
 QPushButton#otis-history-card:hover {background:#20252c;}
-QLabel#otis-history-counts {font:11px 'Segoe UI'; color:#a6b5c7;}
+QLabel#otis-history-counts {font:11px 'Inter'; color:#a6b5c7;}
 """
 
 

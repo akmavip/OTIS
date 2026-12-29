@@ -36,12 +36,12 @@ class HistoryDialog(DetailOverlay):
         self.panel.setObjectName("historyPanel")
         self.panel.setStyleSheet("""
             QWidget#historyPanel {background:#15191f; border:1px solid #444e5c; border-radius:8px;}
-            QLabel {color:#e9edf6; font:700 16px 'Segoe UI';}
+            QLabel {color:#e9edf6; font:700 16px 'Inter';}
             QListWidget {background:#20252d; color:#f0f2f6; border:1px solid #3c4552;}
             QListWidget::item {padding:8px;}
             QListWidget::item:selected {background:#433820; color:#f2dbab;}
             QPushButton {color:#f6faf9; border:1px solid #668d7c; border-radius:5px; padding:8px 16px;
-                         font:700 13px 'Segoe UI';}
+                         font:700 13px 'Inter';}
             QPushButton#openHistory {background:#265941;}
             QPushButton#openHistory:hover {background:#327251;}
             QPushButton#forgetHistory {background:#78363e; border-color:#a9646d;}
@@ -59,7 +59,7 @@ class HistoryDialog(DetailOverlay):
         warning = QLabel(
             "Khi đóng OTIS, các phiên lọc đã tạo quá 30 ngày sẽ tự động bị xóa vĩnh viễn. "
             "Ảnh gốc, Gu đã lưu và dữ liệu học Gu vẫn được giữ lại.")
-        warning.setStyleSheet("color:#ffcf59; font:13px 'Segoe UI';")
+        warning.setStyleSheet("color:#ffcf59; font:13px 'Inter';")
         warning.setWordWrap(True)
         layout.addWidget(warning)
         self.runs_list = HistoryList()
