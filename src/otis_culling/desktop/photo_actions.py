@@ -4,14 +4,14 @@ from PySide6.QtWidgets import QPushButton
 
 def style_decision(button, keep):
     background, border, hover = (
-        ("#17382B", "#8CD9B2", "#24513F") if keep else ("#40242A", "#F09D9D", "#5B3039")
+        ("#17382B", "#82C7A2", "#24513F") if keep else ("#40242A", "#D98282", "#5B3039")
     )
     button.setStyleSheet(f"""
-        QPushButton {{color:#F4F3F1; background:{background}; border:2px solid {border};
-                     border-radius:7px; padding:4px 8px;}}
+        QPushButton {{color:#F0F0F0; background:{background}; border:2px solid {border};
+                     border-radius:8px; padding:4px 8px;}}
         QPushButton:hover {{background:{hover};}}
-        QPushButton:pressed {{background:#101113;}}
-        QPushButton:focus {{border-color:#9ACBFF;}}
+        QPushButton:pressed {{background:#1E1E1E;}}
+        QPushButton:focus {{border-color:#3D8DCC;}}
         QPushButton:disabled {{background:#202126; border-color:#454850; color:#9FA5AF;}}
     """)
 

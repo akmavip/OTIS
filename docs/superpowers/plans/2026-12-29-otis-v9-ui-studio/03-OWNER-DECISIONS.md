@@ -8,6 +8,13 @@ Chỉ yêu cầu rõ ràng của chủ dự án mới cho phép đổi, bỏ ho�
 
 Trước khi sửa, ghi ID liên quan vào kế hoạch và rà cả tác động gián tiếp qua style, tài nguyên, thành phần chung, tích hợp và quay lui. Khi có xung đột hoặc chưa rõ, giữ nguyên phần liên quan và hỏi chủ dự án. Khi được yêu cầu đổi, ghi ngày, yêu cầu, ID, giá trị cũ và mới, phạm vi, cách giữ tương thích tại đây. Giữ lịch sử, cập nhật SPEC, checkpoint và kiểm tra tương ứng. Không tự áp Studio cho phiên bản cũ.
 
+## Cập nhật do chủ dự án duyệt ngày 29/12/2026
+
+[Q1–Q39](../2026-12-29-studio-v9-review/01-DESIGN.md) có ưu tiên cho Studio kế thừa. Giữ nội dung cũ bên dưới làm mốc 3353743. Chỉ thay phần đã duyệt. Khi quay lui phải bảo toàn các quyết định mới.
+
+- ST01, ST03–04 · Thay dải nằm trên ảnh bằng dải 28px dưới ảnh, khe 8px. Giữ Inter 13px, tên không đuôi, viền vàng 2px và tích, bỏ đường đáy. Đổi bốn icon Lucide kết quả sang SVG custom vòng tròn và màu Q3–4. Không phủ tối ảnh Bỏ trong lưới. Q37A giữ chiều rộng theo tỷ lệ, thay đề xuất ô đều. Không đổi ID, decoder hoặc dữ liệu gốc.
+- ST01–02, ST05 · Đích các nhóm sau gồm sidebar có thể thu và nhớ lựa chọn, queue có vùng riêng giữ ảnh neo, ưu tiên Đạt → Cần duyệt → Bỏ chỉ sau lượt phân tích mới. Giữ Tất cả và hành vi chọn ẩn v9. Xem checkpoint để phân biệt đã duyệt và đã triển khai.
+
 ### ST01 · Nhận diện và bố cục · f4b67fa, 19b072e
 
 - Giữ logo Studio, nền tối trung tính, vàng champagne, Inter trên gallery và phong cách thống nhất cho cửa sổ, menu, nút, công tắc.

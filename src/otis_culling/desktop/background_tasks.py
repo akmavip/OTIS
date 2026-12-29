@@ -382,10 +382,9 @@ class Toast(QFrame):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("otisTaskToast")
-        self.setStyleSheet(
-            "QFrame#otisTaskToast {background:#202a35; border:1px solid #8e7750; border-radius:7px;}"
-            "QLabel {color:#e5e9ef; background:transparent;}"
-        )
+        from .accessibility import windows_high_contrast
+        from .theme import STUDIO, ThemeTokens, toast_style
+        self.setStyleSheet(toast_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
         self.label = QLabel(self)
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)

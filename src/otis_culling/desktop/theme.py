@@ -24,7 +24,9 @@ class ThemeTokens:
 
     @classmethod
     def dark(cls):
-        return cls("#101113", "#F4F3F1", "#9ACBFF", "#EAC589")
+        return cls("#1E1E1E", "#F0F0F0", "#3D8DCC", "#D6B477",
+                   side="#252525", panel="#303030", field="#303030",
+                   muted="#9CA0A8", edge="#444444", ink="#1E1E1E")
 
     @classmethod
     def light(cls):
@@ -49,26 +51,40 @@ def motion_enabled():
         return False
 
 
-def dialog_style(t, *, primary="gsSave"):
+def tooltip_style(t):
     return f"""
+    QToolTip {{background:{t.panel}; color:{t.foreground}; border:1px solid {t.edge};
+              border-radius:6px; padding:4px 8px; font:12px 'Inter';}}
+    """
+
+
+def toast_style(t):
+    return f"""
+    QFrame#otisTaskToast {{background:{t.panel}; border:1px solid {t.edge}; border-radius:8px;}}
+    QLabel {{color:{t.foreground}; background:transparent; font:14px 'Inter';}}
+    """
+
+
+def dialog_style(t, *, primary="gsSave"):
+    return tooltip_style(t) + f"""
     QInputDialog, QMessageBox {{background:{t.side}; color:{t.foreground};}}
     QComboBox, QComboBox QAbstractItemView {{background:{t.field}; color:{t.foreground};}}
-    QFrame#studioSurface {{background:{t.side}; border:1px solid {t.edge}; border-radius:18px;}}
-    QFrame#studioCard {{background:{t.panel}; border-radius:14px;}}
+    QFrame#studioSurface {{background:{t.side}; border:1px solid {t.edge}; border-radius:12px;}}
+    QFrame#studioCard {{background:{t.panel}; border-radius:8px;}}
     QScrollArea#studioScroll, QWidget#studioBody, QWidget#studioViewport {{
         background:transparent; border:0;
     }}
-    QLabel {{background:transparent; color:{t.foreground}; font:10pt 'Inter';}}
-    QLabel#studioTitle {{font:600 16pt 'Inter';}}
+    QLabel {{background:transparent; color:{t.foreground}; font:14px 'Inter';}}
+    QLabel#studioTitle {{font:600 20px 'Inter';}}
     QLabel#studioLabel {{font-weight:600;}}
-    QLabel#studioHint {{color:{t.muted}; font-size:9pt;}}
+    QLabel#studioHint {{color:{t.muted}; font-size:12px;}}
     QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}
     QLineEdit, QPushButton {{
         color:{t.foreground}; background:{t.field}; border:2px solid {t.edge};
-        border-radius:10px; padding:5px 12px; font:10pt 'Inter';
+        border-radius:8px; padding:5px 12px; font:500 13px 'Inter';
     }}
     QLineEdit {{background:{t.background}; placeholder-text-color:{t.muted}; selection-background-color:#705a34;}}
-    QPushButton:hover {{background:#33353B; border-color:{t.muted};}}
+    QPushButton:hover {{background:{t.panel}; border-color:{t.muted};}}
     QPushButton:pressed {{background:{t.background};}}
     QPushButton#{primary} {{background:{t.accent}; color:{t.ink}; border-color:{t.accent}; font-weight:600;}}
     QPushButton#{primary}:hover {{background:{t.hover};}}
@@ -86,19 +102,19 @@ def dialog_style(t, *, primary="gsSave"):
 
 def filter_style(t):
     return dialog_style(t, primary="primary") + f"""
-    QTabWidget::pane, QWidget#filterPage {{background:{t.panel}; border:0; border-radius:10px;}}
+    QTabWidget::pane, QWidget#filterPage {{background:{t.panel}; border:0; border-radius:8px;}}
     QTabBar::tab {{
-        color:{t.muted}; background:{t.side}; padding:8px 16px; font:600 10pt 'Inter';
+        color:{t.muted}; background:{t.side}; padding:8px 16px; font:500 13px 'Inter';
         border-bottom:2px solid transparent;
     }}
     QTabBar::tab:hover {{color:{t.foreground};}}
     QTabBar::tab:selected {{color:{t.accent}; border-bottom-color:{t.accent};}}
     QTabBar::tab:selected:focus {{border-bottom-color:{t.focus};}}
-    QLabel#sectionTitle {{color:{t.accent}; font:600 11pt 'Inter';}}
+    QLabel#sectionTitle {{color:{t.accent}; font:600 16px 'Inter';}}
     QLabel#rangeValue {{color:{t.accent}; font-weight:600;}}
-    QLabel#formError {{color:#F09D9D;}}
+    QLabel#formError {{color:#D98282;}}
     QPlainTextEdit, QComboBox, QAbstractSpinBox {{
-        background:{t.background}; color:{t.foreground}; font:10pt 'Inter';
+        background:{t.background}; color:{t.foreground}; font:14px 'Inter';
         border:2px solid {t.edge}; border-radius:8px; padding:4px 8px;
         selection-background-color:#705a34; selection-color:{t.foreground};
     }}
@@ -110,7 +126,7 @@ def filter_style(t):
     QSlider::sub-page:horizontal {{background:{t.accent};}}
     QSlider::handle:horizontal {{background:{t.accent}; width:14px; margin:-5px 0; border-radius:7px;}}
     QComboBox, QAbstractSpinBox {{min-height:20px;}}
-    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:10pt 'Inter';}}
+    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:14px 'Inter';}}
     QCheckBox::indicator, QRadioButton::indicator {{
         width:14px; height:14px; border:2px solid {t.muted}; border-radius:5px; background:{t.background};
     }}
@@ -127,7 +143,7 @@ def filter_style(t):
     }}
     QSlider::handle:horizontal:focus {{background:{t.focus};}}
     QSlider::handle:horizontal:disabled {{background:{t.muted};}}
-    QPushButton#preset {{padding:4px 6px; border-radius:7px;}}
+    QPushButton#preset {{padding:4px 6px; border-radius:8px;}}
     QPushButton:checked {{border-color:{t.accent}; color:{t.accent}; background:{t.background};}}
     QPushButton:checked:focus, QPlainTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{
         border-color:{t.focus};
@@ -153,7 +169,7 @@ def review_style(t):
         background:{t.panel}; color:{t.muted}; border:0; padding:5px;
     }}
     QLabel#reviewPreview {{background:{t.background}; border-radius:8px;}}
-    QPushButton {{padding:4px 9px; border-radius:7px;}}
+    QPushButton {{padding:4px 9px; border-radius:8px;}}
     """
 
 
@@ -183,7 +199,7 @@ def dialog_layout(dialog, width, height, *, filter_controls=False, review=False)
     surface.setObjectName("studioSurface")
     outer.addWidget(surface, 0, 0)
     stack = QVBoxLayout(surface)
-    stack.setContentsMargins(24, 16, 24, 18)
+    stack.setContentsMargins(20, 20, 20, 20)
     stack.setSpacing(16)
     header = QHBoxLayout()
     title = Title(dialog.windowTitle())

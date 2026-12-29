@@ -1,13 +1,12 @@
-"""Native virtual photo grid: original-inspired dimming, caption, hover and issue labels."""
+"""Native virtual photo grid: caption, hover and issue labels."""
 from __future__ import annotations
 
 from bisect import bisect_left
 from collections import OrderedDict
 from math import isfinite
 from numbers import Real
-from pathlib import Path
 from PySide6.QtCore import (
-    QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
+    QByteArray, QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
 )
 from PySide6.QtGui import (
     QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent, QPainterPath
@@ -15,6 +14,8 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
+from .desktop.result_icons import RESULT_SVG
+from .desktop.theme import STUDIO
 from .desktop.detail_decision import review_shortcut_allowed
 from .desktop.review_order import capture_key, review_order
 from .desktop.otis_gallery_layout import CAPTION_HEIGHT, GRID_MARGIN, GalleryRows, preview_ratio
@@ -358,6 +359,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._result_icons = {
+            state: QSvgRenderer(QByteArray(data), self)
+            for state, data in RESULT_SVG.items()
+        }
         self.cache: OrderedDict[tuple[str, bool, int], QImage] = OrderedDict()
         self.max_cache_bytes = 24 * 1024 * 1024
         self.max_cache_entries = 512
@@ -427,12 +432,17 @@ class PhotoCardDelegate(QStyledItemDelegate):
             return {"select": columns["select"], "group": columns["group"],
                     "keep": columns["keep"], "expand": QRect(thumb.right() - 20, thumb.top(), 21, 21)}
         inner = self.image_rect(item_rect)
+        # Narrow portrait cells need a second row to keep the full action
+        # outside both corner targets and above the first badge at y=63.
+        keep = QRect(inner.right() - 99, inner.y() + 5, 67, 27)
+        if self.parent().display_mode == "GRID" and inner.width() < 132:
+            keep.moveTo(inner.center().x() - 33, inner.y() + 32)
         return {
             "select": QRect(inner.x() + 5, inner.y() + 5, 23, 23),
             "expand": QRect(inner.right() - 27, inner.y() + 5, 23, 23),
             # Result actions live in the upper-right hover cluster so they
             # never cover the filename footer.
-            "keep": QRect(inner.right() - 99, inner.y() + 5, 67, 27),
+            "keep": keep,
             "group": QRect(inner.x() + 35, inner.y() + 5,
                            min(96, max(1, inner.width() - 70)), 20),
         }
@@ -535,8 +545,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 self._cache_bytes -= image.sizeInBytes()
 
     def _thumbnail_image(self, item: PhotoAnalysis) -> QImage:
-        kept = displayed_outcome(item) is not False
-        key = (item.asset.asset_id, kept, hash(item.thumbnail_png))
+        # Only legacy non-grid views use a dimmed display copy.
+        original = self.parent().display_mode == "GRID" or displayed_outcome(item) is not False
+        key = (item.asset.asset_id, original, hash(item.thumbnail_png))
         image = self.cache.get(key)
         if image is not None:
             self.cache.move_to_end(key)
@@ -545,7 +556,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         image = QImage.fromData(item.thumbnail_png, "PNG")
         if image.isNull():
             return image
-        if not kept:
+        if not original:
             image = original_removed_image(image, QColor("#0a0b0f"))
         size = image.sizeInBytes()
         if size > self.max_cache_bytes or self.max_cache_entries <= 0:
@@ -598,33 +609,24 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.drawRoundedRect(QRectF(bounds), 8, 8)
             inner = self.image_rect(option.rect)
             controls = self.card_action_rects(option.rect)
-            painter.fillRect(inner, QColor("#000000" if high_contrast else "#101113"))
+            if compact:
+                card = inner.adjusted(0, 0, 0, CAPTION_HEIGHT)
+                clip = QPainterPath()
+                clip.addRoundedRect(QRectF(card), 8, 8)
+                painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+            painter.fillRect(inner, QColor("#000000" if high_contrast else STUDIO.background if compact else "#101113"))
             target = None
             image = self._thumbnail_image(item) if item.thumbnail_png else QImage()
             if not image.isNull():
                 scaled = image.size()
-                scaled.scale(
-                    inner.size(),
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding if compact
-                    else Qt.AspectRatioMode.KeepAspectRatio,
-                )
+                scaled.scale(inner.size(), Qt.AspectRatioMode.KeepAspectRatio)
                 target = QRect(inner.center().x() - scaled.width() // 2,
                                inner.center().y() - scaled.height() // 2,
                                scaled.width(), scaled.height())
                 if compact:
                     target.moveCenter(inner.center())
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                if compact:
-                    clip = QPainterPath()
-                    clip.addRoundedRect(QRectF(inner), 12, 12)
-                    painter.save()
-                    painter.setClipPath(clip)
-                    painter.drawImage(QRectF(target), image)
-                    painter.restore()
-                else:
-                    painter.drawImage(QRectF(target), image)
-                if results and grid.display_mode == "GRID" and displayed_outcome(item) is False:
-                    painter.fillRect(target, QColor(0, 0, 0, 92))
+                painter.drawImage(QRectF(target), image)
             else:
                 painter.setPen(QColor("#FFFFFF" if high_contrast else "#AEB3BE"))
                 placeholder = {
@@ -657,6 +659,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
             # not the first issue badge color. All issues keep their own badges.
             outcome = displayed_outcome(item)
             review = needs_review(item)
+            filters = index.model().filter_index if compact else None
+            entry = filters.photos.get(item.asset.asset_id) if filters is not None else None
+            reserve = entry is not None and entry.category == "RESERVE"
             issue_set=set(item.decision.issues)
             border_type = source_border_kind(
                 manual_kept=visible_override(item) is True,
@@ -681,15 +686,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             if not results:
                 border_type = None
-            if border_type or (hovered and not compact) or (selected and compact):
-                border_color = colors.get(border_type, "#777D88")
-                if compact and selected:
-                    border_color = "#EFD3A1"
-                painter.setPen(QPen(QColor(border_color), 2))
-                if compact:
-                    painter.drawRect(QRectF(inner).adjusted(1, 1, -1, -1))
-                else:
-                    painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
+            if not compact and (border_type or hovered):
+                painter.setPen(QPen(QColor(colors.get(border_type, "#777D88")), 2))
+                painter.drawRoundedRect(QRectF(bounds).adjusted(1, 1, -1, -1), 8, 8)
             if selected and not compact:
                 painter.setPen(QPen(QColor("#FFD740" if high_contrast else "#EAC589"), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(3, 3, -3, -3), 7, 7)
@@ -731,6 +730,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 card_label = "Cần duyệt"
             elif visible_override(item) is not None:
                 card_label = "Bạn đã giữ" if item.decision.override else "Bạn đã bỏ"
+            elif reserve:
+                card_label = "Dự phòng"
             elif outcome is False:
                 card_label = "Bỏ"
             elif not named_relation and item.decision.group_id and item.decision.machine_rank is not None:
@@ -775,7 +776,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 action = controls["keep"]
                 offer_keep = outcome is not True
                 painter.setBrush(QColor("#17382B" if offer_keep else "#40242A"))
-                painter.setPen(QColor("#8CD9B2" if offer_keep else "#F09D9D"))
+                painter.setPen(QColor("#82C7A2" if offer_keep else "#D98282"))
                 painter.drawRoundedRect(QRectF(action), 6, 6)
                 painter.setPen(QColor("#FFFFFF"))
                 painter.setFont(QFont("Inter", 9, QFont.Weight.DemiBold))
@@ -811,16 +812,32 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     painter.fillRect(group_box, QColor(16, 17, 19, 225))
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             if compact:
-                if review:
+                # Reuse the gallery category: a budget reserve can have a false outcome.
+                if reserve:
+                    caption_state = "RESERVE"
+                elif review:
                     caption_state = "REVIEW"
-                elif outcome is False:
-                    caption_state = "REJECT"
-                elif outcome is True:
-                    caption_state = "KEEP"
+                elif outcome is not None:
+                    caption_state = "KEEP" if outcome else "REJECT"
                 else:
-                    record = index.model().filter_index.photos.get(item.asset.asset_id)
-                    caption_state = "RESERVE" if record is not None and record.category == "RESERVE" else "REVIEW"
-                self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus, high_contrast, caption_state)
+                    caption_state = None
+                self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus,
+                                         high_contrast, caption_state)
+                gold = "#FFD740" if high_contrast else STUDIO.accent
+                if selected:
+                    chooser = controls["select"]
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(gold))
+                    painter.drawEllipse(QRectF(chooser))
+                    painter.setPen(QColor("#191710"))
+                    painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
+                    painter.drawText(chooser, Qt.AlignmentFlag.AlignCenter, "✓")
+                edge = "#FFFFFF" if high_contrast else STUDIO.muted if hovered else STUDIO.edge
+                thickness = 2 if selected else 1
+                inset = thickness / 2
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(gold if selected else edge), thickness))
+                painter.drawRoundedRect(QRectF(card).adjusted(inset, inset, -inset, -inset), 8, 8)
                 return
             painter.setFont(QFont("Inter", 9))
             painter.setPen(QColor("#F4F3F1" if named_relation or not results or outcome is not False else "#AEB3BE"))
@@ -835,45 +852,26 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.restore()
 
     def _paint_grid_caption(self, painter, inner, path, selected, keyboard_focus, high_contrast, state):
-        # The approved design keeps the filename inside the image, on a dark
-        # translucent footer, with the state icon aligned at the right edge.
-        box = QRect(inner.left(), inner.bottom() - CAPTION_HEIGHT + 1, inner.width(), CAPTION_HEIGHT)
+        box = QRect(inner.left(), inner.bottom() + 1, inner.width(), CAPTION_HEIGHT)
         painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(12, 14, 18, 204))
-        painter.drawRoundedRect(QRectF(box), 0, 0)
-        gold = QColor("#FFD740" if high_contrast else "#EFD3A1")
-        if selected:
-            painter.fillRect(box.left(), inner.bottom() + 1, box.width(), 2, gold)
+        painter.fillRect(box, QColor("#000000") if high_contrast else QColor(12, 14, 18, 230))
         if keyboard_focus:
-            painter.setPen(QPen(QColor("#9ACBFF"), 1, Qt.PenStyle.DotLine))
+            painter.setPen(QPen(QColor("#FFFFFF" if high_contrast else STUDIO.focus), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(box.adjusted(0, 2, -1, -1))
+            painter.drawRoundedRect(box.adjusted(4, 2, -4, -4), 4, 4)
         font = QFont("Inter")
         font.setPixelSize(13)
         font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
-        ext = QFont(font)
-        ext.setPixelSize(11)
-        ext.setWeight(QFont.Weight.Normal)
-        metrics = QFontMetrics(font, self.parent())
-        suffix, suffix_width = "", 0
-        stem = metrics.elidedText(path.stem, Qt.TextElideMode.ElideRight,
-                                  max(0, box.width() - 38))
-        x = box.left() + 12
-        y = box.top() + 2 + (box.height() - 2 - metrics.height()) // 2 + metrics.ascent()
         painter.setFont(font)
-        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#E5E6EA"))
-        painter.drawText(x, y, stem)
-        painter.setFont(ext)
-        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#9CA0A8"))
-        # State icon mirrors the four legacy outcomes while remaining visible
-        # in every result tab and in Tất cả.
-        color = {"KEEP": "#8CD9B2", "REVIEW": "#EAC589", "REJECT": "#F09D9D", "RESERVE": "#A8C7FF"}.get(state, "#C4C6CB")
-        icon = QRect(box.right() - 22, box.top() + 3, 13, 13)
-        icon_path = Path(__file__).resolve().parents[2] / "assets" / "icons" / f"{state}.svg"
-        renderer = QSvgRenderer(str(icon_path)) if icon_path.is_file() else None
-        if renderer is not None and renderer.isValid():
-            renderer.render(painter, QRectF(icon))
+        gold = "#FFD740" if high_contrast else STUDIO.accent
+        painter.setPen(QColor(gold if selected else "#FFFFFF" if high_contrast else "#E5E6EA"))
+        text_box = box.adjusted(10, 0, -32, 0)
+        stem = painter.fontMetrics().elidedText(path.stem, Qt.TextElideMode.ElideRight,
+                                                max(0, text_box.width()))
+        painter.drawText(text_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, stem)
+        icon = QRectF(box.right() - 23, box.top() + (CAPTION_HEIGHT - 14) / 2, 14, 14)
+        if state is not None:
+            self._result_icons[state].render(painter, icon)
         painter.restore()
 
     def scene_caption_rect(self, item_rect):
@@ -1009,7 +1007,7 @@ class PhotoGrid(QListView):
         model.modelAboutToBeReset.connect(self._begin_selection_reset)
         model.modelReset.connect(self._restore_selection)
         self.setStyleSheet(
-            "QListView {background:#0a0b0f; border:0; outline:none;}"
+            f"QListView {{background:{STUDIO.background}; border:0; outline:none;}}"
             "QScrollBar:vertical {background:#111319; width:10px;}"
             "QScrollBar::handle:vertical {background:#434751; border-radius:4px;}"
         )

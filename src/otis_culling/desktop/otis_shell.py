@@ -18,7 +18,7 @@ from .live_lanes import LiveLanePanel
 from .progress_page import progress_value
 from ..workflows.events import RunPhase
 from .switch_control import SwitchControl
-from .theme import STUDIO
+from .theme import STUDIO, tooltip_style
 
 
 BUTTON_STYLE = """
@@ -1161,7 +1161,7 @@ class ShellState(QObject):
 def build_shell(window):
     root = QWidget()
     root.setObjectName("root")
-    root.setStyleSheet(ROOT_STYLE)
+    root.setStyleSheet(ROOT_STYLE + tooltip_style(STUDIO))
     window.setCentralWidget(root)
     outer = QVBoxLayout(root)
     outer.setContentsMargins(0, 0, 0, 0)
