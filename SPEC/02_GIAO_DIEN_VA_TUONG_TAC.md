@@ -27,7 +27,7 @@ Với workflow 3, mở **Thiết lập gu** hoặc **Quyết định theo gu** t
 
 ## Duyệt kết quả trong OTIS Studio
 
-Ở workflow 3 trên nhánh Studio, chọn **Tất cả**, **Đạt**, **Cần duyệt**, **Bỏ** hoặc **Dự phòng** khi có. Chọn Lưới, Danh sách hoặc Xem lớn. **Hiện kết quả lọc** bật hoặc ẩn nhãn và dấu hiệu trên ảnh. Chế độ hiển thị không sửa quyết định.
+Ở workflow 3 trên nhánh Studio, chọn **Tất cả**, **Đạt**, **Cần duyệt**, **Bỏ** hoặc **Dự phòng** khi có. Sau khi lưu thành công lượt phân tích mới, Studio ưu tiên tab Đạt, sau đó Cần duyệt rồi Bỏ theo nhóm có ảnh. Nếu cả ba trống, giữ tab hiện tại. Cập nhật bộ đếm không ép đổi tab khi đang xem Tất cả. Vùng thao tác hàng loạt giữ chỗ trong gallery có dữ liệu và chỉ hiện nút khi có lựa chọn. Chọn Lưới, Danh sách hoặc Xem lớn. **Hiện kết quả lọc** bật hoặc ẩn nhãn và dấu hiệu trên ảnh. Chế độ hiển thị không sửa quyết định.
 
 Ở chế độ **Lưới**, trên nhánh Studio, ảnh được căn giữa theo tỷ lệ, chiều rộng ô thay đổi trong hàng. Tên không đuôi nằm bên trái dải riêng cao 28 px, icon kết quả bên phải. Ảnh chọn có viền vàng 2 px, dấu tích và tên đậm. Dấu chọn này độc lập với quyết định Đạt hay Bỏ. Nhãn nhóm và trạng thái nằm trong vùng xem trước. Chọn nhiều ảnh bằng Ctrl + bấm vẫn giữ nguyên thao tác cũ.
 

@@ -6,7 +6,7 @@
 
 ## OTIS Studio · nhánh tính năng 29/12/2026
 
-[Rà v9](docs/superpowers/plans/2026-12-29-studio-v9-review/README.md) · Chủ dự án đã thử source nhóm 1 gallery, đánh giá khá ổn và cho phép chuyển nhóm. Chưa có kết quả riêng từng ca GUI. Chưa build. Giữ hàng ảnh theo tỷ lệ, dải tên riêng 28 px, icon custom và viền chọn 2 px. Chưa triển khai Q38, Q39 hoặc thu sidebar. Các phase dưới là lịch sử.
+[Rà v9](docs/superpowers/plans/2026-12-29-studio-v9-review/README.md) · Chủ dự án đã thử source nhóm 1 gallery, đánh giá khá ổn và cho phép chuyển nhóm. Chưa có kết quả riêng từng ca GUI. Chưa build. Giữ hàng ảnh theo tỷ lệ, dải tên riêng 28 px, icon custom và viền chọn 2 px. Nhóm 2 đã áp Q38 khi phân tích mới thành công, dùng icon chung ở bộ lọc và giữ chỗ cho thanh thao tác. Chủ dự án đã thử source nhóm 2 và đồng ý chuyển nhóm. Q39 và thu sidebar chưa triển khai. Các phase dưới là lịch sử.
 
 [Phase 2](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/00-README.md) đổi phần trình bày của shell, logo, Cài đặt chung, Quản lý bộ nhớ, tiến độ nguyên và thanh dưới. Chưa tích hợp vào nhánh mặc định. GUI_PENDING_OWNER. Chưa build DEV hoặc kiểm tra hàng đợi trên EXE. Giữ các mốc dưới đây theo thời điểm ghi nhận.
 

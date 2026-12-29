@@ -2015,6 +2015,15 @@ class MainWindow(QMainWindow):
         self._active_catalog_run_id = entry.run_id
         current = self.model.get(self.grid.currentIndex())
         self.model.replace(results)
+        # Choose the initial tab only after the new run was saved. Counter
+        # refreshes, undo, history and manual navigation must leave ALL usable.
+        if self.launch_workflow_version >= 3 and self.model.filter_index is not None:
+            counts = self.model.filter_index.counts
+            for category in ("KEEP", "REVIEW", "REJECT"):
+                if counts[category]["ANY"]:
+                    if self.model.active_filter != category:
+                        self.model.set_filter(category)
+                    break
         if hasattr(self, "profiles"):
             self.profiles.set_active_policy(run_settings)
         if self.settings.workflow_version >= 3:

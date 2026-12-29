@@ -19,6 +19,7 @@ from .progress_page import progress_value
 from ..workflows.events import RunPhase
 from .switch_control import SwitchControl
 from .theme import STUDIO, tooltip_style
+from .result_icons import RESULT_SVG
 
 
 BUTTON_STYLE = """
@@ -78,7 +79,7 @@ QProgressBar::chunk {background:#EAC589; border-radius:3px;}
 QSlider::groove:horizontal {height:3px; background:#454b55; border-radius:1px;}
 QSlider::sub-page:horizontal {background:#ad925c;}
 QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; border-radius:5px;}
-QWidget#otisBatch {background:#171b21; border-top:1px solid #494232;}
+QWidget#otisBatch {background:#252525; border-top:1px solid #444444;}
 QWidget#otisFooter {border-top:1px solid #232831;}
 QFrame#folderQueue {background:transparent; border:0;}
 QFrame#folderQueue QLabel#queueTitle {font:9pt 'Inter'; color:#AEB3BE;}
@@ -782,6 +783,19 @@ class GalleryFilterControls(QObject):
             self._render_popup()
 
 
+def _result_filter_icon(category):
+    # Render once per button. Use the same vectors as the gallery caption.
+    pixmap = QPixmap(42, 42)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    try:
+        QSvgRenderer(QByteArray(RESULT_SVG[category])).render(painter)
+    finally:
+        painter.end()
+    pixmap.setDevicePixelRatio(3)
+    return QIcon(pixmap)
+
+
 def make_toolbar(window, layout):
     frame = QWidget()
     frame.setObjectName("otisToolbar")
@@ -801,7 +815,25 @@ def make_toolbar(window, layout):
     window.reserve_btn.setToolTip("Ảnh dư sau khi chọn theo ngân sách. OTIS không chuyển các ảnh này cùng ảnh Đạt.")
     compact = window.launch_workflow_version >= 3
     if compact:
+        for key, control in (("KEEP", window.keep_btn), ("REVIEW", window.review_btn),
+                             ("REJECT", window.rej_btn), ("RESERVE", window.reserve_btn)):
+            control.setIcon(_result_filter_icon(key))
+            control.setIconSize(QSize(14, 14))
         segments(bar, [window.all_btn, window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn], spacing=8)
+        filter_style = f"""
+            QPushButton {{
+                background:{STUDIO.panel}; color:{STUDIO.foreground};
+                border:1px solid {STUDIO.edge}; border-radius:8px;
+                padding:3px 6px; font:500 13px 'Inter';
+            }}
+            QPushButton:hover:enabled {{border-color:{STUDIO.muted};}}
+            QPushButton:checked {{color:{STUDIO.accent}; border-color:{STUDIO.accent};}}
+            QPushButton:focus {{border-color:{STUDIO.focus};}}
+            QPushButton:disabled {{color:{STUDIO.muted}; background:{STUDIO.side};}}
+        """
+        for control in (window.all_btn, window.keep_btn, window.review_btn, window.rej_btn, window.reserve_btn):
+            control.setMinimumHeight(32)
+            control.setStyleSheet(filter_style)
         window.reserve_btn.hide()
     else:
         segments(bar, [window.all_btn, window.review_btn, window.rej_btn, window.keep_btn])
@@ -1070,7 +1102,15 @@ class ShellState(QObject):
         w = self.window
         count = len(w.grid.selectedIndexes())
         w.selected_count.setText(f"Đã chọn {count} ảnh")
-        w.batch_bar.setVisible(count > 0 and w.live_lanes.isHidden())
+        reviewing = w.live_lanes.isHidden()
+        # Reserve the row without leaving hidden actions focusable. The
+        # progress page and legacy workflows retain their original geometry.
+        retain = reviewing and w.launch_workflow_version >= 3 and bool(w.model.analyses)
+        policy = w.batch_bar.sizePolicy()
+        if policy.retainSizeWhenHidden() != retain:
+            policy.setRetainSizeWhenHidden(retain)
+            w.batch_bar.setSizePolicy(policy)
+        w.batch_bar.setVisible(count > 0 and reviewing)
 
     def empty(self, *_):
         if self._closed:
@@ -1112,7 +1152,7 @@ class ShellState(QObject):
             control.setVisible(not progress_page)
         w.merge_button.setVisible(w.settings.workflow_version >= 3 and not progress_page)
         w.gallery_frame.setVisible(not progress_page)
-        w.batch_bar.setVisible(not progress_page and bool(w.grid.selectedIndexes()))
+        self.selection()
         w.back_button.setVisible(has_source)
         w.browse_button.setText("" if has_source else "Duyệt thư mục…")
         w.raw_folder_label.setVisible(w._show_raw_source_label(w.width()))
@@ -1154,7 +1194,6 @@ class ShellState(QObject):
         w.footer_stats.setText(summary + (f" · {reserve} dự phòng" if reserve else ""))
         w.footer_stats.setVisible(bool(total) and not w.status_label.text().startswith(("Đã lọc ", "Đã mở lại ")))
         self.filters()
-        self.selection()
         self.sync()
 
 
