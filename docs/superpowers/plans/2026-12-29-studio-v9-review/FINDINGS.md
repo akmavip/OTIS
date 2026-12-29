@@ -55,3 +55,7 @@ Kiểm phi Qt 4 kiểu QSS × 2 palette ở mức chuỗi, 6 ca trả focus/cu�
 Tại fba4a2f mở chuông, đối chiếu QSS với Q3/Q11. Nền xanh xám cũ và viền focus vàng khó phân biệt với chọn. Đồng bộ header, chuông, bảng thông báo và nút Cài đặt chung. Phân biệt chưa đọc bằng vạch trái. Giữ logo, wordmark, lệnh, chiều rộng tối đa 350 và giới hạn danh sách 420.
 
 Compile bốn module, so AST signal với fba4a2f. NotificationBell ngoài khởi tạo và kết nối activated giữ nguyên so a8e29a3. So logo và thứ tự widget với fba4a2f. Mock hai palette, đếm 0/1/99/100/999, bốn vị trí popup gồm màn hình hẹp và tọa độ âm, ba trạng thái rỗng/có mục/chọn. Chưa xác minh hiển thị thực tế, bàn phím, DPI hay click xuyên.
+
+## F11 · B01–B24 · d8e1b51
+
+[Đối chiếu bước 10](10-REGRESSION.md). Không phát hiện sai khác ngoài dự kiến trong 11 test và các nhánh mô phỏng. Nút compact thay arrow, các kết nối animation cũ được bỏ. Nhật ký và bộ nhớ chuyển sang command. Chưa có bằng chứng theo ca về click xuyên và QThread thực.
