@@ -9,7 +9,7 @@ from PySide6.QtCore import (
     QAbstractListModel, QModelIndex, QItemSelection, QItemSelectionModel, Qt, QSize, QRect, QRectF, Signal, QEvent, QTimer
 )
 from PySide6.QtGui import (
-    QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent
+    QPainter, QImage, QColor, QFont, QPen, QFontMetrics, QContextMenuEvent, QPainterPath
 )
 from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel
 
@@ -597,14 +597,26 @@ class PhotoCardDelegate(QStyledItemDelegate):
             image = self._thumbnail_image(item) if item.thumbnail_png else QImage()
             if not image.isNull():
                 scaled = image.size()
-                scaled.scale(inner.size(), Qt.AspectRatioMode.KeepAspectRatio)
+                scaled.scale(
+                    inner.size(),
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding if compact
+                    else Qt.AspectRatioMode.KeepAspectRatio,
+                )
                 target = QRect(inner.center().x() - scaled.width() // 2,
                                inner.center().y() - scaled.height() // 2,
                                scaled.width(), scaled.height())
                 if compact:
                     target.moveCenter(inner.center())
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                painter.drawImage(QRectF(target), image)
+                if compact:
+                    clip = QPainterPath()
+                    clip.addRoundedRect(QRectF(inner), 12, 12)
+                    painter.save()
+                    painter.setClipPath(clip)
+                    painter.drawImage(QRectF(target), image)
+                    painter.restore()
+                else:
+                    painter.drawImage(QRectF(target), image)
                 if results and grid.display_mode == "GRID" and displayed_outcome(item) is False:
                     painter.fillRect(target, QColor(0, 0, 0, 92))
             else:
@@ -790,7 +802,16 @@ class PhotoCardDelegate(QStyledItemDelegate):
                     painter.fillRect(group_box, QColor(16, 17, 19, 225))
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             if compact:
-                self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus, high_contrast)
+                if review:
+                    caption_state = "REVIEW"
+                elif outcome is False:
+                    caption_state = "REJECT"
+                elif outcome is True:
+                    caption_state = "KEEP"
+                else:
+                    record = index.model().filter_index.photos.get(item.asset.asset_id)
+                    caption_state = "RESERVE" if record is not None and record.category == "RESERVE" else "REVIEW"
+                self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus, high_contrast, caption_state)
                 return
             painter.setFont(QFont("Segoe UI", 9))
             painter.setPen(QColor("#F4F3F1" if named_relation or not results or outcome is not False else "#AEB3BE"))
@@ -804,12 +825,17 @@ class PhotoCardDelegate(QStyledItemDelegate):
         finally:
             painter.restore()
 
-    def _paint_grid_caption(self, painter, inner, path, selected, keyboard_focus, high_contrast):
-        box = QRect(inner.left(), inner.bottom() + 1, inner.width(), CAPTION_HEIGHT)
+    def _paint_grid_caption(self, painter, inner, path, selected, keyboard_focus, high_contrast, state):
+        # The approved design keeps the filename inside the image, on a dark
+        # translucent footer, with the state icon aligned at the right edge.
+        box = QRect(inner.left(), inner.bottom() - CAPTION_HEIGHT + 1, inner.width(), CAPTION_HEIGHT)
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(12, 14, 18, 204))
+        painter.drawRoundedRect(QRectF(box), 0, 0)
         gold = QColor("#FFD740" if high_contrast else "#EFD3A1")
         if selected:
-            painter.fillRect(box, QColor(224, 180, 120, 14))
-            painter.fillRect(box.left(), box.top(), box.width(), 2, gold)
+            painter.fillRect(box.left(), inner.bottom() + 1, box.width(), 2, gold)
         if keyboard_focus:
             painter.setPen(QPen(QColor("#9ACBFF"), 1, Qt.PenStyle.DotLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -830,11 +856,34 @@ class PhotoCardDelegate(QStyledItemDelegate):
         x = box.left() + (box.width() - metrics.horizontalAdvance(stem) - suffix_width) // 2
         y = box.top() + 2 + (box.height() - 2 - metrics.height()) // 2 + metrics.ascent()
         painter.setFont(font)
-        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#C4C6CB"))
+        painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#E5E6EA"))
         painter.drawText(x, y, stem)
         painter.setFont(ext)
         painter.setPen(gold if selected else QColor("#FFFFFF" if high_contrast else "#9CA0A8"))
         painter.drawText(x + metrics.horizontalAdvance(stem), y, suffix)
+        # State icon mirrors the four legacy outcomes while remaining visible
+        # in every result tab and in Tất cả.
+        color = {"KEEP": "#8CD9B2", "REVIEW": "#EAC589", "REJECT": "#F09D9D", "RESERVE": "#A8C7FF"}.get(state, "#C4C6CB")
+        icon = QRect(box.right() - 24, box.top() + 2, 16, 16)
+        painter.setPen(QPen(QColor(color), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(icon)
+        if state == "KEEP":
+            painter.drawLine(icon.left() + 4, icon.center().y(), icon.left() + 7, icon.bottom() - 4)
+            painter.drawLine(icon.left() + 7, icon.bottom() - 4, icon.right() - 3, icon.top() + 4)
+        elif state == "REJECT":
+            painter.drawLine(icon.left() + 4, icon.top() + 4, icon.right() - 4, icon.bottom() - 4)
+            painter.drawLine(icon.right() - 4, icon.top() + 4, icon.left() + 4, icon.bottom() - 4)
+        elif state == "REVIEW":
+            painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            painter.drawText(icon, Qt.AlignmentFlag.AlignCenter, "?")
+        elif state == "RESERVE":
+            painter.drawLine(icon.left() + 5, icon.top() + 4, icon.left() + 5, icon.bottom() - 3)
+            painter.drawLine(icon.right() - 5, icon.top() + 4, icon.right() - 5, icon.bottom() - 3)
+            painter.drawLine(icon.left() + 5, icon.top() + 4, icon.right() - 5, icon.top() + 4)
+            painter.drawLine(icon.left() + 5, icon.bottom() - 3, icon.center().x(), icon.bottom() - 6)
+            painter.drawLine(icon.right() - 5, icon.bottom() - 3, icon.center().x(), icon.bottom() - 6)
+        painter.restore()
 
     def scene_caption_rect(self, item_rect):
         if self.parent().display_mode == "GRID":
