@@ -1,4 +1,4 @@
-# QC1 · Checkpoint duy nhất
+﻿# QC1 · Checkpoint duy nhất
 
 29/12/2026 · PLAN_CONTRACT_ACK=v1.2 · D001–D018 · DEV_CANDIDATE từ bước 13 · c2b524f so a8e29a3. Đọc AGENTS, contract 00–08, brief, state, docs index, SPEC 02/03/05, ST01–08, hồ sơ rà Studio và nghiệm thu cũ. Phạm vi file theo [master](00-README.md) và [impact](01-SOURCE-IMPACT-MAP.md).
 
@@ -16,7 +16,7 @@
 
 - Sau bước 12 · G0–G3 R1/R2 CODE_COMPLETE · STATIC PASS · PLAN_CONTRACT_ACK=v1.2 · D001–D018 · NO_BUILD. Đọc lại AGENTS, contract, brief, state, SPEC, ST01–08, QC01–13 và hồ sơ QC1. Nhánh Studio c2b524f cùng upstream, baseline a8e29a3. Giữ thay đổi chưa commit. Chủ dự án chỉ duyệt sửa R1, R2 theo impact và QA. R3 giữ nguyên chờ kiểm chứng. Không có blocker G0. GUI_PENDING_OWNER. BUILD NOT_REQUESTED. Hiệu quả và hiệu năng thực tế NOT_TESTED.
 
-- Bước 13 · G4 PREPARED · PLAN_CONTRACT_ACK=v1.2 · D001–D018 · DEV_CANDIDATE. Đọc lại AGENTS, contract 00–08, brief, state, SPEC 02/03/05, ST01–08, QC01–13 và hồ sơ QC1. Nhánh Studio c2b524f khớp upstream và remote, baseline a8e29a3. Chủ dự án duyệt code R1/R2, commit và push QC1 trước khi build. R3 chờ kiểm chứng. Phạm vi theo impact và QA. build.cmd --check không tìm thấy môi trường tại vị trí mặc định. Dùng trực tiếp tools/package_windows.py với CPython 3.12.10 AMD64 đã ghim như bản DEV trước. Đã kiểm 37 phụ thuộc, 5 tệp tài nguyên và 12 tệp dùng chung. Không cài thêm. G5 GUI_PENDING_OWNER, hiệu quả và hiệu năng thực tế NOT_TESTED. G6 không áp dụng.
+- Bước 13 · G4 PASS · PLAN_CONTRACT_ACK=v1.2 · D001–D018 · DEV_CANDIDATE. Đọc lại AGENTS, contract 00–08, brief, state, SPEC 02/03/05, ST01–08, QC01–13 và hồ sơ QC1. Nhánh Studio c2b524f khớp upstream và remote, baseline a8e29a3. Chủ dự án duyệt code R1/R2, commit và push QC1 trước khi build. R3 chờ kiểm chứng. Phạm vi theo impact và QA. build.cmd --check không tìm thấy môi trường tại vị trí mặc định. Dùng trực tiếp tools/package_windows.py với CPython 3.12.10 AMD64 đã ghim như bản DEV trước. Đã kiểm 37 phụ thuộc, 5 tệp tài nguyên và 12 tệp dùng chung. Không cài thêm. G5 GUI_PENDING_OWNER, hiệu quả và hiệu năng thực tế NOT_TESTED. G6 không áp dụng.
 
 ## Findings
 
@@ -47,3 +47,5 @@
 3. QC08 test_gallery_batch_actions hiện kỳ vọng bảng v9 thiếu ALL có sẵn trên Studio. Tách chênh lệch cũ khi bổ sung test.
 4. QC12 thứ tự nhóm là đầu mối. Chưa xác minh nguyên nhân cho từng tên. Không dùng số đo sort chuỗi thay thời gian mở album.
 5. QC01 trước sửa, CompactReviewLayout.update_width luôn ghi đè chiều rộng theo cửa sổ, cây để cột cuối giãn theo vùng nhìn. Đã tách chiều rộng tùy chọn và dùng ResizeToContents. Ca test_sidebar_restore ban đầu thiếu module, sau triển khai đạt 1/1 (exit 0, 0,55 s). AST 5 file đạt. git diff --check báo CR của accessibility.py (index và checkout đều CRLF), giữ định dạng gốc và kiểm bằng git -c core.whitespace=cr-at-eol diff --check đạt. Chưa xác minh thao tác native hoặc ghi INI thật.
+
+16. G4 · DEV_CANDIDATE PASS · commit `7eaf982cadb78b30b19354587693e7b1e02bdfcd`. `tools/package_windows.py` tạo [candidate](../../../dist/dev-candidate-7eaf982-studio/) mới với `PACKAGE_CONTENTS_VERIFIED`. EXE 164177614 bytes, SHA256 `72322b2ca4b2302d890a1abbda24025d8b1c7a124c8d998e9349130811e55ce2`. Report xác nhận Python 3.12.10, 37 dependency pins, model layout `SHARED_CHECKOUT`, resolver `../../models`, không có `dist/.../models`, PE AMD64 và native GUI smoke `NOT_RUN`. Root EXE không bị thay đổi. GUI_OWNER, REAL_RUN_EFFECTIVENESS và PERFORMANCE_EVIDENCE NOT_TESTED. R3 giữ nguyên chờ kiểm chứng. Receipt chi tiết ở ngoài Git.
