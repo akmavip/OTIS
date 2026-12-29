@@ -17,15 +17,27 @@ from ..core import record_outcome
 
 
 SIDEBAR_STYLE = """
-QListWidget#otis-folder-results:focus, QPushButton#otis-history-card:focus
-{border:1px solid #d7b66d;}
-QLineEdit#otis-folder-search {min-height:25px; padding:4px 8px;}
-QListWidget#otis-folder-results {background:#101318; color:#c1c9d5; border:0; font:12px 'Inter';}
-QListWidget#otis-folder-results::item {height:28px; padding:0 5px;}
-QListWidget#otis-folder-results::item:selected {background:#282d36; color:#ecd39f;}
-QPushButton#otis-history-card {background:#1a1e25; border:1px solid #353c47; border-radius:5px;}
-QPushButton#otis-history-card:hover {background:#20252c;}
-QLabel#otis-history-counts {font:11px 'Inter'; color:#a6b5c7;}
+QWidget#otisSidebar {background:#252525; border-right:1px solid #444444;}
+QLabel {background:transparent; color:#F0F0F0; font:13px 'Inter';}
+QLabel#otisSideHeading {font:600 13px 'Inter';}
+QLineEdit#otis-folder-search {
+    min-height:22px; padding:4px 8px; border:1px solid #666666; border-radius:8px;
+    background:#303030; color:#F0F0F0; font:13px 'Inter';
+}
+QTreeView, QListWidget#otis-folder-results {
+    background:#252525; color:#F0F0F0; border:1px solid transparent; font:13px 'Inter';
+}
+QTreeView::item, QListWidget#otis-folder-results::item {height:28px; border-radius:6px;}
+QListWidget#otis-folder-results::item {padding:0 5px;}
+QTreeView::item:hover, QListWidget#otis-folder-results::item:hover {background:#303030;}
+QTreeView::item:selected, QListWidget#otis-folder-results::item:selected {
+    background:#393429; color:#D6B477;
+}
+QPushButton#otis-history-card {background:#303030; border:1px solid #444444; border-radius:8px;}
+QPushButton#otis-history-card:hover:enabled {border-color:#9CA0A8;}
+QLabel#otis-history-counts {font:12px 'Inter'; color:#9CA0A8;}
+QLineEdit#otis-folder-search:focus, QTreeView:focus, QListWidget#otis-folder-results:focus,
+QPushButton#otis-history-card:focus {border-color:#3D8DCC;}
 """
 
 

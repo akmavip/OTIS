@@ -138,6 +138,11 @@ class GeneralSettingsDialog(QDialog):
         except (ValueError, TypeError, OverflowError):
             saved_scale = 100
         self.scale = saved_scale if 50 <= saved_scale <= 110 else 100
+        if window.launch_workflow_version >= 3:
+            # INI booleans can be returned as strings after a restart.
+            saved = self.store.value("gallery/sidebar-collapsed", False)
+            self._show_sidebar(saved is True or saved == "true")
+            window.sidebar_toggle.clicked.connect(self._toggle_sidebar)
         self._restore_gallery()
         window.grid.displayModeChanged.connect(self._gallery_mode_changed)
         window.thumb_slider.valueChanged.connect(self._gallery_width_changed)
@@ -322,6 +327,19 @@ class GeneralSettingsDialog(QDialog):
                 widget.setProperty('otisScaledStyle', updated)
                 if updated != current:
                     widget.setStyleSheet(updated)
+
+    def _show_sidebar(self, collapsed):
+        self.review.sidebar.setVisible(not collapsed)
+        label = "Mở thanh bên" if collapsed else "Thu thanh bên"
+        self.review.sidebar_toggle.setAccessibleName(label)
+        self.review.sidebar_toggle.setToolTip(label)
+
+    def _toggle_sidebar(self):
+        # Only an explicit click changes the saved preference. Window
+        # minimization and the narrow-window layout are independent.
+        collapsed = not self.review.sidebar.isHidden()
+        self._show_sidebar(collapsed)
+        self._store({"gallery/sidebar-collapsed": collapsed})
 
     def _restore_gallery(self):
         mode = self.store.value('gallery/view', self.review.grid.display_mode)

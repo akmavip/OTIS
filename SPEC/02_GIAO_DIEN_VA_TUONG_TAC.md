@@ -27,6 +27,8 @@ Với workflow 3, mở **Thiết lập gu** hoặc **Quyết định theo gu** t
 
 ## Duyệt kết quả trong OTIS Studio
 
+Ở workflow 3, dùng nút cạnh tên OTIS Studio để **Thu thanh bên** hoặc **Mở thanh bên**. Lần đầu thanh bên hiện sẵn. Studio nhớ lựa chọn trong general-settings.ini ở khóa `gallery/sidebar-collapsed`, độc lập với cỡ ảnh `gallery/width-GRID`. Thu thanh bên chỉ ẩn vùng nguồn và lịch sử, giữ nguyên phiên đang xem.
+
 Ở workflow 3 trên nhánh Studio, chọn **Tất cả**, **Đạt**, **Cần duyệt**, **Bỏ** hoặc **Dự phòng** khi có. Sau khi lưu thành công lượt phân tích mới, Studio ưu tiên tab Đạt, sau đó Cần duyệt rồi Bỏ theo nhóm có ảnh. Nếu cả ba trống, giữ tab hiện tại. Cập nhật bộ đếm không ép đổi tab khi đang xem Tất cả. Vùng thao tác hàng loạt giữ chỗ trong gallery có dữ liệu và chỉ hiện nút khi có lựa chọn. Chọn Lưới, Danh sách hoặc Xem lớn. **Hiện kết quả lọc** bật hoặc ẩn nhãn và dấu hiệu trên ảnh. Chế độ hiển thị không sửa quyết định.
 
 Ở chế độ **Lưới**, trên nhánh Studio, ảnh được căn giữa theo tỷ lệ, chiều rộng ô thay đổi trong hàng. Tên không đuôi nằm bên trái dải riêng cao 28 px, icon kết quả bên phải. Ảnh chọn có viền vàng 2 px, dấu tích và tên đậm. Dấu chọn này độc lập với quyết định Đạt hay Bỏ. Nhãn nhóm và trạng thái nằm trong vùng xem trước. Chọn nhiều ảnh bằng Ctrl + bấm vẫn giữ nguyên thao tác cũ.
@@ -42,7 +44,7 @@ Lệnh **Lọc nhiều thư mục…** trên menu thiết lập khởi đầu �
 1. Trong hộp chọn, chọn một hoặc nhiều hàng thư mục bằng Ctrl hoặc Shift. Chọn loại ảnh cho nhóm đang thêm rồi bấm **Thêm thư mục đã chọn**.
 2. Xem thứ tự, loại và Gu đã chốt. Đọc phần báo bỏ qua khi thư mục trùng, lồng nhau, chứa dữ liệu ứng dụng hoặc không xác minh được. **Bỏ khỏi danh sách** chỉ sửa danh sách trước khi gửi.
 3. Bấm **Lọc**. Một thư mục chạy tại một thời điểm. Tác vụ chính có thể làm hàng đợi tạm nhường tài nguyên.
-4. Thanh tiến độ nằm trong thanh trạng thái. Bấm thanh hoặc dùng Tab rồi Enter/Space để xem danh sách ngay phía trên. Bấm lại hoặc chọn **Thu gọn** để đóng danh sách mà không hủy. Di chuột lên thanh để xem số mục kết thúc trên tổng số, gồm cả lỗi hoặc hủy. Vạch đầu thanh cho biết có việc hoặc thông báo khi số kết thúc còn bằng không.
+4. Thanh tiến độ nằm trong thanh trạng thái. Trên nhánh Studio, khi thu gọn chỉ hiện vạch tiến độ cao 6 px trong vùng queue. Bấm thanh hoặc dùng Tab rồi Enter/Space để xem danh sách trong vùng riêng ngay trên footer. Danh sách cuộn riêng. Khi mở hoặc thu, ứng dụng giữ vị trí cuộn gallery trong giới hạn còn cuộn được. Bấm lại hoặc chọn **Thu gọn** để đóng danh sách mà không hủy. Di chuột lên thanh để xem số mục kết thúc trên tổng số, gồm cả lỗi hoặc hủy. Vạch đầu thanh cho biết có việc hoặc thông báo khi số kết thúc còn bằng không.
 5. Đọc tiến độ từng thư mục trong danh sách. Phần trăm hiển thị dùng số nguyên. Danh sách đang chạy chỉ dựng các hàng còn hoạt động. Xem kết quả đã lưu qua thông báo hoặc lịch sử. Khi có yêu cầu **Mở khi rảnh**, vẫn có thể mở danh sách dù hết hàng hoạt động.
 
 | Trạng thái thẻ | Hành động |

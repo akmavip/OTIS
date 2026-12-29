@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QDir, QEvent, QObject, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QDir, QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QListWidget,
@@ -213,7 +213,7 @@ class QueueRow(QFrame):
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         labels.addWidget(self.status)
         self.bar = QProgressBar()
-        self.bar.setFixedSize(52, 5)
+        self.bar.setFixedSize(96, 6)
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
         self.open = QueueButton("Mở")
@@ -272,7 +272,7 @@ class QueueRow(QFrame):
         self.status.setText(detail)
         self.status.setToolTip("\n".join(filter(None, (detail, card.reason, *card.scan_codes))))
         self.bar.setAccessibleName(title + " " + detail)
-        color = {"DONE": "#8CD9B2", "FAILED": "#F09D9D", "RUNNING": "#EAC589"}.get(card.state, "#D9DCE2")
+        color = {"DONE": "#82C7A2", "FAILED": "#D98282", "RUNNING": "#D6B477"}.get(card.state, "#F0F0F0")
         if self.status.styleSheet() != "color:" + color:
             self.status.setStyleSheet("color:" + color)
 
@@ -286,7 +286,7 @@ class QueuePanel(QFrame):
         super().__init__(window.centralWidget() if window.centralWidget() else window)
         self.window_ref = window
         self.setObjectName("folderQueue")
-        self.setMinimumWidth(196)
+        self.setMinimumWidth(96)
         self.setMaximumWidth(272)
         self._expanded = False
         self.widgets = {}
@@ -299,19 +299,15 @@ class QueuePanel(QFrame):
         self.compact.setFixedHeight(30)
         self.compact.setStyleSheet("""
             QPushButton#queueCompact {background:transparent; border:2px solid transparent; border-radius:8px;}
-            QPushButton#queueCompact:focus QLabel {color:#EAC589;}
-            QProgressBar {background:#454850; border:0; border-radius:3px;}
-            QProgressBar::chunk {background:#EAC589; border-radius:3px;}
+            QPushButton#queueCompact:focus {border-color:#3D8DCC;}
+            QProgressBar {background:#343840; border:0; border-radius:3px;}
+            QProgressBar::chunk {background:#D6B477; border-radius:3px;}
             QPushButton:hover QProgressBar {background:#626671;}
         """)
         layout.addWidget(self.compact)
         bar_layout = QHBoxLayout(self.compact)
         bar_layout.setContentsMargins(8, 0, 8, 0)
-        self.caption = QLabel("Đang lọc ảnh")
-        self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        bar_layout.addWidget(self.caption)
         self.compact_bar = QProgressBar()
-        self.compact_bar.setMaximumWidth(156)
         self.compact_bar.setFixedHeight(6)
         self.compact_bar.setMinimumWidth(0)
         self.compact_bar.setTextVisible(False)
@@ -319,19 +315,21 @@ class QueuePanel(QFrame):
         bar_layout.addWidget(self.compact_bar)
         self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
 
-        self.detail = QFrame(window)
+        # A sibling above the footer, never a floating child over the thumbnails.
+        self.detail = QFrame(window.centralWidget())
+        self.detail.setFixedHeight(152)
         self.detail.setObjectName("folderQueueDetail")
         self.detail.setStyleSheet("""
-            QFrame#folderQueueDetail {background:#191B20; border:1px solid #42454D; border-radius:10px;}
-            QWidget#queueRows, QScrollArea {background:#191B20; border:0;}
-            QLabel {color:#E0E3EA; background:transparent; font:9pt 'Inter';}
-            QProgressBar {background:#454850; border:0; border-radius:2px;}
-            QProgressBar::chunk {background:#EAC589; border-radius:2px;}
-            QLabel#queueTitle {font:600 10pt 'Inter'; color:#EAC589;}
-            QPushButton {color:#F4F3F1; background:#27292F; border:1px solid #454850;
-                         border-radius:6px; padding:3px 8px;}
+            QFrame#folderQueueDetail {background:#252525; border:1px solid #444444; border-radius:8px;}
+            QWidget#queueRows, QScrollArea {background:#252525; border:0;}
+            QLabel {color:#F0F0F0; background:transparent; font:12px 'Inter';}
+            QProgressBar {background:#343840; border:0; border-radius:3px;}
+            QProgressBar::chunk {background:#D6B477; border-radius:3px;}
+            QLabel#queueTitle {font:600 13px 'Inter'; color:#D6B477;}
+            QPushButton {color:#F0F0F0; background:#303030; border:1px solid #343840;
+                         border-radius:8px; padding:3px 8px;}
             QPushButton:hover {background:#33353B;}
-            QPushButton:focus {border-color:#9ACBFF;}
+            QPushButton:focus {border-color:#3D8DCC;}
             QPushButton:disabled {color:#9FA5AF;}
         """)
         detail_layout = QVBoxLayout(self.detail)
@@ -347,7 +345,7 @@ class QueuePanel(QFrame):
         self.close_panel.setFixedSize(26, 24)
         self.close_panel.setStyleSheet("""
             QPushButton {padding:0; font:16px 'Inter'; border:none; background:transparent;}
-            QPushButton:hover, QPushButton:focus {color:#EAC589; background:#292C32;}
+            QPushButton:hover, QPushButton:focus {color:#D6B477; background:#292C32;}
         """)
         self.close_panel.setAccessibleName("Thu gọn danh sách thư mục")
         self.close_panel.setToolTip("Thu gọn danh sách thư mục")
@@ -357,7 +355,6 @@ class QueuePanel(QFrame):
         self.notice = _label()
         self.notice.setWordWrap(True)
         self.notice.hide()
-        detail_layout.addWidget(self.notice)
         self.pending = QueueButton()
         self.pending.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.pending.hide()
@@ -366,32 +363,22 @@ class QueuePanel(QFrame):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll.setFixedHeight(100)
+        self.scroll.setMinimumHeight(0)
         self.scroll.setAccessibleName("Tiến trình từng thư mục")
         content = QWidget()
         content.setObjectName("queueRows")
         self.rows = QVBoxLayout(content)
         self.rows.setContentsMargins(0, 0, 0, 0)
         self.rows.setSpacing(3)
+        self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.rows.addWidget(self.notice)
         self.scroll.setWidget(content)
         detail_layout.addWidget(self.scroll)
         self.detail.hide()
         self.hide()
 
-    def _place_detail(self):
-        footer = self.parentWidget()
-        origin = footer.mapTo(self.window_ref, QPoint())
-        width = min(320, footer.width() - 16)
-        self.detail.setFixedWidth(width)
-        self.detail.adjustSize()
-        self.detail.move(origin.x() + footer.width() - width - 8,
-                         max(0, origin.y() - self.detail.height() - 6))
-        self.detail.raise_()
-
     def eventFilter(self, obj, event):
         kind = event.type()
-        if obj is self.parentWidget() and kind in (QEvent.Type.Resize, QEvent.Type.Move):
-            self._place_detail()
         if isinstance(obj, QWidget) and obj.window() is self.window_ref:
             if kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
                 self._set_expanded(False)
@@ -412,9 +399,15 @@ class QueuePanel(QFrame):
             QApplication.instance().installEventFilter(self)
         else:
             QApplication.instance().removeEventFilter(self)
+        # The layout changes only the viewport height. Preserve the scroll
+        # offset in the view's own units without selecting or focusing a card.
+        grid = self.window_ref.grid
+        scroll = grid.verticalScrollBar() if grid.isVisible() else None
+        offset = scroll.value() if scroll is not None else None
         self.detail.setVisible(self._expanded)
-        if expanded:
-            self._place_detail()
+        self.detail.parentWidget().layout().activate()
+        if scroll is not None:
+            scroll.setValue(offset)  # Qt clamps at the end of a short album.
         if not expanded and self.isVisible():
             self.compact.setFocus(Qt.FocusReason.OtherFocusReason)
         self._update_caption()
@@ -424,7 +417,7 @@ class QueuePanel(QFrame):
 
     def _update_caption(self):
         action = "Thu gọn" if self._expanded else "Xem tiến trình"
-        caption = " · ".join(filter(None, (action, self.detail_count.text(), self.notice.text(),
+        caption = " · ".join(filter(None, (action, self.compact_bar.accessibleName(), self.notice.text(),
                                             self.pending.text() if not self.pending.isHidden() else "")))
         self.compact.setAccessibleName(caption)
         self.compact.setToolTip(caption)
@@ -467,22 +460,19 @@ class QueuePanel(QFrame):
             self.widgets[key].render(card,
                                      speed=snapshot.get("speed") if snapshot else None,
                                      origin=snapshot.get("origin", "UNKNOWN") if snapshot else "UNKNOWN")
-        self.detail_count.setText(f"{terminal}/{total} thư mục" if total else "")
+        title = "Đang lọc ảnh" if active else "Tiến trình lọc"
+        self.detail_count.setText(f"{title} · {terminal}/{total} thư mục" if total else title)
         # Keep the same terminal/total metric. A static lead mark signals
         # activity at zero without inventing a percentage or starting a timer.
         value = round(100 * terminal / total) if total else 0
         self.compact_bar.setValue(value)
-        self.compact_bar.setAccessibleName(f"Tiến trình {terminal}/{total} thư mục")
-        mark = "border-left:5px solid #EAC589;" if not value else ""
+        self.compact_bar.setAccessibleName(self.detail_count.text())
+        mark = "border-left:5px solid #D6B477;" if not value else ""
         if self.compact_bar.styleSheet() != mark:
             self.compact_bar.setStyleSheet(mark)
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
-        self.scroll.setVisible(bool(visible))
-        self.caption.setText("Đang lọc ảnh" if active else "Tiến trình lọc")
-        self.scroll.setFixedHeight(min(176, max(42, self.rows.sizeHint().height() + 2)))
-        if self._expanded:
-            self._place_detail()
+        self.scroll.setVisible(bool(visible or message))
         self._update_caption()
         if self.isHidden():
             self.show()

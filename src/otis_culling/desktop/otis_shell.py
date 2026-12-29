@@ -80,11 +80,8 @@ QSlider::groove:horizontal {height:3px; background:#454b55; border-radius:1px;}
 QSlider::sub-page:horizontal {background:#ad925c;}
 QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; border-radius:5px;}
 QWidget#otisBatch {background:#252525; border-top:1px solid #444444;}
-QWidget#otisFooter {border-top:1px solid #232831;}
-QFrame#folderQueue {background:transparent; border:0;}
-QFrame#folderQueue QLabel#queueTitle {font:9pt 'Inter'; color:#AEB3BE;}
-QFrame#folderQueue QScrollArea {background:transparent; border:0;}
-QFrame#folderQueue QFrame#queueRow {background:transparent; border:0;}
+QWidget#otisFooter {background:#252525; border:0;}
+QWidget#otisFooter QLabel {color:#9CA0A8; font:12px 'Inter';}
 QLabel#otisEmptyTitle {font:600 16px 'Inter'; color:#c6ccd6;}
 QScrollBar:vertical {background:#13161b; width:9px;}
 QScrollBar::handle:vertical {background:#3a414d; border-radius:6px; min-height:20px;}
@@ -93,6 +90,7 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}
 
 # The line icons use the same shapes as the approved workspace.
 _PATHS = {
+    "sidebar": "M4 4h16v16H4zM10 4v16",
     "folder": "M3 9V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 9h19l-3 11H3z",
     "transfer": "M3 8V5h7l2 3h9v12H3zM8 14h8m-3-3 3 3-3 3",
     "undo": "m9 4-6 5 6 5M3 9h11a6 6 0 0 1 0 12",
@@ -195,6 +193,9 @@ def make_header(window, outer):
         header.addWidget(logo)
         wordmark.setText(f'OTIS <span style="font-weight:400;color:{STUDIO.accent}">Studio</span>')
         header.addWidget(wordmark)
+        window.sidebar_toggle = action("Thu thanh bên", glyph="sidebar", role="ghost", icon_only=True)
+        window.sidebar_toggle.setObjectName("sidebarToggle")
+        header.addWidget(window.sidebar_toggle)
     else:
         header.addWidget(wordmark)  # the legacy header has no icon, so it keeps the name
     header.addStretch()
@@ -323,6 +324,7 @@ class SourceTree(QTreeView):
 def make_sidebar(window, body):
     sidebar = QWidget()
     sidebar.setObjectName("otisSidebar")
+    window.sidebar = sidebar
     side = QVBoxLayout(sidebar)
     side.setContentsMargins(14, 16, 14, 14)
     side.setSpacing(8)
@@ -1018,6 +1020,7 @@ def make_gallery(window, layout):
         from .folder_queue_panel import QueuePanel
         window.folder_queue_panel = QueuePanel(window)
         panel = window.folder_queue_panel
+        layout.addWidget(panel.detail)
         footer.insertWidget(1, panel, 1)
     layout.addWidget(frame)
     if window.launch_workflow_version == 3:
