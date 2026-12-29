@@ -4,7 +4,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QDir, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QDir, QEvent, QObject, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QListWidget,
     QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QTreeView, QVBoxLayout, QWidget,
@@ -199,12 +200,15 @@ class QueueRow(QFrame):
         body.setSpacing(6)
         self.name = _label()
         self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        body.addWidget(self.name, 2)
+        labels = QVBoxLayout()
+        labels.setSpacing(2)
+        labels.addWidget(self.name)
+        body.addLayout(labels, 1)
         self.status = _label()
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        body.addWidget(self.status, 3)
+        labels.addWidget(self.status)
         self.bar = QProgressBar()
-        self.bar.setFixedSize(72, 5)
+        self.bar.setFixedSize(52, 5)
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
         self.open = QueueButton("Mở")
@@ -277,8 +281,8 @@ class QueuePanel(QFrame):
         super().__init__(window.centralWidget() if window.centralWidget() else window)
         self.window_ref = window
         self.setObjectName("folderQueue")
-        self.setMinimumWidth(96)
-        self.setMaximumWidth(360)
+        self.setMinimumWidth(196)
+        self.setMaximumWidth(272)
         self._expanded = False
         self.widgets = {}
         layout = QVBoxLayout(self)
@@ -290,7 +294,7 @@ class QueuePanel(QFrame):
         self.compact.setFixedHeight(30)
         self.compact.setStyleSheet("""
             QPushButton#queueCompact {background:transparent; border:2px solid transparent; border-radius:8px;}
-            QPushButton#queueCompact:focus {border-color:#9ACBFF;}
+            QPushButton#queueCompact:focus QLabel {color:#EAC589;}
             QProgressBar {background:#454850; border:0; border-radius:3px;}
             QProgressBar::chunk {background:#EAC589; border-radius:3px;}
             QPushButton:hover QProgressBar {background:#626671;}
@@ -298,7 +302,11 @@ class QueuePanel(QFrame):
         layout.addWidget(self.compact)
         bar_layout = QHBoxLayout(self.compact)
         bar_layout.setContentsMargins(8, 0, 8, 0)
+        self.caption = QLabel("Đang lọc ảnh")
+        self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bar_layout.addWidget(self.caption)
         self.compact_bar = QProgressBar()
+        self.compact_bar.setMaximumWidth(156)
         self.compact_bar.setFixedHeight(6)
         self.compact_bar.setMinimumWidth(0)
         self.compact_bar.setTextVisible(False)
@@ -306,10 +314,14 @@ class QueuePanel(QFrame):
         bar_layout.addWidget(self.compact_bar)
         self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
 
-        self.detail = QFrame(self)
+        self.detail = QFrame(window)
         self.detail.setObjectName("folderQueueDetail")
         self.detail.setStyleSheet("""
-            QFrame#folderQueueDetail, QWidget#queueRows, QScrollArea {background:transparent; border:0;}
+            QFrame#folderQueueDetail {background:#191B20; border:1px solid #42454D; border-radius:10px;}
+            QWidget#queueRows, QScrollArea {background:#191B20; border:0;}
+            QLabel {color:#E0E3EA; background:transparent; font:9pt 'Segoe UI';}
+            QProgressBar {background:#454850; border:0; border-radius:2px;}
+            QProgressBar::chunk {background:#EAC589; border-radius:2px;}
             QLabel#queueTitle {font:600 10pt 'Segoe UI'; color:#EAC589;}
             QPushButton {color:#F4F3F1; background:#27292F; border:1px solid #454850;
                          border-radius:6px; padding:3px 8px;}
@@ -318,16 +330,20 @@ class QueuePanel(QFrame):
             QPushButton:disabled {color:#9FA5AF;}
         """)
         detail_layout = QVBoxLayout(self.detail)
-        detail_layout.setContentsMargins(10, 8, 10, 8)
-        detail_layout.setSpacing(6)
+        detail_layout.setContentsMargins(7, 5, 7, 5)
+        detail_layout.setSpacing(2)
         header = QHBoxLayout()
-        self.title = _label("Tiến trình lọc ảnh", "queueTitle")
-        header.addWidget(self.title, 1)
-        self.detail_count = _label()
-        header.addWidget(self.detail_count)
-        self.close_panel = QueueButton("Thu gọn")
+        header.addSpacing(26)
+        self.detail_count = _label("", "queueTitle")
+        self.detail_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.addWidget(self.detail_count, 1)
+        self.close_panel = QueueButton("−")
         self.close_panel.setObjectName("queueClose")
-        self.close_panel.setMinimumHeight(28)
+        self.close_panel.setFixedSize(26, 24)
+        self.close_panel.setStyleSheet("""
+            QPushButton {padding:0; font:16px 'Segoe UI'; border:none; background:transparent;}
+            QPushButton:hover, QPushButton:focus {color:#EAC589; background:#292C32;}
+        """)
         self.close_panel.setAccessibleName("Thu gọn danh sách thư mục")
         self.close_panel.setToolTip("Thu gọn danh sách thư mục")
         self.close_panel.clicked.connect(lambda: self._set_expanded(False))
@@ -354,15 +370,46 @@ class QueuePanel(QFrame):
         self.rows.setSpacing(3)
         self.scroll.setWidget(content)
         detail_layout.addWidget(self.scroll)
-        layout.addWidget(self.detail)
         self.detail.hide()
         self.hide()
+
+    def _place_detail(self):
+        footer = self.parentWidget()
+        origin = footer.mapTo(self.window_ref, QPoint())
+        width = min(320, footer.width() - 16)
+        self.detail.setFixedWidth(width)
+        self.detail.adjustSize()
+        self.detail.move(origin.x() + footer.width() - width - 8,
+                         max(0, origin.y() - self.detail.height() - 6))
+        self.detail.raise_()
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if obj is self.parentWidget() and kind in (QEvent.Type.Resize, QEvent.Type.Move):
+            self._place_detail()
+        if isinstance(obj, QWidget) and obj.window() is self.window_ref:
+            if kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                self._set_expanded(False)
+                return True
+            if kind == QEvent.Type.MouseButtonPress:
+                pos = event.globalPosition().toPoint()
+                if not any(widget.rect().contains(widget.mapFromGlobal(pos))
+                           for widget in (self.detail, self.compact)):
+                    self._set_expanded(False)
+                    return True
+        return False
 
     def _set_expanded(self, expanded):
         if self._expanded == bool(expanded):
             return
         self._expanded = bool(expanded)
+        if expanded:
+            QApplication.instance().installEventFilter(self)
+        else:
+            QApplication.instance().removeEventFilter(self)
         self.detail.setVisible(self._expanded)
+        if expanded:
+            self._place_detail()
         if not expanded and self.isVisible():
             self.compact.setFocus(Qt.FocusReason.OtherFocusReason)
         self._update_caption()
@@ -427,6 +474,10 @@ class QueuePanel(QFrame):
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
         self.scroll.setVisible(bool(visible))
+        self.caption.setText("Đang lọc ảnh" if active else "Tiến trình lọc")
+        self.scroll.setFixedHeight(min(176, max(42, self.rows.sizeHint().height() + 2)))
+        if self._expanded:
+            self._place_detail()
         self._update_caption()
         if self.isHidden():
             self.show()

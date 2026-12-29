@@ -977,12 +977,13 @@ def make_gallery(window, layout):
     window.status_label = QLabel("Chọn một thư mục ảnh để bắt đầu.")
     window.status_label.setObjectName("otisFooterStatus")
     window.status_label.setMinimumWidth(0)
-    window.status_label.setWordWrap(True)
+    window.status_label.setWordWrap(False)
+    window.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     footer.addWidget(window.status_label, 1)
     window.footer_stats = QLabel()
     window.footer_stats.setObjectName("otisStats")
     footer.addWidget(window.footer_stats)
-    frame.setMinimumHeight(36)
+    frame.setFixedHeight(36)
     if window.launch_workflow_version == 3:
         from .folder_queue_panel import QueuePanel
         window.folder_queue_panel = QueuePanel(window)

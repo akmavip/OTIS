@@ -391,7 +391,7 @@ class Toast(QFrame):
         self.label.setWordWrap(True)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setContentsMargins(10, 6, 10, 6)
         layout.addWidget(self.label)
         self._callback = None
         self.timer = QTimer(self)
@@ -404,9 +404,13 @@ class Toast(QFrame):
         parent = self.parentWidget()
         if parent is None:
             return
-        self.setFixedWidth(max(1, min(360, parent.width() - 32)))
-        self.adjustSize()
-        bottom = parent.height() - 16
+        metrics = self.label.fontMetrics()
+        lines = self.label.text().splitlines() or [""]
+        natural = max(map(metrics.horizontalAdvance, lines)) + 24
+        width = max(1, min(natural, 360, parent.width() - 32))
+        height = max(metrics.height(), self.label.heightForWidth(max(1, width - 22)))
+        self.setFixedSize(width, height + 16)
+        bottom = parent.height() - 44
         panel = getattr(parent, "folder_queue_panel", None)
         if panel is not None and panel.isVisible():
             anchor = panel.detail if panel.detail.isVisible() else panel
