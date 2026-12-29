@@ -116,7 +116,13 @@ class FolderPicker(QDialog):
         if index >= 0:
             self.items.takeItem(index)
             self.snapshots.pop(index)
-            self.submit.setEnabled(bool(self.snapshots))
+            self._refresh_selection()
+
+    def _refresh_selection(self):
+        count = len(self.snapshots)
+        self.note.setText(f"{count} thư mục · Lọc theo thứ tự trong danh sách." if count else
+                          "Có thể thêm từ vị trí khác. Mỗi thư mục là một phiên riêng.")
+        self.submit.setEnabled(bool(count))
 
     def _add(self):
         mode = self.mode.currentData()
@@ -158,8 +164,7 @@ class FolderPicker(QDialog):
             text = f"{path.name or path}  ·  {self.mode.currentText()}  ·  {settings.decision_policy['name']}  ·  {verification}"
             self.items.addItem(text + "\n" + str(path))
             self.items.item(self.items.count() - 1).setToolTip(str(path))
-        self.note.setText(f"{len(self.snapshots)} thư mục · Lọc theo thứ tự trong danh sách.")
-        self.submit.setEnabled(bool(self.snapshots))
+        self._refresh_selection()
         if skipped:
             QMessageBox.warning(self, "Thư mục đã bỏ qua", "\n".join(skipped))
 
