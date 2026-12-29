@@ -15,7 +15,11 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QListView, QStyledItemDelegate, QStyle, QMenu, QLabel, QToolTip
 
 from .desktop import card_tags
-from .desktop.result_icons import RESULT_ICON_SIZE, RESULT_SVG
+from .desktop.result_icons import (
+    CORNER_RESULT_ICON_SIZE,
+    RESULT_SVG,
+    corner_result_state,
+)
 from .desktop.theme import STUDIO
 from .desktop.detail_decision import review_shortcut_allowed
 from .desktop.gallery_order import filename_key, gallery_rows
@@ -454,15 +458,22 @@ class PhotoCardDelegate(QStyledItemDelegate):
             return {"select": columns["select"], "group": columns["group"],
                     "keep": columns["keep"], "expand": QRect(thumb.right() - 20, thumb.top(), 21, 21)}
         inner = self.image_rect(item_rect)
-        # A narrow portrait needs a second row clear of both corner buttons.
-        keep = QRect(inner.right() - 99, inner.y() + 5, 67, 27)
         compact = self.parent().display_mode == "GRID"
-        if compact and inner.width() < 136:
-            keep.moveTo(inner.center().x() - 33, inner.y() + 32)
+        # Keep the hover cluster to the left of the permanent result badge.
+        # A narrow portrait uses a second row clear of both corner controls.
+        if compact:
+            keep = QRect(inner.right() - 145, inner.y() + 5, 67, 27)
+            expand = QRect(inner.right() - 72, inner.y() + 5, 23, 23)
+            if inner.width() < 160:
+                keep.moveTo(inner.center().x() - 33, inner.y() + 48)
+                expand.moveTo(inner.right() - 27, inner.y() + 48)
+        else:
+            keep = QRect(inner.right() - 99, inner.y() + 5, 67, 27)
+            expand = QRect(inner.right() - 27, inner.y() + 5, 23, 23)
         return {
             "select": (QRect(inner.x() + 8, inner.y() + 8, 24, 24) if compact else
                        QRect(inner.x() + 5, inner.y() + 5, 23, 23)),
-            "expand": QRect(inner.right() - 27, inner.y() + 5, 23, 23),
+            "expand": expand,
             # Result actions live in the upper-right hover cluster so they
             # never cover the filename footer.
             "keep": keep,
@@ -727,6 +738,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
             filters = index.model().filter_index if compact else None
             entry = filters.photos.get(item.asset.asset_id) if filters is not None else None
             reserve = entry is not None and entry.category == "RESERVE"
+            corner_state = corner_result_state(
+                reserve=reserve,
+                review=review,
+                outcome=outcome,
+            )
             issue_set=set(item.decision.issues)
             border_type = source_border_kind(
                 manual_kept=visible_override(item) is True,
@@ -763,6 +779,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 focus_color = "#FFD740" if high_contrast else "#9ACBFF"
                 painter.setPen(QPen(QColor(focus_color), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(5, 5, -5, -5), 7, 7)
+
+            if compact and corner_state is not None:
+                self._paint_corner_result(painter, inner, corner_state)
 
             face_issues = set(item.decision.issues).intersection(
                 {"BLUR", "EYES_CLOSED", "HEAD_DOWN_EYE", "EYE_UNCERTAIN"}
@@ -827,6 +846,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
                 painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
                 painter.restore()
+            if compact and (selected or focused):
+                if not hovered:
+                    self._paint_selector(painter, controls["select"], selected)
             if hovered or (focused and not compact):
                 painter.setBrush(QColor("#17181B"))
                 painter.setPen(QColor("#F4F3F1"))
@@ -870,17 +892,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 label = painter.fontMetrics().elidedText(named_relation, Qt.TextElideMode.ElideRight, group_box.width())
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             if compact:
-                # Reuse the gallery category: a budget reserve can have a false outcome.
-                if reserve:
-                    caption_state = "RESERVE"
-                elif review:
-                    caption_state = "REVIEW"
-                elif outcome is not None:
-                    caption_state = "KEEP" if outcome else "REJECT"
-                else:
-                    caption_state = None
                 self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus,
-                                         high_contrast, caption_state if results else None)
+                                         high_contrast, None)
                 gold = "#FFD740" if high_contrast else STUDIO.accent
                 edge = "#FFFFFF" if high_contrast else STUDIO.muted if hovered else STUDIO.edge
                 thickness = 2 if selected else 1
@@ -919,6 +932,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.drawPath(tick)
         painter.restore()
 
+    def _paint_corner_result(self, painter, inner, state):
+        size = CORNER_RESULT_ICON_SIZE
+        icon = QRectF(inner.right() - size - 8, inner.top() + 8, size, size)
+        self._result_icons[state].render(painter, icon)
+
     @staticmethod
     def _paint_tag(painter, badge, label, box, high_contrast):
         background = QColor(25, 29, 35, 230)
@@ -946,14 +964,10 @@ class PhotoCardDelegate(QStyledItemDelegate):
         painter.setFont(font)
         gold = "#FFD740" if high_contrast else STUDIO.accent
         painter.setPen(QColor(gold if selected else "#FFFFFF" if high_contrast else "#E5E6EA"))
-        text_box = box.adjusted(10, 0, -(RESULT_ICON_SIZE + 16) if state else -10, 0)
+        text_box = box.adjusted(10, 0, -10, 0)
         stem = painter.fontMetrics().elidedText(path.stem, Qt.TextElideMode.ElideRight,
                                                 max(0, text_box.width()))
         painter.drawText(text_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, stem)
-        if state is not None:
-            size = RESULT_ICON_SIZE
-            icon = QRectF(box.right() - size - 7, box.top() + (CAPTION_HEIGHT - size) / 2, size, size)
-            self._result_icons[state].render(painter, icon)
         painter.restore()
 
     def scene_caption_rect(self, item_rect):

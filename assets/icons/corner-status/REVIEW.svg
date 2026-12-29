@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Cần duyệt">
+  <circle cx="18" cy="18" r="17" fill="#EAC589" stroke="#11151B" stroke-width="2"/>
+  <path d="M18 10v10" fill="none" stroke="#2C2414" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="18" cy="25.5" r="1.7" fill="#2C2414"/>
+</svg>
