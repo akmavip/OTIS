@@ -1,0 +1,28 @@
+# QA manifest — smooth UI, review quota, COPY and packaging
+
+| Selector / evidence | Trigger | Time budget | Status | Why it is needed |
+|---|---|---:|---|---|
+| Changed Python AST + `git diff --check` | Every code batch | 30s | NOT_RUN | Syntax and whitespace only |
+| `tests/test_studio_corner_icon_contract.py` plus spacing contract | Icon/grid batch | 60s | NOT_RUN | Active filter visibility and fixed GRID gap |
+| `tests/ui/test_profile_editor032.py`, `tests/ui/test_v3_subject_controls.py`, `tests/test_app_smoke.py` focused nodes | Profile/font batch | 120s | NOT_RUN | Tab order, profile reopen, font registration |
+| `tests/unit/test_review_quota.py` plus `tests/v5/test_g05_modes_quota.py` focused nodes | Quota batch | 120s | NOT_RUN | 5–10%, 80 cap, protected/manual behavior |
+| Notification focused unit/Qt-independent style contract | Notification batch | 60s | NOT_RUN | Full unread card presentation without DB semantics drift |
+| `tests/unit/test_transfer_plan_preflight.py` and `tests/integration/test_verified_copy_atomic.py` focused nodes | COPY batch | 120s | NOT_RUN | Scope, family, metadata, journal and atomic COPY |
+| `tests/packaging/test_packaged_smoke_verifier.py` plus archive resource verifier | Packaging batch | 120s | NOT_RUN | Frozen Qt/font/model/native payload contract |
+| `build.cmd --check` | Only when owner asks build or environment is available | 120s | NOT_REQUESTED | Locked dependency gate |
+| Owner GUI checklist | After suitable DEV candidate | OWNER | GUI_PENDING_OWNER | Visual layout, tabs, icons, popup, quota display, COPY dialog |
+| Owner fresh real run and timing log | After code/build | OWNER | EFFECTIVENESS_NOT_TESTED | Real output counts and run identity |
+| Owner COPY timing log for the 1322-image case | After transfer fix | OWNER | PERFORMANCE_NOT_TESTED | Preview/hash/copy stage evidence |
+| Second-machine EXE smoke | After explicit candidate build | OWNER | NOT_VERIFIED | Black-loading/resource behavior |
+
+## Owner GUI checklist
+
+- Open each of Tất cả, Đạt, Duyệt, Bỏ and Dự phòng in GRID. Confirm corner icon appears only in Tất cả, while counts and labels remain correct.
+- Compare the 12px proposed grid gap at 100%, 125% and 150% DPI. Scroll, select, drag-select and open detail without losing anchor.
+- Open Gu editor. Confirm tab order, no `Ngưỡng phát hiện`, advanced controls in the third tab, smooth font and readable hint sizes. Reopen an old Gu and cancel a dirty draft.
+- Run cohorts below 20, around 100 and above 800 images. Confirm auto-review stays within the approved effective quota and protected overflow is explained.
+- Create one unread notification and confirm the whole card is champagne-highlighted. Mark read, reopen popup, delete selected and delete all.
+- Start COPY for a small KEEP set, confirm plan and destination. Compare preparation timing and verify source files remain unchanged.
+- Launch the candidate on a second machine without the development environment. Record whether the UI appears, the first progress frame renders and the first analysis starts.
+
+Exact paths, album names, identifiers, screenshots and raw timing logs stay outside Git under the owner’s private evidence location.
