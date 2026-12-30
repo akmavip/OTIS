@@ -1,9 +1,9 @@
-﻿# OTIS CULLING — Menu cùng khoảnh khắc, thiết lập gu và đo COPY/refilter
+# OTIS CULLING — Menu cùng khoảnh khắc, thiết lập gu và đo COPY/refilter
 
 **Contract:** `docs/engineering-contract/00-START-HERE.md` v1.2, cùng 01, 02, 03, 06, 07, 08. `PLAN_CONTRACT_ACK=v1.2`.
-**Status:** `APPROVED` — owner duyệt rõ ngày 2026-12-30, chuyển sang G2.
+**Status:** `COMPLETED_PENDING_GUI_OWNER` — code, targeted checks và A/B evidence đã hoàn tất. GUI owner acceptance vẫn giữ riêng.
 **Branch/HEAD:** `feature/2026-12-29-ui-studio` / `3e8f7dfc20b8007d4dae15dc187bb8e2b0f78fa7`.
-**Build mode:** `NO_BUILD` trong giai đoạn khảo sát. DEV_CANDIDATE chỉ xem xét nếu chủ dự án duyệt riêng.
+**Build mode:** `DEV_CANDIDATE` đã được tạo theo yêu cầu owner.
 
 ## Mục tiêu và phạm vi đề xuất
 
@@ -35,3 +35,4 @@ Hoàn nguyên mặt nạ session mới và menu mới về trạng thái hiện 
 - **Scope 2:** APPROVED. Phần chính giữ Mờ/rung, Nhắm mắt, Ảnh tương tự, Ý đồ cảnh, Vai trò được xét, Đại diện, Thu gọn loạt, Ngân sách và Mục tiêu. Thiết lập nâng cao chứa độ mở mắt, độ nhạy, góc nghiêng, ngưỡng tối, ngưỡng cụm, diện tích thân, khoảng thời gian loạt và các cờ kỹ thuật.
 - **Scope 3:** APPROVED. Đo cùng lịch sử 576 ảnh đã lọc xong với Xác thực ảnh bật/tắt, ghi riêng fingerprint nguồn, dựng lại nhóm/quyết định, lưu kết quả và tổng thời gian.
 - **G1 decision:** `APPROVED`, owner response is the authoritative approval for revision 1.
+- **Completion decision:** implementation and bounded evidence complete. GUI owner acceptance remains pending by contract.
