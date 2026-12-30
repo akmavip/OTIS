@@ -1,0 +1,16 @@
+﻿# Progress checkpoint
+
+PLAN_CONTRACT_ACK=v1.2
+PLAN_REVISION=1
+STATUS=G2_READY
+OWNER_APPROVAL=APPROVED
+APPROVED_SCOPE=menu_same_moment;advanced_settings_grouping;576_refilter_ab
+BRANCH=feature/2026-12-29-ui-studio
+HEAD_AT_APPROVAL=3e8f7dfc20b8007d4dae15dc187bb8e2b0f78fa7
+BUILD_MODE=NO_BUILD
+TARGETED_CHECKS=NOT_RUN
+GUI_OWNER=GUI_PENDING_OWNER
+REAL_RUN_EFFECTIVENESS=NOT_VERIFIED
+PERFORMANCE_EVIDENCE=NOT_RUN
+
+Owner decisions are recorded in 00-README.md. Unrelated dirty files remain untouched.
