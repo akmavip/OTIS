@@ -39,6 +39,9 @@ from .desktop.issue_presentation import (
 )
 
 
+GRID_SPACING = 12
+
+
 def _valid_region_box(box):
     return (isinstance(box, (list, tuple)) and len(box) == 4
             and all(isinstance(v, Real) and not isinstance(v, bool) and isfinite(v) for v in box)
@@ -780,7 +783,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QPen(QColor(focus_color), 2))
                 painter.drawRoundedRect(QRectF(bounds).adjusted(5, 5, -5, -5), 7, 7)
 
-            if compact and corner_state is not None:
+            if compact and index.model().active_filter == "ALL" and corner_state is not None:
                 self._paint_corner_result(painter, inner, corner_state)
 
             face_issues = set(item.decision.issues).intersection(
@@ -1097,7 +1100,7 @@ class PhotoGrid(QListView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setUniformItemSizes(False)
         self.setGridSize(QSize())
-        self.setSpacing(0)
+        self.setSpacing(GRID_SPACING)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.viewport().installEventFilter(self)
@@ -1245,7 +1248,7 @@ class PhotoGrid(QListView):
         self.setResizeMode(QListView.ResizeMode.Fixed if mode == "GRID" else QListView.ResizeMode.Adjust)
         self._gallery_width = None
         self.setUniformItemSizes(mode != "GRID")
-        self.setSpacing(0 if mode == "GRID" else 4)
+        self.setSpacing(GRID_SPACING if mode == "GRID" else 4)
         if mode == "LIST":
             self.setViewMode(QListView.ViewMode.ListMode)
             self.setFlow(QListView.Flow.TopToBottom)

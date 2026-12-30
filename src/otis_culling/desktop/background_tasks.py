@@ -484,7 +484,7 @@ class NotificationBell(QToolButton):
             QListWidget::item:hover {{border-color:{t.muted};}}
             QListWidget::item:selected {{border-color:{t.accent};}}
             QFrame#otisNoticeCard {{background:{t.panel}; border:1px solid {t.edge}; border-radius:8px;}}
-            QFrame#otisNoticeCard[unread="true"] {{border-left:3px solid {t.accent};}}
+            QFrame#otisNoticeCard[unread="true"] {{background:#4A3A23; border:1px solid {t.accent};}}
         """)
         self.delete_button = QPushButton("Xóa", self.popup)
         self.delete_all_button = QPushButton("Xóa tất cả", self.popup)

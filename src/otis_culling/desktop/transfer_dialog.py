@@ -140,9 +140,17 @@ def transfer_mode_for_new_job(stored_mode: str) -> str:
 def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, selected, *,
                                       stored_mode, expected_keep, run_id=None, verify_images=True):
     mode = transfer_mode_for_new_job(stored_mode)
+    known_fingerprints = {}
+    for record in selected:
+        for path, value in (getattr(record, "source_fingerprints", None) or {}).items():
+            if path in known_fingerprints and known_fingerprints[path] != value:
+                known_fingerprints.pop(path, None)
+            else:
+                known_fingerprints[path] = value
     if raw_root is not None and raw_root.resolve(strict=False) != source_root.resolve(strict=False):
         plan = prepare_dual_root_copy(source_root, raw_root, destination, selected, expected_keep=expected_keep,
-                                      verify_images=verify_images)
+                                      verify_images=verify_images,
+                                      known_fingerprints=known_fingerprints)
     else:
         rels = []
         canonical_root = source_root.resolve(strict=True)
@@ -154,7 +162,8 @@ def prepare_transfer_plan_for_new_job(source_root, raw_root, destination, select
                 if not physical.is_relative_to(canonical_root):
                     raise TransferPreflightError("CROSS_ROOT_FAMILY_NOT_SCOPED")
                 rels.append(physical.relative_to(canonical_root).as_posix())
-        plan = prepare_copy_plan(source_root, destination, rels, verify_images=verify_images)
+        plan = prepare_copy_plan(source_root, destination, rels, verify_images=verify_images,
+                                 known_fingerprints=known_fingerprints)
     if plan.mode != mode:
         raise TransferPreflightError("TRANSFER_MODE_UNAVAILABLE")
     if not plan.members:

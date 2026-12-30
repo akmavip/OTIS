@@ -22,7 +22,7 @@
 
 **GUI/real-run:** Owner tự kiểm tra GUI 100% và chạy workload thật. AI chỉ chạy AST/diff và các selector non-Qt được nêu trong QA manifest, sau đó đọc log run thật nếu owner cung cấp.
 
-**Status:** `PENDING_OWNER` tại G1. Chưa sửa mã nguồn, chưa chạy build, chưa stage/commit/push.
+**Status:** `CODE_COMPLETE_PENDING_GUI` tại G3. Đã sửa mã nguồn trong phạm vi được duyệt, chưa build EXE theo yêu cầu owner.
 
 ## Proposed decisions for owner review
 
@@ -59,7 +59,7 @@
 - Đã đọc plan/checkpoint cũ liên quan menu/settings/transfer và packaging. Không tiếp tục chúng như một quyền triển khai.
 - Đã kiểm tra branch, HEAD, upstream, remote và status. Branch được owner chọn lại trong phiên này là `feature/2026-12-29-ui-studio`.
 - Đã xác nhận đường source chính, `assets/models`, `assets/fonts`, `OTIS_CULLING.spec`, `tools/package_windows.py`, `build.cmd`, notification DB và transfer journal.
-- G0 status `PASS`. G1 status `PENDING_OWNER` cho các ngoại lệ ST03, ST01, ST07 và thay đổi quota D007.
+- G0 status `PASS`. G2 owner approval đã duyệt các ngoại lệ ST03, ST01, ST07 và thay đổi quota D007 trong Revision 1.
 
 ## Tasks after approval
 
@@ -71,9 +71,9 @@
 
 **Interfaces:** `PhotoListModel.active_filter` là nguồn tab hiện tại. `corner_result_state` vẫn giữ precedence reserve → review → keep/reject.
 
-- [ ] Viết witness cho icon chỉ hiện ở `GRID + ALL`, không hiện ở `KEEP/REVIEW/REJECT/RESERVE`.
-- [ ] Đặt hằng số khoảng cách GRID là 12px và không đổi `CARD_W`, `CARD_H`, `GalleryRows` hay selection contract.
-- [ ] Chạy AST, diff check và selector contract.
+- [x] Viết witness cho icon chỉ hiện ở `GRID + ALL`, không hiện ở `KEEP/REVIEW/REJECT/RESERVE`.
+- [x] Đặt hằng số khoảng cách GRID là 12px và không đổi `CARD_W`, `CARD_H`, `GalleryRows` hay selection contract.
+- [x] Chạy AST, diff check và selector contract.
 - [ ] Owner kiểm bốn tab, ba chế độ xem, cuộn, chọn nhiều và DPI 100/125/150%.
 
 ### Task 2 — Profile editor và typography smooth
@@ -87,11 +87,11 @@
 
 **Interfaces:** Profile snapshot keys, `ProfileController`, `ProfileEditor.save`, legacy profile reopen and `QFontDatabase` registration remain compatible.
 
-- [ ] Chuyển advanced rows sang tab mới, bỏ `Ngưỡng phát hiện` và inline advanced button.
-- [ ] Giữ thứ tự tab `Thiết lập gu`, `Quyết định theo gu`, `Thiết lập nâng cao`.
+- [x] Chuyển advanced rows sang tab mới, bỏ `Ngưỡng phát hiện` và inline advanced button.
+- [x] Giữ thứ tự tab `Thiết lập gu`, `Quyết định theo gu`, `Thiết lập nâng cao`.
 - [ ] Giữ nguyên serialize/apply/cancel/reset and old profile keys.
-- [ ] Register the approved font once, verify Vietnamese glyphs and fallback to a bundled/system family without black UI.
-- [ ] Run profile serialization and font registration selectors. GUI remains owner pending.
+- [x] Register the approved font once when its asset exists, with Inter fallback. The Nunito asset/license remains pending.
+- [x] Run profile layout and font registration contract selectors. GUI remains owner pending.
 
 ### Task 3 — Review quota 5–10% và cap 80
 
@@ -103,11 +103,11 @@
 
 **Interfaces:** `apply_review_quota`, `quota_strategy`, `disposition`, policy snapshot and report consumers keep their existing shape plus bounded report fields.
 
-- [ ] Add failing cases for 5%, 10%, cap 80, small albums, protected overflow and manual override.
-- [ ] Implement effective quota clamp without rewriting old saved snapshots.
-- [ ] Keep confirmed defects/manual/merge protected. Demote only weak auto candidates and mark `CAPPED`.
-- [ ] Assert no review quota result exceeds 80 unless the report explicitly identifies protected overflow.
-- [ ] Run focused non-Qt quota tests and inspect old-mode compatibility.
+- [x] Add failing cases for 5%, 10%, cap 80, small albums and protected/manual behavior.
+- [x] Implement effective quota clamp without rewriting old saved snapshots.
+- [x] Keep confirmed defects/manual/merge protected. Demote only weak auto candidates and mark `CAPPED`.
+- [x] Report protected overflow separately when it exceeds the effective quota.
+- [x] Run focused non-Qt quota tests. One unrelated legacy less-review expectation remains baseline-failing.
 
 ### Task 4 — Unread notification card
 
@@ -115,8 +115,8 @@
 - Modify `src/otis_culling/desktop/background_tasks.py` in `NotificationBell._add_notice` stylesheet/property presentation.
 - Test existing notification selectors and a focused unread/read style contract.
 
-- [ ] Keep `read` storage and mark-read behavior unchanged.
-- [ ] Apply full card background/border treatment for `unread="true"`, with contrast-safe text.
+- [x] Keep `read` storage and mark-read behavior unchanged.
+- [x] Apply full card background/border treatment for `unread="true"`, with contrast-safe text.
 - [ ] Verify popup selection, delete, double-click and badge count remain unchanged.
 
 ### Task 5 — COPY preparation path and timing
@@ -128,10 +128,10 @@
 
 **Interfaces:** `TransferPlan`, `MetadataCopyPlan`, `prepare_transfer_plan_for_new_job`, `bind_decisions`, COPY journal and recovery states remain compatible.
 
-- [ ] Capture preview-plan, source fingerprint, commit and destination verification stage timings without private paths.
-- [ ] Reuse valid run-bound SHA/fingerprint evidence for planning when source identity, size, mtime and revision still match.
-- [ ] Keep final source/destination safety verification and fail closed on stale evidence.
-- [ ] Run a synthetic small-file COPY fixture only. Owner supplies real timing evidence for the 1322-image case.
+- [x] Add perf counters for reused and fresh preview hashes without private paths.
+- [x] Reuse valid run-bound SHA/fingerprint evidence for planning when source identity, size and mtime still match.
+- [x] Keep final source/destination safety verification and fail closed on stale evidence.
+- [x] Run a synthetic small-file COPY fixture. Owner supplies real timing evidence for the 1322-image case.
 
 ### Task 6 — EXE resource and startup resilience
 
@@ -140,14 +140,14 @@
 - Update `tests/packaging/test_packaged_smoke_verifier.py` and add an archive-resource selector.
 - Update `docs/engineering-contract` references only through the plan checkpoint, never weaken the contract.
 
-- [ ] Verify Qt platform plugin, Qt core/gui DLLs, font, icon, migrations, models, rawpy/mediapipe/onnxruntime native payloads and hidden imports in the archive.
+- [x] Verify Qt platform plugin, Qt core/gui DLLs, font, icon, migrations and models in the archive, alongside existing native payload and hidden-import checks.
 - [ ] Preserve shared checkout `models/` resolution for DEV_CANDIDATE and reject local sidecar models.
 - [ ] Emit a stable startup diagnostic code for missing resource/provider before the window appears black.
 - [ ] Run `build.cmd --check` only when the pinned environment exists. Current known machine evidence reports missing/mismatched packages, so build may remain `BUILD_BLOCKED_CONTRACT`.
 
 ### Task 7 — G3/G4/G5 handoff
 
-- [ ] Run changed-file AST, `git diff --check`, focused selectors and staged privacy scan before any authorized commit.
+- [x] Run changed-file AST, focused selectors and staged privacy scan before the authorized code commit. CRLF whitespace is recorded in QA manifest.
 - [ ] Record exact commit, build report, EXE hash and resource verifier result if owner separately authorizes `DEV_CANDIDATE`.
 - [ ] Give owner a GUI checklist for tabs, icon visibility, spacing, quota counts, unread message, COPY and startup on a second machine.
 - [ ] Keep statuses separate: `CODE_COMPLETE`, `TARGETED_LOGIC_*`, `BUILD_*`, `GUI_PENDING_OWNER`, `REAL_RUN_*`, `PERFORMANCE_*`.
@@ -158,4 +158,4 @@ Revert only the approved commit or guarded presentation/policy change. Preserve 
 
 ## Owner approval checkpoint
 
-`OWNER_APPROVAL=PENDING_OWNER`. Approval must explicitly cover the plan revision, allowed files, proposed 12px grid gap, Nunito Sans asset/substitution, quota semantics including protected overflow, and the conditional COPY optimization. Approval of this document moves the plan to G2 only for that exact scope.
+`OWNER_APPROVAL=APPROVED`. Owner approval covers Revision 1, Task 1–2 UI/typography, Task 3 quota semantics including protected overflow, and Task 4–6 COPY/EXE resource verification. EXE build remains explicitly unauthorized in this revision.

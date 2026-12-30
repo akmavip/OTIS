@@ -50,3 +50,10 @@ def test_compact_delegate_keeps_badge_and_selected_control_independent():
     assert "self._paint_grid_caption(painter, inner, item.asset.path, selected, keyboard_focus,\n                                         high_contrast, None)" in source
     assert 'keep = QRect(inner.right() - 145, inner.y() + 5, 67, 27)' in source
     assert 'expand = QRect(inner.right() - 72, inner.y() + 5, 23, 23)' in source
+
+
+def test_corner_icon_is_limited_to_all_filter_and_grid_spacing_is_12px():
+    source = (Path(__file__).parents[1] / "src" / "otis_culling" / "photo_grid.py").read_text(encoding="utf-8")
+    assert "GRID_SPACING = 12" in source
+    assert "if compact and index.model().active_filter == \"ALL\" and corner_state is not None:" in source
+    assert "self.setSpacing(GRID_SPACING if mode == \"GRID\" else 4)" in source

@@ -169,7 +169,7 @@ NUMERIC = {
     "dark_pixel_level": ("Ngưỡng sáng điểm ảnh · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều điểm ảnh vào diện tích tối hơn."),
     "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
     "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
-    "review_quota_percent": ("Hạn mức Duyệt", 5, 15, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt."),
+    "review_quota_percent": ("Hạn mức Duyệt", 5, 10, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt, tối đa 80 ảnh."),
     "edge_reject_min_area": ("Diện tích thân lọt khung", .01, 1., .01, "", "Chỉ xét loại khi có đủ bằng chứng người ngoài nhóm và cản khung."),
     "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
 }
@@ -484,15 +484,8 @@ class ProfileEditor(QDialog):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        heading = QLabel("Ngưỡng phát hiện")
-        heading.setObjectName("sectionTitle")
-        form.addRow(heading)
         self._profile_form = form
         self._advanced_rows = []
-        self.advanced_button = button("Thiết lập nâng cao", self._toggle_advanced)
-        self.advanced_button.setCheckable(True)
-        self.advanced_button.setAccessibleName("Thiết lập nâng cao")
-        form.addRow(self.advanced_button)
         self.inputs = {}
         self.input_notes = {}
         self.input_help = {}
@@ -625,11 +618,25 @@ class ProfileEditor(QDialog):
         self.learn_preferences = QCheckBox("Lưu thống kê trên máy này cho lần lọc sau (mọi gu)")
         self.learn_preferences.setChecked(self.saved_learning)
         form.addRow("Học từ lựa chọn của bạn", self.learn_preferences)
-        for index in range(form.rowCount()):
-            item = form.itemAt(index, QFormLayout.ItemRole.LabelRole)
-            if item is not None:
-                item.widget().setFixedWidth(220)
-                item.widget().setWordWrap(True)
+        advanced_body = QWidget()
+        advanced_form = QFormLayout(advanced_body)
+        advanced_form.setContentsMargins(16, 14, 16, 16)
+        advanced_form.setHorizontalSpacing(16)
+        advanced_form.setVerticalSpacing(10)
+        advanced_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        advanced_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        for row_index in sorted(self._advanced_rows, reverse=True):
+            row = form.takeRow(row_index)
+            if row.labelItem is None and row.fieldItem is None:
+                continue
+            advanced_form.addRow(row.labelItem, row.fieldItem)
+        for current_form in (form, advanced_form):
+            for index in range(current_form.rowCount()):
+                item = current_form.itemAt(index, QFormLayout.ItemRole.LabelRole)
+                if item is not None and item.widget() is not None:
+                    item.widget().setFixedWidth(220)
+                    item.widget().setWordWrap(True)
         self.tabs.addTab(self.scroll(form_body), "Thiết lập gu")
         rule_body = QWidget()
         grid = QGridLayout(rule_body)
@@ -660,6 +667,7 @@ class ProfileEditor(QDialog):
             for j, w in enumerate((enabled, name, condition, action, fallback)):
                 grid.addWidget(w, i, j)
         self.tabs.addTab(self.scroll(rule_body), "Quyết định theo gu")
+        self.tabs.addTab(self.scroll(advanced_body), "Thiết lập nâng cao")
         self.tabs.setCurrentIndex(tab)
         self.changes = QPlainTextEdit()
         self.changes.setAccessibleName("Thay đổi so với gu đã lưu")
@@ -684,7 +692,6 @@ class ProfileEditor(QDialog):
         self.select_profile(controller.identifier, controller.mode)
         self.styles.currentIndexChanged.connect(self.change_selection)
         self.modes.currentIndexChanged.connect(self.change_selection)
-        self._toggle_advanced(False)
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
         self.limit_time.toggled.connect(self.update_diff)
@@ -709,25 +716,6 @@ class ProfileEditor(QDialog):
             check.toggled.connect(self.update_diff)
             act.currentIndexChanged.connect(self.update_diff)
             fallback.currentIndexChanged.connect(self.update_diff)
-
-    def _toggle_advanced(self, shown):
-        shown = bool(shown)
-        for row in self._advanced_rows:
-            for role in (QFormLayout.ItemRole.LabelRole, QFormLayout.ItemRole.FieldRole):
-                item = self._profile_form.itemAt(row, role)
-                if item is None:
-                    continue
-                widget = item.widget()
-                layout = item.layout()
-                if widget is not None:
-                    widget.setVisible(shown)
-                if layout is not None:
-                    for index in range(layout.count()):
-                        child = layout.itemAt(index)
-                        if child.widget() is not None:
-                            child.widget().setVisible(shown)
-        self.advanced_button.setText("Ẩn thiết lập nâng cao" if shown else "Thiết lập nâng cao")
-
 
     @staticmethod
     def scroll(body):
@@ -940,7 +928,7 @@ class ProfileEditor(QDialog):
             elif key == "review_quota_percent" and less_review_v7(snapshot):
                 note = "Ít duyệt không tự bổ sung ảnh vào Duyệt. Giá trị này chỉ dùng ở chế độ khác."
             elif key == "review_quota_percent" and snapshot.get("quota_strategy") != "soft":
-                note = ("Chế độ này dùng mức 10% cố định." if snapshot.get("quota_strategy") == "hard"
+                note = ("Chế độ này dùng hạn mức 5–10% và tối đa 80 ảnh." if snapshot.get("quota_strategy") == "hard"
                         else "Chế độ này không giới hạn hàng Cần duyệt.")
             elif key == "intentional_tilt_deg" and not params["tilt_enabled"]:
                 note = "Bật Phát hiện ảnh nghiêng để dùng ngưỡng này."

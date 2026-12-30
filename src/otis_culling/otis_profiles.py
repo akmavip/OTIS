@@ -44,7 +44,7 @@ PARAMS = {
     "cluster_min": 2, "cluster_gap": 2.5, "scene_intent": "natural",
     "moment_style": "balanced",
     "subject_scope": "primary", "representative": "quality",
-    "review_quota_percent": 10, "burst_gap_s": 2.0, "keep_wide_and_close": False,
+    "review_quota_percent": 8, "burst_gap_s": 2.0, "keep_wide_and_close": False,
     "allow_group_turned_away": True, "allow_posed_closed_eyes": True,
     "edge_reject_min_area": .03,
 }

@@ -84,10 +84,11 @@ def test_profile_editor_collapses_technical_settings_by_default(qtbot, tmp_path)
     dialog.show()
     qtbot.wait(20)
 
+    assert dialog.tabs.count() == 3
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
+        "Thiết lập gu", "Quyết định theo gu", "Thiết lập nâng cao"
+    ]
     assert not dialog.inputs["minimum_eye_openness"].isVisible()
-    assert dialog.advanced_button.text() == "Thiết lập nâng cao"
-    dialog.advanced_button.click()
+    dialog.tabs.setCurrentIndex(2)
+    qtbot.wait(20)
     assert dialog.inputs["minimum_eye_openness"].isVisible()
-    assert dialog.advanced_button.text() == "Ẩn thiết lập nâng cao"
-    dialog.advanced_button.click()
-    assert not dialog.inputs["minimum_eye_openness"].isVisible()

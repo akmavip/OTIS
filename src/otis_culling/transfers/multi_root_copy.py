@@ -41,7 +41,8 @@ class MultiRootTransferPlan:
 
 def prepare_dual_root_copy(
     jpg_root: Path, raw_root: Path, dest_root: Path,
-    selected_records: Sequence[PhotoAnalysis], *, expected_keep: bool = True, verify_images=True
+    selected_records: Sequence[PhotoAnalysis], *, expected_keep: bool = True, verify_images=True,
+    known_fingerprints: dict[str, dict] | None = None
 ) -> MultiRootTransferPlan:
     for root in (jpg_root, raw_root, dest_root):
         _reject_reparse(Path(root))
@@ -84,11 +85,13 @@ def prepare_dual_root_copy(
     plans=[]
     if selected_by_root[source]:
         plans.append(prepare_copy_plan(
-            source,dest/"JPG",sorted(selected_by_root[source]), verify_images=verify_images
+            source,dest/"JPG",sorted(selected_by_root[source]), verify_images=verify_images,
+            known_fingerprints=known_fingerprints
         ))
     if selected_by_root[raw]:
         plans.append(prepare_copy_plan(
-            raw,dest/"RAW",sorted(selected_by_root[raw]), verify_images=verify_images
+            raw,dest/"RAW",sorted(selected_by_root[raw]), verify_images=verify_images,
+            known_fingerprints=known_fingerprints
         ))
     members=tuple(member for plan in plans for member in plan.members)
     if not members:

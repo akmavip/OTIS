@@ -81,7 +81,8 @@ def validate_family(plan: TransferPlan):
 
 
 def prepare_copy_plan(source_root: Path, destination: Path,
-                      selected_relative_members: list[str], *, verify_images=True) -> TransferPlan:
+                      selected_relative_members: list[str], *, verify_images=True,
+                      known_fingerprints: dict[str, dict] | None = None) -> TransferPlan:
     source,dest=validate_roots(source_root,destination)
     if not selected_relative_members:
         raise TransferPreflightError("EMPTY_TRANSFER_SELECTION")
@@ -101,10 +102,22 @@ def prepare_copy_plan(source_root: Path, destination: Path,
     relatives=sorted(expanded,key=lambda x:(x.casefold(),x))
     validate_destinations(dest,relatives)
     members=[]
+    reused_hashes = 0
+    fresh_hashes = 0
     for relative in relatives:
         path=validate_member(source,relative)
         before=path.stat()
-        digest=file_sha256(path) if verify_images else None
+        digest = None
+        saved = known_fingerprints.get(str(path)) if verify_images and known_fingerprints else None
+        if isinstance(saved, dict) and (
+                saved.get("size_bytes"), saved.get("mtime_ns")) == (before.st_size, before.st_mtime_ns):
+            candidate = saved.get("sha256")
+            if isinstance(candidate, str) and re.fullmatch("[0-9a-f]{64}", candidate):
+                digest = candidate
+                reused_hashes += 1
+        if verify_images and digest is None:
+            digest = file_sha256(path)
+            fresh_hashes += 1
         after=path.stat()
         if (before.st_size,before.st_mtime_ns,before.st_dev,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_dev,after.st_ino):
             raise TransferPreflightError("SOURCE_CHANGED_DURING_PREFLIGHT")
@@ -114,5 +127,10 @@ def prepare_copy_plan(source_root: Path, destination: Path,
             mtime_ns=before.st_mtime_ns,sha256_hex=digest,file_id=(before.st_dev,before.st_ino),
         ))
     validate_capacity(dest, sum(member.size_bytes for member in members))
+    from ..diagnostics import timing
+    if reused_hashes:
+        timing.perf_count("COPY_PLAN_SHA_REUSED", reused_hashes)
+    if fresh_hashes:
+        timing.perf_count("COPY_PLAN_SHA_FRESH", fresh_hashes)
     kind = TransferPlan if verify_images else MetadataCopyPlan
     return kind(str(uuid4()),source,dest,tuple(members))

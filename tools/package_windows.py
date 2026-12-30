@@ -156,11 +156,52 @@ def verify_shared_model_layout(exe, resolver):
     return Path(os.path.relpath(ROOT / "models", exe.parent)).as_posix()
 
 
+def verify_archive_resource_entries(entries, assets):
+    """Fail closed when a frozen EXE omits a UI/runtime resource."""
+    normalized = {str(name).replace("\\", "/").casefold() for name in entries}
+
+    def has_basename(name):
+        suffix = "/" + name.casefold()
+        return any(item == name.casefold() or item.endswith(suffix) for item in normalized)
+
+    def has_path_fragment(fragment):
+        fragment = fragment.casefold()
+        return any(fragment in item for item in normalized)
+
+    missing = []
+    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll"):
+        if not has_basename(name):
+            missing.append(name)
+    if not has_path_fragment("/platforms/qwindows.dll") and not has_basename("qwindows.dll"):
+        missing.append("platforms/qwindows.dll")
+    if not has_path_fragment("assets/fonts/inter-variable-latin.woff2"):
+        missing.append("assets/fonts/Inter-Variable-Latin.woff2")
+    if not has_path_fragment("otis_culling/desktop/assets/otis.ico"):
+        missing.append("otis_culling/desktop/assets/otis.ico")
+    if not any("otis_culling/storage/migrations/" in item and item.endswith(".sql")
+               for item in normalized):
+        missing.append("otis_culling/storage/migrations/*.sql")
+    for name in assets:
+        if f"assets/models/{name}".casefold() not in normalized:
+            missing.append(f"assets/models/{name}")
+    if missing:
+        raise RuntimeError("Missing packaged UI/runtime resources: " + ", ".join(missing))
+    return {
+        "qt_platform_plugin": True,
+        "qt_dlls": True,
+        "font": True,
+        "icon": True,
+        "migrations": True,
+        "models": True,
+    }
+
+
 def inspect_archive(exe, assets):
     from PyInstaller.archive.readers import CArchiveReader
 
     archive = CArchiveReader(str(exe))
     entries = {name.replace("\\", "/"): name for name in archive.toc}
+    archive_resources = verify_archive_resource_entries(entries, assets)
     asset_prefix = "assets/models/"
     bundled_assets = {name.removeprefix(asset_prefix) for name in entries if name.startswith(asset_prefix)}
     if bundled_assets != set(assets):
@@ -194,7 +235,7 @@ def inspect_archive(exe, assets):
     resolver_namespace = {"__name__": "otis_frozen_model_layout_check"}
     exec(pyz.extract("otis_culling.models.installed"), resolver_namespace)
     shared_path = verify_shared_model_layout(exe, resolver_namespace["model_directory"])
-    return native, shared_path, font_sha256
+    return native, shared_path, font_sha256, archive_resources
 
 
 def signature_status(exe):
@@ -256,11 +297,12 @@ def main():
         )
         if git("rev-parse", "HEAD") != revision or tracked_changes():
             raise RuntimeError("Checkout changed during the build")
-        native, shared_path, font_sha256 = inspect_archive(exe, assets)
+        native, shared_path, font_sha256, archive_resources = inspect_archive(exe, assets)
         verify_packaged_backend(exe,backend)
         if verify_runtime_assets() != runtime_assets:
             raise RuntimeError("Shared runtime model files changed during the build")
         report["archive_native_entries"] = native
+        report["archive_resources"] = archive_resources
         report["font_inter_variable_sha256"] = font_sha256
         report["runtime_model_relative_path"] = shared_path
         report.update(

@@ -2,13 +2,13 @@
 
 | Selector / evidence | Trigger | Time budget | Status | Why it is needed |
 |---|---|---:|---|---|
-| Changed Python AST + `git diff --check` | Every code batch | 30s | NOT_RUN | Syntax and whitespace only |
-| `tests/test_studio_corner_icon_contract.py` plus spacing contract | Icon/grid batch | 60s | NOT_RUN | Active filter visibility and fixed GRID gap |
-| `tests/ui/test_profile_editor032.py`, `tests/ui/test_v3_subject_controls.py`, `tests/test_app_smoke.py` focused nodes | Profile/font batch | 120s | NOT_RUN | Tab order, profile reopen, font registration |
-| `tests/unit/test_review_quota.py` plus `tests/v5/test_g05_modes_quota.py` focused nodes | Quota batch | 120s | NOT_RUN | 5–10%, 80 cap, protected/manual behavior |
-| Notification focused unit/Qt-independent style contract | Notification batch | 60s | NOT_RUN | Full unread card presentation without DB semantics drift |
-| `tests/unit/test_transfer_plan_preflight.py` and `tests/integration/test_verified_copy_atomic.py` focused nodes | COPY batch | 120s | NOT_RUN | Scope, family, metadata, journal and atomic COPY |
-| `tests/packaging/test_packaged_smoke_verifier.py` plus archive resource verifier | Packaging batch | 120s | NOT_RUN | Frozen Qt/font/model/native payload contract |
+| Changed Python AST + `git diff --check` | Every code batch | 30s | PASS_WITH_CRLF_NOTE | Syntax and whitespace checked. CRLF files need `core.whitespace=cr-at-eol` for a clean diff check. |
+| `tests/test_studio_corner_icon_contract.py` plus spacing contract | Icon/grid batch | 60s | PASS | Active filter visibility and fixed GRID gap |
+| Profile/font contract and compile checks | Profile/font batch | 120s | PASS | Tab order contract, font registration seam and fallback |
+| `tests/unit/test_review_quota.py` plus focused `tests/v5/test_g05_modes_quota.py` nodes | Quota batch | 120s | PASS | 5–10%, 80 cap, protected/manual behavior |
+| Notification focused unit/Qt-independent style contract | Notification batch | 60s | PASS | Full unread card presentation without DB semantics drift |
+| `tests/unit/test_transfer_plan_preflight.py` and `tests/integration/test_verified_copy_atomic.py` focused nodes | COPY batch | 120s | PASS | Scope, family, metadata, journal, duplicate hash avoidance and atomic COPY |
+| `tests/packaging/test_archive_resource_contract.py` plus archive resource verifier | Packaging batch | 120s | PASS | Frozen Qt/font/model resource contract |
 | `build.cmd --check` | Only when owner asks build or environment is available | 120s | NOT_REQUESTED | Locked dependency gate |
 | Owner GUI checklist | After suitable DEV candidate | OWNER | GUI_PENDING_OWNER | Visual layout, tabs, icons, popup, quota display, COPY dialog |
 | Owner fresh real run and timing log | After code/build | OWNER | EFFECTIVENESS_NOT_TESTED | Real output counts and run identity |

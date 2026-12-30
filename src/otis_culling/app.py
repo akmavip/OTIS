@@ -53,20 +53,37 @@ _FONT_READY = False
 
 
 def ensure_windows_fonts():
-    """Register the bundled Inter family and use it consistently."""
+    """Register the bundled smooth UI family, with Inter as a safe fallback."""
     global _FONT_READY
     if _FONT_READY:
         return
-    bundled = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+    bundled_root = Path(__file__).resolve().parents[2] / "assets" / "fonts"
     frozen_root = Path(getattr(sys, "_MEIPASS", ""))
-    frozen_font = frozen_root / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
-    local_font = Path(__file__).resolve().parent / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
-    for path in (bundled, frozen_font, local_font, r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
+    candidate_fonts = (
+        bundled_root / "NunitoSans-Variable.ttf",
+        bundled_root / "NunitoSans-Variable.woff2",
+        frozen_root / "assets" / "fonts" / "NunitoSans-Variable.ttf",
+        frozen_root / "assets" / "fonts" / "NunitoSans-Variable.woff2",
+        bundled_root / "Inter-Variable-Latin.woff2",
+        frozen_root / "assets" / "fonts" / "Inter-Variable-Latin.woff2",
+        Path(__file__).resolve().parent / "assets" / "fonts" / "Inter-Variable-Latin.woff2",
+        Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path(r"C:\Windows\Fonts\tahoma.ttf"),
+    )
+    registered_families = []
+    for path in candidate_fonts:
         if Path(path).is_file():
-            QFontDatabase.addApplicationFont(str(path))
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id >= 0:
+                registered_families.extend(QFontDatabase.applicationFontFamilies(font_id))
     app = QApplication.instance()
+    family = next((name for name in registered_families if name.casefold() == "nunito sans"), None)
+    if family is None:
+        family = next((name for name in registered_families if name.casefold() == "inter"), "Inter")
+    from .desktop.theme import set_ui_font_family
+    set_ui_font_family(family)
     if app is not None:
-        app.setFont(QFont("Inter", 10))
+        app.setFont(QFont(family, 10))
     _FONT_READY = True
 
 
