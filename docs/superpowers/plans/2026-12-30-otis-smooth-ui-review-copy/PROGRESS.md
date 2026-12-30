@@ -87,3 +87,11 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - The application default, card painter and legacy shell/dialog styles now use Nunito Sans at medium weight. The approved title remains weight 700. No UI module retains a hardcoded Inter family request outside the explicit fallback code in `app.py` and `theme.py`.
 - Manual review commits capture the active filter and restore it after refiltering. The ALL surface therefore keeps the changed card visible when Space/Delete changes its manual icon state.
 - Fresh evidence passed 32 focused tests and `py_compile` for all changed Python files. A broader legacy UI selection still contains unrelated baseline failures around old focus geometry and fixture timing, so it is not used as acceptance evidence for this follow-up.
+
+## Owner follow-up 2 build evidence
+
+- `build.cmd` completed from commit `f761ffb9f8ea713e7e5d8dc9018f0a16d81bb6f6` on the locked AMD64 Python 3.12.10 environment.
+- Candidate EXE is `dist/dev-candidate-f761ffb9f8ea-16030-24373/OTIS_CULLING.exe`.
+- `build-report.json` reports `PACKAGE_CONTENTS_VERIFIED`. Qt platform plugin, Qt DLLs, Nunito font, icon, migrations and model assets are all present.
+- EXE size is 164,312,218 bytes. Authenticode is `NotSigned`.
+- Native GUI smoke and second-machine installation remain `NOT_TESTED` for owner acceptance.
