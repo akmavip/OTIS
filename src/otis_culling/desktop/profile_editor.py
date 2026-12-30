@@ -1149,6 +1149,7 @@ class ProfileEditor(QDialog):
         from ..core import disposition
         from ..diagnostics.fit_preview import PreviewLog
         from ..diagnostics.refilter_parity import decision_snapshot
+        from ..workflows.reserve_release import only_disable_budget
         trace = PreviewLog(self.win.session_store.root, len(self.win.model.analyses))
         state = self._apply_state()
         draft = deepcopy(state.draft)
@@ -1156,6 +1157,7 @@ class ProfileEditor(QDialog):
             draft["name"] += " (bản nháp)"
         try:
             settings = snapshot_settings(self.win.settings, draft, refilter=True)
+            preserve_exclusions = only_disable_budget(self.win.settings, settings)
             budget = settings.decision_policy.get("keep_budget") or {}
             from ..culling.preview_budget import CAPS
             shoot = settings.decision_policy.get("shoot_options") or {}
@@ -1312,7 +1314,7 @@ class ProfileEditor(QDialog):
                               kind="apply", run_id=run_id, generation=self.win._live_generation,
                               trace_id=trace.token, records=updated, settings=settings, metrics=trace.data)
         self.win.settings = settings
-        self.win.model.replace(updated, reset_exclusions=True)
+        self.win.model.replace(updated, reset_exclusions=not preserve_exclusions)
         cache = getattr(self.win, "_budget_preview", None)
         if cache is not None:
             from .reclassification_worker import _snapshot_record

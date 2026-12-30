@@ -3333,7 +3333,9 @@ class MainWindow(QMainWindow):
                                    preview_metrics=None, refilter=False, operation=None):
         if self.launch_workflow_version >= 3:
             from .sources.verification import require_same_mode
-            require_same_mode(self.settings, self.general_settings_dialog.verification_enabled())
+            verify = self.general_settings_dialog.verification_enabled()
+            require_same_mode(self.settings, verify)
+            require_same_mode(draft, verify)
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         guard_window(self)
@@ -3359,6 +3361,9 @@ class MainWindow(QMainWindow):
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )
         worker.preview_metrics = preview_metrics
+        if require_current_evidence and self._active_catalog_run_id is not None:
+            from .workflows.reserve_release import only_disable_budget
+            worker.release_only = only_disable_budget(self.settings, draft)
         if require_current_evidence and (budget_preview or
                 (draft.decision_policy or {}).get("delivery_selector_version") == 4):
             from .culling.preview_budget import PreviewBudget
@@ -3367,7 +3372,7 @@ class MainWindow(QMainWindow):
             worker.refilter = refilter
             cache = getattr(self, "_budget_preview", None) if budget_preview or refilter else None
             self._budget_preview = None
-            if cache is None or cache.run_id != self._active_catalog_run_id:
+            if worker.release_only or cache is None or cache.run_id != self._active_catalog_run_id:
                 cache = PreviewBudget(self._active_catalog_run_id)
             worker.budget_preview = cache
             worker.preview_generation = self._live_generation
@@ -3465,7 +3470,10 @@ class MainWindow(QMainWindow):
         try:
             if saved_fresh_token(self.model.analyses):
                 draft=replace(draft,learn_preferences=False,studio_pitch_deg=None)
-            draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
+            from .workflows.reserve_release import only_disable_budget
+            # A budget-only edit must not silently learn a new pitch threshold.
+            if not only_disable_budget(self.settings, draft):
+                draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
             self._commit_settings(draft, reclassify=True, prior_settings=preferences,
                                   require_current_evidence=True, refilter_metrics=metrics)
         except SavedEvidenceUnavailable as exc:
@@ -3550,9 +3558,13 @@ class MainWindow(QMainWindow):
         selected = {r.asset.asset_id for i in self.grid.selectedIndexes()
                     if (r := self.model.get(i)) is not None}
         updated = None
+        preserve_exclusions = False
         revisions = {r.asset.asset_id: r.decision.revision for r in self.model.analyses}
         if reclassify and not scope_changed:
             if require_current_evidence:
+                from .workflows.reserve_release import only_disable_budget
+                preserve_exclusions = (self._active_catalog_run_id is not None
+                                       and only_disable_budget(self.settings, draft))
                 selected_profile = self.profiles.snapshot()
                 updated = self._verified_reclassification(
                     draft, require_current_evidence=True, preview_metrics=refilter_metrics,
@@ -3568,6 +3580,9 @@ class MainWindow(QMainWindow):
                 record.decision.revision = prior.decision.revision + 1
         writing = time.monotonic()
         with review_write(self):
+            if require_current_evidence and self.launch_workflow_version >= 3:
+                from .sources.verification import require_same_mode
+                require_same_mode(draft, self.general_settings_dialog.verification_enabled())
             if prior_settings is not None and self.session_store.load_settings() != prior_settings:
                 raise ValueError("Cài đặt đã thay đổi. Hãy đóng và mở lại cài đặt.")
 
@@ -3597,7 +3612,7 @@ class MainWindow(QMainWindow):
             self._refresh_source_preview()
             return
         if updated is not None:
-            self.model.replace(updated, reset_exclusions=True, preserve_variant=True)
+            self.model.replace(updated, reset_exclusions=not preserve_exclusions, preserve_variant=True)
             cache = getattr(self, "_budget_preview", None)
             if require_current_evidence and cache is not None and cache.run_id == self._active_catalog_run_id:
                 from .desktop.reclassification_worker import _snapshot_record
