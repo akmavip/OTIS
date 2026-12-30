@@ -102,3 +102,10 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - Legacy styles and direct photo-grid painters now request Segoe UI Variable. Main shell, filter, progress, notification, queue, history and large-review headings use weight 700 where they are titles.
 - Focused font, startup, grid and keyboard evidence passed 18 tests. App smoke font registration and archive resource checks passed 7 tests. `py_compile` passed for all changed Python files.
 - Build and GUI acceptance remain pending until the clean commit is created. Native GUI smoke and second-machine installation remain `NOT_TESTED`.
+## Owner follow-up 3 build evidence
+
+- `build.cmd --check` passed with AMD64 Python 3.12.10 and zero locked dependency mismatches.
+- `build.cmd` completed from commit `88241123feaae849b2c20edfb9d6525a6acec1d9` with `PACKAGE_CONTENTS_VERIFIED`.
+- Candidate EXE is `dist/dev-candidate-88241123feaa-19763-21802/OTIS_CULLING.exe`.
+- The report confirms Qt platform plugin, Qt DLLs, bundled Nunito fallback font, icon, migrations and model assets. Segoe UI Variable remains an operating-system font and is selected when available.
+- EXE size is 164,312,525 bytes. Authenticode is `NotSigned`. Native GUI smoke and second-machine installation remain `NOT_TESTED`.
