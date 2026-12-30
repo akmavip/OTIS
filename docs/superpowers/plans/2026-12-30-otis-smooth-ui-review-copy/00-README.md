@@ -10,7 +10,7 @@
 
 **Spec:** `PROJECT_BRIEF.md`, `CURRENT_STATE.md`, `SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md`, `SPEC/03_KIEN_TRUC_SOURCE_VA_DU_LIEU.md`, `SPEC/04_MODELS_VA_THUAT_TOAN.md` và các quyết định owner QC01–QC13/ST01–ST08.
 
-**Contract:** `docs/engineering-contract/00-START-HERE.md` v1.2 cùng 01, 02, 03, 06, 07, 08. `PLAN_CONTRACT_ACK=v1.2`.
+**Tài liệu quy trình tham khảo:** `docs/engineering-contract/00-START-HERE.md` v1.2 cùng 01, 02, 03, 06, 07, 08.
 
 **Privacy and documentation:** D017 và D018. Ảnh thật, đường dẫn thật, DB, cache, log thô và fingerprint thật ở ngoài Git. Sau khi hành vi được duyệt, cập nhật SPEC/brief/status/checkpoint hoặc ghi rõ lý do tài liệu không bị ảnh hưởng.
 
@@ -138,7 +138,7 @@
 **Files:**
 - Modify `OTIS_CULLING.spec`, `tools/package_windows.py` and, if needed, `src/otis_culling/app.py` startup resource checks.
 - Update `tests/packaging/test_packaged_smoke_verifier.py` and add an archive-resource selector.
-- Update `docs/engineering-contract` references only through the plan checkpoint, never weaken the contract.
+- Update `docs/engineering-contract` references only through the plan checkpoint, without turning them into agent instructions.
 
 - [x] Verify Qt platform plugin, Qt core/gui DLLs, font, icon, migrations and models in the archive, alongside existing native payload and hidden-import checks.
 - [ ] Preserve shared checkout `models/` resolution for DEV_CANDIDATE and reject local sidecar models.
@@ -159,3 +159,5 @@ Revert only the approved commit or guarded presentation/policy change. Preserve 
 ## Owner approval checkpoint
 
 `OWNER_APPROVAL=APPROVED`. Owner approval covers Revision 1, Task 1–2 UI/typography, Task 3 quota semantics including protected overflow, and Task 4–6 COPY/EXE resource verification. EXE build remains explicitly unauthorized in this revision.
+
+

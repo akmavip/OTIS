@@ -12,7 +12,7 @@
 | Quyết định được hình thành thế nào? | [04 · Model và thuật toán](../SPEC/04_MODELS_VA_THUAT_TOAN.md) |
 | Chạy và đóng gói thế nào? | [05 · Build và kiểm tra](../SPEC/05_BUILD_KIEM_THU_VA_TAI_TAO.md) |
 | Còn việc gì cần xác nhận? | [06 · Nghiệm thu và thay đổi sau này](../SPEC/06_LO_TRINH_PHIEN_BAN_TIEP_THEO.md) |
-| Agent được làm gì? | [Quy chuẩn v1.2](engineering-contract/00-START-HERE.md) và [quy tắc Git](engineering-contract/08-PRIVACY-GIT.md) |
+| Tài liệu quy trình tham khảo | [Tài liệu quy trình v1.2](engineering-contract/00-START-HERE.md) và [tài liệu privacy Git](engineering-contract/08-PRIVACY-GIT.md) |
 
 ## Hồ sơ lịch sử
 
@@ -25,3 +25,4 @@
 | [Đồng bộ tài liệu](superpowers/plans/2026-12-28-otis-docs-sync/00-README.md) | Phạm vi và kiểm tra của lần chuyển sang v1.2. |
 
 Ưu tiên chỉ dẫn hiện hành của chủ dự án và hợp đồng. Với hành vi thực tế, kiểm tra mã tại commit đang làm việc. Nếu tài liệu và mã lệch nhau, ghi rõ điểm lệch trước khi quyết định sửa. Không dùng một kế hoạch cũ để tự cấp quyền chạy lại kiểm thử, build, push hoặc xuất gói.
+

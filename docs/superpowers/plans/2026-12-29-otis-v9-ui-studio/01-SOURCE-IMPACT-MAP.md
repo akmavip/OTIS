@@ -1,5 +1,5 @@
 # Phạm vi source và đường gọi
-[Hợp đồng v1.2](../../../engineering-contract/00-START-HERE.md) · [Master](00-README.md) · D006, D007, D010, D012, D017, D018
+[Tài liệu quy trình tham khảo v1.2](../../../engineering-contract/00-START-HERE.md) · [Master](00-README.md) · D006, D007, D010, D012, D017, D018
 
 Phase 0–1 chỉ EDIT bốn tài liệu plan. Mọi source READ_ONLY. Sau GO từng phase, EDIT chỉ phần tạo hình và bố cục của symbol liệt kê. CONDITIONAL cần bằng chứng và cập nhật map trước khi sửa. Đường tương đối từ src/otis_culling, dấu d/ chỉ desktop/. Mốc a8e29a3. Cột cuối nêu ca chặn. Khi trượt giữ nguyên handler cũ, cô lập diff, ngừng phase, không thử sửa bằng thay đổi dữ liệu.
 
@@ -64,3 +64,4 @@ Phase 0–1 chỉ EDIT bốn tài liệu plan. Mọi source READ_ONLY. Sau GO t�
 - Phân biệt tên trùng theo đường dẫn tương đối có sẵn. Kiểm lại đích bằng ID qua các lối mở, không suy ID từ chuỗi hiển thị. Không sửa worker, lịch sử, giao dịch, chọn đại diện, bảo vệ cặp, xuất, xác minh hay thuật toán. Giữ nguyên nhánh xác nhận đoạn.
 
 - Ảnh trước cho thấy hai tên tệp giống nhau. Bổ sung phần chữ ở GroupReviewDialog._refresh và MergeDialog.reload dùng đường dẫn tương đối cho nhãn hoặc tooltip. Giữ sort, itemData và selection. Giữ nguyên hình học và hành vi đóng của lớp phủ. Chi tiết cần đọc được thông báo tải và lỗi trên cả nền sáng của tùy chọn xem ảnh.
+

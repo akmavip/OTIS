@@ -35,4 +35,5 @@ Nếu thiếu tệp LFS, người quản lý checkout có thể dùng `git lfs p
 
 ## Quy tắc cộng tác
 
-Agent bắt đầu bằng [AGENTS.md](AGENTS.md) và [hợp đồng v1.2](docs/engineering-contract/00-START-HERE.md). Dữ liệu phiên mặc định nằm tại `%LOCALAPPDATA%/OTIS_CULLING`. Ảnh, danh sách từng ảnh, nhật ký và thông tin nhận diện chỉ lưu cục bộ ngoài Git. Đọc [quy tắc riêng tư](docs/engineering-contract/08-PRIVACY-GIT.md) trước khi chia sẻ kết quả.
+Agent bắt đầu bằng [AGENTS.md](AGENTS.md). Các tài liệu trong `docs/engineering-contract/` là tài liệu tham khảo của dự án. Dữ liệu phiên mặc định nằm tại `%LOCALAPPDATA%/OTIS_CULLING`. Ảnh, danh sách từng ảnh, nhật ký và thông tin nhận diện chỉ lưu cục bộ ngoài Git. Có thể tham khảo [tài liệu privacy](docs/engineering-contract/08-PRIVACY-GIT.md) khi chia sẻ kết quả.
+

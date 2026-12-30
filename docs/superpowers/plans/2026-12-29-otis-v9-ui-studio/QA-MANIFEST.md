@@ -1,5 +1,5 @@
 # QA duy nhất · OTIS Studio
-[Hợp đồng v1.2](../../../engineering-contract/00-START-HERE.md) · [Master](00-README.md) · [Bản đồ](01-SOURCE-IMPACT-MAP.md) · D002–D006, D009, D011–D018
+[Tài liệu quy trình tham khảo v1.2](../../../engineering-contract/00-START-HERE.md) · [Master](00-README.md) · [Bản đồ](01-SOURCE-IMPACT-MAP.md) · D002–D006, D009, D011–D018
 
 NO_BUILD ở Phase 0–1. Mỗi ca dưới đây có điều kiện kích hoạt. Không chạy lại chỉ vì đổi tài liệu. Lệnh, mã thoát, thời điểm, revision, diff, fixture, ảnh và log thật chỉ lưu tại thư mục bằng chứng riêng. Không đưa album hoặc trace vào commit.
 
@@ -76,3 +76,4 @@ Bổ sung cùng giới hạn phi Qt hai ca test_aggregate_variant_filter_only v�
 Qt cô lập ba tỷ lệ với fixture riêng, tái dùng ảnh Phase 4 đúng mốc. Kiểm ID, mask ẩn, hai nguồn cùng tên, click nền, chọn đại diện, cặp, đời worker và kết quả muộn. Mỗi case Qt tối đa 90 giây. Chạy có chọn lọc các hàm test_detail_outside_click, test_detail_live_decision, test_otis_detail_shutdown, test_v3_representative, test_v3_subject_controls, test_v3_merge_review. Phi Qt giới hạn 60 giây với test_table_toast và test_v3_merge_review. AST, LF, staged privacy. GUI_PENDING_OWNER. Phase 6/7 cần đo lại p95 cuộn và popup trên DEV nếu đủ điều kiện, giữ ngoại lệ fixture Phase 3.
 
 Bổ sung test_group_review_actions. Các ca logic gọi riêng qua runpy, có import PySide6 gián tiếp trong test_v3_merge_review, không dựng ứng dụng trong process logic. Giữ tách biệt với test Qt mô phỏng.
+

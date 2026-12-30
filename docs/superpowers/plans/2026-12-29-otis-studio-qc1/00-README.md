@@ -1,6 +1,6 @@
 # OTIS Studio · Kế hoạch QC lần 1
 
-[Contract v1.2](../../../engineering-contract/00-START-HERE.md) · 01–08 · D001–D018 · PLAN_CONTRACT_ACK=v1.2 · DEV_CANDIDATE · bước 13
+[Tài liệu quy trình tham khảo v1.2](../../../engineering-contract/00-START-HERE.md) · 01–08 · D001–D018 · PLAN_CONTRACT_ACK=v1.2 · DEV_CANDIDATE · bước 13
 [Quyết định](02-OWNER.md) · [Tác động và hành vi](01-SOURCE-IMPACT-MAP.md) · [Demo](03-DEMO.html) · [QA](QA-MANIFEST.md) · [Checkpoint và phát hiện](PROGRESS.md)
 
 **Mục tiêu** — Xử lý 12 mục đang mở, giữ QC02. Chủ dự án đã chốt yêu cầu Q1–69 của QC1. Duyệt mẫu và từng nhóm riêng. Một người thực hiện tuần tự trong checkout hiện tại. Giữ nguyên engine, dữ liệu thật, model, lịch sử và xuất ảnh. Ngày 29/12/2026 chủ dự án duyệt code R1/R2 và cho phép commit, push QC1 lên nhánh Studio rồi thực hiện bước 13. R3 chờ kiểm chứng.
@@ -27,3 +27,5 @@
 13. G4 chỉ chuyển DEV_CANDIDATE khi được yêu cầu. Kiểm môi trường đã ghim, resolver và hash model dùng chung, dist mới, SHA256 và kích thước EXE. Sai layout thì BUILD_BLOCKED_CONTRACT. G5 chủ dự án chạy GUI và nghiệm thu, AI đọc log đúng lượt. G6 không bàn giao portable.
 
 Mỗi bước 5–11 bắt đầu bằng ca lỗi và kiểm tra ngược trong QA, cập nhật bản đồ trước mọi thay đổi, ghi kết quả rồi đợi duyệt nhóm. Khi cần quay lui chỉ hoàn nguyên phần của nhóm được phép, giữ quyết định đã khóa và thay đổi của chủ dự án. Khi tiếp tục đọc AGENTS.md, contract, brief, state, SPEC, bốn tài liệu liên kết và kiểm tra Git trước mục còn mở đầu tiên.
+
+

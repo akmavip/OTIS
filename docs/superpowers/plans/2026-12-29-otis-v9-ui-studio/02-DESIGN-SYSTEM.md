@@ -1,7 +1,7 @@
 # OTIS Studio · hệ thiết kế cho PySide6 Widgets
 
 **OTIS Studio · [ST01–ST08](03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. GUI_PENDING_OWNER.
-[Hợp đồng v1.2](../../../engineering-contract/00-START-HERE.md) · [Phạm vi](01-SOURCE-IMPACT-MAP.md) · [QA](QA-MANIFEST.md)
+[Tài liệu quy trình tham khảo v1.2](../../../engineering-contract/00-START-HERE.md) · [Phạm vi](01-SOURCE-IMPACT-MAP.md) · [QA](QA-MANIFEST.md)
 
 ## Hướng thị giác
 
@@ -64,3 +64,4 @@ QFont theo point, ưu tiên Be Vietnam Pro nếu máy đã có và đủ glyph V
 - Đọc tùy chọn Windows cho client-area animation ở tầng UI, ví dụ SystemParametersInfoW với SPI_GETCLIENTAREAANIMATION qua cơ chế đọc tương tự windows_high_contrast. Không ghi setting OS. Nếu tắt, high contrast, không đọc được hoặc API chưa kiểm chứng thì bỏ hiệu ứng và đặt trạng thái cuối đồng bộ. Đối chiếu lại khi đổi tùy chọn. Không dùng hiệu ứng blur/shadow toàn cửa sổ hay đổi geometry của lưới theo frame.
 - Chỉ format % tiến độ. Giữ cách cắt phần lẻ của LiveLanePanel cho giá trị đã giới hạn 0–100 và format tương tự tại percent_text. Không đổi phần mười nội bộ của progress_value và nhịp signal. Queue giữ số nguyên do model cung cấp. Nếu chưa có phần trăm thì không bịa số. Trạng thái thành công dựa vào tín hiệu lưu. Không làm tròn ngưỡng, góc, số đo ảnh, tốc độ hoặc tỷ lệ cấu hình.
 - QSS dùng selector giới hạn theo objectName/property trên container phù hợp. Không áp toàn QApplication khi hover hoặc progress. Không tạo một QWidget/animation cho mỗi thumbnail. Đổi trạng thái tại vùng vẽ cũ/mới, không đổi layout, reset model hay decode lại.
+
