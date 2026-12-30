@@ -55,3 +55,18 @@ PERFORMANCE_EVIDENCE=NOT_TESTED
 ## Resume rule
 
 After owner approval, re-read this checkpoint, the approved scope in `00-README.md`, the impact map and QA manifest. Do not implement any task outside the approved files or silently resolve the protected-review overflow differently from the approved decision.
+
+## Follow-up verification on `v9/update` · 31/12/2026
+
+- **Baseline:** opening `ProfileEditor` on the current checkout raised `TypeError` in `QFormLayout.addRow`, because `takeRow()` returns `QLayoutItem` wrappers while `addRow()` accepts widgets or layouts. This blocked the new `Thiết lập nâng cao` tab at runtime.
+- **Fix:** convert extracted label and field items back to their widget or layout before reattaching them. Profile keys, serialization, apply/cancel and tab order remain unchanged.
+- **Acceptance:** constructing the editor must complete without an exception and keep the three approved tabs. Static contract was updated to cover the conversion path. GUI acceptance on a native Windows EXE remains `GUI_PENDING_OWNER`.
+- Added `startup_resource_diagnostic()` with stable `STARTUP_RESOURCE_MISSING:*` and `STARTUP_DEPENDENCY_MISSING:*` codes. The launcher now fails before showing the main window when frozen UI resources or lazy analysis providers are absent.
+- Follow-up UI refinement requested after the Nunito demo. The filter dialog title is now only `Cài đặt lọc` and uses weight 700 at 20px. The previous combined title string was visually heavy and has been removed.
+- **Additional evidence:** `build.cmd --check` passed with Python 3.12.10 AMD64 and zero locked dependency mismatches. No EXE build was run because this plan remains `BUILD_MODE=NO_BUILD`.
+
+## Owner follow-up · 31/12/2026
+
+- Owner approved the Nunito Sans Variable font for the whole app and requested a new DEV candidate EXE plus a code commit.
+- Bundle scope includes the variable TTF, SIL OFL license, Inter fallback, archive verification and the approved `Cài đặt lọc` title weight 700.
+- The original EXE remains untouched. GUI and second-machine acceptance stay separate from package-content verification.

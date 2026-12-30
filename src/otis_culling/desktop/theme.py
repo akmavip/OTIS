@@ -84,7 +84,7 @@ def dialog_style(t, *, primary="gsSave"):
         background:transparent; border:0;
     }}
     QLabel {{background:transparent; color:{t.foreground}; font:14px '{UI_FONT_FAMILY}';}}
-    QLabel#studioTitle {{font:600 20px '{UI_FONT_FAMILY}';}}
+    QLabel#studioTitle {{font:700 20px '{UI_FONT_FAMILY}';}}
     QLabel#studioLabel {{font-weight:600;}}
     QLabel#studioHint {{color:{t.muted}; font-size:12px;}}
     QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}

@@ -26,6 +26,8 @@ SPEC = ROOT / "OTIS_CULLING.spec"
 MODEL_ROOT = ROOT / "assets" / "models"
 MODEL_HASH = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 FONT_FILE = ROOT / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+NUNITO_FONT_FILE = ROOT / "assets" / "fonts" / "NunitoSans-Variable.ttf"
+NUNITO_LICENSE_FILE = ROOT / "assets" / "fonts" / "NunitoSans-OFL.txt"
 EXE_NAME = "OTIS_CULLING.exe"
 DML_WHEEL = ROOT / "build/v11-runtime-wheels/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl"
 DML_WHEEL_SHA = "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614"
@@ -95,6 +97,10 @@ def git(*args):
 
 def verify_build_inputs():
     pins, dependency_report = require_environment(LOCK)
+
+    for path in (FONT_FILE, NUNITO_FONT_FILE, NUNITO_LICENSE_FILE):
+        if not path.is_file():
+            raise RuntimeError(f"Missing bundled UI font resource: {path.name}")
 
     manifest = json.loads((MODEL_ROOT / "face_landmarker.task.manifest.json").read_text(encoding="utf-8"))
     provenance = json.loads((MODEL_ROOT / "PROVENANCE.json").read_text(encoding="utf-8"))
@@ -176,6 +182,10 @@ def verify_archive_resource_entries(entries, assets):
         missing.append("platforms/qwindows.dll")
     if not has_path_fragment("assets/fonts/inter-variable-latin.woff2"):
         missing.append("assets/fonts/Inter-Variable-Latin.woff2")
+    if not has_path_fragment("assets/fonts/nunitosans-variable.ttf"):
+        missing.append("assets/fonts/NunitoSans-Variable.ttf")
+    if not has_path_fragment("assets/fonts/nunitosans-ofl.txt"):
+        missing.append("assets/fonts/NunitoSans-OFL.txt")
     if not has_path_fragment("otis_culling/desktop/assets/otis.ico"):
         missing.append("otis_culling/desktop/assets/otis.ico")
     if not any("otis_culling/storage/migrations/" in item and item.endswith(".sql")
@@ -210,9 +220,9 @@ def inspect_archive(exe, assets):
         packaged = archive.extract(entries[asset_prefix + name])
         if sha256(packaged).hexdigest() != expected:
             raise RuntimeError(f"Packaged model asset hash differs: {name}")
-    font_entry = "assets/fonts/Inter-Variable-Latin.woff2"
+    font_entry = "assets/fonts/NunitoSans-Variable.ttf"
     if font_entry not in entries:
-        raise RuntimeError("Missing packaged Inter font")
+        raise RuntimeError("Missing packaged Nunito Sans font")
     font_sha256 = sha256(archive.extract(entries[font_entry])).hexdigest()
 
     native = {
@@ -303,7 +313,7 @@ def main():
             raise RuntimeError("Shared runtime model files changed during the build")
         report["archive_native_entries"] = native
         report["archive_resources"] = archive_resources
-        report["font_inter_variable_sha256"] = font_sha256
+        report["font_nunito_variable_sha256"] = font_sha256
         report["runtime_model_relative_path"] = shared_path
         report.update(
             status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),

@@ -5,6 +5,7 @@ review and original-style photo-card display. No destructive file transfers.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sqlite3
@@ -50,6 +51,33 @@ from .desktop.folder_queue_controller import (
 
 
 _FONT_READY = False
+
+
+def startup_resource_diagnostic() -> str | None:
+    """Return a stable startup code when frozen UI resources are incomplete."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    root = Path(meipass) if meipass else Path(__file__).resolve().parents[2]
+    package_root = root / "otis_culling" if meipass else Path(__file__).resolve().parent
+    required = (
+        (root / "assets" / "fonts" / "NunitoSans-Variable.ttf", "UI_FONT_NUNITO"),
+        (root / "assets" / "fonts" / "NunitoSans-OFL.txt", "UI_FONT_LICENSE"),
+        (root / "assets" / "models" / "face_landmarker.task", "FACE_MODEL"),
+        (root / "assets" / "models" / "face_landmarker.task.manifest.json", "FACE_MANIFEST"),
+        (root / "assets" / "models" / "LICENSE-Apache-2.0.txt", "FACE_LICENSE"),
+        (package_root / "desktop" / "assets" / "otis.ico", "APP_ICON"),
+    )
+    missing = [label for path, label in required if not path.is_file()]
+    migration_dir = package_root / "storage" / "migrations"
+    if not any(migration_dir.glob("*.sql")):
+        missing.append("MIGRATIONS")
+    if missing:
+        return "STARTUP_RESOURCE_MISSING:" + ",".join(missing)
+    # These providers are loaded lazily by the analysis worker. Detect a broken
+    # frozen dependency set before showing a window that can only render black.
+    for module in ("numpy", "onnxruntime", "mediapipe"):
+        if importlib.util.find_spec(module) is None:
+            return "STARTUP_DEPENDENCY_MISSING:" + module
+    return None
 
 
 def ensure_windows_fonts():
@@ -4054,6 +4082,15 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
+    startup_problem = startup_resource_diagnostic()
+    if startup_problem is not None:
+        QMessageBox.critical(
+            None, APP_NAME,
+            "Không thể khởi động giao diện.\n"
+            f"Mã: {startup_problem}\n"
+            "Hãy chạy lại bộ cài đầy đủ hoặc kiểm tra thư mục tài nguyên.",
+        )
+        return 1
     from .desktop.brand import install_application_icon
     install_application_icon(app)
     app.setStyle("Fusion")

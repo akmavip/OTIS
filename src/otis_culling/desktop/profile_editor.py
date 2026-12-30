@@ -455,7 +455,7 @@ class ProfileEditor(QDialog):
         self.c = controller
         self.store = controller.store
         self.win = controller.window
-        self.setWindowTitle("Cài đặt lọc · Gu lọc và quyết định tự động")
+        self.setWindowTitle("Cài đặt lọc")
         outer, footer = dialog_layout(self, 900, 730, filter_controls=True)
         self.setMinimumSize(min(self.width(), 720), min(self.height(), 500))
         selectors = QHBoxLayout()
@@ -626,11 +626,30 @@ class ProfileEditor(QDialog):
         advanced_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         advanced_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        def layout_item_widget_or_layout(item):
+            """Convert QFormLayout's extracted items back to addRow inputs."""
+            if item is None:
+                return None
+            widget = item.widget()
+            if widget is not None:
+                return widget
+            layout = item.layout()
+            if layout is not None:
+                return layout
+            return None
+
         for row_index in sorted(self._advanced_rows, reverse=True):
             row = form.takeRow(row_index)
-            if row.labelItem is None and row.fieldItem is None:
+            label = layout_item_widget_or_layout(row.labelItem)
+            field = layout_item_widget_or_layout(row.fieldItem)
+            if label is None and field is None:
                 continue
-            advanced_form.addRow(row.labelItem, row.fieldItem)
+            if label is None:
+                advanced_form.addRow(field)
+            elif field is None:
+                advanced_form.addRow(label)
+            else:
+                advanced_form.addRow(label, field)
         for current_form in (form, advanced_form):
             for index in range(current_form.rowCount()):
                 item = current_form.itemAt(index, QFormLayout.ItemRole.LabelRole)
