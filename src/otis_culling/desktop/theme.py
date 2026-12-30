@@ -63,14 +63,14 @@ def motion_enabled():
 def tooltip_style(t):
     return f"""
     QToolTip {{background:{t.panel}; color:{t.foreground}; border:1px solid {t.edge};
-              border-radius:6px; padding:4px 8px; font:12px '{UI_FONT_FAMILY}';}}
+              border-radius:6px; padding:4px 8px; font:500 12px '{UI_FONT_FAMILY}';}}
     """
 
 
 def toast_style(t):
     return f"""
     QFrame#otisTaskToast {{background:{t.panel}; border:1px solid {t.edge}; border-radius:8px;}}
-    QLabel {{color:{t.foreground}; background:transparent; font:14px '{UI_FONT_FAMILY}';}}
+    QLabel {{color:{t.foreground}; background:transparent; font:500 14px '{UI_FONT_FAMILY}';}}
     """
 
 
@@ -83,7 +83,7 @@ def dialog_style(t, *, primary="gsSave"):
     QScrollArea#studioScroll, QWidget#studioBody, QWidget#studioViewport {{
         background:transparent; border:0;
     }}
-    QLabel {{background:transparent; color:{t.foreground}; font:14px '{UI_FONT_FAMILY}';}}
+    QLabel {{background:transparent; color:{t.foreground}; font:500 14px '{UI_FONT_FAMILY}';}}
     QLabel#studioTitle {{font:700 20px '{UI_FONT_FAMILY}';}}
     QLabel#studioLabel {{font-weight:600;}}
     QLabel#studioHint {{color:{t.muted}; font-size:12px;}}
@@ -124,7 +124,7 @@ def filter_style(t):
     QLabel#rangeValue {{color:{t.accent}; font-weight:600;}}
     QLabel#formError {{color:#D98282;}}
     QPlainTextEdit, QComboBox, QAbstractSpinBox {{
-        background:{t.background}; color:{t.foreground}; font:14px '{UI_FONT_FAMILY}';
+        background:{t.background}; color:{t.foreground}; font:500 14px '{UI_FONT_FAMILY}';
         border:1px solid {t.edge}; border-radius:8px; padding:5px 8px;
         selection-background-color:#705a34; selection-color:{t.foreground};
     }}
@@ -136,7 +136,7 @@ def filter_style(t):
     QSlider::sub-page:horizontal {{background:{t.accent};}}
     QSlider::handle:horizontal {{background:{t.accent}; width:14px; margin:-5px 0; border-radius:7px;}}
     QComboBox, QAbstractSpinBox {{min-height:20px;}}
-    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:14px '{UI_FONT_FAMILY}';}}
+    QCheckBox, QRadioButton {{color:{t.foreground}; spacing:8px; font:500 14px '{UI_FONT_FAMILY}';}}
     QCheckBox::indicator, QRadioButton::indicator {{
         width:14px; height:14px; border:2px solid {t.muted}; border-radius:5px; background:{t.background};
     }}

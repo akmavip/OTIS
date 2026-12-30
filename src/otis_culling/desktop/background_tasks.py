@@ -460,7 +460,7 @@ class NotificationBell(QToolButton):
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.badge.setStyleSheet(
-            f"color:{t.background}; background:{t.accent}; border-radius:6px; font:600 10px 'Inter';"
+            f"color:{t.background}; background:{t.accent}; border-radius:6px; font:600 10px 'Nunito Sans';"
         )
 
         self.popup = QFrame(self, Qt.WindowType.Popup)
@@ -469,12 +469,12 @@ class NotificationBell(QToolButton):
         self.popup.hide()
         self.popup.setStyleSheet(f"""
             QFrame#otisNotificationPopup {{background:{t.side}; border:1px solid {t.edge}; border-radius:8px;}}
-            QLabel {{color:{t.foreground}; background:transparent; font:12px 'Inter';}}
-            QLabel#noticeTitle {{font:600 16px 'Inter';}}
-            QLabel#noticeHeading {{font:600 13px 'Inter';}}
+            QLabel {{color:{t.foreground}; background:transparent; font:500 12px 'Nunito Sans';}}
+            QLabel#noticeTitle {{font:600 16px 'Nunito Sans';}}
+            QLabel#noticeHeading {{font:600 13px 'Nunito Sans';}}
             QLabel#noticeTime, QLabel#noticeEmpty {{color:{t.muted};}}
             QPushButton {{color:{t.foreground}; background:{t.panel}; border:1px solid {t.edge};
-                         border-radius:8px; padding:6px 8px; font:500 13px 'Inter';}}
+                         border-radius:8px; padding:6px 8px; font:500 13px 'Nunito Sans';}}
             QPushButton:hover:enabled {{border-color:{t.muted};}}
             QPushButton:focus:enabled {{border-color:{t.focus};}}
             QPushButton:disabled {{color:{t.muted}; background:{t.side};}}

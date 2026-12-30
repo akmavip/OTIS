@@ -73,3 +73,17 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - Build completed from commit `f91444f929ce6cf1e111d85f92c2de559a740a02` with `PACKAGE_CONTENTS_VERIFIED`.
 - Candidate EXE is `dist/dev-candidate-f91444f929ce-9303-1056/OTIS_CULLING.exe`. The report confirms the Nunito font, Qt platform plugin, Qt DLLs, icon, migrations and model assets are packaged.
 - `build.cmd --check` and 22 focused tests passed. Native GUI smoke and second-machine installation remain `NOT_TESTED` for owner acceptance.
+
+## Owner follow-up 2 · grid, font weight and ALL keyboard behavior · 31/12/2026
+
+- **Baseline:** the current justified-row calculation fills image widths without reserving `QListView`'s inter-cell spacing. With `GRID_SPACING=12`, complete rows can end early or overflow their usable width. The focused gallery test also exposes the current caption-plus-inset geometry as 36px rather than the documented caption height alone.
+- **Baseline:** Nunito Sans is registered, but the application default is weight 400 and several legacy card/shell styles still request the literal `Inter` family. The bundled variable font renders a visibly lighter regular face than the approved demo.
+- **Baseline:** the ALL tab delegates Space/Delete to the manual-review commit path. The model should keep `active_filter == "ALL"` and retain the changed card in the same grid, regardless of its new category.
+- **Acceptance:** justified rows account for the actual grid spacing and end flush with the available viewport width, the global and legacy styles use the bundled Nunito family at a readable medium weight, and Space/Delete in ALL preserve the ALL tab while updating only the manual decision/icon.
+
+## Implementation evidence for owner follow-up 2
+
+- GRID spacing is now 8px and the row solver subtracts both QListView edge spacing and inter-card spacing before sizing each justified row. Complete rows preserve aspect ratios and end at the viewport edge. Zoom remains release-stepped and uses the same settled geometry key.
+- The application default, card painter and legacy shell/dialog styles now use Nunito Sans at medium weight. The approved title remains weight 700. No UI module retains a hardcoded Inter family request outside the explicit fallback code in `app.py` and `theme.py`.
+- Manual review commits capture the active filter and restore it after refiltering. The ALL surface therefore keeps the changed card visible when Space/Delete changes its manual icon state.
+- Fresh evidence passed 32 focused tests and `py_compile` for all changed Python files. A broader legacy UI selection still contains unrelated baseline failures around old focus geometry and fixture timing, so it is not used as acceptance evidence for this follow-up.

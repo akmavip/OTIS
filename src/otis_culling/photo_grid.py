@@ -39,7 +39,7 @@ from .desktop.issue_presentation import (
 )
 
 
-GRID_SPACING = 12
+GRID_SPACING = 8
 
 
 def _valid_region_box(box):
@@ -396,8 +396,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
         self.card_width = self.CARD_W
         self.card_height = self.CARD_H
         self.image_height = self.IMAGE_HEIGHT
-        self.badge_font = QFont("Inter", 8)
-        self.tag_font = QFont("Inter")
+        self.badge_font = QFont("Nunito Sans", 8, QFont.Weight.Medium)
+        self.tag_font = QFont("Nunito Sans")
         self.tag_font.setPixelSize(12)
         self.tag_font.setWeight(QFont.Weight.Medium)
 
@@ -439,11 +439,11 @@ class PhotoCardDelegate(QStyledItemDelegate):
                      max(1, bounds.width() - 12), max(1, height))
 
     def status_height(self):
-        font = QFont("Inter", 8, QFont.Weight.Bold)
+        font = QFont("Nunito Sans", 8, QFont.Weight.Bold)
         return QFontMetrics(font, self.parent()).height() + 6
 
     def status_rect(self, rect, label):
-        font = QFont("Inter", 8, QFont.Weight.Bold)
+        font = QFont("Nunito Sans", 8, QFont.Weight.Bold)
         height = self.status_height()
         margins = min(3, max(0, (rect.width() - 1) // 2))
         width = min(rect.width() - 2 * margins,
@@ -650,7 +650,8 @@ class PhotoCardDelegate(QStyledItemDelegate):
             # QListView wraps when a cell's right edge reaches its layout boundary.
             width = grid.gallery_layout_width()
             target = max(80, self.card_width - (self.CARD_W - self.IMAGE_HEIGHT))
-            size = grid.gallery_rows.size(index.row(), index.model().rowCount(), width, target)
+            size = grid.gallery_rows.size(index.row(), index.model().rowCount(), width, target,
+                                          spacing=grid.spacing())
             return QSize(*size)
         if self.parent().display_mode == "LIST":
             view = self.parent()
@@ -831,7 +832,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setBrush(QColor("#000000" if high_contrast else "#40321e" if review else "#214037"))
                 painter.setPen(QColor("#ffffff" if high_contrast else "#EAC589" if review else "#8CD9B2"))
                 painter.drawRoundedRect(QRectF(tag), 4, 4)
-                painter.setFont(QFont("Inter", 8, QFont.Weight.Bold))
+                painter.setFont(QFont("Nunito Sans", 8, QFont.Weight.Bold))
                 text_rect = tag.adjusted(6, 0, -6, 0)
                 text = painter.fontMetrics().elidedText(
                     card_label, Qt.TextElideMode.ElideRight, text_rect.width()
@@ -846,7 +847,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setBrush(QColor("#EAC589"))
                 painter.setPen(QColor("#191710"))
                 painter.drawEllipse(QRectF(controls["select"]))
-                painter.setFont(QFont("Inter", 10, QFont.Weight.Bold))
+                painter.setFont(QFont("Nunito Sans", 10, QFont.Weight.Bold))
                 painter.drawText(controls["select"], Qt.AlignmentFlag.AlignCenter, "✓")
                 painter.restore()
             if compact and (selected or focused):
@@ -871,7 +872,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QColor("#82C7A2" if offer_keep else "#D98282"))
                 painter.drawRoundedRect(QRectF(action), 6, 6)
                 painter.setPen(QColor("#FFFFFF"))
-                painter.setFont(QFont("Inter", 9, QFont.Weight.DemiBold))
+                painter.setFont(QFont("Nunito Sans", 9, QFont.Weight.DemiBold))
                 painter.drawText(action, Qt.AlignmentFlag.AlignCenter,
                                  ("Giữ" if compact else "✓ Giữ") if offer_keep else "× Bỏ")
 
@@ -890,7 +891,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 return
             if named_relation:
                 group_box = self.scene_caption_rect(option.rect)
-                painter.setFont(QFont("Inter", 8))
+                painter.setFont(QFont("Nunito Sans", 8, QFont.Weight.Medium))
                 painter.setPen(QColor("#abe0c7"))
                 label = painter.fontMetrics().elidedText(named_relation, Qt.TextElideMode.ElideRight, group_box.width())
                 painter.drawText(group_box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
@@ -905,7 +906,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setPen(QPen(QColor(gold if selected else edge), thickness))
                 painter.drawRoundedRect(QRectF(card).adjusted(inset, inset, -inset, -inset), 8, 8)
                 return
-            painter.setFont(QFont("Inter", 9))
+            painter.setFont(QFont("Nunito Sans", 9))
             painter.setPen(QColor("#F4F3F1" if named_relation or not results or outcome is not False else "#AEB3BE"))
             caption = QRect(bounds.x() + 8, bounds.bottom() - (39 if named_relation else 31),
                             bounds.width() - 16, 24)
@@ -961,9 +962,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor("#FFFFFF" if high_contrast else STUDIO.focus), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(box.adjusted(4, 2, -4, -4), 4, 4)
-        font = QFont("Inter")
+        font = QFont("Nunito Sans")
         font.setPixelSize(13)
-        font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Normal)
+        font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
         painter.setFont(font)
         gold = "#FFD740" if high_contrast else STUDIO.accent
         painter.setPen(QColor(gold if selected else "#FFFFFF" if high_contrast else "#E5E6EA"))
@@ -1003,7 +1004,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             (columns["group"], _group_label(item) if results else "", 8, "#AEB3BE"),
             (status, decision, 8, {"Giữ lại": "#8CD9B2", "Cần duyệt": "#EAC589"}.get(decision, "#AEB3BE")),
         ):
-            painter.setFont(QFont("Inter", point_size))
+            painter.setFont(QFont("Nunito Sans", point_size))
             painter.setPen(QColor("#ffffff" if high_contrast else color))
             label = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, rect.width())
             painter.drawText(rect, align, label)
@@ -1168,16 +1169,18 @@ class PhotoGrid(QListView):
             self.historyViewportPainted.emit(generation, ids)
 
     def gallery_layout_width(self):
-        # A reserved scrollbar makes the width independent of how many rows fit.
+        # QListView reserves one leading/trailing spacing around IconMode rows.
+        # Include those margins so justified cards end flush instead of wrapping
+        # the last card early when the zoom step or viewport changes.
         if self._gallery_width is None:
-            self._gallery_width = max(1, self.viewport().width() - 1)
+            self._gallery_width = max(1, self.viewport().width() - 2 * self.spacing() - 1)
         return self._gallery_width
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         timer = getattr(self, "_gallery_resize_timer", None)
         if timer is not None and self.display_mode == "GRID":
-            width = max(1, self.viewport().width() - 1)
+            width = max(1, self.viewport().width() - 2 * self.spacing() - 1)
             if self._gallery_width is None:
                 self._gallery_width = width
             elif width != self._gallery_width:
@@ -1188,7 +1191,7 @@ class PhotoGrid(QListView):
     def _commit_gallery_resize(self):
         if self.display_mode != "GRID":
             return
-        width = max(1, self.viewport().width() - 1)
+        width = max(1, self.viewport().width() - 2 * self.spacing() - 1)
         if width == self._gallery_width:
             return
         self._gallery_width = width

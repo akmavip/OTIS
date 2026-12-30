@@ -54,16 +54,17 @@ class GalleryRows:
                 return True
         return False
 
-    def size(self, index, count, width, target):
+    def size(self, index, count, width, target, *, spacing=0):
         width, target = max(1, width), max(1, target)
-        if self.key != (width, target):
+        spacing = max(0, int(spacing))
+        if self.key != (width, target, spacing):
             self.reset()
-            self.key = (width, target)
+            self.key = (width, target, spacing)
         while len(self.sizes) <= index < count:
-            self._add_row(count, width, target)
+            self._add_row(count, width, target, spacing)
         return self.sizes[index] if 0 <= index < len(self.sizes) else (width, target + VERTICAL_INSET)
 
-    def _add_row(self, count, width, target):
+    def _add_row(self, count, width, target, spacing):
         start = len(self.sizes)
         ratios = []
         total = 0.0
@@ -73,10 +74,11 @@ class GalleryRows:
             # Extreme panoramas and narrow strips still need space for rank,
             # selection and evidence controls. Painting preserves their aspect.
             ratio = min(5.0, max(MIN_IMAGE_WIDTH / target, observed))
-            available = width - (len(ratios) + 1) * HORIZONTAL_INSET
+            item_count = len(ratios) + 1
+            available = (width - item_count * HORIZONTAL_INSET
+                         - max(0, item_count - 1) * spacing)
             trial = available / (total + ratio)
-            if ratios and (available < (len(ratios) + 1) * MIN_IMAGE_WIDTH
-                           or trial < target and abs(height - target) < target - trial):
+            if ratios and available < item_count * MIN_IMAGE_WIDTH:
                 break
             ratios.append((observed, ratio))
             total += ratio
@@ -86,8 +88,12 @@ class GalleryRows:
 
         last = start + len(ratios) == count
         height = max(1, min(height, target if last else target * 1.25))
-        available = max(1, width - len(ratios) * HORIZONTAL_INSET)
-        floor = min(MIN_IMAGE_WIDTH, available / len(ratios))
+        available = max(1, width - len(ratios) * HORIZONTAL_INSET
+                        - max(0, len(ratios) - 1) * spacing)
+        # Complete rows are justified by their aspect ratios. Applying the
+        # narrow-card floor to them would distort portrait previews after the
+        # spacing-aware row fill. Keep the floor for the final partial row.
+        floor = 0 if not last else min(MIN_IMAGE_WIDTH, available / len(ratios))
         desired = [max(floor, ratio * height) for _, ratio in ratios]
         excess = sum(desired) - available
         if excess > 0:

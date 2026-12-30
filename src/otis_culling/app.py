@@ -111,7 +111,7 @@ def ensure_windows_fonts():
     from .desktop.theme import set_ui_font_family
     set_ui_font_family(family)
     if app is not None:
-        app.setFont(QFont(family, 10))
+        app.setFont(QFont(family, 10, QFont.Weight.Medium))
     _FONT_READY = True
 
 
@@ -2699,6 +2699,7 @@ class MainWindow(QMainWindow):
         if fresh_run_active(self):
             self.status_label.setText("Chờ phân tích mới hoàn tất trước khi duyệt thủ công.")
             return 0
+        active_filter_before_review = self.model.active_filter
         staged = []
         revisions = {}
         try:
@@ -2767,6 +2768,10 @@ class MainWindow(QMainWindow):
             self.grid.card_delegate.invalidate(asset_id)
         self.model.mask_history.review_committed(undo, redo)
         self._refilter_preserving_selection(selected, changed=staged)
+        # Manual decisions update category membership, but a decision made from
+        # ALL must stay visible in ALL. Category navigation remains explicit.
+        if self.model.active_filter != active_filter_before_review:
+            self.model.set_filter(active_filter_before_review)
         self._refresh_counters()
         self.grid.viewport().update()
         return len(changes)

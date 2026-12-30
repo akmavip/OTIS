@@ -62,7 +62,7 @@ def _label(text="", *, style=None):
 
 
 def _info_section(layout, text):
-    control = _label(text, style="color:#D6B477; font:600 12px 'Inter';")
+    control = _label(text, style="color:#D6B477; font:600 12px 'Nunito Sans';")
     layout.addSpacing(9)
     layout.addWidget(control)
 
@@ -152,7 +152,7 @@ class LargeReview(QWidget):
         info = QVBoxLayout(body)
         info.setContentsMargins(10, 8, 10, 8)
         info.setSpacing(6)
-        self.filename = _label(style="font:600 15px 'Inter';")
+        self.filename = _label(style="font:600 15px 'Nunito Sans';")
         info.addWidget(self.filename)
         self.badges = _label()
         self.badges.setTextFormat(Qt.TextFormat.RichText)
