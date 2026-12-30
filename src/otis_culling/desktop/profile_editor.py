@@ -487,6 +487,12 @@ class ProfileEditor(QDialog):
         heading = QLabel("Ngưỡng phát hiện")
         heading.setObjectName("sectionTitle")
         form.addRow(heading)
+        self._profile_form = form
+        self._advanced_rows = []
+        self.advanced_button = button("Thiết lập nâng cao", self._toggle_advanced)
+        self.advanced_button.setCheckable(True)
+        self.advanced_button.setAccessibleName("Thiết lập nâng cao")
+        form.addRow(self.advanced_button)
         self.inputs = {}
         self.input_notes = {}
         self.input_help = {}
@@ -519,12 +525,15 @@ class ProfileEditor(QDialog):
             note.setWordWrap(True)
             row.addWidget(note, 1)
             form.addRow(label, row)
+            self._advanced_rows.append(form.rowCount() - 1)
         heading = QLabel("Tùy chọn và cách chọn đại diện")
         heading.setObjectName("sectionTitle")
         form.addRow(heading)
         for key, label in TOGGLES.items():
             self.inputs[key] = QCheckBox("Bật (gốc: " + ("bật" if PARAMS[key] else "tắt") + ")")
             form.addRow(label, self.inputs[key])
+            if key in ("dark_warning_enabled", "tilt_enabled"):
+                self._advanced_rows.append(form.rowCount() - 1)
         for key, (label, choices) in CHOICES.items():
             self.inputs[key] = combo(choices, GuardedComboBox)
             form.addRow(label + " · gốc " + choices[PARAMS[key]], self.inputs[key])
@@ -675,6 +684,7 @@ class ProfileEditor(QDialog):
         self.select_profile(controller.identifier, controller.mode)
         self.styles.currentIndexChanged.connect(self.change_selection)
         self.modes.currentIndexChanged.connect(self.change_selection)
+        self._toggle_advanced(False)
         self.v9_compact.toggled.connect(self.update_diff)
         self.v9_cap.currentIndexChanged.connect(self.update_diff)
         self.limit_time.toggled.connect(self.update_diff)
@@ -699,6 +709,25 @@ class ProfileEditor(QDialog):
             check.toggled.connect(self.update_diff)
             act.currentIndexChanged.connect(self.update_diff)
             fallback.currentIndexChanged.connect(self.update_diff)
+
+    def _toggle_advanced(self, shown):
+        shown = bool(shown)
+        for row in self._advanced_rows:
+            for role in (QFormLayout.ItemRole.LabelRole, QFormLayout.ItemRole.FieldRole):
+                item = self._profile_form.itemAt(row, role)
+                if item is None:
+                    continue
+                widget = item.widget()
+                layout = item.layout()
+                if widget is not None:
+                    widget.setVisible(shown)
+                if layout is not None:
+                    for index in range(layout.count()):
+                        child = layout.itemAt(index)
+                        if child.widget() is not None:
+                            child.widget().setVisible(shown)
+        self.advanced_button.setText("Ẩn thiết lập nâng cao" if shown else "Thiết lập nâng cao")
+
 
     @staticmethod
     def scroll(body):
