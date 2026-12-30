@@ -83,6 +83,7 @@ QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; borde
 QWidget#otisBatch {background:#252525; border-top:1px solid #444444;}
 QWidget#otisFooter {background:#252525; border:0;}
 QWidget#otisFooter QLabel {color:#9CA0A8; font:500 12px 'Segoe UI Variable';}
+QWidget#otisFooter QLabel#otisFooterStatus {color:#FFD166;}
 QLabel#otisEmptyTitle {font:700 16px 'Segoe UI Variable'; color:#c6ccd6;}
 QScrollBar:vertical {background:#13161b; width:9px;}
 QScrollBar::handle:vertical {background:#3a414d; border-radius:6px; min-height:20px;}

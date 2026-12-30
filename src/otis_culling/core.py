@@ -260,6 +260,19 @@ CAUTIOUS_POSE_REVIEW = "CAUTIOUS_POSE_REVIEW"
 
 
 def policy_disposition(status, decision, quality):
+    action, reason = _policy_disposition_with_reviews(status, decision, quality)
+    quota = quality.get("review_quota") or {}
+    if (action == "review" and quota.get("stage") == "context" and quota.get("band") == "CAPPED"
+            and quota.get("original_reasons") == [reason] and decision.override is None
+            and not quality.get("merge_protected")):
+        from .culling.keep_budget import REASON, is_reserve
+        if is_reserve(decision, quality):
+            return "reject", REASON
+        return "keep", "SUSPECT_OUTSIDE_QUOTA"
+    return action, reason
+
+
+def _policy_disposition_with_reviews(status, decision, quality):
     action, reason = _policy_disposition_budgeted(status, decision, quality)
     if action == "reject" and reason in {"EYES_CLOSED", "BLUR"} and decision.override is None:
         result = quality.get("policy_result", {})

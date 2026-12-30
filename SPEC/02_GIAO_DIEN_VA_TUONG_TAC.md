@@ -1,5 +1,7 @@
 # 02 · Giao diện và tương tác
 
+**Cập nhật 31/12** — Trong Lịch sử, Ctrl/Shift chọn nhiều phiên. Xóa xác nhận số phiên, bỏ qua dòng chỉ xem và giữ nguyên ảnh gốc. Nếu một phiên bị khóa thì không xóa cả đợt. Lưu gu đặt mặc định. Dùng Lọc lại để cập nhật phiên hiện tại hoặc Thử rồi Áp dụng. Với ngân sách theo số ảnh, thông báo lọc lại hiển thị số Đạt, mục tiêu và Dự phòng. Lưới nguồn chỉ chờ khi đổi vùng xem. Lịch sử đọc tối đa hai ảnh đang hiện cùng lúc.
+
 **QC03/13 · Studio** — Lọc một album dùng Phân tích. Hộp Lọc nhiều thư mục yêu cầu chọn ít nhất hai thư mục trước khi gửi. Giữ phục hồi lô cũ và trường hợp còn một việc sau kiểm tra xung đột. Footer giữ bố cục, thanh 120 × 6px nằm bên phải trước thống kê, đếm việc kết thúc trên tổng số thẻ còn hiển thị của các lô đang mở, gồm lỗi và hủy. Click hoặc Enter/Space hiện bảng nổi rộng 380px, cao tối đa 40% cửa sổ, cuộn khi cần. Esc, thu gọn hoặc click ngoài đóng bảng. Hủy tác vụ đang chạy vẫn cần xác nhận. Hết việc thì ẩn, giữ lịch sử và chuông.
 
 Khi bận, yêu cầu mở album mới nhất từ chuông nằm bên trái footer. Hủy chỉ bỏ yêu cầu chờ. Khi rảnh phải bấm Mở, sau đó nạp theo v9. Không tự xóa thông báo. Thanh tiến trình đơn ẩn khi hoàn tất hoặc mở thành công phiên lưu. Tiếp tục dành cho tạm dừng thực hoặc mốc khôi phục đọc được của đúng lượt và nguồn. Trước khi tiếp tục, ứng dụng kiểm lại mốc và vẫn xác minh nguồn theo quy trình cũ.

@@ -132,3 +132,43 @@ def test_blur_review_does_not_assume_a_single_unconfirmed_face():
     candidate["significance"] = "SUBJECT"
     row.face_evidence["face_observations"].append(face("b", .55, .42, 180))
     assert "đủ nét" in detail_summary(row, None)
+
+
+def test_final_quota_after_rescues_before_budget(tmp_path):
+    from otis_culling.culling.groups import DuplicateService
+    from otis_culling.core import PhotoAsset, disposition
+    from otis_culling.engine import PhotoAnalysis
+
+    _, store = _store()
+    cfg = enable_raw_quality_revision(CullingSettings(
+        workflow_version=3, decision_policy=store.snapshot(FACTORY, "less_review")))
+    profile = cfg.decision_policy
+    profile["params"]["review_quota_percent"] = 8
+    profile["keep_budget"]["enabled"] = False
+    rows = []
+    for i in range(20):
+        key = str(i)
+        r = PhotoAnalysis(PhotoAsset(key, tmp_path / key, tmp_path, key), PhotoDecision(key), status="OK")
+        r.quality_evidence["policy_result"] = dict(profile=profile, action="reject", winning="BLUR",
+                                                  context_review=["BLUR"], rules=[])
+        rows.append(r)
+    rows[0].quality_evidence["merge_protected"] = True
+    assert all(disposition(r) == "review" for r in rows)
+    DuplicateService()._apply_budget(rows, cfg)
+    assert sum(disposition(r) == "review" for r in rows) == 2
+    assert disposition(rows[0]) == "review"
+    q = rows[-1].quality_evidence
+    assert q["quota_report"]["auto_overflow"] == 18
+    assert q["policy_result"]["final_reason"] == "SUSPECT_OUTSIDE_QUOTA"
+    assert disposition(rows[-1]) == "keep"
+    q["keep_budget_v6"] = dict(version=9, role="reserve")
+    assert disposition(rows[-1]) == "reject"
+    rows[-1].decision.override = True
+    assert disposition(rows[-1]) == "keep"
+    rows[-1].decision.override = None
+    q.pop("keep_budget_v6")
+    for row in rows[:3]:
+        row.quality_evidence["merge_protected"] = True
+    DuplicateService()._apply_budget(rows, cfg)
+    assert q["quota_report"]["protected_overflow"] == 1
+    assert sum(disposition(r) == "review" for r in rows) == 3

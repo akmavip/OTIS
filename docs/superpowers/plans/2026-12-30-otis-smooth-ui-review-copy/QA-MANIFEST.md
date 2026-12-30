@@ -31,3 +31,9 @@ Exact paths, album names, identifiers, screenshots and raw timing logs stay outs
 
 - Check that progress updates keep loading results without adding a panel tooltip. Check the Studio frame, heading and footer on COPY, recovery and the folder picker. The blocking progress frame must have no close action.
 - Test both DEV report formats, malformed and mismatched fields, missing resources, altered files and unavailable process monitoring. Check that the actual candidate passes the queue verifier. Separate this evidence from native GUI and real album acceptance.
+
+### Follow-up 5
+
+- Automated checks cover late review limits, protected overflow, verified recovery versus corrupt data, preview and refilter parity, budget notices, history rollback, direct display cache hits and viewport debounce.
+- Native acceptance pending. On an existing run, compare Try with Save then refilter at a count target. Check exact counts for Đạt, Duyệt and Dự phòng and whether retaining one photo per series prevented the target. Check Ctrl/Shift selection in temporary history, cancel and delete. Compare icon contrast, yellow guidance, startup grid and reopened history scroll on the same machine.
+- Recognition accuracy requires independently labeled table and merge examples. A successful source verification or a retained photo is not an identity accuracy measurement.

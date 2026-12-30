@@ -133,3 +133,16 @@ def test_summary_rate_and_eta_text():
     assert summary_eta_text(None) == "Đang đo…"
     assert summary_eta_text(42) == "42 giây"
     assert summary_eta_text(420) == "7 phút"
+
+
+def test_count_budget_notices_separate_reserves_and_keep_old_snapshots():
+    from types import SimpleNamespace
+    from otis_culling.storage.notification_snapshot import budget_line, result_snapshot, snapshot_lines
+
+    settings = SimpleNamespace(decision_policy=dict(keep_budget=dict(enabled=True, fit_mode="count", fit_count=5)))
+    snap = result_snapshot(_entry(), settings, reserve=2)
+    assert budget_line(snap) == "Đạt 6 · Mục tiêu 5 · Dự phòng 2"
+    lines = snapshot_lines(dict(kind="refilter", status="COMMITTED", result=snap))
+    assert budget_line(snap) in lines and "Bỏ 1" in lines[-1]
+    assert not budget_line(result_snapshot(_entry(), settings))
+    assert not budget_line(result_snapshot(_entry(), settings, reserve=4))

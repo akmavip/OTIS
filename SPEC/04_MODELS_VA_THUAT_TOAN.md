@@ -1,5 +1,9 @@
 # 04 · Model, Gu và thuật toán
 
+**Cập nhật 31/12** — Ít duyệt với bộ chọn V10 áp dụng hạn mức sau khi xét ngữ cảnh và trước ngân sách giữ ảnh. Giới hạn tự động là 5–10% số ảnh hợp lệ, mặc định 8%, làm tròn lên, tối đa 80. Không lấy thêm ảnh để đủ tỷ lệ. Nghi ngờ nhẹ vượt hạn mức chuyển về Đạt kèm lý do và có thể vào Dự phòng. Nguồn ghép, quyết định tay và lỗi đã xác nhận cần bảo vệ vẫn có ưu tiên. Mở lịch sử không tự tính lại.
+
+Khi Thử hoặc Lọc lại cần đối chiếu một ảnh chưa có trong kho V10, chỉ dùng bản phân tích chuẩn từ khung 1600 px đúng khóa sau khi kiểm tra nguồn và phép đo. Không lấy ảnh hiển thị để thay thế. Lỗi toàn vẹn hoặc thiếu bằng chứng bắt buộc vẫn chặn công bố.
+
 [Brief](../PROJECT_BRIEF.md) · [Trạng thái](../CURRENT_STATE.md) · [Mục lục](../docs/README.md) · [Bản lịch sử](history/04_MODELS_VA_THUAT_TOAN.md)
 
 ## Đọc một quyết định

@@ -38,7 +38,7 @@ class V10PreviewStore:
                 source_key TEXT PRIMARY KEY, png BLOB NOT NULL, png_sha256 TEXT NOT NULL,
                 bytes INTEGER NOT NULL, written INTEGER NOT NULL)""")
 
-    def get(self, key):
+    def get(self, key, *, on_absent=None):
         if self.db is None or not key:
             return None
         try:
@@ -47,7 +47,9 @@ class V10PreviewStore:
         except sqlite3.Error:
             return None
         if row is None:
-            return None
+            # A newly requested pair may never have been measured. An
+            # unreadable store or a failed checksum must still fail closed.
+            return on_absent() if on_absent is not None else None
         data, digest, size = row
         if (not isinstance(data, bytes) or size != len(data) or size > MAX_PNG_BYTES
                 or sha256(data).hexdigest() != digest):

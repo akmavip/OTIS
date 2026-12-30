@@ -169,7 +169,7 @@ NUMERIC = {
     "dark_pixel_level": ("Ngưỡng sáng điểm ảnh · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều điểm ảnh vào diện tích tối hơn."),
     "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
     "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
-    "review_quota_percent": ("Hạn mức Duyệt", 5, 10, 1, "%", "Phần trăm số ảnh tối đa đưa vào Duyệt, tối đa 80 ảnh."),
+    "review_quota_percent": ("Hạn mức Duyệt", 5, 10, 1, "%", "Tối đa 80 ảnh nghi ngờ. Ảnh bảo vệ có thể vượt hạn mức."),
     "edge_reject_min_area": ("Diện tích thân lọt khung", .01, 1., .01, "", "Chỉ xét loại khi có đủ bằng chứng người ngoài nhóm và cản khung."),
     "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
 }
@@ -689,12 +689,13 @@ class ProfileEditor(QDialog):
         self.tabs.addTab(self.scroll(advanced_body), "Thiết lập nâng cao")
         self.tabs.setCurrentIndex(tab)
         self.changes = QPlainTextEdit()
+        self.changes.setObjectName("filterChanges")
         self.changes.setAccessibleName("Thay đổi so với gu đã lưu")
         self.changes.setReadOnly(True)
         self.changes.setFixedHeight(68)
         outer.addWidget(self.changes)
         self.impact = QLabel()
-        self.impact.setObjectName("studioHint")
+        self.impact.setObjectName("studioWarning")
         self.impact.setWordWrap(True)
         outer.addWidget(self.impact)
         footer.addWidget(button("Khôi phục mặc định", self.reset))
@@ -944,11 +945,9 @@ class ProfileEditor(QDialog):
             note = ""
             if key not in params:
                 note = "Gu cũ chưa dùng ngưỡng này."
-            elif key == "review_quota_percent" and less_review_v7(snapshot):
-                note = "Ít duyệt không tự bổ sung ảnh vào Duyệt. Giá trị này chỉ dùng ở chế độ khác."
-            elif key == "review_quota_percent" and snapshot.get("quota_strategy") != "soft":
-                note = ("Chế độ này dùng hạn mức 5–10% và tối đa 80 ảnh." if snapshot.get("quota_strategy") == "hard"
-                        else "Chế độ này không giới hạn hàng Cần duyệt.")
+            elif (key == "review_quota_percent" and snapshot.get("quota_strategy") == "none"
+                  and (not less_review_v7(snapshot) or snapshot.get("cautious_review_version"))):
+                note = "Chế độ này giữ các lỗi đã xác nhận ở Duyệt."
             elif key == "intentional_tilt_deg" and not params["tilt_enabled"]:
                 note = "Bật Phát hiện ảnh nghiêng để dùng ngưỡng này."
             elif key in ("dark_fraction", "dark_pixel_level") and not params["dark_warning_enabled"]:
@@ -1011,7 +1010,7 @@ class ProfileEditor(QDialog):
         self.changes.setPlainText("\n".join(text))
 
         if self.preview_button.isEnabled():
-            self.impact.setText("Thử để xem số ảnh đổi nhóm. Chỉ Áp dụng mới thay đổi phiên đang xem.")
+            self.impact.setText("Chọn Thử để xem trước và Áp dụng cho phiên này, hoặc Lưu gu rồi chọn Lọc lại.")
         else:
             self.impact.setText("Mở một phiên đã lọc để thử gu trên ảnh của phiên đó.")
 
@@ -1131,7 +1130,10 @@ class ProfileEditor(QDialog):
                              learn_preferences=learning if learning != self.saved_learning else None)
         if saved and default:
             self.accept()
-            self.win.notification_toast.show_notice("Đã lưu gu và đặt làm mặc định cho lần lọc sau.")
+            message = "Đã lưu gu mặc định."
+            if self.win.analysis_finished:
+                message += " Chọn Lọc lại để cập nhật phiên đang xem."
+            self.win.notification_toast.show_notice(message)
 
     def _verified_draft(self, settings, updated, proof, cache, metrics, operation):
         from .reclassification_worker import ReclassificationWorker

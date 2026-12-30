@@ -38,13 +38,19 @@ def _validated(value):
         result["elapsed_s"] = elapsed
     if isinstance(folder, str) and folder.strip():
         result["folder"] = folder.strip()[:120]
+    target, reserve = value.get("target"), value.get("reserve")
+    if type(target) is int and target > 0 and type(reserve) is int and 0 <= reserve <= result["rejected"]:
+        result.update(target=target, reserve=reserve)
     return result
 
 
-def result_snapshot(entry, settings, *, elapsed_s=None, folder=None):
+def result_snapshot(entry, settings, *, elapsed_s=None, folder=None, reserve=None):
     policy = getattr(settings, "decision_policy", None)
     policy = policy if isinstance(policy, dict) else {}
+    budget = policy.get("keep_budget") or {}
+    target = budget.get("fit_count") if budget.get("enabled") and budget.get("fit_mode") == "count" else None
     return _validated(dict(total=entry.total, kept=entry.kept, review=entry.review_count,
+                           target=target, reserve=reserve,
                            rejected=entry.rejected, name=policy.get("name"),
                            mode=mode_key(policy), version=policy.get("version"),
                            elapsed_s=elapsed_s, folder=folder))
@@ -86,6 +92,12 @@ def read_notifications(connection, limit=20):
     return events
 
 
+def budget_line(result):
+    if not result or "target" not in result or "reserve" not in result:
+        return ""
+    return f"Đạt {result['kept']} · Mục tiêu {result['target']} · Dự phòng {result['reserve']}"
+
+
 def snapshot_lines(event):
     result = _validated(event.get("result")) if _is_result(event) else None
     if result is None:
@@ -93,5 +105,8 @@ def snapshot_lines(event):
     name = result["name"] or "Không xác định Gu"
     mode = MODE_LABELS.get(result["mode"], "Không xác định chế độ")
     version = f" v{result['version']}" if result["version"] is not None else ""
+    if line := budget_line(result):
+        return (f"Gu: {name}{version} · {mode}", line,
+                f"Tổng {result['total']} · Duyệt {result['review']} · Bỏ {result['rejected'] - result['reserve']}")
     return (f"Gu: {name}{version} · {mode}",
             f"Tổng {result['total']} · Đạt {result['kept']} · Duyệt {result['review']} · Bỏ + dự phòng {result['rejected']}")

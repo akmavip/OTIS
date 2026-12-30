@@ -53,3 +53,24 @@ def test_pending_refilter_rechecks_scope():
     assert calls == []
     assert not run_refilter(window, idle=lambda: True, wait=lambda: True, confirm=change_source)
     assert calls == ["saved"]
+
+
+def test_source_cards_debounce_only_on_viewport_change(monkeypatch):
+    from types import SimpleNamespace
+    from otis_culling import app
+
+    offsets, starts = [0], []
+    bar = SimpleNamespace(value=lambda: offsets[0])
+    grid = SimpleNamespace(verticalScrollBar=lambda: bar, horizontalScrollBar=lambda: bar,
+                           viewport=lambda: SimpleNamespace(size=lambda: (640, 480)))
+    host = SimpleNamespace(_close_pending=False, _history_loading=False, _history_active=False,
+                           _live_generation=2, _card_generation=2, _preview_worker=SimpleNamespace(thumbnails=None),
+                           _source_card_finished=None, grid=grid)
+    worker = SimpleNamespace(finished=SimpleNamespace(connect=lambda *args: None), deleteLater=None)
+    monkeypatch.setattr(app, "SourceCardWorker", lambda *args: worker)
+    monkeypatch.setattr(app, "start_worker", lambda w, kind, latest: starts.append(latest))
+    for y in (0, 0, 0, 30, 30):
+        offsets[0] = y
+        host._card_worker = None
+        app.MainWindow._request_source_card(host, object())
+    assert starts == ["viewport", None, None, "viewport", None]

@@ -161,3 +161,10 @@ Revert only the approved commit or guarded presentation/policy change. Preserve 
 `OWNER_APPROVAL=APPROVED`. Owner approval covers Revision 1, Task 1–2 UI/typography, Task 3 quota semantics including protected overflow, and Task 4–6 COPY/EXE resource verification. EXE build remains explicitly unauthorized in this revision.
 
 
+
+## Follow-up 5 · 2026-12-31
+
+- [x] Inspect saved source modes, review reasons and preview counters read-only. Inspect table and merge evidence without rerunning an album.
+- [x] Test late quota routing, verified comparison recovery and history rollback before implementation. Use the existing validation boundaries in Try and refilter.
+- [x] Preserve display and analysis separation, eliminate repeated viewport delays, make budget outcomes visible and update the owner-requested colors.
+- [x] Run the focused suite and record remaining acceptance checks in PROGRESS and QA-MANIFEST.

@@ -339,3 +339,30 @@ def test_copy_verification_modes(tmp_path, monkeypatch):
             (lost.dest_root / "a.jpg").write_bytes(b"truncated")
     # Only a disposable fixture destination is truncated, never an input.
     assert copy_transaction.VerifiedCopyService(journal, fault_hook=drop_published).commit(lost).status != "COMMITTED"
+
+
+def test_grid_can_reuse_direct_preview_but_still_rejects_changed_companion(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from otis_culling.core import PhotoAsset, PhotoDecision
+    from otis_culling.engine import PhotoAnalysis
+    from otis_culling.media.thumbnail_cache import ThumbnailCache
+    from otis_culling.media.thumbnail_service import ThumbnailService
+    from otis_culling.sources.fingerprints import capture_source_fingerprints
+
+    raw, other = tmp_path / "test.arw", tmp_path / "test.jpg"
+    raw.write_bytes(b"raw")
+    other.write_bytes(b"jpg")
+    asset = PhotoAsset("test", raw, tmp_path, raw.name, companions=(other,))
+    row = PhotoAnalysis(asset, PhotoDecision("test"))
+    row.source_fingerprints = capture_source_fingerprints((raw, other))
+    service = ThumbnailService(ThumbnailCache(tmp_path / "cache"))
+    stream = BytesIO()
+    Image.new("RGB", (50, 40), "green").save(stream, format="PNG")
+    primary = row.source_fingerprints[str(raw)]
+    service.save_analysis(asset, primary, stream.getvalue(), direct=True)
+    result = service.get_verified(row)
+    assert result.cache_hit and result.png == stream.getvalue()
+    assert service.get_analysis(asset, primary, direct=False) is None
+    other.write_bytes(b"different")
+    assert service.get_verified(row).diagnostic == "SOURCE_STALE"

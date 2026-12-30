@@ -152,7 +152,9 @@ class DuplicateService:
     def _apply_budget(self, records, settings):
         from .table_coverage import apply_table_coverage
         from .keep_budget import apply_keep_budget
+        from .review_quota import apply_final_review_limit
         apply_table_coverage(records, settings, self.identity_run)
+        apply_final_review_limit(records, settings)
         # v11.8 PD-01: keep budget runs last, on final dispositions.
         apply_keep_budget(records, settings, self.should_cancel, identity=self.identity_run)
 

@@ -1504,7 +1504,13 @@ class MainWindow(QMainWindow):
         self._card_worker = worker
         worker.finished.connect(self._source_card_finished, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater, Qt.ConnectionType.QueuedConnection)
-        start_worker(worker, "source-card", latest="viewport")
+        # The scheduler delays "latest" requests by 150 ms. Debounce a
+        # changed viewport once, not every single card in the same view.
+        view = (self._card_generation, self.grid.verticalScrollBar().value(),
+                self.grid.horizontalScrollBar().value(), self.grid.viewport().size())
+        latest = "viewport" if view != getattr(self, "_source_card_view", None) else None
+        self._source_card_view = view
+        start_worker(worker, "source-card", latest=latest)
 
     @Slot()
     def _source_card_finished(self):
@@ -3308,12 +3314,12 @@ class MainWindow(QMainWindow):
     def _start_history_batch(self, missing):
         if scheduler.blocked or self._close_pending or self._refilter_busy or self._history_preview_worker is not None:
             return
-        # The verified reader starts a thread per row, so cap the batch
-        # at one. Debounce changes of viewport, not each photo within it.
+        # Bound reads to the visible batch. Each verified result can paint
+        # independently, and scrolling cancels off-screen reads.
         demand = (self._history_generation, frozenset(self._history_demand))
         latest = None if demand == getattr(self, "_last_viewport", None) else "history"
         self._last_viewport = demand
-        rows = [self.model.find(key) for key in missing[:1]]
+        rows = [self.model.find(key) for key in missing[:HistoryThumbnailWorker.MAX_BATCH]]
         worker = HistoryThumbnailWorker(self._active_catalog_run_id, self._history_generation,
                                         rows, self)
         self._history_preview_worker = worker
@@ -3567,7 +3573,10 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Chưa lưu. {exc}")
             return False
         except (ValueError, OSError, sqlite3.Error) as exc:
-            self.status_label.setText(f"Chưa lưu kết quả lọc lại. {exc}")
+            message = f"Chưa lưu kết quả lọc lại. {exc}"
+            self.status_label.setText(message)
+            if not self._close_pending:
+                self.notification_toast.show_notice(message)
             return None
         self._clear_completed_progress()
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
@@ -3626,8 +3635,12 @@ class MainWindow(QMainWindow):
         from .storage.notification_snapshot import result_snapshot
         result = None
         try:
+            reserve = None
+            if (kind == "refilter" and run_id == self._active_catalog_run_id
+                    and self.model.filter_index is not None):
+                reserve = self.model.filter_index.counts["RESERVE"]["ANY"]
             result = result_snapshot(entry if entry is not None else self.session_catalog._entry(run_id), settings,
-                                     elapsed_s=elapsed_s, folder=folder)
+                                     elapsed_s=elapsed_s, folder=folder, reserve=reserve)
             if result is None:
                 raise ValueError("NOTIFICATION_SNAPSHOT_INVALID")
         except Exception as exc:
@@ -3850,8 +3863,11 @@ class MainWindow(QMainWindow):
         if not self._close_pending:
             # v11.18 PD-08: flash the taskbar when the app is minimised or behind.
             QApplication.alert(self)
-            self.notification_toast.show_notice(notification_text(event),
-                                                lambda row=dict(event): self._activate_notification(row))
+            from .storage.notification_snapshot import budget_line
+            message = notification_text(event)
+            if line := budget_line(event.get("result")):
+                message += "\n" + line
+            self.notification_toast.show_notice(message, lambda row=dict(event): self._activate_notification(row))
             self.otis_actions.refresh_recovery()
         elif self._close_after_tasks:
             self._complete_shutdown_if_idle()

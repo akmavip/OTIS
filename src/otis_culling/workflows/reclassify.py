@@ -67,7 +67,10 @@ def require_replay_evidence(rows, settings, metrics):
         return
     if type(policy.get("raw_quality_version")) is not int or policy["raw_quality_version"] != 4:
         raise ValueError("Phiên thiếu phép đo v4. Hãy chọn Phân tích mới.")
-    for key, label in (("missing_v10", "ảnh so sánh V10"), ("missing_sface", "nhận diện SFace"),
+    if metrics.get("missing_v10"):
+        raise ValueError(f"Thiếu dữ liệu so sánh bố cục của {metrics['missing_v10']} ảnh. "
+                         "Kết quả chưa thay đổi. Hãy chọn Phân tích mới để tạo lại dữ liệu.")
+    for key, label in (("missing_sface", "nhận diện SFace"),
                        ("missing_group", "đặc trưng gom nhóm")):
         if metrics.get(key):
             raise ValueError(f"Thiếu dữ liệu {label}. Hãy chọn Phân tích mới.")
@@ -88,6 +91,19 @@ class CachedReclassifier:
     def __init__(self, thumbnail_service=None, *, replay_metrics=None):
         self.replay_metrics = replay_metrics
         self._thumbnail_service = thumbnail_service
+
+    def _canonical_preview(self, record):
+        """Read only the fingerprint-bound PNG from the 1600px analysis path."""
+        from ..media.thumbnail_service import ThumbnailService
+
+        fingerprint = record.source_fingerprints.get(str(record.asset.path))
+        if not isinstance(fingerprint, dict) or not member_key(fingerprint):
+            return None
+        try:
+            service = self._thumbnail_service or ThumbnailService()
+            return service.get_analysis(record.asset, fingerprint, direct=False)
+        except (OSError, ValueError, KeyError):
+            return None
 
     def _decode_verified_thumbnail(self, record, should_cancel):
         """Rebuild the analysis thumbnail only from fingerprint-verified source."""
@@ -391,6 +407,8 @@ class CachedReclassifier:
                 # V9_PHASE2: no SFace inference or cache writes while refiltering.
                 identity = IdentityRun(SimpleNamespace(connection=db), cached_only=True, should_cancel=should_cancel)
                 identity.replay_metrics = self.replay_metrics
+                if self.replay_metrics is not None:
+                    identity.analysis_preview = self._canonical_preview
                 identity.validated_ids = {r.asset.asset_id for r in updated
                     if (context := (contexts or {}).get(r.asset.asset_id)) is not None and context.matches(r)}
                 service = DuplicateService(verifier, should_cancel=should_cancel, identity_run=identity)

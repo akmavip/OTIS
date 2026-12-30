@@ -141,3 +141,31 @@ def test_selector_v10_same_drops_fresh_vs_refilter(tmp_path):
     again = [(disposition(r), r.quality_evidence.get("delivery_v9", {}).get("replacement_asset_id")) for r in replay]
     assert again == fresh and any(d == "reject" for d, _ in fresh)
     assert V10PreviewStore(db, create=False).get(preview_key(rows[0])) == rows[0].thumbnail_png
+
+
+def test_verified_replay_recovers_absent_only_from_canonical_analysis(tmp_path):
+    from otis_culling.culling.lean_pair_v10 import LeanPairEvidence
+    from otis_culling.media.thumbnail_service import ThumbnailService
+    from otis_culling.media.thumbnail_cache import ThumbnailCache
+    from otis_culling.workflows.reclassify import CachedReclassifier
+
+    a, b, db, before = fresh_then_store(tmp_path)
+    service = ThumbnailService(ThumbnailCache(tmp_path / "thumbs"))
+    service.save_analysis(b.asset, b.source_fingerprints[str(b.asset.path)], b.thumbnail_png)
+    b.thumbnail_png = b"display bytes"
+    identity = StoreIdentity(db, cached_only=True, validated=ids(a, b))
+    identity.replay_metrics = {}
+    identity.analysis_preview = CachedReclassifier(service)._canonical_preview
+    def pair():
+        return LeanPairEvidence((a, b), settings4(), identity, budget=2)
+    db.execute(f"UPDATE {TABLE} SET png_sha256='bad' WHERE source_key=?", (preview_key(b),))
+    assert pair().stored_preview(b) is None
+    db.execute(f"DELETE FROM {TABLE} WHERE source_key=?", (preview_key(b),))
+    identity.validated_ids = ids(a)
+    assert pair().stored_preview(b) is None
+    identity.validated_ids = ids(a, b)
+    identity.replay_metrics.clear()
+    assert proofs(pair(), a, b) == before
+    assert identity.replay_metrics["v10_recovered"] == 1
+    assert not identity.replay_metrics.get("missing_v10")
+    assert V10PreviewStore(db, create=False).get(preview_key(b)) is None

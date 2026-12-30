@@ -73,3 +73,39 @@ def test_main_window_records_completed_sessions_without_writing_source(qtbot,tmp
     qtbot.addWidget(reopened)
     assert len(reopened.session_catalog.list_runs())==1
     reopened.close()
+
+
+def test_forget_multiple_is_atomic_and_keeps_originals(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtCore import Qt
+
+    rec = _record(tmp_path)
+    original = rec.asset.path.read_bytes()
+    catalog = SessionCatalog(tmp_path / "app" / "sessions.db")
+    for _ in range(3):
+        catalog.record_run(tmp_path, None, source_mode="JPG_PLUS_RAW", records=[rec])
+    dialog = HistoryDialog(catalog)
+    dialog.runs_list.item(2).setSelected(True)
+    kept = dialog.runs_list.item(1).data(Qt.ItemDataRole.UserRole)
+    dialog.refresh(dialog.current_entry().run_id)
+    assert dialog.forget_button.text() == "Xóa (2)"
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    dialog.forget_selected()
+    assert len(catalog.list_runs()) == 3
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    forget = catalog.forget
+    def fail_second(key):
+        if len(catalog.list_runs()) == 2:
+            raise ValueError("blocked")
+        return forget(key)
+    monkeypatch.setattr(catalog, "forget", fail_second)
+    dialog.forget_selected()
+    assert warnings and len(catalog.list_runs()) == 3
+    monkeypatch.setattr(catalog, "forget", forget)
+    dialog.forget_selected()
+    assert [entry.run_id for entry in catalog.list_runs()] == [kept]
+    assert rec.asset.path.read_bytes() == original
+    dialog.close()
+    catalog.close()

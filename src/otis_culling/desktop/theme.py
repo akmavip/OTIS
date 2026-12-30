@@ -131,6 +131,7 @@ def filter_style(t, *, primary="primary"):
         selection-background-color:#705a34; selection-color:{t.foreground};
     }}
     QPlainTextEdit {{padding:8px;}}
+    QPlainTextEdit#filterChanges {{color:{t.accent};}}
     QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{width:20px;}}
     QPushButton#{primary}:disabled {{background:{t.field}; color:{t.muted}; border-color:{t.edge};}}
     QPushButton {{min-height:20px;}}

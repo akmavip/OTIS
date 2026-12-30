@@ -145,10 +145,12 @@ class ThumbnailService:
         # authentication and publication, a hit needs only one full family hash.
         png = None
         if size <= 450:
-            analysis_key = self._analysis_key(asset, fingerprint, direct=False)
-            png = self.cache.get(analysis_key)
-            if png is not None:
-                key = analysis_key
+            for direct in (False, True):
+                analysis_key = self._analysis_key(asset, fingerprint, direct)
+                png = self.cache.get(analysis_key)
+                if png is not None:
+                    key = analysis_key
+                    break
         if png is None:
             png = self.cache.get(key)
         should_cancel = cancel.is_cancelled if cancel is not None else None

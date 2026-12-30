@@ -56,6 +56,7 @@ class HistoryDialog(DetailOverlay):
         warning.setWordWrap(True)
         layout.addWidget(warning)
         self.runs_list = HistoryList()
+        self.runs_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.runs_list.setAccessibleName("Các phiên lọc ảnh đã lưu")
         self.runs_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.runs_list.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -72,7 +73,7 @@ class HistoryDialog(DetailOverlay):
         buttons.addWidget(self.forget_button)
         layout.addLayout(buttons)
         self.toast = Toast(self.panel)
-        self.runs_list.currentItemChanged.connect(self._update_actions)
+        self.runs_list.itemSelectionChanged.connect(self._update_actions)
         self.refresh()
         self.runs_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -99,6 +100,7 @@ class HistoryDialog(DetailOverlay):
     def refresh(self, run_id=None):
         current = self.runs_list.currentItem()
         prior = current.text() if current and not run_id and not self.current_entry() else None
+        selected = set(self._selected_run_ids()) if run_id else set()
         self.runs_list.clear()
         selected_row = 0
         for entry in self.catalog.list_runs():
@@ -128,11 +130,20 @@ class HistoryDialog(DetailOverlay):
             self.runs_list.addItem(item)
         if self.runs_list.count():
             self.runs_list.setCurrentRow(selected_row)
+            if run_id in selected and len(selected) > 1:
+                for i in range(self.runs_list.count()):
+                    item = self.runs_list.item(i)
+                    item.setSelected(item.data(Qt.ItemDataRole.UserRole) in selected)
         self._update_actions()
 
+    def _selected_run_ids(self):
+        return tuple(key for item in self.runs_list.selectedItems()
+                     if (key := item.data(Qt.ItemDataRole.UserRole)))
+
     def _update_actions(self, *_):
-        item = self.runs_list.currentItem()
-        self.forget_button.setEnabled(bool(item and item.data(Qt.ItemDataRole.UserRole)))
+        count = len(self._selected_run_ids())
+        self.forget_button.setEnabled(bool(count))
+        self.forget_button.setText(f"Xóa ({count})" if count > 1 else "Xóa")
 
     def copy_selected_path(self, item=None) -> bool:
         item = item if item is not None else self.runs_list.currentItem()
@@ -210,12 +221,12 @@ class HistoryDialog(DetailOverlay):
         return True
 
     def forget_selected(self):
-        entry = self.current_entry()
-        if entry is None:
+        run_ids = self._selected_run_ids()
+        if not run_ids:
             return
         answer = QMessageBox.question(
             self, "Xóa phiên khỏi lịch sử",
-            "Xóa lịch sử phiên đã chọn? Ảnh nguồn vẫn được giữ nguyên.",
+            f"Xóa {len(run_ids)} phiên đã chọn khỏi lịch sử? Ảnh nguồn vẫn được giữ nguyên.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -224,8 +235,12 @@ class HistoryDialog(DetailOverlay):
             from ..workflows.folder_scope import guard_catalog
             try:
                 with atomic_write(self.catalog.connection):
-                    guard_catalog(self.catalog.connection, (entry.source_root, entry.raw_root), run_id=entry.run_id)
-                    self.catalog.forget(entry.run_id)
+                    for key in run_ids:
+                        entry = self.catalog._entry(key)
+                        guard_catalog(self.catalog.connection, (entry.source_root, entry.raw_root), run_id=key)
+                    for key in run_ids:
+                        if not self.catalog.forget(key):
+                            raise ValueError("Lịch sử đã thay đổi. Hãy mở lại danh sách.")
             except (OSError, ValueError, sqlite3.Error) as exc:
                 QMessageBox.warning(self, "Không thể xóa phiên", str(exc))
                 return

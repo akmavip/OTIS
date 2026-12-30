@@ -228,7 +228,17 @@ class LeanPairEvidence:
     def stored_preview(self,row):
         k=row.asset.asset_id
         if k not in self.stored:
-            data=self.previews.get(preview_key(row)) if self.previews is not None else None
+            def recover():
+                load = getattr(self.identity, "analysis_preview", None)
+                if load is None or not self.source(row):
+                    return None
+                png = load(row)
+                metrics = getattr(self.identity, "replay_metrics", None)
+                if png and metrics is not None:
+                    metrics["v10_recovered"] = metrics.get("v10_recovered", 0) + 1
+                return png
+
+            data = self.previews.get(preview_key(row), on_absent=recover) if self.previews is not None else None
             self.preview_stats["hits" if data is not None else "misses"]+=1
             audit = getattr(self.identity, "replay_metrics", None)
             if audit is not None:

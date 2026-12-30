@@ -220,3 +220,51 @@ def apply_review_quota(records, settings):
     from .scenes import KEY
     touched = {r.quality_evidence.get(KEY, {}).get("set_id") for _, _, r in scored} - {None}
     _resolve([r for r in records if r.quality_evidence.get(KEY, {}).get("set_id") in touched], settings)
+
+
+def apply_final_review_limit(records, settings):
+    """Limit late context rescues without creating new reviews or dropping hard defects."""
+    from ..core import policy_disposition
+    from ..otis_profiles import less_review_v7
+
+    policy = getattr(settings, "decision_policy", None) or {}
+    if (getattr(settings, "workflow_version", None) != 3 or not less_review_v7(policy)
+            or policy.get("delivery_selector_version") != 4):
+        return
+    percent = effective_review_percent(policy.get("params", {}).get("review_quota_percent", DEFAULT_REVIEW_PERCENT))
+    ok = [r for r in records if r.status == "OK" and r.quality_evidence.get("policy_result")]
+    limit = effective_review_limit(len(ok), percent)
+    weak = []
+    protected = 0
+    for row in ok:
+        quality = row.quality_evidence
+        if quality.get("review_quota", {}).get("stage") == "context":
+            quality.pop("review_quota")
+        action, reason = policy_disposition(row.status, row.decision, quality)
+        result = quality["policy_result"]
+        result.update(final_action=action, final_reason=reason)
+        if action != "review":
+            continue
+        # Aligned cautious mode also reviews confirmed rejections. Never
+        # promote those to keeps merely to meet the automatic review limit.
+        uncertain = (reason in result.get("context_review", ())
+                     or reason in {"TABLE_COVERAGE_REVIEW", "GROUP_EDGE_REVIEW"})
+        if not uncertain or protects_review(row, result.get("rules", ())):
+            protected += 1
+            continue
+        weak.append((review_priority(row, settings), row, reason))
+    weak.sort(key=lambda item: (-item[0], item[1].asset.asset_id))
+    overflow = weak[max(0, limit - protected):]
+    for priority, row, reason in overflow:
+        quality = row.quality_evidence
+        quality["review_quota"] = dict(stage="context", band="CAPPED", priority=priority,
+                                        risk=photo_risk(row, settings), original_reasons=[reason])
+        action, final = policy_disposition(row.status, row.decision, quality)
+        quality["policy_result"].update(final_action=action, final_reason=final)
+    report = dict(limit=limit, percent=percent, valid_count=len(ok),
+                  review_count=protected + len(weak) - len(overflow), protected_review=protected,
+                  protected_overflow=max(0, protected - limit), auto_overflow=len(overflow),
+                  overflow=len(overflow), conflict=protected > limit,
+                  status="QUOTA_CONFLICT" if protected > limit else "OK")
+    for row in ok:
+        row.quality_evidence["quota_report"] = dict(report)
