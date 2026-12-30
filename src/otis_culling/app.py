@@ -81,13 +81,17 @@ def startup_resource_diagnostic() -> str | None:
 
 
 def ensure_windows_fonts():
-    """Register the bundled smooth UI family, with Inter as a safe fallback."""
+    """Register Segoe UI Variable first, with installed and bundled fallbacks."""
     global _FONT_READY
     if _FONT_READY:
         return
     bundled_root = Path(__file__).resolve().parents[2] / "assets" / "fonts"
     frozen_root = Path(getattr(sys, "_MEIPASS", ""))
     candidate_fonts = (
+        Path(r"C:\Windows\Fonts\SegUIVar.ttf"),
+        Path(r"C:\Windows\Fonts\SegUIVarD.ttf"),
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+        Path(r"C:\Windows\Fonts\seguisb.ttf"),
         bundled_root / "NunitoSans-Variable.ttf",
         bundled_root / "NunitoSans-Variable.woff2",
         frozen_root / "assets" / "fonts" / "NunitoSans-Variable.ttf",
@@ -98,16 +102,19 @@ def ensure_windows_fonts():
         Path(r"C:\Windows\Fonts\arial.ttf"),
         Path(r"C:\Windows\Fonts\tahoma.ttf"),
     )
-    registered_families = []
+    registered_families = list(QFontDatabase.families())
     for path in candidate_fonts:
         if Path(path).is_file():
             font_id = QFontDatabase.addApplicationFont(str(path))
             if font_id >= 0:
                 registered_families.extend(QFontDatabase.applicationFontFamilies(font_id))
     app = QApplication.instance()
-    family = next((name for name in registered_families if name.casefold() == "nunito sans"), None)
-    if family is None:
-        family = next((name for name in registered_families if name.casefold() == "inter"), "Inter")
+    preferred_families = ("Segoe UI Variable", "Segoe UI", "Nunito Sans", "Inter")
+    family = next(
+        (preferred for preferred in preferred_families
+         if any(name.casefold() == preferred.casefold() for name in registered_families)),
+        "Segoe UI Variable",
+    )
     from .desktop.theme import set_ui_font_family
     set_ui_font_family(family)
     if app is not None:

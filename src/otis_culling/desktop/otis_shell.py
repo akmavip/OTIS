@@ -26,7 +26,7 @@ from .result_icons import RESULT_ICON_SIZE, RESULT_SVG
 BUTTON_STYLE = """
 QPushButton {
     color:#d5dbe3; background:#27292F; border:1px solid #454850;
-    border-radius:8px; padding:4px 9px; font:600 9pt 'Nunito Sans';
+    border-radius:8px; padding:4px 9px; font:600 9pt 'Segoe UI Variable';
 }
 QPushButton:hover { background:#33353B; border-color:#505866; }
 QPushButton:pressed { background:#171b22; }
@@ -54,20 +54,20 @@ QPushButton:focus {border:2px solid #9ACBFF;}
 
 ROOT_STYLE = """
 QWidget#root {background:#101113;}
-QLabel {color:#F4F3F1; font:500 9pt 'Nunito Sans'; background:transparent;}
+QLabel {color:#F4F3F1; font:500 9pt 'Segoe UI Variable'; background:transparent;}
 QWidget#otisHeader {background:#17181B; border-bottom:1px solid #2d323c;}
-QLabel#otisWordmark {font:700 17px 'Nunito Sans'; color:#f0f1f3;}
+QLabel#otisWordmark {font:700 17px 'Segoe UI Variable'; color:#f0f1f3;}
 QWidget#otisSidebar {background:#17181B; border-right:1px solid #292e37;}
-QTreeView {background:#17181B; color:#b9c1cd; border:0; outline:0; font:500 9pt 'Nunito Sans';}
+QTreeView {background:#17181B; color:#b9c1cd; border:0; outline:0; font:500 9pt 'Segoe UI Variable';}
 QTreeView::item {height:28px; padding:0px 2px; border-radius:6px;}
 QTreeView::item:selected {background:#30291b; color:#ecd39f;}
-QLabel#otisSideHeading {font:600 13px 'Nunito Sans'; color:#dde2e9;}
-QLabel#otisTitle {font:600 16pt 'Nunito Sans'; color:#f0f1f3;}
-QLabel#otisMuted, QLabel#otisFooterStatus {color:#AEB3BE; font:500 9pt 'Nunito Sans';}
-QLabel#otisStats {color:#a7b0bd; font:500 9pt 'Nunito Sans';}
+QLabel#otisSideHeading {font:700 13px 'Segoe UI Variable'; color:#dde2e9;}
+QLabel#otisTitle {font:700 16pt 'Segoe UI Variable'; color:#f0f1f3;}
+QLabel#otisMuted, QLabel#otisFooterStatus {color:#AEB3BE; font:500 9pt 'Segoe UI Variable';}
+QLabel#otisStats {color:#a7b0bd; font:500 9pt 'Segoe UI Variable';}
 QLineEdit, QComboBox {
     background:#202126; color:#d6dce5; border:1px solid #343b46;
-    border-radius:8px; padding:4px 7px; font:500 9pt 'Nunito Sans'; selection-background-color:#705a34;
+    border-radius:8px; padding:4px 7px; font:500 9pt 'Segoe UI Variable'; selection-background-color:#705a34;
 }
 QComboBox QAbstractItemView, QMenu {background:#20252d; color:#d6dce5; selection-background-color:#54472e;}
 QLineEdit#otisSourcePath {background:#17181B; border-color:#252a33;}
@@ -82,8 +82,8 @@ QSlider::sub-page:horizontal {background:#ad925c;}
 QSlider::handle:horizontal {background:#dec48a; width:11px; margin:-4px 0; border-radius:5px;}
 QWidget#otisBatch {background:#252525; border-top:1px solid #444444;}
 QWidget#otisFooter {background:#252525; border:0;}
-QWidget#otisFooter QLabel {color:#9CA0A8; font:500 12px 'Nunito Sans';}
-QLabel#otisEmptyTitle {font:600 16px 'Nunito Sans'; color:#c6ccd6;}
+QWidget#otisFooter QLabel {color:#9CA0A8; font:500 12px 'Segoe UI Variable';}
+QLabel#otisEmptyTitle {font:700 16px 'Segoe UI Variable'; color:#c6ccd6;}
 QScrollBar:vertical {background:#13161b; width:9px;}
 QScrollBar::handle:vertical {background:#3a414d; border-radius:6px; min-height:20px;}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}
@@ -190,7 +190,7 @@ def style_header_button(control, glyph, palette):
     control.setIcon(icon(glyph, palette.accent))
     control.setStyleSheet(f"""
         QAbstractButton {{
-            background:{palette.panel}; color:{palette.foreground}; font:500 13px 'Nunito Sans';
+            background:{palette.panel}; color:{palette.foreground}; font:500 13px 'Segoe UI Variable';
             border:1px solid {palette.edge}; border-radius:8px; padding:0 4px;
         }}
         QPushButton#generalSettingsButton {{padding:0 12px;}}
@@ -611,8 +611,8 @@ class GalleryFilterControls(QObject):
         self.popup.setStyleSheet("""
             QFrame#otisFilterPopup {background:#17181B; border:1px solid #454850; border-radius:8px;}
             QWidget#otisFilterRows, QScrollArea#otisFilterScroll {background:#17181B; border:0;}
-            QLabel {color:#F4F3F1; background:transparent; font:500 12px 'Nunito Sans';}
-            QLabel[filterHeading="true"] {color:#EAC589; font-weight:600; padding:6px 0 3px;}
+            QLabel {color:#F4F3F1; background:transparent; font:500 12px 'Segoe UI Variable';}
+            QLabel[filterHeading="true"] {color:#EAC589; font-weight:700; padding:6px 0 3px;}
             QLabel#filterHint, QLabel#filterCount {color:#AEB3BE;}
             QLineEdit, QComboBox {background:#202126; color:#F4F3F1; border:1px solid #454850;
                                   border-radius:6px; padding:6px;}
@@ -958,7 +958,7 @@ def make_toolbar(window, layout):
             QPushButton {{
                 background:{STUDIO.panel}; color:{STUDIO.foreground};
                 border:1px solid {STUDIO.edge}; border-radius:8px;
-                padding:3px 6px; font:500 13px 'Nunito Sans';
+                padding:3px 6px; font:500 13px 'Segoe UI Variable';
             }}
             QPushButton:hover:enabled {{border-color:{STUDIO.muted};}}
             QPushButton:checked {{color:{STUDIO.accent}; border-color:{STUDIO.accent};}}

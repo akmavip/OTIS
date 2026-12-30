@@ -52,7 +52,7 @@ class SettingsSwitch(SwitchControl):
 
     def __init__(self, text):
         super().__init__(text)
-        self.setStyleSheet("font:600 10pt 'Nunito Sans';")
+        self.setStyleSheet("font:600 10pt 'Segoe UI Variable';")
         from .accessibility import windows_high_contrast
         self.setProperty("highContrast", windows_high_contrast())
         self._position = 0.

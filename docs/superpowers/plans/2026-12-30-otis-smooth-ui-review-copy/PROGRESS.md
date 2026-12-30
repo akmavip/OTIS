@@ -95,3 +95,10 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - `build-report.json` reports `PACKAGE_CONTENTS_VERIFIED`. Qt platform plugin, Qt DLLs, Nunito font, icon, migrations and model assets are all present.
 - EXE size is 164,312,218 bytes. Authenticode is `NotSigned`.
 - Native GUI smoke and second-machine installation remain `NOT_TESTED` for owner acceptance.
+## Owner follow-up 3 Â· Segoe UI Variable typography Â· 31/12/2026
+
+- Owner selected Segoe UI Variable for the whole app with weight 500 for body content and weight 700 for suitable headings.
+- The launcher now prefers installed `Segoe UI Variable`, then `Segoe UI`, then bundled Nunito Sans and Inter fallbacks. Windows Segoe fonts are used from the operating system and are not redistributed.
+- Legacy styles and direct photo-grid painters now request Segoe UI Variable. Main shell, filter, progress, notification, queue, history and large-review headings use weight 700 where they are titles.
+- Focused font, startup, grid and keyboard evidence passed 18 tests. App smoke font registration and archive resource checks passed 7 tests. `py_compile` passed for all changed Python files.
+- Build and GUI acceptance remain pending until the clean commit is created. Native GUI smoke and second-machine installation remain `NOT_TESTED`.

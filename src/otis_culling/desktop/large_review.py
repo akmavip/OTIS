@@ -62,7 +62,7 @@ def _label(text="", *, style=None):
 
 
 def _info_section(layout, text):
-    control = _label(text, style="color:#D6B477; font:600 12px 'Nunito Sans';")
+    control = _label(text, style="color:#D6B477; font:600 12px 'Segoe UI Variable';")
     layout.addSpacing(9)
     layout.addWidget(control)
 
@@ -108,7 +108,7 @@ class LargeReview(QWidget):
         self.exit_button = close_photo(self.exit_large)
         title = QHBoxLayout()
         title.setContentsMargins(10, 2, 2, 2)
-        title.addWidget(_label("Xem lớn", style="color:#9CA0A8; font-weight:600;"), 1)
+        title.addWidget(_label("Xem lớn", style="color:#9CA0A8; font-weight:700;"), 1)
         title.addWidget(self.exit_button)
         left.addLayout(title)
         escape_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -152,7 +152,7 @@ class LargeReview(QWidget):
         info = QVBoxLayout(body)
         info.setContentsMargins(10, 8, 10, 8)
         info.setSpacing(6)
-        self.filename = _label(style="font:600 15px 'Nunito Sans';")
+        self.filename = _label(style="font:600 15px 'Segoe UI Variable';")
         info.addWidget(self.filename)
         self.badges = _label()
         self.badges.setTextFormat(Qt.TextFormat.RichText)

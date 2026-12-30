@@ -34,7 +34,7 @@ class ThemeTokens:
 
 
 STUDIO = ThemeTokens.dark()
-UI_FONT_FAMILY = "Inter"
+UI_FONT_FAMILY = "Segoe UI Variable"
 
 
 def set_ui_font_family(family: str):
@@ -85,7 +85,7 @@ def dialog_style(t, *, primary="gsSave"):
     }}
     QLabel {{background:transparent; color:{t.foreground}; font:500 14px '{UI_FONT_FAMILY}';}}
     QLabel#studioTitle {{font:700 20px '{UI_FONT_FAMILY}';}}
-    QLabel#studioLabel {{font-weight:600;}}
+    QLabel#studioLabel {{font-weight:500;}}
     QLabel#studioHint {{color:{t.muted}; font-size:12px;}}
     QLabel#gsNotice, QLabel#studioWarning {{color:{t.accent};}}
     QLineEdit, QPushButton {{
@@ -120,7 +120,7 @@ def filter_style(t):
     QTabBar::tab:hover {{color:{t.foreground};}}
     QTabBar::tab:selected {{color:{t.accent}; border-bottom-color:{t.accent};}}
     QTabBar::tab:selected:focus {{border-bottom-color:{t.focus};}}
-    QLabel#sectionTitle {{color:{t.accent}; font:600 16px '{UI_FONT_FAMILY}';}}
+    QLabel#sectionTitle {{color:{t.accent}; font:700 16px '{UI_FONT_FAMILY}';}}
     QLabel#rangeValue {{color:{t.accent}; font-weight:600;}}
     QLabel#formError {{color:#D98282;}}
     QPlainTextEdit, QComboBox, QAbstractSpinBox {{
@@ -187,7 +187,7 @@ def transfer_style(t):
     return review_style(t) + f"""
     QDialog {{background:{t.side}; color:{t.foreground};}}
     QLabel#muted {{color:{t.muted}; font-size:12px;}}
-    QDialog#transferBusy QLabel {{font:600 16px '{UI_FONT_FAMILY}';}}
+    QDialog#transferBusy QLabel {{font:700 16px '{UI_FONT_FAMILY}';}}
     """
 
 

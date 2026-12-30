@@ -19,14 +19,14 @@ from .gallery_action_policy import actions_available, run_refilter
 
 SIDEBAR_STYLE = """
 QWidget#otisSidebar {background:#252525; border-right:1px solid #444444;}
-QLabel {background:transparent; color:#F0F0F0; font:500 13px 'Nunito Sans';}
-QLabel#otisSideHeading {font:600 13px 'Nunito Sans';}
+QLabel {background:transparent; color:#F0F0F0; font:500 13px 'Segoe UI Variable';}
+QLabel#otisSideHeading {font:700 13px 'Segoe UI Variable';}
 QLineEdit#otis-folder-search {
     min-height:22px; padding:4px 8px; border:1px solid #666666; border-radius:8px;
-    background:#303030; color:#F0F0F0; font:500 13px 'Nunito Sans';
+    background:#303030; color:#F0F0F0; font:500 13px 'Segoe UI Variable';
 }
 QTreeView, QListWidget#otis-folder-results {
-    background:#252525; color:#F0F0F0; border:1px solid transparent; font:500 13px 'Nunito Sans';
+    background:#252525; color:#F0F0F0; border:1px solid transparent; font:500 13px 'Segoe UI Variable';
 }
 QTreeView::item, QListWidget#otis-folder-results::item {height:28px; border-radius:6px;}
 QListWidget#otis-folder-results::item {padding:0 5px;}
@@ -36,7 +36,7 @@ QTreeView::item:selected, QListWidget#otis-folder-results::item:selected {
 }
 QPushButton#otis-history-card {background:#303030; border:1px solid #444444; border-radius:8px;}
 QPushButton#otis-history-card:hover:enabled {border-color:#9CA0A8;}
-QLabel#otis-history-counts {font:500 12px 'Nunito Sans'; color:#9CA0A8;}
+QLabel#otis-history-counts {font:500 12px 'Segoe UI Variable'; color:#9CA0A8;}
 QLineEdit#otis-folder-search:focus, QTreeView:focus, QListWidget#otis-folder-results:focus,
 QPushButton#otis-history-card:focus {border-color:#3D8DCC;}
 """
