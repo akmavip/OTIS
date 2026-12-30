@@ -5,10 +5,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 from PySide6.QtWidgets import (
-    QDialog,QFileDialog,QHBoxLayout,QLabel,QPushButton,QTextEdit,QVBoxLayout
+    QDialog, QFileDialog, QLabel, QPushButton, QTextEdit
 )
 
 from ..diagnostics.reports import DiagnosticService
+from .theme import dialog_layout
 
 
 class ErrorDialog(QDialog):
@@ -22,14 +23,7 @@ class ErrorDialog(QDialog):
         self.app_data_dir=Path(app_data_dir)
         self.on_retry=on_retry
         self.setWindowTitle("Chẩn đoán lỗi")
-        self.resize(680,520)
-        self.setStyleSheet(
-            "QDialog {background:#14181f;color:#e9ecf4;}"
-            "QTextEdit{background:#1c222a;color:#f1f3fb;}"
-            "QPushButton{background:#29354a;color:#fff;padding:8px;"
-            "border:1px solid #53627b;}"
-        )
-        layout=QVBoxLayout(self)
+        layout, controls = dialog_layout(self, 680, 520, review=True)
         self.code_label=QLabel("Mã lỗi: "+self.code)
         layout.addWidget(self.code_label)
         message_label=QLabel(message)
@@ -44,7 +38,6 @@ class ErrorDialog(QDialog):
         self.export_error.setWordWrap(True)
         self.export_error.setVisible(False)
         layout.addWidget(self.export_error)
-        controls=QHBoxLayout()
         self.retry_button=QPushButton("Thử lại")
         self.retry_button.setEnabled(on_retry is not None)
         self.retry_button.clicked.connect(self.retry)
@@ -56,7 +49,6 @@ class ErrorDialog(QDialog):
         controls.addWidget(self.export_button)
         controls.addStretch()
         controls.addWidget(self.close_button)
-        layout.addLayout(controls)
 
     def retry(self):
         if self.on_retry is None:

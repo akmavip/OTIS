@@ -26,3 +26,8 @@
 - Launch the candidate on a second machine without the development environment. Record whether the UI appears, the first progress frame renders and the first analysis starts.
 
 Exact paths, album names, identifiers, screenshots and raw timing logs stay outside Git under the owner’s private evidence location.
+
+### Follow-up 4
+
+- Check that progress updates keep loading results without adding a panel tooltip. Check the Studio frame, heading and footer on COPY, recovery and the folder picker. The blocking progress frame must have no close action.
+- Test both DEV report formats, malformed and mismatched fields, missing resources, altered files and unavailable process monitoring. Check that the actual candidate passes the queue verifier. Separate this evidence from native GUI and real album acceptance.

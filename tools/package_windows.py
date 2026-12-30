@@ -318,12 +318,17 @@ def main():
         report.update(
             status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),
             exe_size_bytes=exe.stat().st_size, authenticode_status=signature_status(exe),
+            finished_at_utc=datetime.now(UTC).isoformat(),
         )
+        # Catch report format drift before shipping a DEV build with a disabled queue.
+        from otis_culling.workflows.queue_receipt import valid_queue_report
+        if not valid_queue_report(report):
+            raise RuntimeError("DEV report rejected by multi-folder queue")
     except Exception as exc:
-        report.update(status="FAILED", error=f"{type(exc).__name__}: {exc}")
+        report.update(status="FAILED", error=f"{type(exc).__name__}: {exc}",
+                      finished_at_utc=datetime.now(UTC).isoformat())
         raise
     finally:
-        report["finished_at_utc"] = datetime.now(UTC).isoformat()
         (out / "build-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=True))
 

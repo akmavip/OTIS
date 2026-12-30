@@ -78,7 +78,9 @@ def dialog_style(t, *, primary="gsSave"):
     return tooltip_style(t) + f"""
     QInputDialog, QMessageBox {{background:{t.side}; color:{t.foreground};}}
     QComboBox, QComboBox QAbstractItemView {{background:{t.field}; color:{t.foreground};}}
-    QFrame#studioSurface {{background:{t.side}; border:1px solid {t.edge}; border-radius:12px;}}
+    QFrame#studioSurface, QWidget#historyPanel, QWidget#photoDetailPanel {{
+        background:{t.side}; border:1px solid {t.edge}; border-radius:12px;
+    }}
     QFrame#studioCard {{background:{t.panel}; border-radius:8px;}}
     QScrollArea#studioScroll, QWidget#studioBody, QWidget#studioViewport {{
         background:transparent; border:0;
@@ -110,8 +112,8 @@ def dialog_style(t, *, primary="gsSave"):
     """
 
 
-def filter_style(t):
-    return dialog_style(t, primary="primary") + f"""
+def filter_style(t, *, primary="primary"):
+    return dialog_style(t, primary=primary) + f"""
     QTabWidget::pane, QWidget#filterPage {{background:{t.panel}; border:0; border-radius:8px;}}
     QTabBar::tab {{
         color:{t.muted}; background:{t.side}; padding:8px 16px; font:500 13px '{UI_FONT_FAMILY}';
@@ -130,7 +132,7 @@ def filter_style(t):
     }}
     QPlainTextEdit {{padding:8px;}}
     QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{width:20px;}}
-    QPushButton#primary:disabled {{background:{t.field}; color:{t.muted}; border-color:{t.edge};}}
+    QPushButton#{primary}:disabled {{background:{t.field}; color:{t.muted}; border-color:{t.edge};}}
     QPushButton {{min-height:20px;}}
     QSlider::groove:horizontal {{height:4px; background:{t.edge}; border-radius:2px;}}
     QSlider::sub-page:horizontal {{background:{t.accent};}}
@@ -163,9 +165,9 @@ def filter_style(t):
     """
 
 
-def review_style(t):
-    return filter_style(t) + f"""
-    QListWidget, QTableWidget {{
+def review_style(t, *, primary="primary"):
+    return filter_style(t, primary=primary) + f"""
+    QListWidget, QTableView, QTreeView, QTextEdit {{
         background:{t.background}; color:{t.foreground}; gridline-color:{t.edge};
         border:1px solid {t.edge}; border-radius:8px; outline:none;
         selection-background-color:#393127; selection-color:{t.accent};
@@ -173,43 +175,27 @@ def review_style(t):
     QListWidget::item {{padding:6px; border-bottom:1px solid {t.panel};}}
     QListWidget::item:hover {{background:{t.field};}}
     QListWidget::item:selected {{background:#393127; color:{t.accent};}}
-    QListWidget:focus, QTableWidget:focus {{border-color:{t.focus};}}
+    QListWidget:focus, QTableView:focus, QTreeView:focus, QTextEdit:focus {{border-color:{t.focus};}}
     QHeaderView {{background:{t.panel};}}
     QHeaderView::section, QTableCornerButton::section {{
         background:{t.panel}; color:{t.muted}; border:0; padding:5px;
     }}
     QLabel#reviewPreview {{background:{t.background}; border-radius:8px;}}
+    QLabel#muted {{color:{t.muted}; font-size:12px;}}
+    QLabel#queueTitle {{color:{t.accent}; font:700 13px '{UI_FONT_FAMILY}';}}
     QPushButton {{padding:4px 9px; border-radius:8px;}}
     """
 
 
-def transfer_style(t):
-    return review_style(t) + f"""
-    QDialog {{background:{t.side}; color:{t.foreground};}}
-    QLabel#muted {{color:{t.muted}; font-size:12px;}}
-    QDialog#transferBusy QLabel {{font:700 16px '{UI_FONT_FAMILY}';}}
-    """
-
-
-def dialog_layout(dialog, width, height, *, filter_controls=False, review=False):
-    """Keep title and actions reachable when the content needs to scroll."""
+def dialog_surface(dialog, style):
+    """Shared frame, including for blocking dialogs without a close action."""
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import (
-        QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizeGrip, QVBoxLayout, QWidget,
-    )
+    from PySide6.QtWidgets import QFrame, QGridLayout, QVBoxLayout
     from .accessibility import windows_high_contrast
-
-    class Title(QLabel):
-        def mousePressEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton and dialog.windowHandle().startSystemMove():
-                event.accept()
-                return
-            super().mousePressEvent(event)
 
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
     dialog.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    style = review_style if review else filter_style if filter_controls else dialog_style
     dialog.setStyleSheet(style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
     outer = QGridLayout(dialog)
     outer.setContentsMargins(0, 0, 0, 0)
@@ -219,13 +205,28 @@ def dialog_layout(dialog, width, height, *, filter_controls=False, review=False)
     stack = QVBoxLayout(surface)
     stack.setContentsMargins(20, 20, 20, 20)
     stack.setSpacing(16)
+    return stack
+
+
+def dialog_header(dialog, *, detail=None, wrap=False, movable=True):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+
+    class Title(QLabel):
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton and dialog.windowHandle().startSystemMove():
+                event.accept()
+                return
+            super().mousePressEvent(event)
+
     header = QHBoxLayout()
-    title = Title(dialog.windowTitle())
-    if filter_controls:
-        title.setTextFormat(Qt.TextFormat.PlainText)
-        title.setWordWrap(True)
+    title = Title(dialog.windowTitle()) if movable else QLabel(dialog.windowTitle())
+    title.setTextFormat(Qt.TextFormat.PlainText)
+    title.setWordWrap(wrap)
     title.setObjectName("studioTitle")
     header.addWidget(title, 1)
+    if detail is not None:
+        header.addWidget(detail)
     close = QPushButton("×")
     close.setObjectName("studioClose")
     close.setAccessibleName("Đóng")
@@ -234,7 +235,21 @@ def dialog_layout(dialog, width, height, *, filter_controls=False, review=False)
     close.setFixedSize(34, 34)
     close.clicked.connect(dialog.reject)
     header.addWidget(close)
-    stack.addLayout(header)
+    return header
+
+
+def dialog_layout(dialog, width, height, *, filter_controls=False, review=False,
+                  header_detail=None, primary="primary"):
+    """Keep title and actions reachable when the content needs to scroll."""
+    from functools import partial
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QSizeGrip, QVBoxLayout, QWidget
+
+    style = filter_style if filter_controls else dialog_style
+    if review:
+        style = partial(review_style, primary=primary)
+    stack = dialog_surface(dialog, style)
+    stack.addLayout(dialog_header(dialog, detail=header_detail, wrap=filter_controls))
     if filter_controls:
         # These forms already scroll inside each tab or read-only text view.
         layout = QVBoxLayout()
@@ -269,7 +284,7 @@ def dialog_layout(dialog, width, height, *, filter_controls=False, review=False)
 
     grip = CornerGrip(dialog)
     grip.setFixedSize(20, 20)
-    outer.addWidget(grip, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
+    dialog.layout().addWidget(grip, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
     bounds = (dialog.parentWidget() or dialog).screen().availableGeometry()
     width = min(width, bounds.width() - 48)
     height = min(height, int(bounds.height() * .85))

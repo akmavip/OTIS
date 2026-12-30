@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QListWidget, QLi
 from ..storage.session_catalog import SessionCatalog, SessionEntry
 from .background_tasks import Toast
 from .detail_overlay import DetailOverlay
+from .accessibility import windows_high_contrast
+from .theme import STUDIO, ThemeTokens, dialog_header, review_style
 
 
 class HistoryList(QListWidget):
@@ -34,20 +36,11 @@ class HistoryDialog(DetailOverlay):
         self.setWindowTitle("Lịch sử lọc ảnh")
         self.resize(650, 500)
         self.panel.setObjectName("historyPanel")
-        self.panel.setStyleSheet("""
-            QWidget#historyPanel {background:#303030; border:1px solid #444444; border-radius:12px;}
-            QLabel {color:#F0F0F0; font:700 20px 'Segoe UI Variable'; background:transparent;}
-            QListWidget {background:#1E1E1E; color:#F0F0F0; border:1px solid #444444;
-                         border-radius:8px; font:500 14px 'Segoe UI Variable';}
+        theme = ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO
+        self.panel.setStyleSheet(review_style(theme) + """
             QListWidget::item {padding:8px;}
-            QListWidget::item:hover {background:#303030;}
-            QListWidget::item:selected {background:#393429; color:#D6B477;}
-            QPushButton {color:#F0F0F0; border:1px solid #666666; border-radius:8px;
-                         padding:6px 16px; font:500 13px 'Segoe UI Variable';}
             QPushButton#forgetHistory {background:#5B2B35; border-color:#D98282;}
             QPushButton#forgetHistory:hover:enabled {background:#78363E;}
-            QListWidget:focus, QPushButton#forgetHistory:focus {border-color:#3D8DCC;}
-            QPushButton#forgetHistory:disabled {background:#252525; color:#9CA0A8; border-color:#444444;}
         """)
         # The scrim handles the dismissal sequence. The panel and descendants,
         # including child file pickers, stay interactive.
@@ -55,11 +48,11 @@ class HistoryDialog(DetailOverlay):
         self.watch_background()
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(QLabel("Lịch sử lọc ảnh"))
+        layout.addLayout(dialog_header(self, movable=False))
         warning = QLabel(
             "Khi đóng OTIS, các phiên lọc đã tạo quá 30 ngày sẽ tự động bị xóa vĩnh viễn. "
             "Ảnh gốc, Gu đã lưu và dữ liệu học Gu vẫn được giữ lại.")
-        warning.setStyleSheet("color:#D6B477; font:500 13px 'Segoe UI Variable';")
+        warning.setObjectName("studioWarning")
         warning.setWordWrap(True)
         layout.addWidget(warning)
         self.runs_list = HistoryList()

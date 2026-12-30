@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..core import record_outcome
 from .gallery_action_policy import actions_available, run_refilter
+from .theme import dialog_layout
 
 
 SIDEBAR_STYLE = """
@@ -525,11 +526,12 @@ class GalleryActions(QObject):
         w._yield_gallery_previews()
         dialog = QDialog(w)
         dialog.setWindowTitle("Lọc lại")
-        layout = QVBoxLayout(dialog)
+        layout, footer = dialog_layout(dialog, 400, 194)
         layout.addWidget(QLabel("Đang chuẩn bị lọc lại…"))
         cancel = QPushButton("Hủy")
         cancel.clicked.connect(dialog.reject)
-        layout.addWidget(cancel)
+        footer.addStretch()
+        footer.addWidget(cancel)
         timer = QTimer(dialog)
 
         def check():
@@ -573,13 +575,7 @@ class GalleryActions(QObject):
         dlg = QDialog(w)
         dlg.setObjectName("otis-source-chooser")
         dlg.setWindowTitle("Thư mục JPG / RAW")
-        dlg.setMinimumWidth(360)
-        dlg.setStyleSheet(
-            "QDialog{background:#161a20;} QLabel{color:#dce1e9;}"
-            "QPushButton{background:#272d36;color:#dce1e9;border:1px solid #414956;"
-            "border-radius:4px;padding:6px 12px;}"
-        )
-        body = QVBoxLayout(dlg)
+        body, footer = dialog_layout(dlg, 480, 360)
         choice = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         choice.button(QDialogButtonBox.StandardButton.Close).setText("Đóng")
         choice.rejected.connect(dlg.reject)
@@ -600,7 +596,7 @@ class GalleryActions(QObject):
             button.clicked.connect(choose)
             body.addWidget(name)
             body.addWidget(button)
-        body.addWidget(choice)
+        footer.addWidget(choice)
         dlg.exec()
         dlg.deleteLater()
 

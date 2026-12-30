@@ -192,7 +192,6 @@ class PhotoDetailDialog(DetailOverlay):
         from .accessibility import windows_high_contrast
         t = ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO
         self.setStyleSheet(dialog_style(t) + f"""
-            QWidget#photoDetailPanel {{background:{t.side}; border:1px solid {t.edge}; border-radius:12px;}}
             QWidget#photoDetailEvidence {{background:{t.panel}; border-radius:8px;}}
             QLabel#reviewTarget {{color:{t.accent}; font-weight:600;}}
             QPushButton, QToolButton {{padding:4px 8px; border-radius:8px;}}

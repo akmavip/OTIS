@@ -382,11 +382,12 @@ def record_explanation(record, lookup=None):
 
 
 def open_glossary(parent):
-    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QVBoxLayout
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser
+    from .theme import dialog_layout
     from html import escape
     dialog = QDialog(parent)
     dialog.setWindowTitle("Ý nghĩa các nhãn")
-    layout = QVBoxLayout(dialog)
+    layout, footer = dialog_layout(dialog, 610, 520, review=True)
     browser = QTextBrowser()
     from .review_filters import DISPLAY_GROUPS, LABELS, MEANINGS
     sections = [
@@ -409,6 +410,5 @@ def open_glossary(parent):
     layout.addWidget(browser)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-    dialog.resize(610, 520)
+    footer.addWidget(buttons)
     dialog.exec()

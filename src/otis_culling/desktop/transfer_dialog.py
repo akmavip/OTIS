@@ -15,12 +15,11 @@ from PySide6.QtCore import Qt, QThread, Signal, Slot, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QListWidget
+    QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QWidget, QListWidget
 )
 
-from .accessibility import windows_high_contrast
 from .error_messages import transfer_message
-from .theme import STUDIO, ThemeTokens, transfer_style
+from .theme import dialog_layout, dialog_surface, filter_style
 from .folder_queue_controller import start_worker, worker_busy
 from ..core import record_outcome
 from ..engine import PhotoAnalysis
@@ -192,15 +191,12 @@ class RecoveryWorker(_ResultWorker):
 
 class TransferBusyDialog(QDialog):
     def __init__(self, parent, title):
-        super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
+        super().__init__(parent)
         self.setWindowTitle(title)
         self.setObjectName("transferBusy")
-        self.setStyleSheet(transfer_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(16)
+        layout = dialog_surface(self, filter_style)
         label = QLabel(title)
+        label.setObjectName("sectionTitle")
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(label)
         bar = QProgressBar()
@@ -265,20 +261,19 @@ class TransferPlanDialog(QDialog):
         self.copy_worker:CopyWorker|RecoveryWorker|None=None
         self._recovery_plan = None
         self.setWindowTitle("Chuyển ảnh đã chọn — xác nhận trước khi ghi file")
-        self.setMinimumSize(650, 500)
-        self.resize(760, 650)
-        self.setStyleSheet(transfer_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 20, 20, 20)
-        outer.setSpacing(10)
-        header = QHBoxLayout()
-        self.heading = QLabel()
-        self.heading.setObjectName("sectionTitle")
-        header.addWidget(self.heading, 1)
         self.step_label = QLabel()
         self.step_label.setObjectName("muted")
-        header.addWidget(self.step_label)
-        outer.addLayout(header)
+        self.step_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.step_label.setWordWrap(True)
+        outer, footer = dialog_layout(self, 760, 650, review=True,
+                                      header_detail=None if return_album else self.step_label)
+        if return_album:
+            # A long recovery path must not force the header beyond the screen.
+            outer.addWidget(self.step_label)
+        self.setMinimumSize(min(650, self.width()), min(500, self.height()))
+        self.heading = self.findChild(QLabel, "studioTitle")
+        self._close_button = self.findChild(QPushButton, "studioClose")
+        self._body_layout = outer
 
         self.configure = QWidget()
         form = QGridLayout(self.configure)
@@ -364,7 +359,6 @@ class TransferPlanDialog(QDialog):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         outer.addWidget(self.table, 1)
 
-        footer = QHBoxLayout()
         self.open_folder_button = QPushButton("Mở thư mục đích")
         self.open_folder_button.setEnabled(False)
         self.open_folder_button.clicked.connect(self.open_destination)
@@ -403,7 +397,6 @@ class TransferPlanDialog(QDialog):
         outer.addLayout(recovery_row)
         self._spacer_index = outer.count()
         outer.addStretch()
-        outer.addLayout(footer)
         self.destination_edit.textChanged.connect(self._configuration_changed)
         self.folder_name.textChanged.connect(self._configuration_changed)
         self.selection_box.currentIndexChanged.connect(self._target_changed)
@@ -461,7 +454,7 @@ class TransferPlanDialog(QDialog):
         self.review_files.setVisible(configure)
         self.file_list.setVisible(configure and self.review_files.isChecked())
         self.table.setVisible(confirm)
-        self.layout().setStretch(self._spacer_index, 0 if confirm else 1)
+        self._body_layout.setStretch(self._spacer_index, 0 if confirm else 1)
         self.preview_button.setVisible(configure)
         self.preview_button.setEnabled(configure)
         self.back_button.setVisible(confirm and self.source_root is not None)
@@ -563,7 +556,7 @@ class TransferPlanDialog(QDialog):
     def _set_transfer_busy(self, busy):
         for widget in (self.destination_edit, self.selection_box, self.browse_button,
                        self.folder_name, self.back_button,
-                       self.cancel_button, self.recovery_selector):
+                       self.cancel_button, self._close_button, self.recovery_selector):
             widget.setEnabled(not busy)
         self.preview_button.setEnabled(not busy and self.source_root is not None)
         self.resume_button.setEnabled(False)

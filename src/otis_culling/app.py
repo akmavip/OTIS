@@ -1874,8 +1874,6 @@ class MainWindow(QMainWindow):
         dialog = self._live_detail_dialog
         if self.settings.workflow_version >= 3 and dialog is not None:
             self._append_live_scene(dialog, records)
-        self.live_lanes.setToolTip(
-            "Nhóm tạm thời trong tối đa 128 ảnh vừa chấm; nhóm cuối dùng toàn bộ phiên.")
         self.live_lanes.load_results(
             records, run_id=self._live_run_id, generation=self._live_generation)
         self._schedule_live_update()

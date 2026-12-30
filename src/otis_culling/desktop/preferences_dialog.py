@@ -1,15 +1,19 @@
 """Inspect and explicitly reset reversible project-local review statistics."""
 from __future__ import annotations
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox
+from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QMessageBox
+
+from .theme import dialog_layout
 
 
 class PreferencesDialog(QDialog):
     def __init__(self, catalog, run_id: str, parent=None):
         super().__init__(parent)
         self.catalog, self.run_id = catalog, run_id
-        self.setWindowTitle("Lựa chọn đã duyệt của dự án")
-        self.resize(520, 260)
-        layout = QVBoxLayout(self)
+        service = catalog.preferences.studio
+        studio = service.settings(run_id).get("workflow_version", 2) >= 3
+        self.setWindowTitle("Gu c?a studio" if studio else "L?a ch?n ?? duy?t c?a d? ?n")
+        size = (740, 640) if studio else (520, 260)
+        layout, controls = dialog_layout(self, *size, review=True)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -19,11 +23,8 @@ class PreferencesDialog(QDialog):
         note.setWordWrap(True)
         layout.addWidget(note)
         self.studio = None
-        service = catalog.preferences.studio
-        if service.settings(run_id).get("workflow_version", 2) >= 3:
+        if studio:
             from .studio_preferences import StudioPanel
-            self.setWindowTitle("Gu của studio")
-            self.resize(740, 640)
             note.hide()
             self.summary.hide()
             self.studio = StudioPanel(catalog, run_id, self)
@@ -32,7 +33,6 @@ class PreferencesDialog(QDialog):
         self.error.setWordWrap(True)
         self.error.hide()
         layout.addWidget(self.error)
-        controls = QHBoxLayout()
         self.reset_button = QPushButton("Đặt lại dữ liệu học")
         self.reset_button.setAccessibleName("Đặt lại dữ liệu học của dự án")
         self.reset_button.clicked.connect(self.reset_profile)
@@ -41,7 +41,6 @@ class PreferencesDialog(QDialog):
         close = QPushButton("Đóng")
         close.clicked.connect(self.accept)
         controls.addWidget(close)
-        layout.addLayout(controls)
         if self.studio:
             self.reset_button.setText("Quên hồ sơ gu trên máy")
             self.reset_button.setAccessibleName(self.reset_button.text())

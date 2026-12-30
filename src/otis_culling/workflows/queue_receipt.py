@@ -14,13 +14,15 @@ from ..models.installed import model_directory
 
 # package_windows.main emits no separate schema number. An incompatible
 # producer must be reviewed before the queue accepts its new report.
-_FIELDS = frozenset("""
+_LEGACY_FIELDS = frozenset("""
     status started_at_utc source_git_commit source_date_epoch version platform python
     spec_sha256 dependency_lock_sha256 native_gui_smoke build_mode runtime_model_layout
     runtime_backend runtime_model_sha256 dependency_versions model_asset_sha256
     archive_native_entries runtime_model_relative_path exe exe_sha256 exe_size_bytes
     authenticode_status finished_at_utc
 """.split())
+_FIELDS = _LEGACY_FIELDS | {"dependency_environment", "archive_resources", "font_nunito_variable_sha256"}
+_RESOURCES = {"qt_platform_plugin", "qt_dlls", "font", "icon", "migrations", "models"}
 
 
 def _object(pairs):
@@ -43,9 +45,22 @@ def _digests(values):
     return isinstance(values, dict) and bool(values) and all(k and _hex(v) for k, v in values.items())
 
 
-def _valid(report):
-    if not isinstance(report, dict) or report.keys() != _FIELDS:
+def valid_queue_report(report):
+    """Accept only complete known report formats, never arbitrary extra keys."""
+    if not isinstance(report, dict) or report.keys() not in (_LEGACY_FIELDS, _FIELDS):
         return False
+    if report.keys() == _FIELDS:
+        resources = report["archive_resources"]
+        env = report["dependency_environment"]
+        if (not isinstance(resources, dict) or resources.keys() != _RESOURCES
+                or not all(value is True for value in resources.values())
+                or not _hex(report["font_nunito_variable_sha256"])
+                or not isinstance(env, dict) or env.get("ok") is not True
+                or env.get("python") != report["python"] or env.get("required_python") != report["python"]
+                or env.get("platform") != report["platform"] or env.get("machine") != "AMD64"
+                or env.get("installed") != report["dependency_versions"]
+                or env.get("missing") != [] or env.get("mismatched") != [] or env.get("cv2") is not None):
+            return False
     if (report["status"] != "PACKAGE_CONTENTS_VERIFIED" or report["version"] != __version__
             or report["build_mode"] != "DEV_CANDIDATE" or report["runtime_model_layout"] != "SHARED_CHECKOUT"
             or report["exe"] != "OTIS_CULLING.exe" or type(report["exe_size_bytes"]) is not int
@@ -110,7 +125,7 @@ def verify_queue_build():
             if receipt[2] > 1024 * 1024:
                 return None
             report = json.loads(stream.read(1024 * 1024 + 1).decode("utf-8"), object_pairs_hook=_object)
-        if not _valid(report) or exe.name != report["exe"]:
+        if not valid_queue_report(report) or exe.name != report["exe"]:
             return None
         dist = next((p for p in exe.parents if p.name.casefold() == "dist"), None)
         if dist is None:

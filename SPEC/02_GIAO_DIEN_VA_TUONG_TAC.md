@@ -41,7 +41,9 @@ Theo QC05, ba nút nằm trên một hàng. **Khôi phục mặc định** ở b
 
 ## Duyệt kết quả trong OTIS Studio
 
-Khung Cài đặt, Gu và các hộp thoại duyệt dùng viền điều khiển 1 px và màu focus theo theme. Chi tiết ảnh có khung bo 12 px, lề 20 px. Giữ điều hướng trái/phải và cơ chế trả focus về ảnh gốc nếu còn hiển thị. Hộp thoại COPY dùng chung kiểu bảng, danh sách và nút của Studio. Xác nhận mặc định là Không, kiểm tra lại quyết định sau khi người dùng đồng ý.
+Hộp thoại do OTIS dựng dùng khung Studio viền 1 px, bo 12 px, lề 20 px và màu focus theo theme. Tiêu đề chính đậm 700. Phần nội dung dài có thể cuộn riêng, giữ hàng nút bên dưới. Chi tiết ảnh và Lịch sử giữ cơ chế lớp phủ và trả focus. Hộp thoại COPY có một tiêu đề theo bước. Khung chờ kiểm tra ảnh có viền và không cho đóng khi đang chạy. Xác nhận mặc định là Không, kiểm tra lại quyết định sau khi người dùng đồng ý. Hộp chọn tệp và xác nhận chuẩn của hệ thống giữ hành vi cũ.
+
+Vùng tiến trình không hiện tooltip về nhóm tạm thời khi cập nhật kết quả chấm ảnh.
 
 Header Studio giữ logo cũ và thứ tự nút. Chuông hiện tối đa **99+**, tên trợ năng và tooltip cho biết số chưa đọc thực tế. Trong bảng thông báo, vạch vàng bên trái đánh dấu mục chưa đọc, viền vàng bao quanh mục đang chọn và viền xanh đánh dấu focus bàn phím ở chế độ màu thường.
 

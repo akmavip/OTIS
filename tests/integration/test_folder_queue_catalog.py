@@ -1051,6 +1051,28 @@ def test_queue_receipt(tmp_path, monkeypatch):
             exe.write_bytes(original)
             verified = verify_queue_build()
             assert verified and verified.commit == fields["source_git_commit"]
+            resources = dict.fromkeys(("qt_platform_plugin", "qt_dlls", "font", "icon", "migrations", "models"), True)
+            environment = dict(
+                python=fields["python"], required_python=fields["python"], platform=fields["platform"],
+                machine="AMD64", installed=fields["dependency_versions"], missing=[], mismatched=[],
+                cv2=None, ok=True, python_executable="python.exe", lock="requirements-windows-build.txt")
+            current = dict(fields, dependency_environment=environment, archive_resources=resources,
+                           font_nunito_variable_sha256="a"*64)
+            for bad in (
+                dict(archive_resources=dict(resources, font=False)),
+                dict(archive_resources=dict(resources, migrations=1)),
+                dict(dependency_environment=dict(environment, ok=False)),
+                dict(dependency_environment=dict(environment, installed={})),
+                dict(font_nunito_variable_sha256="invalid"), dict(unreviewed=True),
+            ):
+                report.write_text(json.dumps(dict(current, **bad)))
+                denied()
+            report.write_text(json.dumps(dict(fields, archive_resources=resources)))
+            denied()
+            good = json.dumps(current)
+            report.write_text(good)
+            verified = verify_queue_build()
+            assert verified and verified.current()
             report.write_text("[]")
             assert not enable_queue(window, session, verified)
             report.write_text(good)

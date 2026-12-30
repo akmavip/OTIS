@@ -33,8 +33,10 @@ def test_legacy_styles_are_migrated_to_the_segoe_ui_variable_family():
 
 
 def test_primary_ui_styles_use_medium_body_and_bold_titles():
+    from otis_culling.desktop import theme
+
     source_root = ROOT / "src" / "otis_culling" / "desktop"
     styles = "\n".join(path.read_text(encoding="utf-8") for path in source_root.rglob("*.py"))
     assert "font:500 13px 'Segoe UI Variable'" in styles
-    assert "font:700 20px 'Segoe UI Variable'" in styles
+    assert f"QLabel#studioTitle {{font:700 20px '{theme.UI_FONT_FAMILY}';}}" in theme.review_style(theme.STUDIO)
     assert "font:700 16pt 'Segoe UI Variable'" in styles

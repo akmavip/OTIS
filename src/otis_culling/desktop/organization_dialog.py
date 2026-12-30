@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QThread, Slot
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView,
-    QLabel, QListWidget, QListWidgetItem, QPushButton, QTableView, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QHeaderView,
+    QLabel, QListWidget, QListWidgetItem, QPushButton, QTableView,
 )
 
+from .theme import dialog_layout
 from ..sources.fingerprints import FingerprintCancelled
 from ..sources.multi_root import MergePlan, MultiRootService, OrganizationMode, OrganizationSession
 
@@ -89,8 +90,7 @@ class MultiRootOrganizationDialog(QDialog):
         self.plan: MergePlan | None = None
 
         self.setWindowTitle("Gộp / tách phiên ảnh")
-        self.resize(960, 625)
-        layout = QVBoxLayout(self)
+        layout, actions = dialog_layout(self, 960, 625, review=True)
         self.mode = QComboBox()
         self.mode.setAccessibleName("Cách tổ chức phiên ảnh")
         for label, mode in (
@@ -132,7 +132,6 @@ class MultiRootOrganizationDialog(QDialog):
         self.issues.hide()
         layout.addWidget(self.issues)
 
-        actions = QHBoxLayout()
         self.preview_button = QPushButton("Xem trước kế hoạch")
         self.discard_button = QPushButton("Hủy kế hoạch")
         self.close_button = QPushButton("Đóng")
@@ -143,7 +142,6 @@ class MultiRootOrganizationDialog(QDialog):
         actions.addWidget(self.discard_button)
         actions.addStretch()
         actions.addWidget(self.close_button)
-        layout.addLayout(actions)
 
         self.sessions.itemSelectionChanged.connect(self._inputs_changed)
         self.mode.currentIndexChanged.connect(self._inputs_changed)

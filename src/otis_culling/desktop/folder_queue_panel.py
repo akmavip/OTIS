@@ -17,6 +17,7 @@ from ..workflows.folder_scope import guard_window
 from .background_tasks import queue_problem
 from .folder_queue_controller import RECOVERY_LABELS, start_worker
 from .progress_page import speed_text
+from .theme import dialog_layout
 from .progress_visibility import PendingOpen, active_cards, queue_counts
 
 
@@ -27,22 +28,6 @@ _STATE = {"WAITING": "Đang chờ", "RUNNING": "Đang lọc", "YIELDED": "Như�
           "CANCELLED": "Đã hủy", "FAILED": "Lỗi", "DONE": "Hoàn tất"}
 _PHASE = {"SCAN": "Chuẩn bị", "SCANNING": "Quét", "VERIFY": "Xác minh",
           "ANALYZING": "Phân tích", "GROUPING": "Gom nhóm", "SAVING": "Đang lưu"}
-_STYLE = """
-QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
-QLabel { color:#dce3ec; background:transparent; font:500 12px 'Segoe UI Variable'; }
-QLabel#queueTitle { color:#f2d399; font:700 13px 'Segoe UI Variable'; }
-QPushButton { background:#2a323d; color:#e6ebf3; border:1px solid #475362; border-radius:5px;
-              padding:4px 9px; font:600 12px 'Segoe UI Variable'; }
-QPushButton:hover, QPushButton:focus, QComboBox:focus { border-color:#edcb84; color:#ffdf9e; }
-QPushButton:disabled { color:#929eac; }
-QPushButton#filterBatch { background:#ebc888; color:#201c16; padding:6px 20px; }
-QTreeView, QListWidget, QComboBox, QAbstractItemView { background:#20262f; color:#ecf0f6;
-              selection-background-color:#55452d; border:1px solid #404956; border-radius:4px; padding:4px; }
-QWidget#queueRows, QScrollArea { background:transparent; border:none; }
-QFrame#queueRow { background:transparent; border-radius:4px; }
-QProgressBar { background:#404956; border:0; border-radius:2px; }
-QProgressBar::chunk { background:#edcb84; border-radius:2px; }
-"""
 
 
 def _label(text="", name=""):
@@ -57,13 +42,10 @@ class FolderPicker(QDialog):
         super().__init__(window)
         self.setObjectName("folderPicker")
         self.setWindowTitle("Lọc nhiều thư mục")
-        self.setStyleSheet(_STYLE)
-        self.resize(680, 555)
+        layout, footer = dialog_layout(self, 680, 555, review=True, primary="filterBatch")
         self.runtime = runtime
         self.batch_id = uuid4().hex
         self.snapshots = []
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
         layout.addWidget(_label("Chọn thư mục · Giữ Ctrl hoặc Shift để chọn nhiều", "queueTitle"))
         self.tree = QTreeView()
         self.tree.setAccessibleName("Thư mục nguồn")
@@ -98,7 +80,6 @@ class FolderPicker(QDialog):
         self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.items.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.items, 2)
-        footer = QHBoxLayout()
         self.note = _label("Có thể thêm từ vị trí khác. Mỗi thư mục là một phiên riêng.")
         self.note.setWordWrap(True)
         footer.addWidget(self.note, 1)
@@ -110,7 +91,6 @@ class FolderPicker(QDialog):
         self.submit.clicked.connect(self._submit)
         self.submit.setEnabled(False)
         footer.addWidget(self.submit)
-        layout.addLayout(footer)
 
     def _remove(self):
         index = self.items.currentRow()

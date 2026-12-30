@@ -33,6 +33,8 @@ Kiểm tra tệp LFS, `assets/models/` và `models/`. SFace cần tệp cục b�
 2. [verify_queue_build](../src/otis_culling/workflows/queue_receipt.py) yêu cầu report DEV hợp lệ, đúng phiên bản, hash EXE, spec, tệp khóa và đường dẫn model dùng chung. Không tạo thư mục, symlink hoặc junction `models` cạnh EXE. Report không ký chỉ chứng minh tính nhất quán trong phạm vi kiểm tra.
 3. Kiểm tra khả năng giám sát tiến trình và kiểm tra runtime/model trước khi thêm hoặc nối việc. Không mở khóa bằng cách bỏ qua xác minh. Không mặc định EXE gốc hoặc gói portable có quyền mở menu này.
 
+Packager kiểm tra định dạng report bằng cùng bộ kiểm tra của hàng đợi trước khi báo thành công. Ngoài mẫu cũ, mẫu hiện hành yêu cầu đủ `dependency_environment`, `archive_resources` và `font_nunito_variable_sha256`. Từ chối trường cấp cao chưa biết, tài nguyên thiếu hoặc môi trường lệch phiên bản. Khi mở app vẫn phải kiểm tra các tệp thực tế.
+
 ## Chọn kiểm tra phù hợp
 
 Khi sửa logic hàng đợi, cân nhắc các ca cụ thể trong [unit](../tests/unit/test_folder_queue.py), [catalog](../tests/integration/test_folder_queue_catalog.py) và [xác thực](../tests/unit/test_image_verification.py). Chọn node bị tác động trong QA manifest, không chạy toàn bộ theo danh sách này. GUI, album và hiệu năng do chủ dự án nghiệm thu. Xem [quy chuẩn build](../docs/engineering-contract/03-BUILD-HANDOFF.md) và [hướng dẫn bằng chứng](../docs/engineering-contract/02-LEAN-QA-LOGS.md).

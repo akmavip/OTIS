@@ -109,3 +109,10 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - Candidate EXE is `dist/dev-candidate-88241123feaa-19763-21802/OTIS_CULLING.exe`.
 - The report confirms Qt platform plugin, Qt DLLs, bundled Nunito fallback font, icon, migrations and model assets. Segoe UI Variable remains an operating-system font and is selected when available.
 - EXE size is 164,312,525 bytes. Authenticode is `NotSigned`. Native GUI smoke and second-machine installation remain `NOT_TESTED`.
+
+## Owner follow-up 4 · progress, dialogs and multi-folder admission
+
+- Baseline at 8429636. The 8824112 DEV report is rejected before the EXE digest because the producer added dependency_environment, archive_resources and font_nunito_variable_sha256. Live grouping sets a tooltip on the entire progress area. COPY and its blocking preview bypass the Studio frame.
+- Plan and acceptance. Test the exact current report and legacy receipt, reject malformed reports and keep all file, process and model checks. Check queue behavior with small temporary folders. Remove only the progress tooltip. Share the Studio surface and header across custom dialogs, preserving modal guards, list scrolling, confirmation and recovery. Inspect widget structure without driving the GUI. Verify the new DEV EXE and report through the production admission path.
+- Four failing regression cases reproduced the tooltip, both missing frames and the rejected report. The updated verifier accepted the existing unmodified candidate files with nine model checks and zero blockers. The packager now calls the same schema check. No forced enable or change to the scheduling, grouping or transfer policy.
+- 105 targeted tests passed, including receipt and queue catalog integration, FIFO and recovery, isolated Qt widget construction, COPY preflight, atomic COPY, organization, preferences and startup. Build environment check passed. Native GUI, second machine and real albums remain NOT_TESTED.
