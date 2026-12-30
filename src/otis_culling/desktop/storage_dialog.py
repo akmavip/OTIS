@@ -1,6 +1,6 @@
 """Storage overview and explicit cleanup, outside the analysis pipeline."""
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton
 
 from ..storage.maintenance import CACHE_LIMIT, MIB, maintain, usage
 
@@ -12,19 +12,20 @@ class StorageDialog(QDialog):
         super().__init__(settings)
         self.review = settings.review
         self.setWindowTitle("Quản lý bộ nhớ")
-        self.setStyleSheet("QDialog {background:#15171c;} QLabel {color:#edeff3;}")
-        self.setMinimumWidth(480)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        from .theme import dialog_card, dialog_layout
+        layout, footer = dialog_layout(self, 560, 416)
+        usage_card = dialog_card(layout)
         self.summary = QLabel()
         self.summary.setMinimumHeight(110)
-        layout.addWidget(self.summary)
+        usage_card.addWidget(self.summary)
         info = QLabel(
             "Tự dọn khi đóng OTIS\n"
             "Ảnh thu nhỏ tối đa 512 MB · Bộ nhớ đệm phân tích 1 GB\n"
             "Nhật ký tối đa 14 ngày và 100 MB\n\n"
             "Tự động xóa vĩnh viễn lịch sử lọc quá 30 ngày.\n"
             "Gu đã lưu, dữ liệu học gu và ảnh gốc được giữ nguyên.")
+        info.setObjectName("studioHint")
+        info.setWordWrap(True)
         layout.addWidget(info)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -32,10 +33,11 @@ class StorageDialog(QDialog):
         self.clean = QPushButton("Dọn bộ nhớ đệm ngay…")
         self.clean.setAutoDefault(False)
         self.clean.clicked.connect(self.confirm)
-        layout.addWidget(self.clean)
+        footer.addWidget(self.clean)
+        footer.addStretch()
         self.done_button = QPushButton("Đóng")
         self.done_button.clicked.connect(self.reject)
-        layout.addWidget(self.done_button)
+        footer.addWidget(self.done_button)
         self.finished_scan.connect(self.show_result)
         self.scan(False)
 

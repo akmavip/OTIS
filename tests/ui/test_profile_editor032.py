@@ -128,5 +128,11 @@ def test_editing_a_profile_does_not_open_album_files_until_explicit_preview(qtbo
     editor.show()
     editor.inputs["duplicate_sensitivity"].setValue(80)
     qtbot.wait(750)
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
     editor.reject()
+    assert editor.isVisible() and editor.draft()["params"]["duplicate_sensitivity"] == 80
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    editor.reject()
+    assert not editor.isVisible()
     assert not reads

@@ -4,10 +4,11 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from PySide6.QtCore import QEasingCurve, QDir, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QDir, QEvent, QObject, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileSystemModel, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyle, QTreeView, QVBoxLayout, QWidget,
+    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QTreeView, QVBoxLayout, QWidget,
 )
 
 from ..workflows.folder_queue import Snapshot
@@ -16,6 +17,7 @@ from ..workflows.folder_scope import guard_window
 from .background_tasks import queue_problem
 from .folder_queue_controller import RECOVERY_LABELS, start_worker
 from .progress_page import speed_text
+from .progress_visibility import PendingOpen, active_cards, queue_counts
 
 
 _ACTION = {"withdraw": "Rút khỏi hàng đợi", "cancel": "Hủy lọc…", "hide": "Đóng thẻ", None: "Đang hủy"}
@@ -26,16 +28,11 @@ _STATE = {"WAITING": "Đang chờ", "RUNNING": "Đang lọc", "YIELDED": "Như�
 _PHASE = {"SCAN": "Chuẩn bị", "SCANNING": "Quét", "VERIFY": "Xác minh",
           "ANALYZING": "Phân tích", "GROUPING": "Gom nhóm", "SAVING": "Đang lưu"}
 _STYLE = """
-QFrame#folderQueue { background:transparent; border:0; }
-QFrame#folderQueueDetail { background:#20262f; border:1px solid #46515f; border-radius:7px; }
-QFrame#queueCompact { background:#20262f; border:1px solid #46515f; border-radius:6px; }
-QPushButton#queueArrow, QPushButton#queueClose { background:transparent; border:0; padding:0; }
-QPushButton#queueArrow:hover, QPushButton#queueClose:hover { background:#36404c; border-radius:4px; }
 QDialog#folderPicker { background:#191e25; border:1px solid #424b57; border-radius:8px; }
-QLabel { color:#dce3ec; background:transparent; font:12px 'Segoe UI'; }
-QLabel#queueTitle { color:#f2d399; font:700 13px 'Segoe UI'; }
+QLabel { color:#dce3ec; background:transparent; font:12px 'Inter'; }
+QLabel#queueTitle { color:#f2d399; font:700 13px 'Inter'; }
 QPushButton { background:#2a323d; color:#e6ebf3; border:1px solid #475362; border-radius:5px;
-              padding:4px 9px; font:600 12px 'Segoe UI'; }
+              padding:4px 9px; font:600 12px 'Inter'; }
 QPushButton:hover, QPushButton:focus, QComboBox:focus { border-color:#edcb84; color:#ffdf9e; }
 QPushButton:disabled { color:#929eac; }
 QPushButton#filterBatch { background:#ebc888; color:#201c16; padding:6px 20px; }
@@ -120,7 +117,14 @@ class FolderPicker(QDialog):
         if index >= 0:
             self.items.takeItem(index)
             self.snapshots.pop(index)
-            self.submit.setEnabled(bool(self.snapshots))
+            self._refresh_selection()
+
+    def _refresh_selection(self):
+        count = len(self.snapshots)
+        self.note.setText("Thêm một thư mục nữa hoặc dùng Phân tích để lọc một thư mục." if count == 1 else
+                          f"{count} thư mục · Lọc theo thứ tự trong danh sách." if count else
+                          "Có thể thêm từ vị trí khác. Mỗi thư mục là một phiên riêng.")
+        self.submit.setEnabled(count >= 2)
 
     def _add(self):
         mode = self.mode.currentData()
@@ -162,13 +166,12 @@ class FolderPicker(QDialog):
             text = f"{path.name or path}  ·  {self.mode.currentText()}  ·  {settings.decision_policy['name']}  ·  {verification}"
             self.items.addItem(text + "\n" + str(path))
             self.items.item(self.items.count() - 1).setToolTip(str(path))
-        self.note.setText(f"{len(self.snapshots)} thư mục · Lọc theo thứ tự trong danh sách.")
-        self.submit.setEnabled(bool(self.snapshots))
+        self._refresh_selection()
         if skipped:
             QMessageBox.warning(self, "Thư mục đã bỏ qua", "\n".join(skipped))
 
     def _submit(self):
-        if not self.snapshots:
+        if len(self.snapshots) < 2:
             return
         self.submit.setEnabled(False)
         try:
@@ -190,6 +193,65 @@ class QueueButton(QPushButton):
         super().keyPressEvent(event)
 
 
+class PendingAlbum(QFrame):
+    """Footer request independent of queue availability and notification storage."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.review = window
+        self.request = PendingOpen()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        self.label = _label()
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.label.setMinimumWidth(74)
+        layout.addWidget(self.label, 1)
+        self.open_button = QueueButton("Mở")
+        self.open_button.clicked.connect(self._open)
+        cancel = QueueButton("Hủy")
+        cancel.setAccessibleName("Hủy yêu cầu mở album")
+        cancel.clicked.connect(self.clear_request)
+        for button in (self.open_button, cancel):
+            button.setFixedHeight(26)
+            button.setStyleSheet("QPushButton {padding:2px 8px;}")
+            layout.addWidget(button)
+        self.setMaximumWidth(340)
+        self.timer = QTimer(self)
+        self.timer.setInterval(250)
+        self.timer.timeout.connect(self._refresh)
+        self.hide()
+
+    def busy(self):
+        return (self.review._close_pending or self.review._refilter_busy
+                or QApplication.activeModalWidget() is not None or bool(self.review._other_history_workers()))
+
+    def defer_open(self, entry):
+        self.request.request(entry.run_id)
+        path = entry.source_root or entry.raw_root
+        self.album = (path.name or str(path)) if path else "Album"
+        self.label.setToolTip(self.album)
+        self._refresh()
+        self.show()
+        self.timer.start()
+
+    def _refresh(self):
+        busy = self.busy()
+        self.label.setText(("Chờ mở · " if busy else "Sẵn sàng · ") + self.album)
+        self.open_button.setVisible(not busy)
+
+    def _open(self):
+        run_id = self.request.take(busy=self.busy())
+        if run_id:
+            self.clear_request()
+            self.review._activate_notification(dict(kind="analysis", status="COMMITTED", run_id=run_id))
+
+    def clear_request(self):
+        self.request.clear()
+        self.timer.stop()
+        self.hide()
+
+
 class QueueRow(QFrame):
     action = Signal(object)
     opened = Signal(str)
@@ -204,12 +266,15 @@ class QueueRow(QFrame):
         body.setSpacing(6)
         self.name = _label()
         self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        body.addWidget(self.name, 2)
+        labels = QVBoxLayout()
+        labels.setSpacing(2)
+        labels.addWidget(self.name)
+        body.addLayout(labels, 1)
         self.status = _label()
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        body.addWidget(self.status, 3)
+        labels.addWidget(self.status)
         self.bar = QProgressBar()
-        self.bar.setFixedSize(72, 5)
+        self.bar.setFixedSize(96, 6)
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
         self.open = QueueButton("Mở")
@@ -218,7 +283,7 @@ class QueueRow(QFrame):
         body.addWidget(self.open)
         self.x = QueueButton("×")
         self.x.setFixedSize(25, 24)
-        self.x.setStyleSheet("padding:0; font:15px 'Segoe UI';")
+        self.x.setStyleSheet("padding:0; font:15px 'Inter';")
         self.x.pressed.connect(self._capture)
         self.x.clicked.connect(lambda: self.action.emit(self.pressed_card))
         body.addWidget(self.x)
@@ -268,23 +333,13 @@ class QueueRow(QFrame):
         self.status.setText(detail)
         self.status.setToolTip("\n".join(filter(None, (detail, card.reason, *card.scan_codes))))
         self.bar.setAccessibleName(title + " " + detail)
-        self.status.setStyleSheet("color:" + {"DONE": "#82d5ac", "FAILED": "#ff998e",
-                                              "RUNNING": "#f1cf91"}.get(card.state, "#b3c1d1"))
-
-
-class QueueCompactBar(QFrame):
-    clicked = Signal()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
+        color = {"DONE": "#82C7A2", "FAILED": "#D98282", "RUNNING": "#D6B477"}.get(card.state, "#F0F0F0")
+        if self.status.styleSheet() != "color:" + color:
+            self.status.setStyleSheet("color:" + color)
 
 
 class QueuePanel(QFrame):
-    """Floating background-process panel anchored above the status bar."""
+    """The compact queue progress control and its footer disclosure."""
     action = Signal(object)
     opened = Signal(str)
 
@@ -292,97 +347,177 @@ class QueuePanel(QFrame):
         super().__init__(window.centralWidget() if window.centralWidget() else window)
         self.window_ref = window
         self.setObjectName("folderQueue")
-        self.setStyleSheet(_STYLE)
-        self.setMaximumWidth(560)
-        self.setMinimumWidth(300)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setFixedWidth(224)
         self._expanded = False
-        self._visible_target = False
-        self._hide_animation = None
-        self._show_animation = None
-        self._detail_animation = None
-
+        self._dismiss_button = None
+        self._dismiss_end = QTimer(self)
+        self._dismiss_end.setSingleShot(True)
+        self._dismiss_end.timeout.connect(self._end_dismiss)
+        self.widgets = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(0)
+        self.compact = QueueButton()
+        self.compact.setObjectName("queueCompact")
+        self.compact.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.compact.setFixedHeight(30)
+        self.compact.setStyleSheet("""
+            QPushButton#queueCompact {background:transparent; border:2px solid transparent; border-radius:8px;}
+            QPushButton#queueCompact:focus {border-color:#3D8DCC;}
+            QProgressBar {background:#343840; border:0; border-radius:3px;}
+            QProgressBar::chunk {background:#D6B477; border-radius:3px;}
+            QPushButton:hover QProgressBar {background:#626671;}
+        """)
+        layout.addWidget(self.compact)
+        bar_layout = QHBoxLayout(self.compact)
+        bar_layout.setContentsMargins(8, 0, 8, 0)
+        self.compact_bar = QProgressBar()
+        self.compact_bar.setFixedSize(120, 6)
+        self.compact_bar.setTextVisible(False)
+        self.compact_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        bar_layout.addWidget(self.compact_bar)
+        self.count = _label()
+        self.count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.count.setStyleSheet("color:#F0F0F0; font:12px 'Inter';")
+        bar_layout.addWidget(self.count, 1)
+        self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
 
-        self.detail = QFrame(self)
+        # A floating sibling. Never insert the detail into the gallery layout.
+        self.detail = QFrame(window.centralWidget())
         self.detail.setObjectName("folderQueueDetail")
+        self.detail.setStyleSheet("""
+            QFrame#folderQueueDetail {background:#252525; border:1px solid #444444; border-radius:8px;}
+            QWidget#queueRows, QScrollArea {background:#252525; border:0;}
+            QLabel {color:#F0F0F0; background:transparent; font:12px 'Inter';}
+            QProgressBar {background:#343840; border:0; border-radius:3px;}
+            QProgressBar::chunk {background:#D6B477; border-radius:3px;}
+            QLabel#queueTitle {font:600 13px 'Inter'; color:#D6B477;}
+            QPushButton {color:#F0F0F0; background:#303030; border:1px solid #343840;
+                         border-radius:8px; padding:3px 8px;}
+            QPushButton:hover {background:#33353B;}
+            QPushButton:focus {border-color:#3D8DCC;}
+            QPushButton:disabled {color:#9FA5AF;}
+        """)
         detail_layout = QVBoxLayout(self.detail)
-        detail_layout.setContentsMargins(10, 8, 10, 8)
-        detail_layout.setSpacing(6)
+        detail_layout.setContentsMargins(7, 5, 7, 5)
+        detail_layout.setSpacing(2)
         header = QHBoxLayout()
-        self.title = _label("Tiến trình lọc ảnh", "queueTitle")
-        header.addWidget(self.title, 1)
-        self.detail_count = _label()
-        header.addWidget(self.detail_count)
+        header.addSpacing(26)
+        self.detail_count = _label("", "queueTitle")
+        self.detail_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.addWidget(self.detail_count, 1)
         self.close_panel = QueueButton("−")
         self.close_panel.setObjectName("queueClose")
         self.close_panel.setFixedSize(26, 24)
-        self.close_panel.setAccessibleName("Đóng panel tiến trình")
-        self.close_panel.setToolTip("Đóng panel tiến trình")
+        self.close_panel.setStyleSheet("""
+            QPushButton {padding:0; font:16px 'Inter'; border:none; background:transparent;}
+            QPushButton:hover, QPushButton:focus {color:#D6B477; background:#292C32;}
+        """)
+        self.close_panel.setAccessibleName("Thu gọn danh sách thư mục")
+        self.close_panel.setToolTip("Thu gọn danh sách thư mục")
         self.close_panel.clicked.connect(lambda: self._set_expanded(False))
         header.addWidget(self.close_panel)
         detail_layout.addLayout(header)
         self.notice = _label()
         self.notice.setWordWrap(True)
         self.notice.hide()
-        detail_layout.addWidget(self.notice)
-        self.pending = QueueButton()
-        self.pending.hide()
-        detail_layout.addWidget(self.pending)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll.setMaximumHeight(230)
+        self.scroll.setMinimumHeight(0)
         self.scroll.setAccessibleName("Tiến trình từng thư mục")
         content = QWidget()
         content.setObjectName("queueRows")
         self.rows = QVBoxLayout(content)
         self.rows.setContentsMargins(0, 0, 0, 0)
         self.rows.setSpacing(3)
+        self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.rows.addWidget(self.notice)
         self.scroll.setWidget(content)
         detail_layout.addWidget(self.scroll)
-        layout.addWidget(self.detail)
-
-        self.compact = QueueCompactBar(self)
-        self.compact.setObjectName("queueCompact")
-        compact_layout = QHBoxLayout(self.compact)
-        compact_layout.setContentsMargins(10, 5, 7, 5)
-        compact_layout.setSpacing(8)
-        self.compact_title = _label("Tiến trình lọc ảnh")
-        self.compact_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_title)
-        self.compact_count = _label()
-        self.compact_count.setStyleSheet("color:#f2d399; font-weight:700;")
-        self.compact_count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_count)
-        self.compact_bar = QProgressBar()
-        self.compact_bar.setFixedHeight(5)
-        self.compact_bar.setTextVisible(False)
-        self.compact_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        compact_layout.addWidget(self.compact_bar, 1)
-        self.arrow = QueueButton()
-        self.arrow.setObjectName("queueArrow")
-        self.arrow.setFixedSize(25, 25)
-        self.arrow.clicked.connect(lambda: self._set_expanded(not self._expanded))
-        compact_layout.addWidget(self.arrow)
-        self.compact.clicked.connect(lambda: self._set_expanded(not self._expanded))
-        layout.addWidget(self.compact)
-
-        self.widgets = {}
-        self._set_arrow(False)
+        self.detail.hide()
         self.hide()
-        root = self.parentWidget()
-        if root is not None:
-            root.installEventFilter(self)
 
-    def _set_arrow(self, expanded):
-        icon = QStyle.StandardPixmap.SP_ArrowDown if expanded else QStyle.StandardPixmap.SP_ArrowUp
-        self.arrow.setIcon(self.style().standardIcon(icon))
-        self.arrow.setAccessibleName("Thu nhỏ panel tiến trình" if expanded else "Mở panel tiến trình")
-        self.arrow.setToolTip(self.arrow.accessibleName())
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if self._dismiss_button is not None:
+            # PhotoGrid handles right release and Windows can send a separate
+            # context event. Consume the rest of the click that closed the panel.
+            if kind == QEvent.Type.MouseButtonRelease and event.button() == self._dismiss_button:
+                self._dismiss_end.start(0)
+                return True
+            if kind in (QEvent.Type.ContextMenu, QEvent.Type.MouseMove):
+                return True
+            if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.ApplicationDeactivate):
+                self._end_dismiss()
+            return False
+        if kind in (QEvent.Type.Resize, QEvent.Type.Move) and obj in (self, self.detail.parentWidget()):
+            self._position_detail()
+        if isinstance(obj, QWidget) and obj.window() is self.window_ref:
+            if kind == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape:
+                event.accept()
+                return True
+            if kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                self._set_expanded(False)
+                return True
+            if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+                pos = event.globalPosition().toPoint()
+                if not any(widget.rect().contains(widget.mapFromGlobal(pos))
+                           for widget in (self.detail, self.compact)):
+                    self._dismiss_button = event.button()
+                    self._set_expanded(False)
+                    return True
+        return False
+
+    def _end_dismiss(self):
+        self._dismiss_end.stop()
+        self._dismiss_button = None
+        if not self._expanded:
+            QApplication.instance().removeEventFilter(self)
+
+    def shutdown(self):
+        self._expanded = False
+        self._end_dismiss()
+        self.detail.hide()
+
+    def _position_detail(self):
+        if not self._expanded:
+            return
+        parent = self.detail.parentWidget()
+        width = min(380, parent.width() - 16)
+        top = self.mapTo(parent, QPoint(0, 0)).y() - 6
+        height = 40 + self.rows.sizeHint().height()
+        if not self.notice.isHidden():
+            height += max(0, self.notice.heightForWidth(width - 32) - self.notice.sizeHint().height())
+        height = min(height, self.window_ref.height() * 2 // 5, top - 8)
+        self.detail.setGeometry(parent.width() - width - 8, top - height, width, height)
+
+    def _set_expanded(self, expanded):
+        if self._expanded == bool(expanded):
+            return
+        self._expanded = bool(expanded)
+        if expanded:
+            QApplication.instance().installEventFilter(self)
+        elif self._dismiss_button is None:
+            QApplication.instance().removeEventFilter(self)
+        self._position_detail()
+        self.detail.setVisible(self._expanded)
+        if expanded:
+            self.detail.raise_()
+            self.close_panel.setFocus(Qt.FocusReason.OtherFocusReason)
+        if not expanded and self.isVisible():
+            self.compact.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._update_caption()
+        toast = getattr(self.window_ref, "notification_toast", None)
+        if toast and toast.isVisible():
+            QTimer.singleShot(0, toast.reposition)
+
+    def _update_caption(self):
+        action = "Thu gọn" if self._expanded else "Xem tiến trình"
+        caption = " · ".join(filter(None, (action, self.compact_bar.accessibleName(), self.notice.text())))
+        self.compact.setAccessibleName(caption)
+        self.compact.setToolTip(caption)
 
     def _clear_rows(self):
         for row in self.widgets.values():
@@ -391,121 +526,25 @@ class QueuePanel(QFrame):
             row.deleteLater()
         self.widgets.clear()
 
-    def _set_expanded(self, expanded):
-        expanded = bool(expanded and self.widgets)
-        if expanded == self._expanded and (not expanded or self.detail.isVisible()):
-            self._set_arrow(expanded)
-            return
-        self._expanded = expanded
-        self._set_arrow(expanded)
-        if self._detail_animation is not None:
-            self._detail_animation.stop()
-        if expanded:
-            self.detail.setMaximumHeight(0)
-            self.detail.show()
-            target = min(300, max(52, self.detail.sizeHint().height()))
-            animation = QPropertyAnimation(self.detail, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            animation.setStartValue(0)
-            animation.setEndValue(target)
-            animation.finished.connect(lambda: self.detail.setMaximumHeight(16777215))
-        else:
-            animation = QPropertyAnimation(self.detail, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.InCubic)
-            animation.setStartValue(max(0, self.detail.height()))
-            animation.setEndValue(0)
-            animation.finished.connect(self.detail.hide)
-        self._detail_animation = animation
-        animation.finished.connect(lambda: setattr(self, "_detail_animation", None))
-        animation.start()
-
-    def _animate_visibility(self, visible):
-        self._visible_target = visible
-        animation = self._hide_animation or self._show_animation
-        if animation is not None:
-            animation.stop()
-            self._hide_animation = self._show_animation = None
-        if visible:
-            if self.isVisible():
-                self.setMaximumHeight(16777215)
-                self.raise_()
-                self._place()
-                return
-            self.setMaximumHeight(0)
-            self.show()
-            self.raise_()
-            target = max(34, self.sizeHint().height())
-            animation = QPropertyAnimation(self, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            animation.setStartValue(0)
-            animation.setEndValue(target)
-            animation.finished.connect(lambda: self.setMaximumHeight(16777215))
-            animation.finished.connect(self._place)
-            self._show_animation = animation
-        else:
-            if self.isHidden():
-                return
-            animation = QPropertyAnimation(self, b"maximumHeight", self)
-            animation.setDuration(180)
-            animation.setEasingCurve(QEasingCurve.Type.InCubic)
-            animation.setStartValue(max(34, self.height()))
-            animation.setEndValue(0)
-            def finish():
-                self.hide()
-                self.setMaximumHeight(16777215)
-                self._hide_animation = None
-            animation.finished.connect(finish)
-            self._hide_animation = animation
-        animation.finished.connect(lambda: setattr(self, "_show_animation", None))
-        animation.start()
-
-    def _place(self):
-        root = self.parentWidget()
-        if root is None or root.width() <= 0:
-            return
-        self.adjustSize()
-        width = min(560, max(300, root.width() - 24))
-        self.setFixedWidth(width)
-        footer = getattr(self.window_ref, "status_label", None)
-        footer_top = root.height()
-        if footer is not None and footer.parentWidget() is not None:
-            footer_top = footer.parentWidget().mapTo(root, QPoint(0, 0)).y()
-        x = max(12, root.width() - self.width() - 12)
-        y = footer_top - self.height() - 8
-        if y < 8:
-            y = max(8, root.height() - self.height() - 8)
-        self.move(x, y)
-
-    def eventFilter(self, obj, event):
-        if obj is self.parentWidget() and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            QTimer.singleShot(0, self._place)
-        return super().eventFilter(obj, event)
-
-    def sizeHint(self):
-        size = super().sizeHint()
-        size.setWidth(min(560, max(300, self.parentWidget().width() - 24 if self.parentWidget() else 460)))
-        return size
-
     def render(self, cards, message="", progress=None):
         cards = tuple(cards)
-        active = tuple(card for card in cards if card.state in _ACTIVE_STATES)
-        terminal = sum(card.state in ("DONE", "FAILED", "CANCELLED") for card in cards)
-        total = len(cards)
-        if not active and not message and self.pending.isHidden():
+        visible = tuple(card for card in cards if card.state in _ACTIVE_STATES or card.state in
+                        ("DONE", "FAILED", "CANCELLED"))
+        active = tuple(card for card in visible if card.state in _ACTIVE_STATES)
+        terminal, total, value = queue_counts(visible)
+        if not active:
             self._clear_rows()
-            self._set_expanded(False)
-            self._animate_visibility(False)
+            self.hide()
+            if self._expanded:
+                self._set_expanded(False)
             return
-        keys = {card.ticket.job_id for card in active}
+        keys = {card.ticket.job_id for card in visible}
         for key in self.widgets.keys() - keys:
             row = self.widgets.pop(key)
             self.rows.removeWidget(row)
             row.hide()
             row.deleteLater()
-        for card in active:
+        for card in visible:
             key = card.ticket.job_id
             if key not in self.widgets:
                 row = QueueRow()
@@ -517,23 +556,22 @@ class QueuePanel(QFrame):
             self.widgets[key].render(card,
                                      speed=snapshot.get("speed") if snapshot else None,
                                      origin=snapshot.get("origin", "UNKNOWN") if snapshot else "UNKNOWN")
-        self.detail_count.setText(f"{terminal}/{total} thư mục" if total else "")
-        self.compact_count.setText(f"{terminal}/{total}" if total else "")
-        self.compact_count.setToolTip(f"Đã xử lý {terminal} trên {total} thư mục")
-        self.compact_bar.setRange(0, 100)
-        self.compact_bar.setValue(round(100 * terminal / total) if total else 0)
-        self.compact_bar.setAccessibleName(f"Tiến trình {terminal}/{total} thư mục")
+        self.detail_count.setText(f"Tiến trình lọc · {terminal}/{total} thư mục")
+        # Keep the same terminal/total metric. A static lead mark signals
+        # activity at zero without inventing a percentage or starting a timer.
+        self.count.setText(f"{value}% · {terminal}/{total}")
+        self.compact_bar.setValue(value)
+        self.compact_bar.setAccessibleName(self.detail_count.text())
+        mark = "border-left:5px solid #D6B477;" if not value else ""
+        if self.compact_bar.styleSheet() != mark:
+            self.compact_bar.setStyleSheet(mark)
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
-        self._set_expanded(self._expanded and bool(active))
-        self._animate_visibility(bool(active or message or not self.pending.isHidden()))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._place()
-        toast = getattr(self.window_ref, "notification_toast", None)
-        if toast and toast.isVisible():
-            QTimer.singleShot(0, toast.reposition)
+        self.scroll.setVisible(bool(visible or message))
+        self._update_caption()
+        self._position_detail()
+        if self.isHidden():
+            self.show()
 
 
 class RuntimeCheck(QThread):
@@ -562,8 +600,6 @@ class QueueSession(QObject):
         self.panel = window.folder_queue_panel
         self.panel.action.connect(self.act)
         self.panel.opened.connect(self.open_result)
-        self.panel.pending.clicked.connect(self._retry_open)
-        self.requested = None
         self.build = None
         self.worker = None
         self._stamp = None
@@ -583,14 +619,15 @@ class QueueSession(QObject):
         if q.owner.blocked or self.controller.work.blocked:
             self.timer.stop()
             w.otis_actions.menu_actions["queue"].setEnabled(False)
-            self.panel.render(self._cards, "Đã dừng hàng đợi. Hãy đóng và mở lại ứng dụng để kiểm tra.",
-                              self.controller.progress_snapshot())
+            message = "Đã dừng hàng đợi. Hãy đóng và mở lại ứng dụng để kiểm tra."
+            self.panel.render(self._cards, message, self.controller.progress_snapshot())
+            w.notification_toast.show_notice(message)
             return
         try:
             stamp = (q.db.execute("PRAGMA data_version").fetchone()[0], w._active_catalog_run_id,
                      w.height() < 760, self.controller.work.delay)
             if force or stamp != self._stamp:
-                self._cards = tuple(q.cards())
+                self._cards = active_cards(q.db, q.cards())
                 self._stamp = stamp
                 message = ""
                 if any(c.state in ("YIELDED", "INTERRUPTED") and c.recovery in ("SCAN", "VERIFY")
@@ -632,8 +669,9 @@ class QueueSession(QObject):
         except (ValueError, RuntimeError, sqlite3.Error, OSError):
             self.timer.stop()
             w.otis_actions.menu_actions["queue"].setEnabled(False)
-            self.panel.render(self._cards, "Không cập nhật được hàng đợi. Hãy mở lại để kiểm tra.",
-                              self.controller.progress_snapshot())
+            message = "Không cập nhật được hàng đợi. Hãy mở lại để kiểm tra."
+            self.panel.render(self._cards, message, self.controller.progress_snapshot())
+            w.notification_toast.show_notice(message)
 
     def act(self, card):
         action = card.intent[1]
@@ -676,26 +714,6 @@ class QueueSession(QObject):
 
     def open_result(self, run_id):
         self.window._activate_notification(dict(kind="analysis", status="COMMITTED", run_id=run_id))
-
-    def defer_open(self, entry):
-        self.requested = entry.run_id
-        path = entry.source_root or entry.raw_root
-        self.panel.pending.setText("Mở khi rảnh · " + (path.name if path else entry.run_id[:8]))
-        self.panel.pending.setToolTip("Bấm để mở lại khi thao tác hiện tại đã kết thúc.")
-        self.panel.pending.show()
-        self.refresh(force=True)
-
-    def _retry_open(self):
-        if self.requested:
-            run_id = self.requested
-            self.clear_request()
-            self.open_result(run_id)
-
-    def clear_request(self):
-        if self.requested:
-            self.requested = None
-            self.panel.pending.hide()
-            self._stamp = None
 
     def prepare(self, *, pick=False):
         w = self.window

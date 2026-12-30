@@ -23,7 +23,7 @@ def _record(root):
 def _badge_point(grid,pos):
     index = grid.model().index(0, 0)
     record = grid.model().get(index)
-    badge = grid.card_delegate.badge_layout(grid.visualRect(index), record.decision.issues)[pos]
+    badge = grid.card_delegate.badge_layout(grid.visualRect(index), grid.model().signs(record), record=record)[pos]
     return badge[2].center()
 
 
@@ -42,7 +42,7 @@ def test_issue_badge_click_emits_exact_issue_not_decision(qtbot,tmp_path):
                      pos=_badge_point(grid,0))
     qtbot.mouseClick(grid.viewport(),Qt.MouseButton.LeftButton,
                      pos=_badge_point(grid,1))
-    assert opened==[("p","DUPLICATE"),("p","EYES_CLOSED")]
+    assert opened==[("p","EYES_CLOSED"),("p","DUPLICATE")]
     assert rec.decision.override is None
 
 
@@ -55,6 +55,7 @@ def test_issue_detail_highlights_grounded_roi_or_only_reason(qtbot,monkeypatch,t
     win=MainWindow(data_dir=tmp_path/"store")
     qtbot.addWidget(win)
     win.model.replace([rec])
+    win.grid.set_show_results(True)
     win.resize(1440,900)
     win.show()
     qtbot.wait(50)
@@ -65,9 +66,9 @@ def test_issue_detail_highlights_grounded_roi_or_only_reason(qtbot,monkeypatch,t
         return 0
     monkeypatch.setattr(PhotoDetailDialog,"exec",fake_exec)
     qtbot.mouseClick(win.grid.viewport(),Qt.MouseButton.LeftButton,
-                     pos=_badge_point(win.grid,1))
-    qtbot.mouseClick(win.grid.viewport(),Qt.MouseButton.LeftButton,
                      pos=_badge_point(win.grid,0))
+    qtbot.mouseClick(win.grid.viewport(),Qt.MouseButton.LeftButton,
+                     pos=_badge_point(win.grid,1))
     assert observed[0] == ("EYES_CLOSED", "Mắt trái · Khuôn mặt 1", False)
     assert observed[1] == ("DUPLICATE", "", True)
     assert rec.decision.override is None

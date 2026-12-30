@@ -10,7 +10,7 @@ def test_three_visible_modes_and_new_params():
     assert list(MODES) == ["less_review", "cautious"]   # v11.19 T2: Tự động merged into Ít duyệt
     assert MODE_LABELS["automatic"] == "Tự động" and "automatic" in ALL_MODES
     assert MODE_LABELS["cautious"] == "Thận trọng" and "cautious" in ALL_MODES
-    assert PARAMS["review_quota_percent"] == 10 and PARAMS["burst_gap_s"] == 2.0
+    assert PARAMS["review_quota_percent"] == 8 and PARAMS["burst_gap_s"] == 2.0
     assert PARAMS["keep_wide_and_close"] is False and PARAMS["allow_group_turned_away"] is True
     assert PARAMS["allow_posed_closed_eyes"] is True and PARAMS["dark_warning_enabled"] is True
     assert {"MOTION_BLUR", "TURNED_AWAY", "EDGE_INTRUDER", "TILT_WARNING", "FACE_NOT_VISIBLE"} <= set(RULES)
@@ -40,7 +40,7 @@ def test_factory_actions():
         snapshot = factory_snapshot(mode, **options)
         assert snapshot["params"] == PARAMS
         assert snapshot["params"]["burst_gap_s"] == 2.0
-        assert snapshot["params"]["review_quota_percent"] == 10
+        assert snapshot["params"]["review_quota_percent"] == 8
         assert snapshot.get("variant_policy_version", 0) == 0
         assert snapshot["quota_strategy"] == quota
         assert set(snapshot["rules"]) == (set(RULES) if mode == "cautious" else set(RULES) - {"EVIDENCE_UNKNOWN"})

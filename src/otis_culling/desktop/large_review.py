@@ -62,7 +62,7 @@ def _label(text="", *, style=None):
 
 
 def _info_section(layout, text):
-    control = _label(text, style="color:#a9b2bf; font:600 11px 'Segoe UI';")
+    control = _label(text, style="color:#D6B477; font:600 12px 'Inter';")
     layout.addSpacing(9)
     layout.addWidget(control)
 
@@ -97,16 +97,20 @@ class LargeReview(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(14)
+        layout.setSpacing(10)
 
         canvas = QFrame()
         canvas.setObjectName("otisLargeCanvas")
-        canvas.setStyleSheet("QFrame#otisLargeCanvas {background:#171a20; border-radius:5px;}")
+        canvas.setStyleSheet("QFrame#otisLargeCanvas {background:#252525; border-radius:8px;}")
         left = QVBoxLayout(canvas)
         left.setSpacing(0)
         left.setContentsMargins(0, 0, 0, 0)
         self.exit_button = close_photo(self.exit_large)
-        left.addWidget(self.exit_button, 0, Qt.AlignmentFlag.AlignRight)
+        title = QHBoxLayout()
+        title.setContentsMargins(10, 2, 2, 2)
+        title.addWidget(_label("Xem lớn", style="color:#9CA0A8; font-weight:600;"), 1)
+        title.addWidget(self.exit_button)
+        left.addLayout(title)
         escape_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         escape_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         escape_shortcut.activated.connect(self.exit_large)
@@ -118,7 +122,7 @@ class LargeReview(QWidget):
         left.addWidget(self.surface, 1)
         nav = QFrame()
         nav.setObjectName("otisLargeNav")
-        nav.setStyleSheet("QFrame#otisLargeNav {border-top:1px solid #303641;}")
+        nav.setStyleSheet("QFrame#otisLargeNav {border-top:1px solid #444444;}")
         controls = QHBoxLayout(nav)
         controls.setContentsMargins(8, 6, 8, 6)
         self.position = QLabel()
@@ -142,13 +146,13 @@ class LargeReview(QWidget):
         details.setWidgetResizable(True)
         details.setFrameShape(QFrame.Shape.NoFrame)
         details.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        details.setStyleSheet("QScrollArea, QWidget#otisLargeDetails {background:transparent; border:0;}")
+        details.setStyleSheet("QScrollArea, QWidget#otisLargeDetails {background:#252525; border:0; border-radius:8px;}")
         body = QWidget()
         body.setObjectName("otisLargeDetails")
         info = QVBoxLayout(body)
-        info.setContentsMargins(1, 5, 5, 5)
+        info.setContentsMargins(10, 8, 10, 8)
         info.setSpacing(6)
-        self.filename = _label(style="font:600 15px 'Segoe UI';")
+        self.filename = _label(style="font:600 15px 'Inter';")
         info.addWidget(self.filename)
         self.badges = _label()
         self.badges.setTextFormat(Qt.TextFormat.RichText)
@@ -164,7 +168,7 @@ class LargeReview(QWidget):
         self.dimensions = _info_value(info, self.dimensions_heading)
         self.orientation = _info_value(info, "Chiều ảnh")
         _info_section(info, "ĐƯỜNG DẪN")
-        self.path = _label(style="color:#b6bfcc; background:#191e25; border:1px solid #2d343e; border-radius:5px; padding:7px;")
+        self.path = _label(style="color:#9CA0A8; background:#303030; border:1px solid #444444; border-radius:8px; padding:8px;")
         self.path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info.addWidget(self.path)
         self.select_button = action("Chọn ảnh này", self._select, glyph="check", role="ghost")
@@ -273,9 +277,9 @@ class LargeReview(QWidget):
     def _show_record(self, record):
         asset, decision = record.asset, record.decision
         outcome = displayed_outcome(record)
-        color = {True: "#7bd2a8", False: "#ed9da1", None: "#b6bfcc"}[outcome]
+        color = {True: "#82C7A2", False: "#D98282", None: "#9CA0A8"}[outcome]
         if needs_review(record):
-            color = "#f4c27d"
+            color = "#D4B36F"
         results = self.review.grid.show_results
         self.decision.setText(decision_label(record) if results else "")
         self.decision.setStyleSheet(f"color:{color};")
@@ -296,9 +300,9 @@ class LargeReview(QWidget):
         from .review_filters import gallery_tags
         labels = [(badge.label, badge.color) for badge in issue_badges(gallery_tags(record))]
         if outcome is True and decision.machine_rank is not None and decision.override is None:
-            labels.append((f"Máy chọn #{decision.machine_rank}", "#7bd2a8"))
+            labels.append((f"Máy chọn #{decision.machine_rank}", "#82C7A2"))
         self.badges.setText("  ".join(
-            f'<span style="color:{color}; background-color:#252b34;">&nbsp;{escape(label)}&nbsp;</span>'
+            f'<span style="color:{color}; background-color:#303030;">&nbsp;{escape(label)}&nbsp;</span>'
             for label, color in labels
         ))
         self.badges.setVisible(results and bool(labels))

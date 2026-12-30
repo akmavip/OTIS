@@ -60,7 +60,8 @@ exit /b 0
 echo CHECK_ONLY: no build, no dependency installation, no file changes.
 echo Python: %PY%
 echo DEV_CANDIDATE: %CD%\%CANDIDATE%
-echo Existing interpreter and PyInstaller found. Full pinned checks run only during build.
+"%PY%" -B tools\check_build_environment.py --lock requirements-windows-build.txt || goto missing_env
+echo Locked dependency environment is ready. Full package and asset checks run during build.
 exit /b 0
 
 :help

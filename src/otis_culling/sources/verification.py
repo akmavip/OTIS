@@ -22,6 +22,21 @@ def require_same_mode(settings, requested):
                          "Phiên cũ vẫn còn trong lịch sử.")
 
 
+class MissingSourceEvidence(ValueError):
+    """Allow the existing owner-confirmed analysis prompt for absent evidence."""
+
+
+def require_evidence_mode(records, verify_images):
+    """Reject mixed or mismatched saved evidence before reading photo bytes."""
+    for row in records:
+        saved = row.source_fingerprints
+        if not saved:
+            raise MissingSourceEvidence("Thiếu dữ liệu xác thực ảnh nguồn. Hãy phân tích mới.")
+        roots = saved_roots(saved)
+        if bool(roots) == verify_images or roots != tuple(row.asset.fast_roots) or row.asset.preview_roots:
+            raise ValueError("Dữ liệu nguồn khác chế độ Xác thực ảnh. Hãy phân tích mới.")
+
+
 def is_fast(fp):
     return isinstance(fp, dict) and fp.get("kind") == FAST
 

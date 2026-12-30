@@ -1,6 +1,21 @@
-# Trạng thái tích hợp · 28/12/2026
+# Trạng thái tích hợp · 29/12/2026
+
+**QC lần 1 · 29/12/2026** — [Kế hoạch](docs/superpowers/plans/2026-12-29-otis-studio-qc1/00-README.md) và [quyết định khóa](docs/superpowers/plans/2026-12-29-otis-studio-qc1/02-OWNER.md). Chủ dự án đã duyệt demo, bước 5–7 và code bước 8–11. [Bước 12 rà hồi quy](docs/superpowers/plans/2026-12-29-otis-studio-qc1/12-REGRESSION.md) đã đối chiếu B01–24. Theo phê duyệt sau bước 12, đã bỏ vùng bấm Giữ/Bỏ phụ (R1) và tách nhãn ảnh cùng cảnh khỏi nút điều hướng (R2). R3 giữ nguyên chờ kiểm chứng phục hồi. Đã push commit `7eaf982cadb78b30b19354587693e7b1e02bdfcd` và tạo DEV candidate tại `dist/dev-candidate-7eaf982-studio/`. Build report đạt `PACKAGE_CONTENTS_VERIFIED`, GUI smoke chưa chạy. Xem [checkpoint](docs/superpowers/plans/2026-12-29-otis-studio-qc1/PROGRESS.md).
+
+**OTIS Studio · [ST01–ST08](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md)** có ưu tiên hơn đề xuất cũ. Chỉ đổi khi chủ dự án yêu cầu rõ ràng. Đã nghiệm thu DEV f0ebedc với ngoại lệ E01–E04.
 
 [Brief](PROJECT_BRIEF.md) · [Hợp đồng](docs/engineering-contract/00-START-HERE.md) · [Danh mục tài liệu](docs/README.md)
+
+## OTIS Studio · nhánh tính năng 29/12/2026
+
+[Rà v9](docs/superpowers/plans/2026-12-29-studio-v9-review/README.md) · Chủ dự án đã thử source nhóm 1 gallery, đánh giá khá ổn và cho phép chuyển nhóm. Chưa có kết quả riêng từng ca GUI. Giữ hàng ảnh theo tỷ lệ, dải tên riêng 28 px, icon custom và viền chọn 2 px. Nhóm 2 đã áp Q38 khi phân tích mới thành công, dùng icon chung ở bộ lọc và giữ chỗ cho thanh thao tác. Chủ dự án đã thử source nhóm 2 và đồng ý chuyển nhóm. Nhóm 3 đã đưa danh sách queue vào vùng riêng trên footer theo Q39 và được chủ dự án đồng ý chuyển nhóm. Nhóm 4 đã thêm nút thu/mở sidebar, lưu tùy chọn riêng và chỉnh giao diện lịch sử. Nhóm 3–4 đã push fba4a2f. Nhóm 5 đã chỉnh khung dialog, chi tiết ảnh, Xem lớn và giao diện COPY. Chủ dự án đồng ý chuyển nhóm 6. Header, chuông và popup thông báo đã chỉnh theo Studio, giữ nguyên logo. Chủ dự án đánh giá bước 9 ổn. [Bước 10](docs/superpowers/plans/2026-12-29-studio-v9-review/10-REGRESSION.md) đã đối chiếu d8e1b51 với a8e29a3. 11 test phi Qt đạt. Thiếu receipt GUI từng ca. Đã build DEV f0ebedc. Chủ dự án đánh giá bước 11 ổn. [Bước 12](docs/superpowers/plans/2026-12-29-studio-v9-review/12-ACCEPTANCE.md) đã hoàn tất. Chủ dự án chấp nhận các ngoại lệ, giữ NOT_TESTED cho từng ca thiếu bằng chứng. Các phase dưới là lịch sử.
+
+[Phase 2](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/00-README.md) đổi phần trình bày của shell, logo, Cài đặt chung, Quản lý bộ nhớ, tiến độ nguyên và thanh dưới. Chưa tích hợp vào nhánh mặc định. GUI_PENDING_OWNER. Chưa build DEV hoặc kiểm tra hàng đợi trên EXE. Giữ các mốc dưới đây theo thời điểm ghi nhận.
+
+Phase 3 đồng bộ [Cài đặt lọc và Gu](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md) trên cùng nhánh tính năng. Đã kiểm giao diện Qt cô lập ở ba mức hiển thị, lưu và đọc lại Gu, hủy và áp dụng trên phiên tổng hợp. Phép tính lại dùng kết quả mô phỏng. Ca kiểm hết hạn cũ thiếu thuộc tính nguồn trong dữ liệu giả, đã kiểm riêng bằng PhotoAsset. GUI_PENDING_OWNER, chưa đo hiệu năng hay hiệu quả lọc thực tế.
+
+Phase 4 trên nhánh tính năng đồng bộ vùng duyệt, bộ lọc và menu. Kiểm tra Qt cô lập trên dữ liệu tổng hợp ở ba mức hiển thị, đối chiếu ID quyết định, loại trừ, danh sách COPY và hoàn tác. GUI_PENDING_OWNER. Chưa kiểm trên màn hình thật, EXE, ảnh thật hoặc ma trận hàng đợi DEV. Phase 6 cần chạy lại các ca xác minh, ghi rõ ngoại lệ nếu dữ liệu giả của test_companions_and_expiry chưa được sửa theo phạm vi đã duyệt. Ca gốc Phase 3 vẫn thất bại.
+
 
 ## Mốc để đối chiếu
 

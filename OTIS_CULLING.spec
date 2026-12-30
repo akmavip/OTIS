@@ -20,6 +20,8 @@ model_files = (
     "PROVENANCE.json",
 )
 datas = [(str(models / name), "assets/models") for name in model_files]
+font_file = root / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+datas.append((str(font_file), "assets/fonts"))
 brand_icon = root / "src" / "otis_culling" / "desktop" / "assets" / "otis.ico"
 datas.append((str(brand_icon), "otis_culling/desktop/assets"))
 migration_dir = root / "src" / "otis_culling" / "storage" / "migrations"

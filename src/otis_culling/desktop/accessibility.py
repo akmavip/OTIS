@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QSlider,
 )
 
+from .sidebar_width import SidebarWidth
 from .theme import ThemeTokens
 
 
@@ -84,15 +85,27 @@ class CompactReviewLayout(QObject):
         super().__init__(window)
         self.window = window
         self.sidebar = sidebar
+        self.sidebar_width = SidebarWidth()
         self.content_layout = content_layout
         self.compact = None
         self.update_width(window.width())
 
+    def restore_sidebar_width(self, saved):
+        self.sidebar_width = SidebarWidth(saved)
+        self.sidebar.setFixedWidth(self.sidebar_width.resolve(self.window.width()))
+
+    def drag_sidebar(self, requested):
+        self.sidebar_width.drag(requested, self.window.width())
+        self.sidebar.setFixedWidth(self.sidebar_width.preferred)
+
+    def reset_sidebar(self):
+        self.sidebar_width.reset()
+        self.sidebar.setFixedWidth(self.sidebar_width.resolve(self.window.width()))
+
     def update_width(self, width):
         compact = width < 1180
         gutter = 15 if compact else 17 if width < 1390 else 22
-        side_width = 164 if width < 940 else 206 if compact else 222 if width < 1390 else 242
-        self.sidebar.setFixedWidth(side_width)
+        self.sidebar.setFixedWidth(self.sidebar_width.resolve(width))
         self.content_layout.setContentsMargins(gutter, 3, gutter, 5)
         w = self.window
         w.raw_folder_label.setVisible(w._show_raw_source_label(width))

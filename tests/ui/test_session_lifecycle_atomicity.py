@@ -58,6 +58,28 @@ def test_failed_session_commit_cannot_publish_completion_or_enable_transfer(
     assert "SESSION_SAVE_FAILED" in window.last_error
 
 
+def test_readonly_catalog_during_review_restore_blocks_completion(qtbot, tmp_path):
+    source = _source(tmp_path / "source")
+    window = MainWindow(data_dir=tmp_path / "app", workflow_version=3)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitExposed(window)
+    window.source_folder = source
+    window.preview_complete = True
+    records = analyze_folder(source)
+    db = window.session_catalog.connection
+    db.execute("PRAGMA query_only=ON")
+    try:
+        window._analysis_done(records)
+        assert not window.analysis_finished
+        assert window._active_catalog_run_id is None
+        assert not window.transfer_button.isEnabled()
+        assert window.last_error.startswith("SESSION_SAVE_FAILED:OperationalError:")
+        assert not db.execute("SELECT 1 FROM session_catalog").fetchone()
+    finally:
+        db.execute("PRAGMA query_only=OFF")
+
+
 class _BusyWorker(QThread):
     def __init__(self, release, parent):
         super().__init__(parent)

@@ -88,8 +88,8 @@ class LiveLanePanel(QWidget):
         self.setStyleSheet('''
             QFrame#otisProgressCard {background:#1b2028;border:1px solid #38414e;border-radius:9px;}
             QScrollArea, QWidget#otisProgressSurface {background:#0b0d11;border:0;}
-            QLabel {color:#dce5f1;font:12px 'Segoe UI';background:transparent;}
-            QListWidget#otisRecentPhotos {background:#171c23;color:#cdd7e3;font:12px 'Segoe UI';
+            QLabel {color:#dce5f1;font:12px 'Inter';background:transparent;}
+            QListWidget#otisRecentPhotos {background:#171c23;color:#cdd7e3;font:12px 'Inter';
                 border:1px solid #39424f;border-radius:5px;padding:2px;}
             QListWidget#otisRecentPhotos::item {padding:3px 5px;}
             QListWidget#otisRecentPhotos::item:selected {background:#37465a;color:#f0f3f7;}
@@ -103,7 +103,7 @@ class LiveLanePanel(QWidget):
             QPushButton#otisLaneChoice:checked {background:#293343;border:1px solid #43536c;color:#edf3fa;}
             QPushButton#otisLaneChoice:hover, QToolButton#otisProgressPhoto:hover {border:1px solid #7488a4;}
             QToolButton#otisProgressPhoto, QToolButton#otisProgressMore, QPushButton#otisProgressOverflow {
-                background:#20262e;color:#ced9e9;border:1px solid #444e5c;border-radius:5px;font:12px 'Segoe UI';}
+                background:#20262e;color:#ced9e9;border:1px solid #444e5c;border-radius:5px;font:12px 'Inter';}
             QLabel#otisGroupSize {background:#493d28;color:#f0cd88;border-radius:7px;padding:0 4px;}
         ''')
         if self.summary_only:
@@ -215,24 +215,24 @@ class LiveLanePanel(QWidget):
 
     _SUMMARY_STYLE = '''
         QFrame#otisSummaryCard {background:#171b22;border:1px solid #333b47;border-radius:14px;}
-        QLabel#otisSummaryTitle {font:600 22px 'Segoe UI';color:#eef2f7;}
-        QLabel#otisSummarySource {font:14px 'Segoe UI';color:#93a1b5;}
-        QLabel#otisSummaryBig {font:600 52px 'Segoe UI';color:#f3f5f8;}
-        QLabel#otisSummaryCaption {font:15px 'Segoe UI';color:#b7c2d1;}
-        QLabel#otisSummaryKey {font:15px 'Segoe UI';color:#8f9db1;}
-        QLabel#otisSummaryValue {font:600 15px 'Segoe UI';color:#e8edf3;}
-        QLabel#otisSummaryStep {font:15px 'Segoe UI';color:#6f7b8e;}
+        QLabel#otisSummaryTitle {font:600 22px 'Inter';color:#eef2f7;}
+        QLabel#otisSummarySource {font:14px 'Inter';color:#93a1b5;}
+        QLabel#otisSummaryBig {font:600 52px 'Inter';color:#f3f5f8;}
+        QLabel#otisSummaryCaption {font:15px 'Inter';color:#b7c2d1;}
+        QLabel#otisSummaryKey {font:15px 'Inter';color:#8f9db1;}
+        QLabel#otisSummaryValue {font:600 15px 'Inter';color:#e8edf3;}
+        QLabel#otisSummaryStep {font:15px 'Inter';color:#6f7b8e;}
         QLabel#otisSummaryStep[state="active"] {color:#f0f3f7;font-weight:600;}
         QLabel#otisSummaryStep[state="done"] {color:#aeb9c7;}
-        QLabel#otisSummaryNote {font:13px 'Segoe UI';color:#7f8ca0;}
+        QLabel#otisSummaryNote {font:13px 'Inter';color:#7f8ca0;}
         QFrame#otisSummaryRule {background:#2a313b;border:0;max-height:1px;min-height:1px;}
         QProgressBar#otisSummaryBar {background:#262c35;border:0;border-radius:5px;}
         QProgressBar#otisSummaryBar::chunk {background:#c9a45c;border-radius:5px;}
         QPushButton#otisSummaryButton {background:#252b34;color:#dce3ec;border:1px solid #3d4552;
-            border-radius:7px;padding:8px 22px;font:14px 'Segoe UI';}
+            border-radius:7px;padding:8px 22px;font:14px 'Inter';}
         QPushButton#otisSummaryButton:hover {background:#2e3540;}
         QPushButton#otisSummaryStop {background:#3a2427;color:#f0c4c8;border:1px solid #6b3a40;
-            border-radius:7px;padding:8px 22px;font:14px 'Segoe UI';}
+            border-radius:7px;padding:8px 22px;font:14px 'Inter';}
         QPushButton#otisSummaryStop:hover {background:#4a2c30;}
     '''
     # Traffic-light order: red = scanning, yellow = scoring, green = building results.

@@ -1,10 +1,18 @@
 from otis_culling.core import disposition
 from otis_culling.culling.decision_policy import evaluate
-from otis_culling.culling.review_quota import apply_review_quota, photo_risk
+from otis_culling.culling.review_quota import apply_review_quota, effective_review_limit, photo_risk
 from v3_records import face, photo, settings
 
 HIGH = dict(left_blink_score=.8, right_blink_score=.9, eye_blink_left=.6, eye_blink_right=.7,
             open_ear_baseline=.30, left_ear=.15, right_ear=.16)
+
+
+def test_effective_review_limit_clamps_percent_and_caps_auto_review():
+    assert effective_review_limit(100, 5) == 5
+    assert effective_review_limit(101, 8) == 9
+    assert effective_review_limit(1000, 10) == 80
+    assert effective_review_limit(100, 2) == 5
+    assert effective_review_limit(100, 99) == 10
 
 
 def _row(tmp_path, name, **values):

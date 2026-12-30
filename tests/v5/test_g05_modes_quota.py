@@ -22,7 +22,7 @@ def test_new_factory_modes_and_legacy():
     old = opts("cautious", policy_version=0)
     assert quota_strategy(old) == "soft"
     assert "EVIDENCE_UNKNOWN" not in old.decision_policy["rules"]
-    assert opts("standard").decision_policy["params"]["review_quota_percent"] == 10
+    assert opts("standard").decision_policy["params"]["review_quota_percent"] == 8
     assert opts("standard").decision_policy["rules"]["EDGE_INTRUDER"]["action"] == "reject"
     assert opts("automatic").decision_policy["rules"]["EDGE_INTRUDER"]["action"] == "reject"
     assert opts("less_review").decision_policy["rules"]["EDGE_INTRUDER"]["action"] == "keep"
@@ -77,7 +77,7 @@ def _rows(tmp_path, count, *, weak=False):
     return rows
 
 
-@pytest.mark.parametrize("count,limit",[(844,84),(10,1)])
+@pytest.mark.parametrize("count,limit",[(844,68),(10,1)])
 def test_standard_hard_cap_existing_rule_reviews(tmp_path,count,limit):
     from otis_culling.culling.review_quota import apply_review_quota
     from otis_culling.core import disposition

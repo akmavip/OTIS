@@ -15,11 +15,17 @@ import sys
 import tomllib
 import zipfile
 
+try:
+    from dependency_environment import require_environment
+except ModuleNotFoundError:
+    from tools.dependency_environment import require_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "requirements-windows-build.txt"
 SPEC = ROOT / "OTIS_CULLING.spec"
 MODEL_ROOT = ROOT / "assets" / "models"
 MODEL_HASH = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+FONT_FILE = ROOT / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
 EXE_NAME = "OTIS_CULLING.exe"
 DML_WHEEL = ROOT / "build/v11-runtime-wheels/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl"
 DML_WHEEL_SHA = "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614"
@@ -88,21 +94,7 @@ def git(*args):
 
 
 def verify_build_inputs():
-    if platform.system() != "Windows" or platform.machine().upper() != "AMD64":
-        raise RuntimeError("A Windows AMD64 build environment is required")
-    if platform.python_version() != "3.12.10":
-        raise RuntimeError("CPython 3.12.10 is required by the Windows build lock")
-    pins = dict(
-        line.split("==", 1) for line in LOCK.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    )
-    for name, expected in pins.items():
-        if metadata.version(name) != expected:
-            raise RuntimeError(f"Build dependency version differs from lock: {name}=={expected}")
-    import cv2
-    expected_cv2 = ".".join(pins["opencv-contrib-python"].split(".")[:3])
-    if cv2.__version__ != expected_cv2:
-        raise RuntimeError("The pinned OpenCV contrib wheel must own the imported cv2 module")
+    pins, dependency_report = require_environment(LOCK)
 
     manifest = json.loads((MODEL_ROOT / "face_landmarker.task.manifest.json").read_text(encoding="utf-8"))
     provenance = json.loads((MODEL_ROOT / "PROVENANCE.json").read_text(encoding="utf-8"))
@@ -119,7 +111,7 @@ def verify_build_inputs():
         or provenance["automatic_rejection_allowed"] is not False
     ):
         raise RuntimeError("Pinned model, provenance or license verification failed")
-    return pins, assets
+    return pins, assets, dependency_report
 
 
 def verify_runtime_assets():
@@ -164,11 +156,52 @@ def verify_shared_model_layout(exe, resolver):
     return Path(os.path.relpath(ROOT / "models", exe.parent)).as_posix()
 
 
+def verify_archive_resource_entries(entries, assets):
+    """Fail closed when a frozen EXE omits a UI/runtime resource."""
+    normalized = {str(name).replace("\\", "/").casefold() for name in entries}
+
+    def has_basename(name):
+        suffix = "/" + name.casefold()
+        return any(item == name.casefold() or item.endswith(suffix) for item in normalized)
+
+    def has_path_fragment(fragment):
+        fragment = fragment.casefold()
+        return any(fragment in item for item in normalized)
+
+    missing = []
+    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll"):
+        if not has_basename(name):
+            missing.append(name)
+    if not has_path_fragment("/platforms/qwindows.dll") and not has_basename("qwindows.dll"):
+        missing.append("platforms/qwindows.dll")
+    if not has_path_fragment("assets/fonts/inter-variable-latin.woff2"):
+        missing.append("assets/fonts/Inter-Variable-Latin.woff2")
+    if not has_path_fragment("otis_culling/desktop/assets/otis.ico"):
+        missing.append("otis_culling/desktop/assets/otis.ico")
+    if not any("otis_culling/storage/migrations/" in item and item.endswith(".sql")
+               for item in normalized):
+        missing.append("otis_culling/storage/migrations/*.sql")
+    for name in assets:
+        if f"assets/models/{name}".casefold() not in normalized:
+            missing.append(f"assets/models/{name}")
+    if missing:
+        raise RuntimeError("Missing packaged UI/runtime resources: " + ", ".join(missing))
+    return {
+        "qt_platform_plugin": True,
+        "qt_dlls": True,
+        "font": True,
+        "icon": True,
+        "migrations": True,
+        "models": True,
+    }
+
+
 def inspect_archive(exe, assets):
     from PyInstaller.archive.readers import CArchiveReader
 
     archive = CArchiveReader(str(exe))
     entries = {name.replace("\\", "/"): name for name in archive.toc}
+    archive_resources = verify_archive_resource_entries(entries, assets)
     asset_prefix = "assets/models/"
     bundled_assets = {name.removeprefix(asset_prefix) for name in entries if name.startswith(asset_prefix)}
     if bundled_assets != set(assets):
@@ -177,6 +210,10 @@ def inspect_archive(exe, assets):
         packaged = archive.extract(entries[asset_prefix + name])
         if sha256(packaged).hexdigest() != expected:
             raise RuntimeError(f"Packaged model asset hash differs: {name}")
+    font_entry = "assets/fonts/Inter-Variable-Latin.woff2"
+    if font_entry not in entries:
+        raise RuntimeError("Missing packaged Inter font")
+    font_sha256 = sha256(archive.extract(entries[font_entry])).hexdigest()
 
     native = {
         "rawpy_extension": [entry for entry in entries if entry.startswith("rawpy/_rawpy.") and entry.endswith(".pyd")],
@@ -198,7 +235,7 @@ def inspect_archive(exe, assets):
     resolver_namespace = {"__name__": "otis_frozen_model_layout_check"}
     exec(pyz.extract("otis_culling.models.installed"), resolver_namespace)
     shared_path = verify_shared_model_layout(exe, resolver_namespace["model_directory"])
-    return native, shared_path
+    return native, shared_path, font_sha256, archive_resources
 
 
 def signature_status(exe):
@@ -244,12 +281,13 @@ def main():
         "runtime_model_layout": "SHARED_CHECKOUT",
     }
     try:
-        pins, assets = verify_build_inputs()
+        pins, assets, dependency_report = verify_build_inputs()
         backend=verify_runtime_backend()
         report["runtime_backend"]=backend
         runtime_assets = verify_runtime_assets()
         report["runtime_model_sha256"] = runtime_assets
         report["dependency_versions"] = pins
+        report["dependency_environment"] = dependency_report
         report["model_asset_sha256"] = assets
         env = dict(os.environ, PYTHONHASHSEED="0", SOURCE_DATE_EPOCH=report["source_date_epoch"])
         subprocess.run(
@@ -259,11 +297,13 @@ def main():
         )
         if git("rev-parse", "HEAD") != revision or tracked_changes():
             raise RuntimeError("Checkout changed during the build")
-        native, shared_path = inspect_archive(exe, assets)
+        native, shared_path, font_sha256, archive_resources = inspect_archive(exe, assets)
         verify_packaged_backend(exe,backend)
         if verify_runtime_assets() != runtime_assets:
             raise RuntimeError("Shared runtime model files changed during the build")
         report["archive_native_entries"] = native
+        report["archive_resources"] = archive_resources
+        report["font_inter_variable_sha256"] = font_sha256
         report["runtime_model_relative_path"] = shared_path
         report.update(
             status="PACKAGE_CONTENTS_VERIFIED", exe=exe.name, exe_sha256=digest(exe),

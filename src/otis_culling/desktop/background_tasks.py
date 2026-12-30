@@ -382,16 +382,15 @@ class Toast(QFrame):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("otisTaskToast")
-        self.setStyleSheet(
-            "QFrame#otisTaskToast {background:#202a35; border:1px solid #8e7750; border-radius:7px;}"
-            "QLabel {color:#e5e9ef; background:transparent;}"
-        )
+        from .accessibility import windows_high_contrast
+        from .theme import STUDIO, ThemeTokens, toast_style
+        self.setStyleSheet(toast_style(ThemeTokens.high_contrast() if windows_high_contrast() else STUDIO))
         self.label = QLabel(self)
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setContentsMargins(10, 6, 10, 6)
         layout.addWidget(self.label)
         self._callback = None
         self.timer = QTimer(self)
@@ -404,12 +403,17 @@ class Toast(QFrame):
         parent = self.parentWidget()
         if parent is None:
             return
-        self.setFixedWidth(max(1, min(360, parent.width() - 32)))
-        self.adjustSize()
-        bottom = parent.height() - 16
+        metrics = self.label.fontMetrics()
+        lines = self.label.text().splitlines() or [""]
+        natural = max(map(metrics.horizontalAdvance, lines)) + 24
+        width = max(1, min(natural, 360, parent.width() - 32))
+        height = max(metrics.height(), self.label.heightForWidth(max(1, width - 22)))
+        self.setFixedSize(width, height + 16)
+        bottom = parent.height() - 44
         panel = getattr(parent, "folder_queue_panel", None)
         if panel is not None and panel.isVisible():
-            bottom = panel.mapTo(parent, QPoint(0, 0)).y() - 8
+            anchor = panel.detail if panel.detail.isVisible() else panel
+            bottom = anchor.mapTo(parent, QPoint(0, 0)).y() - 8
         self.move(max(0, parent.width() - self.width() - 16), max(0, bottom - self.height()))
 
     def show_notice(self, message, callback=None):
@@ -444,43 +448,43 @@ class NotificationBell(QToolButton):
 
     def __init__(self, tasks, parent=None):
         super().__init__(parent)
-        from .otis_shell import icon
+        from .otis_shell import header_palette, style_header_button
 
         self.tasks = tasks
         self.setObjectName("otisNotificationBell")
         self.setFixedSize(42, 32)
-        self.setIcon(icon("bell", "#ecd39f"))
+        t = header_palette()
+        style_header_button(self, "bell", t)
         self.setIconSize(QSize(18, 18))
-        self.setStyleSheet("""
-            QToolButton#otisNotificationBell { background:#20242c; border:1px solid #343b47; border-radius:5px; }
-            QToolButton#otisNotificationBell:hover { background:#2d333d; }
-            QToolButton#otisNotificationBell:focus { border:2px solid #e9cb8a; }
-        """)
         self.badge = QLabel(self)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.badge.setStyleSheet("color:#211a0d; background:#edcb84; border-radius:6px; font:700 9px 'Segoe UI';")
+        self.badge.setStyleSheet(
+            f"color:{t.background}; background:{t.accent}; border-radius:6px; font:600 10px 'Inter';"
+        )
 
         self.popup = QFrame(self, Qt.WindowType.Popup)
         self.popup.setObjectName("otisNotificationPopup")
         self.popup.setAccessibleName("Thông báo")
         self.popup.hide()
-        self.popup.setStyleSheet("""
-            QFrame#otisNotificationPopup {background:#20252d; border:1px solid #39424f; border-radius:6px;}
-            QLabel {color:#e2e7ef; background:transparent; font:12px 'Segoe UI';}
-            QLabel#noticeTitle {font:700 14px 'Segoe UI';}
-            QLabel#noticeHeading {font:700 13px 'Segoe UI';}
-            QLabel#noticeTime, QLabel#noticeEmpty {color:#b5becb; font:11px 'Segoe UI';}
-            QPushButton {color:#ecd39f; background:#2d333d; border:1px solid #495464;
-                         border-radius:5px; padding:5px 8px; font:700 12px 'Segoe UI';}
-            QPushButton:hover, QPushButton:focus {border-color:#e9cb8a;}
-            QPushButton:disabled {color:#89919d; background:#252b34; border-color:#35404d;}
-            QListWidget {background:transparent; border:0; outline:0;}
-            QListWidget::item {background:transparent; border:1px solid transparent; border-radius:6px;}
-            QListWidget::item:hover {border-color:#7b8799;}
-            QListWidget::item:selected {background:#504126; border-color:#e9cb8a;}
-            QFrame#otisNoticeCard {background:#252b34; border:1px solid #35404d; border-radius:5px;}
-            QFrame#otisNoticeCard[unread="true"] {background:#302a20; border-color:#806a43;}
+        self.popup.setStyleSheet(f"""
+            QFrame#otisNotificationPopup {{background:{t.side}; border:1px solid {t.edge}; border-radius:8px;}}
+            QLabel {{color:{t.foreground}; background:transparent; font:12px 'Inter';}}
+            QLabel#noticeTitle {{font:600 16px 'Inter';}}
+            QLabel#noticeHeading {{font:600 13px 'Inter';}}
+            QLabel#noticeTime, QLabel#noticeEmpty {{color:{t.muted};}}
+            QPushButton {{color:{t.foreground}; background:{t.panel}; border:1px solid {t.edge};
+                         border-radius:8px; padding:6px 8px; font:500 13px 'Inter';}}
+            QPushButton:hover:enabled {{border-color:{t.muted};}}
+            QPushButton:focus:enabled {{border-color:{t.focus};}}
+            QPushButton:disabled {{color:{t.muted}; background:{t.side};}}
+            QListWidget {{background:transparent; border:1px solid transparent; outline:0;}}
+            QListWidget:focus {{border-color:{t.focus};}}
+            QListWidget::item {{background:transparent; border:1px solid transparent; border-radius:8px;}}
+            QListWidget::item:hover {{border-color:{t.muted};}}
+            QListWidget::item:selected {{border-color:{t.accent};}}
+            QFrame#otisNoticeCard {{background:{t.panel}; border:1px solid {t.edge}; border-radius:8px;}}
+            QFrame#otisNoticeCard[unread="true"] {{background:#4A3A23; border:1px solid {t.accent};}}
         """)
         self.delete_button = QPushButton("Xóa", self.popup)
         self.delete_all_button = QPushButton("Xóa tất cả", self.popup)

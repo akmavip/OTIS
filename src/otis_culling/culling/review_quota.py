@@ -1,13 +1,33 @@
 """Risk-scored Review quota (spec 7.2): keep frames with weak evidence of a defect inside a fixed budget."""
 from __future__ import annotations
 
-from math import isfinite
+from math import ceil, isfinite
 
 RISK_REJECT = 80
+MIN_REVIEW_PERCENT = 5
+MAX_REVIEW_PERCENT = 10
+DEFAULT_REVIEW_PERCENT = 8
 
 
 def _number(value):
     return type(value) in (int, float) and isfinite(value)
+
+
+def effective_review_percent(value):
+    """Return the bounded percentage used for automatic Review allocation."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        value = DEFAULT_REVIEW_PERCENT
+    if not isfinite(value):
+        value = DEFAULT_REVIEW_PERCENT
+    return max(MIN_REVIEW_PERCENT, min(MAX_REVIEW_PERCENT, value))
+
+
+def effective_review_limit(valid_count, percent):
+    """Bound auto-review to 5-10 percent and at most 80 valid photos."""
+    count = max(0, int(valid_count))
+    return min(80, ceil(count * effective_review_percent(percent) / 100))
 
 
 def face_risk(face, settings):
@@ -108,7 +128,9 @@ def _resolve(records, settings):
 def _hard_quota(records, ok, settings):
     from ..core import disposition
     from .decision_policy import evaluate
-    limit = len(ok) // 10  # Standard is fixed 10%, not a personal setting.
+    percent = (settings.decision_policy.get("params", {}).get(
+        "review_quota_percent", DEFAULT_REVIEW_PERCENT))
+    limit = effective_review_limit(len(ok), percent)
     protected = [r for r in ok if disposition(r) == "review"
                  and protects_review(r, r.quality_evidence["policy_result"]["rules"])]
     candidates = []
@@ -149,8 +171,11 @@ def _hard_quota(records, ok, settings):
     protected_count = sum(disposition(r) == "review" and
                           protects_review(r, r.quality_evidence["policy_result"]["rules"]) for r in ok)
     overflow = sum(r.quality_evidence.get("review_quota", {}).get("band") == "CAPPED" for r in ok)
-    report = dict(limit=limit, valid_count=len(ok), review_count=review_count,
-                  protected_review=protected_count, overflow=overflow,
+    protected_overflow = max(0, protected_count - limit)
+    report = dict(limit=limit, percent=effective_review_percent(percent), valid_count=len(ok),
+                  review_count=review_count, protected_review=protected_count,
+                  protected_overflow=protected_overflow, auto_overflow=overflow,
+                  overflow=overflow,
                   conflict=review_count > limit,
                   status="QUOTA_CONFLICT" if review_count > limit else "OK")
     for r in ok:
@@ -163,7 +188,8 @@ def apply_review_quota(records, settings):
     from .decision_policy import evaluate
     if settings.workflow_version != 3 or not settings.decision_policy:
         return
-    percent = settings.decision_policy.get("params", {}).get("review_quota_percent", 10)
+    percent = settings.decision_policy.get("params", {}).get(
+        "review_quota_percent", DEFAULT_REVIEW_PERCENT)
     for record in records:
         record.quality_evidence.pop("review_quota", None)
         record.quality_evidence.pop("quota_report", None)
@@ -181,7 +207,7 @@ def apply_review_quota(records, settings):
     scored = [(photo_risk(r, settings), review_priority(r, settings), r) for r in eligible]
     scored = [(risk, priority, r) for risk, priority, r in scored if priority > 0]
     already = sum(disposition(r) == "review" for r in ok)
-    capacity = max(0, int(len(ok) * percent / 100) - already)
+    capacity = max(0, effective_review_limit(len(ok), percent) - already)
     rest = sorted(((risk, priority, r) for risk, priority, r in scored if risk < RISK_REJECT),
                   key=lambda item: (-item[1], item[2].asset.asset_id))
     for risk, priority, record in scored:

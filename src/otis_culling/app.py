@@ -53,16 +53,37 @@ _FONT_READY = False
 
 
 def ensure_windows_fonts():
-    """Use already installed Windows fonts, never redistribute font files."""
+    """Register the bundled smooth UI family, with Inter as a safe fallback."""
     global _FONT_READY
     if _FONT_READY:
         return
-    for path in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
+    bundled_root = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+    frozen_root = Path(getattr(sys, "_MEIPASS", ""))
+    candidate_fonts = (
+        bundled_root / "NunitoSans-Variable.ttf",
+        bundled_root / "NunitoSans-Variable.woff2",
+        frozen_root / "assets" / "fonts" / "NunitoSans-Variable.ttf",
+        frozen_root / "assets" / "fonts" / "NunitoSans-Variable.woff2",
+        bundled_root / "Inter-Variable-Latin.woff2",
+        frozen_root / "assets" / "fonts" / "Inter-Variable-Latin.woff2",
+        Path(__file__).resolve().parent / "assets" / "fonts" / "Inter-Variable-Latin.woff2",
+        Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path(r"C:\Windows\Fonts\tahoma.ttf"),
+    )
+    registered_families = []
+    for path in candidate_fonts:
         if Path(path).is_file():
-            QFontDatabase.addApplicationFont(path)
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id >= 0:
+                registered_families.extend(QFontDatabase.applicationFontFamilies(font_id))
     app = QApplication.instance()
+    family = next((name for name in registered_families if name.casefold() == "nunito sans"), None)
+    if family is None:
+        family = next((name for name in registered_families if name.casefold() == "inter"), "Inter")
+    from .desktop.theme import set_ui_font_family
+    set_ui_font_family(family)
     if app is not None:
-        app.setFont(QFont("Segoe UI", 10))
+        app.setFont(QFont(family, 10))
     _FONT_READY = True
 
 
@@ -386,6 +407,7 @@ class AnalysisWorker(QThread):
             self.sample.connect(self._release_delivery, Qt.ConnectionType.QueuedConnection)
         self.source_roots = None
         self.checkpoint_path = None
+        self.checkpoint_key = None
         self.resume_cached = False
         self.force_cold = False
         self.fresh_cache_token = None
@@ -550,6 +572,8 @@ class AnalysisWorker(QThread):
             self._failure_message = str(exc)
 
     def _analyze_with(self, analyzer, checkpoint):
+        # Only the identity is needed by the UI after finish, never the worker's connection.
+        self.checkpoint_key = getattr(checkpoint, "key", None)
         self.phase_changed.emit(RunPhase.SCANNING)
         cold = (self.force_cold or checkpoint is None
                 or (not self.resume_cached and not checkpoint.raw_observations_configured))
@@ -597,34 +621,27 @@ class SettingsDialog(QDialog):
 
     def __init__(self, settings: CullingSettings, parent=None, *, commit=None):
         from PySide6.QtWidgets import QDoubleSpinBox, QGridLayout, QRadioButton, QSizePolicy, QStackedWidget
-        from .desktop.transfer_dialog import CULL_DIALOG_STYLE
+        from .desktop.theme import dialog_layout
 
         super().__init__(parent)
         self.setWindowTitle("Cài đặt lọc")
-        self.setMinimumWidth(590)
-        self.resize(780, 700)
-        self.setStyleSheet(CULL_DIALOG_STYLE)
+        outer, footer_row = dialog_layout(self, 760, 680, filter_controls=True)
         self.settings = settings
         self._commit = commit
         self._filling = True
         self.source_root = getattr(parent, "source_folder", None) or getattr(parent, "raw_folder", None)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        title = QLabel("Cài đặt lọc")
-        title.setObjectName("dialogTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(title)
         self.scroll = QScrollArea(self)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setObjectName("studioScroll")
+        self.scroll.viewport().setObjectName("studioViewport")
         self.scroll.setWidgetResizable(True)
         body = QWidget()
-        body.setObjectName("dialogBody")
+        body.setObjectName("filterPage")
         grid = QGridLayout(body)
-        grid.setContentsMargins(26, 18, 26, 20)
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(13)
+        self._settings_grid = grid
+        grid.setContentsMargins(16, 12, 16, 16)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
 
         def section(text):
@@ -661,6 +678,12 @@ class SettingsDialog(QDialog):
         ordinary = [(0, "Tắt"), (33, "Nhẹ"), (67, "Vừa"), (100, "Mạnh")]
         duplicate = [(0, "Tắt"), (25, "Nhẹ"), (50, "Vừa"), (75, "Mạnh"), (100, "Rất mạnh")]
         self.ranges = {}
+        self.advanced_button = button("Thiết lập nâng cao")
+        self.advanced_button.setCheckable(True)
+        self.advanced_button.setAccessibleName("Thiết lập nâng cao")
+        self.advanced_button.toggled.connect(self._toggle_advanced)
+        grid.addWidget(self.advanced_button, grid.rowCount(), 1)
+        self._advanced_widgets = []
         self._profile_controls = []
         for key, label, levels in (("blur", "Mờ / rung", ordinary), ("eye", "Nhắm mắt", ordinary),
                                    ("duplicate", "Ảnh trùng", duplicate)):
@@ -690,7 +713,7 @@ class SettingsDialog(QDialog):
                 item.setAccessibleName(f"{label} · {caption} · {value}")
                 item.clicked.connect(lambda _checked=False, s=slider, v=value, k=key:
                                      self._choose_preset(k, s, v))
-                preset_line.addWidget(item, 1)
+                preset_line.addWidget(item)
                 presets[value] = item
             self.ranges[key] = (slider, readout, presets)
             slider.valueChanged.connect(lambda _value, k=key: self._show_range(k))
@@ -702,12 +725,16 @@ class SettingsDialog(QDialog):
             from .desktop.subject_controls import EyeThreshold
             records = getattr(getattr(parent, "model", None), "analyses", [])
             self.eye_threshold = EyeThreshold(settings, records, self.eye)
+            self.eye_threshold.note.setWordWrap(True)
+            self.eye_threshold.note.setObjectName("studioHint")
             field("Độ mở mắt tối thiểu", self.eye_threshold)
             self._profile_controls.append(self.eye_threshold)
+            self._advanced_widgets.append(self.eye_threshold)
         self.down_pose = QLabel()
         self.down_pose.setObjectName("pill")
         self.down_pose.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         field("Góc cúi xuống", self.down_pose)
+        self._advanced_widgets.append(self.down_pose)
 
         quota = QWidget()
         quota_layout = QGridLayout(quota)
@@ -750,7 +777,7 @@ class SettingsDialog(QDialog):
         self.tilt.toggled.connect(self.tilt_angle.setEnabled)
         self.dark_warning = self._Switch()
         self.tilt_angle.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        self.tilt_angle.setMaximumWidth(90)
+        self.tilt_angle.setMinimumWidth(100)
         field("Tính lỗi lệch", self.tilt)
         if getattr(settings, "workflow_version", 2) >= 3:
             from .desktop.subject_controls import TiltTolerance
@@ -762,6 +789,9 @@ class SettingsDialog(QDialog):
             field("Góc coi là nghiêng chủ ý", self.tilt_angle)
         field("Cảnh báo quá tối", self.dark_warning)
         self._profile_controls.extend((self.tilt, self.dark_warning))
+        self._advanced_widgets.extend((self.tilt, self.tilt_angle, self.dark_warning))
+        if hasattr(self, "tilt_tolerance"):
+            self._advanced_widgets.append(self.tilt_tolerance)
 
         self._profile_note = QLabel("Đang lọc tiêu chuẩn. Bật Lọc theo gu để chỉnh các ngưỡng và học gu cá nhân.")
         self._profile_note.setWordWrap(True)
@@ -808,8 +838,10 @@ class SettingsDialog(QDialog):
         line.addStretch()
         grid.addWidget(tools, grid.rowCount(), 1)
         self.template_preview = QLabel()
-        self.template_preview.setObjectName("muted")
+        self.template_preview.setObjectName("studioHint")
+        self.template_preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.template_preview.setWordWrap(True)
+        self.template_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.template_preview.setTextFormat(Qt.TextFormat.PlainText)
         grid.addWidget(self.template_preview, grid.rowCount(), 1)
 
@@ -818,12 +850,13 @@ class SettingsDialog(QDialog):
         self.destination.setAccessibleName("Thư mục đích mặc định")
         self.destination.setPlaceholderText("Cùng cấp với thư mục nguồn")
         line.addWidget(self.destination, 1)
-        self.browse_destination = button("Chọn…", self._choose_destination)
-        self.clear_destination = button("Bỏ", self.destination.clear)
+        self.browse_destination = button("Chọn thư mục", self._choose_destination)
+        self.clear_destination = button("Về mặc định", self.destination.clear)
         self.clear_destination.setAccessibleName("Bỏ thư mục đích mặc định")
         line.addWidget(self.browse_destination)
         line.addWidget(self.clear_destination)
         field("Thư mục đích mặc định", destination_row, False)
+        self.destination.textChanged.connect(self.destination.setToolTip)
         self.destination.textChanged.connect(self._validate_draft)
 
         self.recursive_scan = QCheckBox("Bao gồm thư mục con")
@@ -839,11 +872,8 @@ class SettingsDialog(QDialog):
         self.save_error.setTextFormat(Qt.TextFormat.PlainText)
         self.save_error.setWordWrap(True)
         outer.addWidget(self.save_error)
-        footer = QWidget()
-        footer.setObjectName("dialogFooter")
-        footer_row = QHBoxLayout(footer)
-        footer_row.setContentsMargins(22, 10, 22, 10)
-        self.reset_button = button("Về mặc định", self.reset_to_defaults)
+        self.reset_button = button("Khôi phục tất cả", self.reset_to_defaults)
+        self.reset_button.setAccessibleName("Khôi phục toàn bộ cài đặt lọc mặc định")
         footer_row.addWidget(self.reset_button)
         footer_row.addStretch()
         self.cancel_button = button("Hủy", self.reject)
@@ -851,9 +881,10 @@ class SettingsDialog(QDialog):
         self.done_button.setObjectName("primary")
         footer_row.addWidget(self.cancel_button)
         footer_row.addWidget(self.done_button)
-        outer.addWidget(footer)
         self.keep_percent.valueChanged.connect(self._validate_draft)
         self._fill(settings)
+        self._toggle_advanced(False)
+        self.blur.setFocus()
 
     def set_profile_controls_enabled(self, enabled):
         self._profile_controls_enabled = bool(enabled)
@@ -863,6 +894,19 @@ class SettingsDialog(QDialog):
         self.tilt_angle.setEnabled(enabled and self.tilt.isChecked())
         if hasattr(self, "tilt_tolerance"):
             self.tilt_tolerance.setEnabled(self.tilt_angle.isEnabled())
+
+    def _toggle_advanced(self, shown):
+        for widget in self._advanced_widgets:
+            index = self._settings_grid.indexOf(widget)
+            if index >= 0:
+                row, _, _, _ = self._settings_grid.getItemPosition(index)
+                for column in range(self._settings_grid.columnCount()):
+                    item = self._settings_grid.itemAtPosition(row, column)
+                    if item is not None and item.widget() is not None:
+                        item.widget().setVisible(bool(shown))
+            else:
+                widget.setVisible(bool(shown))
+        self.advanced_button.setText("Ẩn thiết lập nâng cao" if shown else "Thiết lập nâng cao")
 
     def _choose_preset(self, key, slider, value):
         slider.setValue(value)
@@ -1066,6 +1110,7 @@ class MainWindow(QMainWindow):
         self._analysis_worker: AnalysisWorker | None = None
         self._settings_worker = None
         self._history_preview_worker: HistoryPreviewWorker | HistoryThumbnailWorker | None = None
+        self._refilter_busy = False
         self._live_preview_worker = None
         self._live_preview_pending = None
         self._live_preview_request = 0
@@ -1287,8 +1332,10 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _selection_changed(self):
-        if hasattr(self, "folder_queue_session"):
-            self.folder_queue_session.clear_request()
+        if hasattr(self, "pending_album"):
+            self.pending_album.clear_request()
+        if self.launch_workflow_version >= 3 and self._resume_available:
+            self._sync_checkpoint_resume()
         self._start_after_stop = None  # v11.18 PD-12: a new source cancels a queued start.
         self._refresh_raw_source_label()
         self._refresh_counters()
@@ -1738,12 +1785,18 @@ class MainWindow(QMainWindow):
             self._schedule_live_update()
 
     def _review_now(self):
-        from .desktop.review_order import first_ready_review
-        first = first_ready_review(self.model.analyses)
-        if first is None:
+        if self.model.strict_categories:
+            from .desktop.gallery_order import review_ids
+            ordered = (self.model.analyses[i] for i in self.model.album_order())
+            first_id = next(review_ids(ordered), None)
+        else:
+            from .desktop.review_order import first_ready_review
+            first = first_ready_review(self.model.analyses)
+            first_id = first.asset.asset_id if first is not None else None
+        if first_id is None:
             self.status_label.setText("Chưa có ảnh cần duyệt đã chốt.")
             return
-        self.open_photo(first.asset.asset_id)
+        self.open_photo(first_id)
 
     @Slot(object)
     def _analysis_live_photo(self, record: PhotoAnalysis):
@@ -1800,10 +1853,25 @@ class MainWindow(QMainWindow):
             additions = [r for r in records if r.decision.group_id == group
                          and r.asset.asset_id not in known]
             if additions:
-                dialog.append_scene_records(additions)
-                dialog.next_button.setEnabled(dialog.index + 1 < len(dialog.records))
-                dialog.next_button.setText(f"Ảnh sau → · +{len(additions)} ảnh cùng cảnh")
-                dialog.next_button.setAccessibleName(dialog.next_button.text())
+                dialog.append_scene_records(additions, live=True)
+
+    def _sync_checkpoint_resume(self):
+        from .desktop.progress_visibility import has_checkpoint
+        worker = self._analysis_worker
+        available = (self._resume_available and not self.analysis_finished
+                     and worker is not None and not worker_busy(worker)
+                     and worker.source_roots == (self.source_folder, self.raw_folder)
+                     and self._selected_source_matches_run()
+                     and has_checkpoint(worker.checkpoint_path, worker.checkpoint_key))
+        self.resume_button.setEnabled(available)
+
+    def _clear_completed_progress(self):
+        if self.launch_workflow_version >= 3:
+            self._resume_available = False
+            self.pause_button.setEnabled(False)
+            self.resume_button.setEnabled(False)
+            self.cancel_button.setEnabled(False)
+            self.progress_panel.hide()
 
     @Slot()
     def _analysis_idle(self):
@@ -1815,7 +1883,10 @@ class MainWindow(QMainWindow):
         if (not worker_busy(worker) and self._resume_available
                 and (self.preview_complete or self.settings.workflow_version >= 3)
                 and worker.source_roots == (self.source_folder, self.raw_folder)):
-            self.resume_button.setEnabled(True)
+            if self.launch_workflow_version >= 3:
+                self._sync_checkpoint_resume()
+            else:
+                self.resume_button.setEnabled(True)
             self.analyze_button.setEnabled(True)
         if self.launch_workflow_version >= 3:
             self._refresh_counters()
@@ -1834,7 +1905,8 @@ class MainWindow(QMainWindow):
                             stop_ms=round((time.monotonic() - requested) * 1000))
         queued, self._start_after_stop = self._start_after_stop, None
         if queued is None:
-            self.status_label.setText("Đã dừng. Kết quả tạm đã lưu; bấm Tiếp tục hoặc Phân tích.")
+            self.status_label.setText("Đã dừng. Kết quả tạm đã lưu; bấm Tiếp tục hoặc Phân tích."
+                                      if self.resume_button.isEnabled() else "Đã dừng. Bấm Phân tích để chạy lại.")
             return
         self._start_queued_analysis(queued, attempts=25)
 
@@ -1958,14 +2030,12 @@ class MainWindow(QMainWindow):
         self.phase_label.repaint()
         from .storage.review_locks import restore_scan_choice
         from .workflows.folder_run import finalize_results, mark_fresh_results, restore_choices
-        restore_choices(results, choice=lambda item: restore_scan_choice(self, item, final=True),
-                        lookup=self.model.find)
         if self.settings.workflow_version >= 3 and not results:
             self.live_progress.phase(RunPhase.FAILED)
             self._show_progress()
             self.analysis_finished = False
             self._resume_available = True
-            self.resume_button.setEnabled(True)
+            self._sync_checkpoint_resume()
             self.live_lanes.hide()
             if hasattr(self, "profiles"):
                 self.profiles.finish_running_policy()
@@ -1980,8 +2050,11 @@ class MainWindow(QMainWindow):
         source_root, raw_root = roots if roots is not None else (self.source_folder, self.raw_folder)
         run_settings = getattr(self._analysis_worker, "settings", self.settings)
         fresh_token = getattr(self._analysis_worker,"fresh_cache_token",None)
-        mark_fresh_results(results, fresh_token)
         try:
+            # Restoring verified review choices can itself require a SQLite write.
+            restore_choices(results, choice=lambda item: restore_scan_choice(self, item, final=True),
+                            lookup=self.model.find)
+            mark_fresh_results(results, fresh_token)
             results = finalize_results(results, run_settings)
             if source_root is None and raw_root is None:
                 raise ValueError("MISSING_SOURCE_SCOPE")
@@ -2007,13 +2080,27 @@ class MainWindow(QMainWindow):
             self.live_lanes.hide()
             timing.ui_checkpoint(self._analysis_worker, "SESSION_SAVE_FAILED", error=type(exc).__name__)
             self.last_error = f"SESSION_SAVE_FAILED:{type(exc).__name__}:{exc}"
-            if hasattr(self, "profiles"):
-                self.profiles.finish_running_policy()
             self.status_label.setText("Không lưu được phiên. Kiểm tra ổ đĩa rồi thử lại.")
+            if hasattr(self, "profiles"):
+                try:
+                    self.profiles.finish_running_policy()
+                except sqlite3.Error as refresh_error:
+                    # The profile refresh also uses the unavailable catalog.
+                    timing.ui_checkpoint(self._analysis_worker, "PROFILE_REFRESH_FAILED",
+                                         error=type(refresh_error).__name__)
             return
         self._active_catalog_run_id = entry.run_id
         current = self.model.get(self.grid.currentIndex())
         self.model.replace(results)
+        # Choose the initial tab only after the new run was saved. Counter
+        # refreshes, undo, history and manual navigation must leave ALL usable.
+        if self.launch_workflow_version >= 3 and self.model.filter_index is not None:
+            counts = self.model.filter_index.counts
+            for category in ("KEEP", "REVIEW", "REJECT"):
+                if counts[category]["ANY"]:
+                    if self.model.active_filter != category:
+                        self.model.set_filter(category)
+                    break
         if hasattr(self, "profiles"):
             self.profiles.set_active_policy(run_settings)
         if self.settings.workflow_version >= 3:
@@ -2031,6 +2118,7 @@ class MainWindow(QMainWindow):
         self.live_lanes.flush()
         self.live_progress.complete()
         self._show_progress()
+        self._clear_completed_progress()
         self._resume_available = False
         self.analysis_finished = True
         self._set_preview_mode(self.model.analyses)
@@ -2110,7 +2198,10 @@ class MainWindow(QMainWindow):
         self.live_lanes.hide()
         self.last_error = message
         self._resume_available = True
-        self.resume_button.setEnabled(self.preview_complete or self.settings.workflow_version >= 3)
+        if self.launch_workflow_version >= 3:
+            self._sync_checkpoint_resume()
+        else:
+            self.resume_button.setEnabled(self.preview_complete or self.settings.workflow_version >= 3)
         self.analyze_button.setEnabled(self.preview_complete)
         if hasattr(self, "profiles"):
             self.profiles.finish_running_policy()
@@ -2190,8 +2281,6 @@ class MainWindow(QMainWindow):
             has_moments = any("SAME_MOMENT" in r.decision.issues for r in self.model.analyses)
         self.all_btn.setText(f"Tất cả {total}")
         compact = self.launch_workflow_version >= 3
-        if compact and self.analysis_finished and self.model.active_filter == "ALL" and (kept or review or rejected):
-            self.model.set_filter("KEEP" if kept else "REVIEW" if review else "REJECT")
         # v11.18: the rejected bucket is "Bỏ" (mostly duplicates), not "Lỗi".
         self.rej_btn.setText(f"Bỏ {rejected}")
         self.keep_btn.setText(f"Đạt {kept}")
@@ -2465,7 +2554,7 @@ class MainWindow(QMainWindow):
                 selection.select(index, QItemSelectionModel.SelectionFlag.Select)
 
     def apply_gallery_batch(self, category, action, ids):
-        from .desktop.review_filters import BATCH_ACTIONS, VARIANT_KEY
+        from .desktop.review_filters import BATCH_ACTIONS
         if (self.model.active_filter != category or action not in BATCH_ACTIONS.get(category, ())
                 or self._history_loading or self._close_pending or len(ids) < 2):
             return
@@ -2474,8 +2563,11 @@ class MainWindow(QMainWindow):
         if current != ids:
             return
         if action == "variants":
-            if self.model.filter_index is not None and self.filter_controls._editable():
-                self.filter_controls.apply_exclusion(VARIANT_KEY, False, ids)
+            if self.model.filter_index is not None:
+                self.filter_controls.apply_variant_batch(ids)
+        elif action == "moments":
+            if self.model.filter_index is not None:
+                self.filter_controls.apply_moment_batch(ids)
         else:
             self.bulk_set_selected(action == "keep")
 
@@ -2708,7 +2800,7 @@ class MainWindow(QMainWindow):
 
     @Slot(str, int)
     def _request_live_thumbnail(self, asset_id: str, size: int):
-        if (self._close_pending or size != 512 or self._live_run_id is None
+        if (self._close_pending or self._refilter_busy or size != 512 or self._live_run_id is None
                 or self.live_lanes.run_id != self._live_run_id
                 or self.live_lanes.generation != self._live_generation):
             return
@@ -2817,15 +2909,16 @@ class MainWindow(QMainWindow):
         items = [item for item in items if item is not None]
         # Live lanes can open an asset that the results filter hides.
         if not any(item.asset.asset_id == asset_id for item in items):
-            items = list(self.model.analyses)
+            items = ([self.model.analyses[i] for i in self.model.album_order()]
+                     if self.model.strict_categories else list(self.model.analyses))
         live = (self._live_run_id is not None and not self.analysis_finished
                 and self.live_lanes.run_id == self._live_run_id
                 and self.live_lanes.generation == self._live_generation)
         modern = self.launch_workflow_version >= 3
         queue = None
         if modern and self.model.active_filter == "REVIEW":
-            queue = tuple(r.asset.asset_id for r in items if r.status == "OK" and needs_review(r)
-                          and r.quality_evidence.get("burst_v3", {}).get("state") != "PROVISIONAL")
+            from .desktop.gallery_order import review_ids
+            queue = tuple(review_ids(items))
         save_choice = self.set_manual_choice
         save_pair = None
         if modern:
@@ -2883,6 +2976,7 @@ class MainWindow(QMainWindow):
         self._cancel_history_loading()
         self._discard_analysis_events()
         self._history_active=False
+        self._clear_completed_progress()
         if hasattr(self, "profiles"):
             self.profiles.clear_active_policy()
         self._active_catalog_run_id=None
@@ -2927,11 +3021,11 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def reopen_history_entry(self, entry):
-        if hasattr(self, "folder_queue_session"):
-            self.folder_queue_session.clear_request()
         if self.launch_workflow_version >= 3:
             if self._close_pending or self._other_history_workers():
                 return
+            if hasattr(self, "pending_album"):
+                self.pending_album.clear_request()
             self._cancel_history_loading()
             self._history_loading = True
             self._history_pending_entry = entry
@@ -2959,6 +3053,7 @@ class MainWindow(QMainWindow):
             self._cancel_history_loading()
             self.otis_actions._refresh_gates()
             return
+        self._clear_completed_progress()
         self._discard_analysis_events()
         self.set_show_filter_results(False)
         self.live_lanes.setVisible(False)
@@ -3158,8 +3253,22 @@ class MainWindow(QMainWindow):
             from .diagnostics import timing
             timing.mark("HISTORY_READY", run_id=self._active_catalog_run_id)
 
+    def _gallery_display_workers(self):
+        # Metadata loading, source scans and detail verification remain blockers.
+        workers = []
+        if isinstance(self._history_preview_worker, HistoryThumbnailWorker):
+            workers.append(self._history_preview_worker)
+        if self._live_preview_worker is not None:
+            workers.append(self._live_preview_worker)
+        return workers
+
+    def _yield_gallery_previews(self):
+        if isinstance(self._history_preview_worker, HistoryThumbnailWorker):
+            interrupt_worker(self._history_preview_worker)
+        self._cancel_live_preview()
+
     def _start_history_batch(self, missing):
-        if scheduler.blocked or self._close_pending or self._history_preview_worker is not None:
+        if scheduler.blocked or self._close_pending or self._refilter_busy or self._history_preview_worker is not None:
             return
         # The verified reader starts a thread per row, so cap the batch
         # at one. Debounce changes of viewport, not each photo within it.
@@ -3273,7 +3382,9 @@ class MainWindow(QMainWindow):
                                    preview_metrics=None, refilter=False, operation=None):
         if self.launch_workflow_version >= 3:
             from .sources.verification import require_same_mode
-            require_same_mode(self.settings, self.general_settings_dialog.verification_enabled())
+            verify = self.general_settings_dialog.verification_enabled()
+            require_same_mode(self.settings, verify)
+            require_same_mode(draft, verify)
         if self._history_loading:
             raise ValueError('HISTORY_LOADING')
         guard_window(self)
@@ -3299,6 +3410,9 @@ class MainWindow(QMainWindow):
             source_scope=self._source_family_scope() if require_current_evidence else None,
         )
         worker.preview_metrics = preview_metrics
+        if require_current_evidence and self._active_catalog_run_id is not None:
+            from .workflows.reserve_release import only_disable_budget
+            worker.release_only = only_disable_budget(self.settings, draft)
         if require_current_evidence and (budget_preview or
                 (draft.decision_policy or {}).get("delivery_selector_version") == 4):
             from .culling.preview_budget import PreviewBudget
@@ -3307,7 +3421,7 @@ class MainWindow(QMainWindow):
             worker.refilter = refilter
             cache = getattr(self, "_budget_preview", None) if budget_preview or refilter else None
             self._budget_preview = None
-            if cache is None or cache.run_id != self._active_catalog_run_id:
+            if worker.release_only or cache is None or cache.run_id != self._active_catalog_run_id:
                 cache = PreviewBudget(self._active_catalog_run_id)
             worker.budget_preview = cache
             worker.preview_generation = self._live_generation
@@ -3387,11 +3501,15 @@ class MainWindow(QMainWindow):
         return outcome.get("completed"), updated
 
     def refilter_saved_run(self) -> bool | None:
-        """Return False for fresh analysis, None when the action was aborted."""
+        """False requests confirmation for full analysis. None means aborted."""
         run_id = self._active_catalog_run_id
         if run_id is None or not self.analysis_finished or not self.model.analyses:
             return False
         refilter_started = time.monotonic()
+        anchor = self.model.get(self.grid.currentIndex())
+        scroll = self.grid.verticalScrollBar().value()
+        on_screen = anchor is not None and self.grid.viewport().rect().intersects(
+            self.grid.visualRect(self.grid.currentIndex()))
         metrics = {}
         preferences = self.session_store.load_settings()
         draft = replace(self.settings, learn_preferences=preferences.learn_preferences,
@@ -3401,16 +3519,21 @@ class MainWindow(QMainWindow):
         try:
             if saved_fresh_token(self.model.analyses):
                 draft=replace(draft,learn_preferences=False,studio_pitch_deg=None)
-            draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
+            from .workflows.reserve_release import only_disable_budget
+            # A budget-only edit must not silently learn a new pitch threshold.
+            if not only_disable_budget(self.settings, draft):
+                draft = self.session_catalog.preferences.studio.for_new_analysis(draft)
             self._commit_settings(draft, reclassify=True, prior_settings=preferences,
                                   require_current_evidence=True, refilter_metrics=metrics)
         except SavedEvidenceUnavailable as exc:
-            self.status_label.setText(f"Chưa lưu. {exc} Hãy kiểm tra nguồn và chọn Phân tích mới.")
-            return None
+            self.status_label.setText(f"Chưa lưu. {exc}")
+            return False
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.status_label.setText(f"Chưa lưu kết quả lọc lại. {exc}")
             return None
+        self._clear_completed_progress()
         self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
+        self._restore_refilter_position(anchor, scroll, on_screen)
         if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
                 and self._active_catalog_run_id == run_id):
             from .diagnostics import timing
@@ -3435,6 +3558,27 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass  # Diagnostics cannot roll back an already committed run.
         return True
+
+    def _restore_refilter_position(self, anchor, scroll, on_screen):
+        from .desktop.gallery_action_policy import nearest_asset
+
+        grid = self.grid
+        if anchor is not None and self.model.rowCount():
+            key = anchor.asset.asset_id
+            index = self.model.visible_index(key)
+            if not index.isValid():
+                key = nearest_asset(anchor.asset, (self.model.analyses[i].asset for i in self.model.visible))
+                index = self.model.visible_index(key)
+            if grid.display_mode == "LARGE":
+                self.large_review.active_asset_id = key
+                self.large_review.refresh()
+                return
+            grid.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.NoUpdate)
+        grid.doItemsLayout()
+        grid.verticalScrollBar().setValue(scroll)
+        if (on_screen and grid.currentIndex().isValid()
+                and not grid.viewport().rect().intersects(grid.visualRect(grid.currentIndex()))):
+            grid.scrollTo(grid.currentIndex())
 
     def _run_folder_name(self):
         folder = self.source_folder or self.raw_folder
@@ -3463,9 +3607,13 @@ class MainWindow(QMainWindow):
         selected = {r.asset.asset_id for i in self.grid.selectedIndexes()
                     if (r := self.model.get(i)) is not None}
         updated = None
+        preserve_exclusions = False
         revisions = {r.asset.asset_id: r.decision.revision for r in self.model.analyses}
         if reclassify and not scope_changed:
             if require_current_evidence:
+                from .workflows.reserve_release import only_disable_budget
+                preserve_exclusions = (self._active_catalog_run_id is not None
+                                       and only_disable_budget(self.settings, draft))
                 selected_profile = self.profiles.snapshot()
                 updated = self._verified_reclassification(
                     draft, require_current_evidence=True, preview_metrics=refilter_metrics,
@@ -3481,6 +3629,9 @@ class MainWindow(QMainWindow):
                 record.decision.revision = prior.decision.revision + 1
         writing = time.monotonic()
         with review_write(self):
+            if require_current_evidence and self.launch_workflow_version >= 3:
+                from .sources.verification import require_same_mode
+                require_same_mode(draft, self.general_settings_dialog.verification_enabled())
             if prior_settings is not None and self.session_store.load_settings() != prior_settings:
                 raise ValueError("Cài đặt đã thay đổi. Hãy đóng và mở lại cài đặt.")
 
@@ -3510,7 +3661,7 @@ class MainWindow(QMainWindow):
             self._refresh_source_preview()
             return
         if updated is not None:
-            self.model.replace(updated, reset_exclusions=True, preserve_variant=True)
+            self.model.replace(updated, reset_exclusions=not preserve_exclusions, preserve_variant=True)
             cache = getattr(self, "_budget_preview", None)
             if require_current_evidence and cache is not None and cache.run_id == self._active_catalog_run_id:
                 from .desktop.reclassification_worker import _snapshot_record
@@ -3600,15 +3751,18 @@ class MainWindow(QMainWindow):
         from .desktop.transfer_dialog import TransferPlanDialog
         from .desktop.review_filters import eligible_keep_ids
         destination = self.session_store.load_settings().destination_root
-        excluded = self.model.excluded_keep_keys
+        excluded = frozenset(self.model.excluded_keep_keys)
         expected_ids = eligible_keep_ids(self.model.filter_index, excluded) if excluded else None
+        studio = self.launch_workflow_version >= 3
+        if studio and not excluded:
+            expected_ids = frozenset(row.asset.asset_id for row in self.model.analyses
+                                     if record_outcome(row) is True)
 
-        def validate_keep_scope(records):
-            if self.model.excluded_keep_keys != excluded:
-                raise ValueError("Tag xuất ảnh đã thay đổi. Hãy đóng và mở lại kế hoạch sao chép.")
-            if any(record_outcome(row) is True and self.otis_actions._is_stale(row)
-                   for collection in (records, self.model.analyses) for row in collection):
-                raise ValueError("Có ảnh Đạt đã thay đổi. Hãy phân tích lại trước khi chuyển.")
+        def check_keep_scope(records):
+            from .desktop.gallery_action_policy import validate_keep_scope
+            validate_keep_scope(records, self.model.analyses, expected_ids=expected_ids,
+                                excluded=excluded, current_excluded=self.model.excluded_keep_keys,
+                                stale=self.otis_actions._is_stale)
 
         verify = self.launch_workflow_version < 3 or self.general_settings_dialog.verification_enabled()
         if verify and not self.settings.verify_images:
@@ -3622,7 +3776,7 @@ class MainWindow(QMainWindow):
             run_id=self._active_catalog_run_id,
             records_provider=lambda run_id=self._active_catalog_run_id: self._current_transfer_records(run_id),
             keep_excluded_keys=excluded, expected_keep_ids=expected_ids,
-            keep_scope_validator=validate_keep_scope if excluded else None,
+            keep_scope_validator=check_keep_scope if studio or excluded else None,
             settings=replace(self.settings, destination_root=destination, verify_images=verify),
             parent=self,
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None,
@@ -3696,6 +3850,9 @@ class MainWindow(QMainWindow):
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 self.status_label.setText("Không thể mở thư mục đích.")
         elif event.get("kind") in ("analysis", "refilter"):
+            pending = getattr(self, "pending_album", None)
+            if pending is not None:
+                pending.clear_request()
             try:
                 entry = self.session_catalog._entry(event.get("run_id"))
             except ValueError:
@@ -3704,9 +3861,8 @@ class MainWindow(QMainWindow):
             if any(p is not None and not p.is_dir() for p in (entry.source_root, entry.raw_root)):
                 self.status_label.setText("Thiếu nguồn ảnh của phiên. Hãy nối lại trong lịch sử.")
                 return
-            session = getattr(self, "folder_queue_session", None)
-            if session and (self._other_history_workers() or QApplication.activeModalWidget() is not None):
-                session.defer_open(entry)
+            if pending is not None and pending.busy():
+                pending.defer_open(entry)
                 return
             self.reopen_history_entry(entry)
 
@@ -3792,6 +3948,11 @@ class MainWindow(QMainWindow):
             self._render_live_updates(force=True)
             self.status_label.setText("Đang tiếp tục phân tích…")
         elif self._resume_available:
+            if self.launch_workflow_version >= 3:
+                self._sync_checkpoint_resume()
+                if not self.resume_button.isEnabled():
+                    self.status_label.setText("Không còn mốc phù hợp. Bấm Phân tích để chạy lại.")
+                    return
             self.retry_analysis()
 
     def _active_workers(self, *, include_source_card=False) -> list[QThread]:

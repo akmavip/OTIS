@@ -43,6 +43,7 @@ class ReclassificationWorker(QThread):
         self._records = tuple(_snapshot_record(record) for record in records)
         self.budget_preview = None
         self.refilter = False
+        self.release_only = False
         self.preview_metrics = None
         self.preview_generation = None
         self.apply_request = None
@@ -101,6 +102,13 @@ class ReclassificationWorker(QThread):
         try:
             if self.is_cancelled():
                 return
+            if self._require_current_evidence and self._settings is not None:
+                from ..sources.verification import MissingSourceEvidence, require_evidence_mode
+                try:
+                    require_evidence_mode(self._records, self._settings.verify_images)
+                except MissingSourceEvidence:
+                    self.evidence_unavailable = True
+                    raise
             if self.apply_request is not None:
                 self._verify_apply()
                 return
@@ -108,7 +116,8 @@ class ReclassificationWorker(QThread):
             metrics = self.preview_metrics
             from ..culling.preview_budget import evidence_stamp
             stamp = evidence_stamp(self._identity_cache_path) if self.budget_preview else None
-            if metrics is not None and self.budget_preview is not None and not self.refilter:
+            if (metrics is not None and self.budget_preview is not None
+                    and not self.refilter and not self.release_only):
                 from ..workflows.verified_apply import remember_preview
                 self.budget_preview.committed = self.budget_preview.draft = None
                 if not self.budget_preview.quantity.matches(self._records):
@@ -171,7 +180,8 @@ class ReclassificationWorker(QThread):
             if self._require_current_evidence and not self.is_cancelled():
                 self._check_current_evidence()
             if ((self._source_scope is not None or self._require_current_evidence)
-                    and not self.is_cancelled() and not (metrics and metrics.get("hit"))):
+                    and not self.is_cancelled()
+                    and (self.release_only or not (metrics and metrics.get("hit")))):
                 scan = perf_counter()
                 scope = self._source_scope
                 if scope is None or not (scope.matches_all if self._require_current_evidence else scope.matches)(
@@ -184,14 +194,20 @@ class ReclassificationWorker(QThread):
                 from ..culling.preview_budget import preview_scope
                 if metrics is not None:
                     metrics["validation_ms"] = round((perf_counter() - started) * 1000, 2)
-                if self.refilter and self.budget_preview is not None:
+                if self.release_only or (self.refilter and self.budget_preview is not None):
                     from ..diagnostics.fit_preview import phase_times
                     computed = perf_counter()
-                    self.updated_records = self.budget_preview.verified_refilter(
-                        self._records, self._settings, self.preview_generation, stamp, self.contexts,
-                        self._identity_cache_path, self.is_cancelled, metrics)
+                    if self.release_only:
+                        from ..workflows.reserve_release import release_reserves
+                        self.updated_records, released = release_reserves(self._records, self.is_cancelled)
+                        metrics.update(path="release_reserves", released=released, hit=True,
+                                       reason="budget_disabled", verify_images=self._settings.verify_images)
+                    else:
+                        self.updated_records = self.budget_preview.verified_refilter(
+                            self._records, self._settings, self.preview_generation, stamp, self.contexts,
+                            self._identity_cache_path, self.is_cancelled, metrics)
                     metrics["compute_ms"] = round((perf_counter() - computed) * 1000, 2)
-                    if metrics["path"] != "fit":
+                    if metrics["path"] not in ("fit", "release_reserves"):
                         phase_times(metrics, self.updated_records)
                     from ..workflows.reclassification_evidence import source_stat_matches_saved
                     for record in self._records:

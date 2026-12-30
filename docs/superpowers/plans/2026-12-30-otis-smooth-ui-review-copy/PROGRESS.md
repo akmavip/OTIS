@@ -1,0 +1,57 @@
+# Progress checkpoint — smooth UI, review quota, COPY and packaging
+
+PLAN_CONTRACT_ACK=v1.2
+PLAN_REVISION=1
+STATUS=CODE_COMPLETE_PENDING_GUI
+OWNER_APPROVAL=APPROVED
+APPROVED_SCOPE=ui_corner_grid;profile_tabs_typography;review_quota;notifications;copy_evidence;archive_resource_verifier
+BRANCH=feature/2026-12-29-ui-studio
+HEAD_AT_PREFLIGHT=6d3622c6134f6fa98869a3db0dad6ff2e23b60fe
+HEAD_AT_APPROVAL=6d3622c6134f6fa98869a3db0dad6ff2e23b60fe
+UPSTREAM=origin/feature/2026-12-29-ui-studio
+BUILD_MODE=NO_BUILD
+TARGETED_CHECKS=30 focused tests passed; py_compile passed; legacy less_review assertion remains baseline-failing
+GUI_OWNER=GUI_PENDING_OWNER
+REAL_RUN_EFFECTIVENESS=NOT_TESTED
+PERFORMANCE_EVIDENCE=NOT_TESTED
+
+## G0 receipt
+
+- Read AGENTS, engineering contract 00/01/02/03/04/06/07/08, PROJECT_BRIEF, CURRENT_STATE, relevant SPEC, QC01–QC13 and ST01–ST08.
+- Verified canonical checkout, branch, HEAD, upstream, remote and clean status before creating this plan.
+- Owner explicitly selected the current `feature/2026-12-29-ui-studio` checkout for this plan.
+- Inspected current callers for grid paint/spacing, ProfileEditor tabs, review quota, NotificationBell, transfer planning and PyInstaller archive checks.
+- No source code, model, cache, catalog, image or EXE changed. Only this new plan folder is intentionally untracked/modified.
+
+## G1 blockers and decisions
+
+- Owner approved Revision 1 for Task 1-2 UI and typography, Task 3 quota, and Task 4-6 COPY/EXE scope on 2026-12-30.
+- Approved decisions are icon only in ALL GRID, 12px GRID gap, advanced-settings tab with `Ngưỡng phát hiện` removed, 5-10% quota with default 8% and `min(80, ceil(percent * valid / 100))`, full unread-card highlight, evidence-gated duplicate read/hash removal, safe COPY checks retained, and archive resource verification.
+- Font use is approved only after a valid Nunito Sans Variable asset and license are available. Until then, font implementation remains fallback-only and the asset/license item is BLOCKED.
+- Nunito Sans asset/license is a proposed dependency and is not present in the repository yet.
+- Current packaging checkpoint reports a locked dependency environment problem on this machine. A build remains blocked until the pinned environment is available.
+- COPY optimization is conditional on stage evidence and must retain final safety verification.
+
+## G2 approval receipt
+
+- Owner approval 1: `Duyệt Plan Revision 1 · UI và typography · phạm vi Task 1–2`.
+- Owner approval 2: `Duyệt Plan Revision 1 · Hạn mức Duyệt · phạm vi Task 3`.
+- Owner approval 3: `Duyệt Plan Revision 1 · COPY và EXE · phạm vi Task 4–6`.
+- Scope is fixed to the approved items above. No EXE build is authorized in this revision.
+
+## Implementation checkpoint
+
+- Task 1 complete. GRID uses a 12px cell gap and corner result icons render only when the active filter is `ALL`.
+- Task 2 complete. `ProfileEditor` has `Thiết lập gu`, `Quyết định theo gu`, and `Thiết lập nâng cao` tabs. The inline advanced button and `Ngưỡng phát hiện` heading were removed. Font registration supports Nunito Sans Variable when the approved asset exists and keeps Inter as fallback until then.
+- Task 3 complete. Effective quota is clamped to 5–10%, defaults to 8%, uses `min(80, ceil(percent * valid / 100))`, preserves protected/manual review, and reports `protected_overflow` separately.
+- Task 4 complete. Unread notification cards use a full champagne background.
+- Task 5 complete. COPY preview reuses saved SHA only when size and mtime still match. Fresh hashing remains the fallback and final transaction verification is unchanged. Perf counters record reused and fresh hashes when timing capture is enabled.
+- Task 6 complete. Archive verification now requires Qt6 Core/Gui/Widgets DLLs, `qwindows.dll`, font, icon, migrations and model assets in addition to existing native and hidden-module checks.
+- Focused evidence passed: 30 tests across grid, profile contract, font contract, notification style, quota, transfer preflight, verified COPY atomicity and archive resources. `py_compile` passed for all changed Python files.
+- One legacy test remains outside this change's semantic target: `tests/v5/test_g05_modes_quota.py::test_new_factory_modes_and_legacy` expects `less_review` to be `soft`, while the existing factory snapshot marks the new less-review recipe as `none`. It was not changed by this revision.
+- `GUI_OWNER=GUI_PENDING_OWNER`, `REAL_RUN_EFFECTIVENESS=NOT_TESTED`, `PERFORMANCE_EVIDENCE=NOT_TESTED`, `BUILD_MODE=NO_BUILD` remain explicit.
+- Code commit `5af01a4035309663476a28c3c54038b4680e4ade` is pushed to `origin/feature/2026-12-29-ui-studio`. Privacy scan passed with 24 staged files and 0 flags.
+
+## Resume rule
+
+After owner approval, re-read this checkpoint, the approved scope in `00-README.md`, the impact map and QA manifest. Do not implement any task outside the approved files or silently resolve the protected-review overflow differently from the approved decision.

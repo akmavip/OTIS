@@ -6,9 +6,11 @@ from ..core import disposition, policy_disposition, record_outcome
 from .issue_presentation import DELIVERY_LABELS, ISSUE_MEANINGS, _LABEL, dominant_issue
 
 VARIANT_KEY = "tag/VARIANT"
+MOMENT_KEY = "tag/SAME_MOMENT"
 
 BATCH_ACTIONS = {
-    "KEEP": ("reject", "variants"),
+    "ALL": ("keep", "reject"),
+    "KEEP": ("reject", "variants", "moments"),
     "REVIEW": ("keep", "reject"),
     "REJECT": ("keep",),
     "RESERVE": ("keep",),
@@ -52,7 +54,11 @@ _VARIANT_PREFIX = "variant:"  # Session-only, never a public filter row.
 
 
 def _prefix(key):
-    return _VARIANT_PREFIX if key == VARIANT_KEY else f"local:{key}:"
+    if key == VARIANT_KEY:
+        return _VARIANT_PREFIX
+    if key == MOMENT_KEY:
+        return "moment:"
+    return f"local:{key}:"
 
 
 def scoped_mask(current, key, members, selected, *, included):
@@ -71,10 +77,46 @@ def variant_mask(current, variants, selected, *, included):
     return scoped_mask(current, VARIANT_KEY, set(variants), selected, included=included)
 
 
+def moment_mask(current, moments, selected, *, included):
+    return scoped_mask(current, MOMENT_KEY, set(moments), selected, included=included)
+
+
 def keep_excluded(entry, aid, mask):
     return entry.category == "KEEP" and (
         not entry.keys.isdisjoint(mask) or any(_prefix(k) + aid in mask for k in entry.keys)
     )
+
+
+def batch_variant_mask(index, category, selected, current):
+    """Preview or apply the same local exclusion for a visible multi-selection."""
+    current = frozenset(current)
+    if index is None or "variants" not in BATCH_ACTIONS.get(category, ()) or len(selected) < 2:
+        return current
+    variants = set()
+    for aid in selected:
+        entry = index.photos.get(aid)
+        if entry is None:
+            return current  # Stale selection. Do not partially apply it.
+        if (entry.category == "KEEP" and VARIANT_KEY in entry.keys
+                and not keep_excluded(entry, aid, current)):
+            variants.add(aid)
+    return variant_mask(current, variants, selected, included=False)
+
+
+def batch_moment_mask(index, category, selected, current):
+    """Preview or apply the same local exclusion for visible same-moment photos."""
+    current = frozenset(current)
+    if index is None or "moments" not in BATCH_ACTIONS.get(category, ()) or len(selected) < 2:
+        return current
+    moments = set()
+    for aid in selected:
+        entry = index.photos.get(aid)
+        if entry is None:
+            return current
+        if (entry.category == "KEEP" and MOMENT_KEY in entry.keys
+                and not keep_excluded(entry, aid, current)):
+            moments.add(aid)
+    return moment_mask(current, moments, selected, included=False)
 
 
 def filter_counts(index, mask, scope=None):
@@ -102,7 +144,8 @@ def reset_keep_exclusions(current, *, preserve_variant=False):
     ``preserve_variant`` keeps the photographer's own variant choice.
     """
     if preserve_variant:
-        return frozenset(k for k in current if k == VARIANT_KEY or k.startswith(_VARIANT_PREFIX))
+        return frozenset(k for k in current if k == VARIANT_KEY or k == MOMENT_KEY
+                         or k.startswith(_VARIANT_PREFIX) or k.startswith("moment:"))
     return DEFAULT_KEEP_EXCLUSIONS
 
 
@@ -280,6 +323,8 @@ def indexed_photo(record):
     # Only membership changes: signs are used by the actual photo/card badges.
     if record.quality_evidence.get("burst_v3", {}).get("state") == "REVIEW":
         keys.add("tag/VARIANT")
+    if record.quality_evidence.get("burst_v3", {}).get("state") == "MOMENT":
+        keys.add(MOMENT_KEY)
     if VARIANT_KEY in keys and category == "KEEP":
         keys.add(_VARIANT_PREFIX + record.asset.asset_id)
     keys.update(key for key in OVERVIEW_FILTERS if matches(record, key))

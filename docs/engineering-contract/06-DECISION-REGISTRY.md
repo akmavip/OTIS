@@ -1,5 +1,7 @@
 # 06 — Permanent decision registry (owner contract v1.2)
 
+**Mandatory for OTIS Studio and successors.** Read [ST01–ST08](../superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md) during preflight. Only an explicit project owner request may change these decisions or this protection. Preserve them across refactors, merges and rollbacks. Stop affected work and ask the owner if scope conflicts or is unclear.
+
 Status: owner-approved process decisions, not a new algorithm specification. IDs are stable across versions. Every plan cites the relevant IDs; a conflict is a blocker unless the owner explicitly approves a scoped exception. Do not silently change or recycle an ID. Version 1.2 adds D017 and D018 under the owner-approved 2026-12-28 documentation and privacy update. D001–D016 remain in force. Add decisions only when approved; record date, source, exact changed scope and superseded decision.
 
 | ID | Decision / invariant | Evidence or origin | Exception condition |

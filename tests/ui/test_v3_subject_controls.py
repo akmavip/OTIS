@@ -68,3 +68,27 @@ def test_scene_editor_from_detail_saves_intent_background_and_tilt_across_reopen
         with_db.close()
         detail.reject()
         window.close()
+
+def test_profile_editor_collapses_technical_settings_by_default(qtbot, tmp_path):
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+    from otis_culling.app import MainWindow
+    from otis_culling.desktop.profile_editor import ProfileController, ProfileEditor
+
+    window = MainWindow(tmp_path / "state")
+    qtbot.addWidget(window)
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    controller = ProfileController(window, layout)
+    dialog = ProfileEditor(controller, 0)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.wait(20)
+
+    assert dialog.tabs.count() == 3
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
+        "Thiết lập gu", "Quyết định theo gu", "Thiết lập nâng cao"
+    ]
+    assert not dialog.inputs["minimum_eye_openness"].isVisible()
+    dialog.tabs.setCurrentIndex(2)
+    qtbot.wait(20)
+    assert dialog.inputs["minimum_eye_openness"].isVisible()

@@ -35,31 +35,31 @@ class HistoryDialog(DetailOverlay):
         self.resize(650, 500)
         self.panel.setObjectName("historyPanel")
         self.panel.setStyleSheet("""
-            QWidget#historyPanel {background:#15191f; border:1px solid #444e5c; border-radius:8px;}
-            QLabel {color:#e9edf6; font:700 16px 'Segoe UI';}
-            QListWidget {background:#20252d; color:#f0f2f6; border:1px solid #3c4552;}
+            QWidget#historyPanel {background:#303030; border:1px solid #444444; border-radius:12px;}
+            QLabel {color:#F0F0F0; font:600 20px 'Inter'; background:transparent;}
+            QListWidget {background:#1E1E1E; color:#F0F0F0; border:1px solid #444444;
+                         border-radius:8px; font:14px 'Inter';}
             QListWidget::item {padding:8px;}
-            QListWidget::item:selected {background:#433820; color:#f2dbab;}
-            QPushButton {color:#f6faf9; border:1px solid #668d7c; border-radius:5px; padding:8px 16px;
-                         font:700 13px 'Segoe UI';}
-            QPushButton#openHistory {background:#265941;}
-            QPushButton#openHistory:hover {background:#327251;}
-            QPushButton#forgetHistory {background:#78363e; border-color:#a9646d;}
-            QPushButton#forgetHistory:hover {background:#8a424b;}
-            QPushButton:focus {border-color:#f1d295;}
-            QPushButton:disabled {background:#2a2e34; color:#a2aab7; border-color:#454c57;}
+            QListWidget::item:hover {background:#303030;}
+            QListWidget::item:selected {background:#393429; color:#D6B477;}
+            QPushButton {color:#F0F0F0; border:1px solid #666666; border-radius:8px;
+                         padding:6px 16px; font:500 13px 'Inter';}
+            QPushButton#forgetHistory {background:#5B2B35; border-color:#D98282;}
+            QPushButton#forgetHistory:hover:enabled {background:#78363E;}
+            QListWidget:focus, QPushButton#forgetHistory:focus {border-color:#3D8DCC;}
+            QPushButton#forgetHistory:disabled {background:#252525; color:#9CA0A8; border-color:#444444;}
         """)
         # The scrim handles the dismissal sequence. The panel and descendants,
         # including child file pickers, stay interactive.
         self._blank.remove(self.panel)
         self.watch_background()
         layout = QVBoxLayout(self.panel)
-        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.addWidget(QLabel("Lịch sử lọc ảnh"))
         warning = QLabel(
             "Khi đóng OTIS, các phiên lọc đã tạo quá 30 ngày sẽ tự động bị xóa vĩnh viễn. "
             "Ảnh gốc, Gu đã lưu và dữ liệu học Gu vẫn được giữ lại.")
-        warning.setStyleSheet("color:#ffcf59; font:13px 'Segoe UI';")
+        warning.setStyleSheet("color:#D6B477; font:13px 'Inter';")
         warning.setWordWrap(True)
         layout.addWidget(warning)
         self.runs_list = HistoryList()

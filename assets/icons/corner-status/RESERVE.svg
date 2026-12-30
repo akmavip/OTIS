@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Dự phòng">
+  <circle cx="18" cy="18" r="17" fill="#A8C7FF" stroke="#11151B" stroke-width="2"/>
+  <path d="m18 8.5 9.5 9.5-9.5 9.5-9.5-9.5 9.5-9.5Z" fill="none" stroke="#152236" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M18 14v8M14 18h8" fill="none" stroke="#152236" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
