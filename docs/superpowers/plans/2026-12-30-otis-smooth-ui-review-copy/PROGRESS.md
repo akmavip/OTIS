@@ -2,14 +2,14 @@
 
 PLAN_CONTRACT_ACK=v1.2
 PLAN_REVISION=1
-STATUS=CODE_COMPLETE_PENDING_GUI
+STATUS=CODE_COMPLETE_DEV_CANDIDATE_PENDING_GUI
 OWNER_APPROVAL=APPROVED
 APPROVED_SCOPE=ui_corner_grid;profile_tabs_typography;review_quota;notifications;copy_evidence;archive_resource_verifier
 BRANCH=feature/2026-12-29-ui-studio
 HEAD_AT_PREFLIGHT=6d3622c6134f6fa98869a3db0dad6ff2e23b60fe
 HEAD_AT_APPROVAL=6d3622c6134f6fa98869a3db0dad6ff2e23b60fe
 UPSTREAM=origin/feature/2026-12-29-ui-studio
-BUILD_MODE=NO_BUILD
+BUILD_MODE=DEV_CANDIDATE
 TARGETED_CHECKS=30 focused tests passed; py_compile passed; legacy less_review assertion remains baseline-failing
 GUI_OWNER=GUI_PENDING_OWNER
 REAL_RUN_EFFECTIVENESS=NOT_TESTED
@@ -70,3 +70,6 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 - Owner approved the Nunito Sans Variable font for the whole app and requested a new DEV candidate EXE plus a code commit.
 - Bundle scope includes the variable TTF, SIL OFL license, Inter fallback, archive verification and the approved `Cài đặt lọc` title weight 700.
 - The original EXE remains untouched. GUI and second-machine acceptance stay separate from package-content verification.
+- Build completed from commit `f91444f929ce6cf1e111d85f92c2de559a740a02` with `PACKAGE_CONTENTS_VERIFIED`.
+- Candidate EXE is `dist/dev-candidate-f91444f929ce-9303-1056/OTIS_CULLING.exe`. The report confirms the Nunito font, Qt platform plugin, Qt DLLs, icon, migrations and model assets are packaged.
+- `build.cmd --check` and 22 focused tests passed. Native GUI smoke and second-machine installation remain `NOT_TESTED` for owner acceptance.
