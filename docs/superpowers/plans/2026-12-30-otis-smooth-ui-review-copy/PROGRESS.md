@@ -50,6 +50,7 @@ PERFORMANCE_EVIDENCE=NOT_TESTED
 - Focused evidence passed: 30 tests across grid, profile contract, font contract, notification style, quota, transfer preflight, verified COPY atomicity and archive resources. `py_compile` passed for all changed Python files.
 - One legacy test remains outside this change's semantic target: `tests/v5/test_g05_modes_quota.py::test_new_factory_modes_and_legacy` expects `less_review` to be `soft`, while the existing factory snapshot marks the new less-review recipe as `none`. It was not changed by this revision.
 - `GUI_OWNER=GUI_PENDING_OWNER`, `REAL_RUN_EFFECTIVENESS=NOT_TESTED`, `PERFORMANCE_EVIDENCE=NOT_TESTED`, `BUILD_MODE=NO_BUILD` remain explicit.
+- Code commit `5af01a4035309663476a28c3c54038b4680e4ade` is pushed to `origin/feature/2026-12-29-ui-studio`. Privacy scan passed with 24 staged files and 0 flags.
 
 ## Resume rule
 
