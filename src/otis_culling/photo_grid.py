@@ -28,7 +28,7 @@ from .desktop.otis_gallery_layout import CAPTION_HEIGHT, GRID_MARGIN, GalleryRow
 from .core import needs_review, record_outcome, visible_override
 from .culling.scenes import relation_label
 from .desktop.review_filters import (
-    BATCH_ACTIONS, MaskHistory, DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, batch_variant_mask,
+    BATCH_ACTIONS, MaskHistory, DEFAULT_KEEP_EXCLUSIONS, ReviewFilterIndex, batch_variant_mask, batch_moment_mask,
     gallery_tags, keep_excluded, matches, reset_keep_exclusions,
 )
 from .engine import PhotoAnalysis
@@ -1345,24 +1345,30 @@ class PhotoGrid(QListView):
         header = menu.addAction(f"Đã chọn {len(ids)} ảnh")
         header.setEnabled(False)
         menu.addSeparator()
-        labels = {"keep": "Giữ ảnh", "reject": "Bỏ ảnh", "variants": "Tắt biến thể khác"}
+        labels = {"keep": "Giữ ảnh", "reject": "Bỏ ảnh", "variants": "Tắt biến thể khác",
+                  "moments": "Tắt cùng khoảnh khắc"}
         for key in BATCH_ACTIONS[category]:
-            if key == "variants" and model.filter_index is None:
+            if key in {"variants", "moments"} and model.filter_index is None:
                 continue
             action = menu.addAction(labels[key])
             action.setData(key)
-            if key == "variants":
+            if key in {"variants", "moments"}:
                 menu.setToolTipsVisible(True)
                 ready = self.variant_batch_ready is None or self.variant_batch_ready()
                 current = model.excluded_keep_keys
-                enabled = ready and batch_variant_mask(model.filter_index, category, ids, current) != current
+                mask_fn = batch_variant_mask if key == "variants" else batch_moment_mask
+                enabled = ready and mask_fn(model.filter_index, category, ids, current) != current
                 action.setEnabled(enabled)
                 if not ready:
                     action.setToolTip("Chờ phiên lọc sẵn sàng để tắt biến thể.")
                 elif not enabled:
-                    action.setToolTip("Không có biến thể Đạt hợp lệ trong vùng chọn.")
+                    action.setToolTip(("Không có biến thể Đạt hợp lệ trong vùng chọn."
+                                       if key == "variants" else
+                                       "Không có ảnh cùng khoảnh khắc Đạt hợp lệ trong vùng chọn."))
                 else:
-                    action.setToolTip("Chỉ loại biến thể Đạt đã chọn khỏi COPY. Giữ nguyên quyết định.")
+                    action.setToolTip(("Chỉ loại biến thể Đạt đã chọn khỏi COPY. Giữ nguyên quyết định."
+                                       if key == "variants" else
+                                       "Chỉ loại ảnh cùng khoảnh khắc Đạt đã chọn khỏi COPY. Giữ nguyên quyết định."))
             action.triggered.connect(
                 lambda checked=False, value=key: self.batchRequested.emit(category, value, ids))
         return True

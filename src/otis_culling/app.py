@@ -621,6 +621,7 @@ class SettingsDialog(QDialog):
         body = QWidget()
         body.setObjectName("filterPage")
         grid = QGridLayout(body)
+        self._settings_grid = grid
         grid.setContentsMargins(16, 12, 16, 16)
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(12)
@@ -660,6 +661,12 @@ class SettingsDialog(QDialog):
         ordinary = [(0, "Tắt"), (33, "Nhẹ"), (67, "Vừa"), (100, "Mạnh")]
         duplicate = [(0, "Tắt"), (25, "Nhẹ"), (50, "Vừa"), (75, "Mạnh"), (100, "Rất mạnh")]
         self.ranges = {}
+        self.advanced_button = button("Thiết lập nâng cao")
+        self.advanced_button.setCheckable(True)
+        self.advanced_button.setAccessibleName("Thiết lập nâng cao")
+        self.advanced_button.toggled.connect(self._toggle_advanced)
+        grid.addWidget(self.advanced_button, grid.rowCount(), 1)
+        self._advanced_widgets = []
         self._profile_controls = []
         for key, label, levels in (("blur", "Mờ / rung", ordinary), ("eye", "Nhắm mắt", ordinary),
                                    ("duplicate", "Ảnh trùng", duplicate)):
@@ -705,10 +712,12 @@ class SettingsDialog(QDialog):
             self.eye_threshold.note.setObjectName("studioHint")
             field("Độ mở mắt tối thiểu", self.eye_threshold)
             self._profile_controls.append(self.eye_threshold)
+            self._advanced_widgets.append(self.eye_threshold)
         self.down_pose = QLabel()
         self.down_pose.setObjectName("pill")
         self.down_pose.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         field("Góc cúi xuống", self.down_pose)
+        self._advanced_widgets.append(self.down_pose)
 
         quota = QWidget()
         quota_layout = QGridLayout(quota)
@@ -763,6 +772,9 @@ class SettingsDialog(QDialog):
             field("Góc coi là nghiêng chủ ý", self.tilt_angle)
         field("Cảnh báo quá tối", self.dark_warning)
         self._profile_controls.extend((self.tilt, self.dark_warning))
+        self._advanced_widgets.extend((self.tilt, self.tilt_angle, self.dark_warning))
+        if hasattr(self, "tilt_tolerance"):
+            self._advanced_widgets.append(self.tilt_tolerance)
 
         self._profile_note = QLabel("Đang lọc tiêu chuẩn. Bật Lọc theo gu để chỉnh các ngưỡng và học gu cá nhân.")
         self._profile_note.setWordWrap(True)
@@ -854,6 +866,7 @@ class SettingsDialog(QDialog):
         footer_row.addWidget(self.done_button)
         self.keep_percent.valueChanged.connect(self._validate_draft)
         self._fill(settings)
+        self._toggle_advanced(False)
         self.blur.setFocus()
 
     def set_profile_controls_enabled(self, enabled):
@@ -864,6 +877,19 @@ class SettingsDialog(QDialog):
         self.tilt_angle.setEnabled(enabled and self.tilt.isChecked())
         if hasattr(self, "tilt_tolerance"):
             self.tilt_tolerance.setEnabled(self.tilt_angle.isEnabled())
+
+    def _toggle_advanced(self, shown):
+        for widget in self._advanced_widgets:
+            index = self._settings_grid.indexOf(widget)
+            if index >= 0:
+                row, _, _, _ = self._settings_grid.getItemPosition(index)
+                for column in range(self._settings_grid.columnCount()):
+                    item = self._settings_grid.itemAtPosition(row, column)
+                    if item is not None and item.widget() is not None:
+                        item.widget().setVisible(bool(shown))
+            else:
+                widget.setVisible(bool(shown))
+        self.advanced_button.setText("Ẩn thiết lập nâng cao" if shown else "Thiết lập nâng cao")
 
     def _choose_preset(self, key, slider, value):
         slider.setValue(value)
@@ -2522,6 +2548,9 @@ class MainWindow(QMainWindow):
         if action == "variants":
             if self.model.filter_index is not None:
                 self.filter_controls.apply_variant_batch(ids)
+        elif action == "moments":
+            if self.model.filter_index is not None:
+                self.filter_controls.apply_moment_batch(ids)
         else:
             self.bulk_set_selected(action == "keep")
 

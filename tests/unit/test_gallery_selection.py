@@ -11,8 +11,8 @@ from otis_culling.engine import PhotoAnalysis
 
 def test_gallery_batch_actions():
     assert BATCH_ACTIONS == {
-        "ALL": ("keep", "reject", "variants"),
-        "KEEP": ("reject", "variants"),
+        "ALL": ("keep", "reject"),
+        "KEEP": ("reject", "variants", "moments"),
         "REVIEW": ("keep", "reject"),
         "REJECT": ("keep",),
         "RESERVE": ("keep",),
@@ -20,7 +20,7 @@ def test_gallery_batch_actions():
 
 
 def test_disjoint_selection_history():
-    from otis_culling.desktop.review_filters import batch_variant_mask
+    from otis_culling.desktop.review_filters import batch_moment_mask, batch_variant_mask
 
     def photo(aid, state="VARIANT", override=None):
         root = Path("synthetic")
@@ -36,7 +36,7 @@ def test_disjoint_selection_history():
         index.update(row)
     before = frozenset({"BLUR", "variant:c"})
     selected = frozenset({"a", "d", "plain", "reject", "review"})
-    after = batch_variant_mask(index, "ALL", selected, before)
+    after = batch_variant_mask(index, "KEEP", selected, before)
     assert after == {"BLUR", "variant:c", "variant:a", "variant:d"}
     assert batch_variant_mask(index, "KEEP", {"a", "d"}, before) == after
     assert eligible_keep_ids(index, before) == {"a", "b", "d", "plain"}
@@ -48,8 +48,15 @@ def test_disjoint_selection_history():
     for tab in ("REJECT", "REVIEW", "RESERVE"):
         assert batch_variant_mask(index, tab, selected, before) == before
     for ids in ({"a"}, {"plain", "reject", "review"}, {"plain", "c"}, {"a", "missing"}):
-        assert batch_variant_mask(index, "ALL", ids, before) == before
-    assert batch_variant_mask(None, "ALL", selected, before) == before
+        assert batch_variant_mask(index, "KEEP", ids, before) == before
+    assert batch_variant_mask(None, "KEEP", selected, before) == before
+    moment_rows = [photo("m1", state="MOMENT"), photo("m2", state="MOMENT"), photo("m3", state="")]
+    moment_index = ReviewFilterIndex()
+    for row in moment_rows:
+        moment_index.update(row)
+    moment_after = batch_moment_mask(moment_index, "KEEP", {"m1", "m2"}, set())
+    assert moment_after == {"moment:m1", "moment:m2"}
+    assert eligible_keep_ids(moment_index, moment_after) == {"m3"}
     assert batch_variant_mask(index, "ALL", selected, {VARIANT_KEY}) == {VARIANT_KEY}
     assert batch_variant_mask(index, "ALL", selected, after) == after
 

@@ -7,7 +7,7 @@
 
 ## Mục tiêu và phạm vi đề xuất
 
-1. Thêm thao tác chuột phải **Tắt cùng khoảnh khắc** bên cạnh **Tắt biến thể khác** trong tab Tất cả và Đạt. Hành vi dự kiến giống cơ chế hiện có của biến thể khác: chỉ mặt nạ phiên cho ảnh Đạt đủ điều kiện trong vùng chọn, ẩn khỏi lưới, loại khỏi tập COPY, giữ quyết định tay và hỗ trợ hoàn tác/làm lại.
+1. Chỉ hiện các thao tác tắt trong tab Đạt. Tab Tất cả chỉ giữ thao tác Giữ ảnh và Bỏ ảnh vì đây là lưới hiển thị đầy đủ. Trong tab Đạt, thêm **Tắt cùng khoảnh khắc** bên cạnh **Tắt biến thể khác**. Cả hai dùng mặt nạ phiên cho ảnh Đạt đủ điều kiện trong vùng chọn, ẩn khỏi lưới, loại khỏi tập COPY, giữ quyết định tay và hỗ trợ hoàn tác/làm lại.
 2. Đồng bộ nhãn hiển thị tiếng Việt trong màn hình Thiết lập gu. Phần gom vào **Thiết lập nâng cao** vẫn `PENDING_OWNER` sau khi chủ dự án chọn trong bảng hỏi. Không đổi khóa lưu, schema, ngưỡng, model hay quy tắc quyết định.
 3. Đo đối chứng trên cùng lịch sử đã lọc 576 ảnh với Xác thực ảnh bật và tắt. Tách thời gian lập kế hoạch, fingerprint nguồn, SHA-256, dựng lại nhóm/quyết định, lưu và các bước COPY nếu có. Chỉ tối ưu sau khi có nút thắt được chứng minh.
 
@@ -31,7 +31,7 @@ Hoàn nguyên mặt nạ session mới và menu mới về trạng thái hiện 
 
 ## Owner approval checkpoint
 
-- **Scope 1:** APPROVED. Tắt cùng khoảnh khắc giống Tắt biến thể khác, ẩn khỏi lưới, loại khỏi COPY, chỉ ảnh Đạt đủ điều kiện trong vùng chọn, giữ quyết định tay và hoàn tác/làm lại.
+- **Scope 1:** APPROVED, revised by owner. Tab Tất cả không có thao tác tắt nào. Tab Đạt có Tắt biến thể khác và Tắt cùng khoảnh khắc, cùng ẩn khỏi lưới, loại khỏi COPY, giữ quyết định tay và hoàn tác/làm lại.
 - **Scope 2:** APPROVED. Phần chính giữ Mờ/rung, Nhắm mắt, Ảnh tương tự, Ý đồ cảnh, Vai trò được xét, Đại diện, Thu gọn loạt, Ngân sách và Mục tiêu. Thiết lập nâng cao chứa độ mở mắt, độ nhạy, góc nghiêng, ngưỡng tối, ngưỡng cụm, diện tích thân, khoảng thời gian loạt và các cờ kỹ thuật.
 - **Scope 3:** APPROVED. Đo cùng lịch sử 576 ảnh đã lọc xong với Xác thực ảnh bật/tắt, ghi riêng fingerprint nguồn, dựng lại nhóm/quyết định, lưu kết quả và tổng thời gian.
 - **G1 decision:** `APPROVED`, owner response is the authoritative approval for revision 1.

@@ -712,6 +712,15 @@ class GalleryFilterControls(QObject):
         if keys != model.excluded_keep_keys:
             self._commit_exclusions(keys)
 
+    def apply_moment_batch(self, ids):
+        from .review_filters import batch_moment_mask
+        if not self.variant_batch_ready():
+            return
+        model = self.window.model
+        keys = batch_moment_mask(model.filter_index, model.active_filter, ids, model.excluded_keep_keys)
+        if keys != model.excluded_keep_keys:
+            self._commit_exclusions(keys)
+
     def _show_popup(self):
         if self.popup.isVisible():
             self.popup.hide()
