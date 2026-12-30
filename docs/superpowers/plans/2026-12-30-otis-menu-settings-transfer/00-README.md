@@ -2,7 +2,7 @@
 
 **Contract:** `docs/engineering-contract/00-START-HERE.md` v1.2, cùng 01, 02, 03, 06, 07, 08. `PLAN_CONTRACT_ACK=v1.2`.
 **Status:** `COMPLETED_PENDING_GUI_OWNER` — code, targeted checks và A/B evidence đã hoàn tất. GUI owner acceptance vẫn giữ riêng.
-**Branch/HEAD:** `feature/2026-12-29-ui-studio` / `b7d365985b653d62cf4fda2986bda8cc72cbb5cd`.
+**Branch/HEAD:** `feature/2026-12-29-ui-studio` / `1375fea4f3c1d17355684b5912881b403ffc4fcc`.
 **Build mode:** `DEV_CANDIDATE` đã được tạo theo yêu cầu owner.
 
 ## Mục tiêu và phạm vi đề xuất
