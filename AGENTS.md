@@ -1,10 +1,33 @@
 # OTIS CULLING — Mandatory agent instructions
 
+## Bước đầu bắt buộc cho mọi tác vụ OTIS
+
+Áp dụng trước khi tạo hoặc sửa kế hoạch, trước khi thực hiện và mỗi lần tiếp tục công việc, kể cả sửa nhỏ.
+
+1. **Xác định yêu cầu.** Phân biệt câu hỏi, rà soát, lập kế hoạch và triển khai. Thực hiện preflight bên dưới theo thứ tự. Đọc các quyết định đã khóa, kiểm tra nguồn và bằng chứng trước khi hỏi. Khi tiếp tục, đối chiếu checkpoint, nhánh, HEAD, diff, tệp mới và phạm vi đã duyệt.
+2. **Làm rõ trước khi lập kế hoạch.** Kiểm tra vấn đề, mục tiêu, điều phải bảo toàn và cách nghiệm thu. Nếu còn điểm chưa rõ, dùng `grill-me` theo R2. Skill này gọi `grilling`. Khi không có công cụ gọi skill, đọc trực tiếp `~/.agents/skills/grill-me/SKILL.md` và `~/.agents/skills/grilling/SKILL.md`. Giữ quy tắc OTIS nếu hướng dẫn khác nhau. Một agent chính tự tra cứu, hỏi từng quyết định theo thứ tự phụ thuộc bằng giao diện chọn có ô nhập tự do. Chốt cách hiểu với chủ dự án trước khi lập kế hoạch. Nếu đã rõ, không hỏi lại.
+3. **Kiểm tra quyền trước khi làm.** Chỉ hỏi hoặc rà soát thì dừng ở báo cáo. Khi cần thay đổi, trình kế hoạch và dừng ở G1. Chỉ triển khai sau khi kiểm tra bằng chứng duyệt đúng phiên bản và phạm vi trong checkpoint. Xác nhận cách hiểu không cấp quyền triển khai. Nếu phạm vi thay đổi, dừng phần phát sinh và trình lại.
+
 **Mandatory owner lock** - Read [QC01–QC13](docs/superpowers/plans/2026-12-29-otis-studio-qc1/02-OWNER.md) alongside ST01–ST08 at every preflight. Only explicit owner requests may change these decisions or their protection. Preserve them through refactors, merges and rollbacks. Stop affected work and ask if unclear.
 
 **Mandatory for OTIS Studio and successors.** Read [ST01–ST08](docs/superpowers/plans/2026-12-29-otis-v9-ui-studio/03-OWNER-DECISIONS.md) during preflight. Only an explicit project owner request may change these decisions or this protection. Preserve them across refactors, merges and rollbacks. Stop affected work and ask the owner if scope conflicts or is unclear.
 
 Applies to **every AI coding agent, every new plan, every resume, and every build** in this repository. This file is an entrypoint, not a replacement for reading the actual rules.
+
+## Cách hỏi và xin duyệt trong mọi tác vụ
+
+- Trước khi lập kế hoạch, tự kiểm tra nguồn và các quyết định đã chốt. Nếu còn mơ hồ về vấn đề, mục tiêu, hành vi cần giữ hoặc tiêu chí nghiệm thu, dùng `grill-me` để làm rõ từng điểm theo thứ tự phụ thuộc. Nếu thiếu skill, báo rõ và hỏi từng điểm theo cách dưới đây, không tự cài. Đã đủ rõ thì lập kế hoạch ngay.
+- Mọi câu hỏi cho chủ dự án đều dùng giao diện chọn có ô nhập tự do, ưu tiên `request_user_input_async`. Quy tắc này áp dụng cả khi gặp lỗi, xin duyệt và đổi phạm vi. Không hỏi bằng văn bản thuần hoặc lặp lựa chọn Khác khi đã có ô nhập. Thiếu giao diện phù hợp thì báo giới hạn và dừng phần phụ thuộc.
+- Khi xin duyệt, ghi rõ phiên bản và phạm vi, đặt **Duyệt** đầu tiên và dùng ô nhập cho **Ý kiến khác**. Tách riêng các phần duyệt độc lập. Chỉ phản hồi duyệt rõ ràng đã gửi mới có hiệu lực. Có góp ý thì cập nhật và trình lại phần đó.
+
+## Bắt buộc trình kế hoạch và bảo vệ chức năng hiện có
+
+Đọc [Làm việc với AI trong OTIS](docs/LAM_VIEC_VOI_AI.md) tại mỗi preflight, sau bộ hợp đồng ở bước 1. Áp dụng cả sửa nhỏ, hotfix một tệp, tối ưu, refactor và tiếp tục sau khi mất ngữ cảnh.
+
+1. **Hỏi hoặc yêu cầu rà soát chỉ cho phép đọc và báo cáo.** Trước khi thay đổi, lập hoặc cập nhật một kế hoạch theo [04](docs/engineering-contract/04-PLAN-TEMPLATE.md). Trước duyệt chỉ khảo sát đọc và viết hồ sơ kế hoạch. Không tự mở rộng từ rà soát sang sửa.
+2. **Trình kế hoạch cho chủ dự án rồi dừng ở G1.** Gửi đường dẫn, mục tiêu, phạm vi, giả định, hành vi phải giữ, rủi ro, kiểm tra và cách quay lui. Ghi `PENDING_OWNER`. Chỉ sang G2 khi chủ dự án duyệt rõ kế hoạch và phạm vi đó. Chọn nhánh, trả lời kỹ thuật, im lặng hoặc duyệt demo không phải duyệt triển khai. Ghi căn cứ duyệt vào checkpoint. Không hỏi lại phần đã duyệt còn hiệu lực.
+3. **Phải có bằng chứng về ảnh hưởng.** Trước sửa, lần theo nơi gọi và nơi dùng kết quả, lập bản đồ theo [01](docs/engineering-contract/01-SOURCE-SAFETY.md) và ma trận [07](docs/engineering-contract/07-REVIEW-GATES.md). Sau sửa, đối chiếu diff và kết quả trước–sau với từng hành vi phải giữ. Thiếu bằng chứng ghi NOT_VERIFIED, không kết luận “không ảnh hưởng”.
+4. **Phát sinh ngoài phạm vi thì dừng phần đó.** Nêu lý do, cập nhật bản đồ và QA, trình phần thay đổi để chủ dự án duyệt. Tự sửa kế hoạch không cấp quyền triển khai. Giữ nguyên thay đổi chưa được duyệt, không tự hoàn tác, commit, push hay build.
 
 ## Default development branch
 
