@@ -34,3 +34,10 @@ Applies to **every AI coding agent, every new plan, every resume, and every buil
 - Do not automatically create commits/push/hand-off archives unless consistent with the approved plan or user instruction. If permitted, stage only owned files and use normal pushes on the current approved branch.
 
 Historical plans and briefs are references for their specific requirements. This contract overrides their old defaults for future or resumed work; it does not retroactively change their completed evidence.
+
+
+## Commit, push and dependency evidence
+
+After the owner explicitly approves a plan and its scope, commit and push that approved scope immediately before starting another task. Stage only the approved files. Keep unrelated dirty or untracked files untouched. Record the commit SHA, pushed branch and verification result in the plan checkpoint. If push fails, report the blocker and do not broaden the commit.
+
+Every build-affecting task must record the dependency manifest, Python/runtime version, machine identity needed for reproducibility, missing or mismatched packages and the exact check result. A success on one machine does not prove another machine is ready. Use the repository dependency checker and fail the build when a required package, native module, font or runtime asset is missing or differs from the lock.

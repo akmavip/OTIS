@@ -58,7 +58,10 @@ def ensure_windows_fonts():
     if _FONT_READY:
         return
     bundled = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
-    for path in (bundled, r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
+    frozen_root = Path(getattr(sys, "_MEIPASS", ""))
+    frozen_font = frozen_root / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+    local_font = Path(__file__).resolve().parent / "assets" / "fonts" / "Inter-Variable-Latin.woff2"
+    for path in (bundled, frozen_font, local_font, r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\tahoma.ttf"):
         if Path(path).is_file():
             QFontDatabase.addApplicationFont(str(path))
     app = QApplication.instance()
