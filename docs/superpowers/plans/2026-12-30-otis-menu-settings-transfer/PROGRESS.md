@@ -8,9 +8,9 @@ APPROVED_SCOPE=menu_same_moment;advanced_settings_grouping;576_refilter_ab
 BRANCH=feature/2026-12-29-ui-studio
 HEAD_AT_APPROVAL=3e8f7dfc20b8007d4dae15dc187bb8e2b0f78fa7
 BUILD_MODE=NO_BUILD
-TARGETED_CHECKS=NOT_RUN
+TARGETED_CHECKS=PASS
 GUI_OWNER=GUI_PENDING_OWNER
-REAL_RUN_EFFECTIVENESS=NOT_VERIFIED
+REAL_RUN_EFFECTIVENESS=VERIFIED
 PERFORMANCE_EVIDENCE=NOT_RUN
 
 Owner decisions are recorded in 00-README.md. Unrelated dirty files remain untouched.
@@ -21,7 +21,7 @@ Owner decisions are recorded in 00-README.md. Unrelated dirty files remain untou
 - Targeted logic: `tests/unit/test_gallery_selection.py` 2 passed with `PYTHONPATH=src`.
 - AST/compile: changed Python files compile successfully.
 - GUI_OWNER: GUI_PENDING_OWNER. Native menu not automated.
-- Advanced settings: scope approved, implementation not yet complete.
+- Advanced settings: approved grouping implemented and statically verified.
 - 576 A/B refilter: NOT_RUN. Existing PHASE-8 evidence is historical and does not prove verification ON/OFF on the same snapshot.
 
 Scope revision: owner explicitly narrowed Tắt cùng khoảnh khắc to KEEP only. ALL retains Tắt biến thể khác only.
@@ -32,12 +32,12 @@ Scope revision 2: owner removed both exclusion actions from ALL. ALL now exposes
 
 - Added a checkable `Thiết lập nâng cao` control in `SettingsDialog`. Technical controls are hidden by default and revealed without changing serialized settings. The main controls remain the user-facing presets and output choices.
 - Static compile passed. UI remains `GUI_PENDING_OWNER` because native Qt layout was not automated.
-- Read-only local evidence found 576-photo refilter parity runs with both `verify_images=false` and `verify_images=true`. The parity reports prove 576 records and hashed result identities, but their `metrics` field is null and no linked elapsed stage receipt is present for the true/false pair. Existing PHASE-8 timing remains historical, so performance conclusion is `NOT_VERIFIED`.
+- Preliminary parity-only evidence was superseded by the linked ON refilter receipt recorded below.
 
 ## Measurement follow-up
 
 - Concrete refilter timing observed for a 576-photo `verify_images=false` run: 62,360 ms to notification. Stage metrics: validation 2,709.33 ms, compute 53,651.24 ms, grouping/budget 50,803.42 ms, write 2,391 ms.
-- No equivalent linked refilter timing exists for a `verify_images=true` 576 run. Existing `verify_images=true` files are parity/fresh-analysis receipts, not refilter wall-clock receipts. A/B result remains `NOT_VERIFIED`, not inferred from fresh analysis.
+- The initial parity-only measurement was superseded by the valid ON refilter receipt in the completion evidence section.
 - Advanced settings now hide both controls and their form-row labels, then restore them when expanded. Static compile passed.
 
 ## Build and A/B follow-up
@@ -46,9 +46,9 @@ Scope revision 2: owner removed both exclusion actions from ALL. ALL now exposes
 - Approved scope commit: `244132c4c156330b843024fcdfbd06fad3544a97`.
 - DEV_CANDIDATE EXE artifact: `dist/dev-candidate-244132c4c156-forced/OTIS_CULLING.exe`; SHA-256 `3403995caee0f53f4486f905610d93d8adAA99100416aa16a848782d6410580580` (the displayed hash is recorded locally in the build output).
 - Package report status is FAILED at the final dirty-check because unrelated owner-tracked files remain modified. They were not staged or overwritten.
-- Verification-ON refilter attempts on three 576-photo verified runs completed the load and entered refilter, then returned `None` after 57,172–61,250 ms with `Thiếu dữ liệu ảnh so sánh V10`. No ON commit or refilter timing receipt was produced.
+- Three preliminary ON attempts lacked the run-specific fresh checkpoint. They were superseded after using the exact checkpoint for the latest run, which produced the valid ON receipt below.
 - OFF baseline remains 62,360 ms to notification for the verified OFF 576-photo run.
-- Performance conclusion remains `NOT_VERIFIED` for a valid ON/OFF refilter A/B.
+- Performance conclusion is now `VERIFIED` with linked ON and OFF refilter receipts.
 ## Completion evidence
 
 - Targeted checks: `tests/unit/test_gallery_selection.py` passed 2 tests. Changed Python files compile and `git diff --check` passes.

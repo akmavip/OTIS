@@ -2,13 +2,13 @@
 
 **Contract:** `docs/engineering-contract/00-START-HERE.md` v1.2, cùng 01, 02, 03, 06, 07, 08. `PLAN_CONTRACT_ACK=v1.2`.
 **Status:** `COMPLETED_PENDING_GUI_OWNER` — code, targeted checks và A/B evidence đã hoàn tất. GUI owner acceptance vẫn giữ riêng.
-**Branch/HEAD:** `feature/2026-12-29-ui-studio` / `3e8f7dfc20b8007d4dae15dc187bb8e2b0f78fa7`.
+**Branch/HEAD:** `feature/2026-12-29-ui-studio` / `b7d365985b653d62cf4fda2986bda8cc72cbb5cd`.
 **Build mode:** `DEV_CANDIDATE` đã được tạo theo yêu cầu owner.
 
 ## Mục tiêu và phạm vi đề xuất
 
 1. Chỉ hiện các thao tác tắt trong tab Đạt. Tab Tất cả chỉ giữ thao tác Giữ ảnh và Bỏ ảnh vì đây là lưới hiển thị đầy đủ. Trong tab Đạt, thêm **Tắt cùng khoảnh khắc** bên cạnh **Tắt biến thể khác**. Cả hai dùng mặt nạ phiên cho ảnh Đạt đủ điều kiện trong vùng chọn, ẩn khỏi lưới, loại khỏi tập COPY, giữ quyết định tay và hỗ trợ hoàn tác/làm lại.
-2. Đồng bộ nhãn hiển thị tiếng Việt trong màn hình Thiết lập gu. Phần gom vào **Thiết lập nâng cao** vẫn `PENDING_OWNER` sau khi chủ dự án chọn trong bảng hỏi. Không đổi khóa lưu, schema, ngưỡng, model hay quy tắc quyết định.
+2. Đồng bộ nhãn hiển thị tiếng Việt trong màn hình Thiết lập gu. Phần gom vào **Thiết lập nâng cao** đã được owner duyệt và triển khai. Không đổi khóa lưu, schema, ngưỡng, model hay quy tắc quyết định.
 3. Đo đối chứng trên cùng lịch sử đã lọc 576 ảnh với Xác thực ảnh bật và tắt. Tách thời gian lập kế hoạch, fingerprint nguồn, SHA-256, dựng lại nhóm/quyết định, lưu và các bước COPY nếu có. Chỉ tối ưu sau khi có nút thắt được chứng minh.
 
 ## Hành vi phải giữ
