@@ -1,6 +1,6 @@
 """Private, durable per-asset metrics for an explicitly requested analysis retry."""
 from __future__ import annotations
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from hashlib import sha256
 import json
 import os
@@ -42,9 +42,11 @@ def _json(value):
 
 
 def _encode(record):
-    data = asdict(record)
-    # Previews use the bounded thumbnail cache; never duplicate photo bytes here.
-    data.pop("thumbnail_png")
+    # Evidence is already JSON data. Only the two dataclass projections
+    # below are edited before the synchronous serialization.
+    data = {f.name: getattr(record, f.name) for f in fields(record) if f.name != "thumbnail_png"}
+    data["asset"] = asdict(record.asset)
+    data["decision"] = asdict(record.decision)
     data["asset"].pop("preview_roots", None)
     if not record.asset.fast_roots:
         data["asset"].pop("fast_roots", None)

@@ -1,5 +1,7 @@
 """V10 bounded direct selection. Base quality and V1–V3 remain independent."""
 from collections import Counter, defaultdict
+from contextlib import closing
+from itertools import batched
 from hashlib import sha256
 import json
 from math import isfinite
@@ -159,6 +161,42 @@ def _proof(source,target,evidence,sets,by_id):
                 spare_ids=sorted(spares),fallback_verified=False)
 
 
+def _ordered_pairs(pairs, admitted, sets, evidence, strategy):
+    """Overlap a small window of guaranteed ORB requests on fresh parallel RAW runs."""
+    if (not strategy or not strategy.auto or not strategy.parallel_analysis
+            or evidence.cached or evidence.identity is None or evidence.settings.source_mode != "RAW_ONLY"
+            or evidence.orb_cache_bytes < 64 << 20 or len(pairs) < 8):
+        yield from pairs
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    from ..workflows.adaptive_prefetch import GIB, hardware_budget
+    hw = hardware_budget()
+    if not hw or hw.available_bytes < 3 * GIB or (hw.physical_cores or 0) < 4:
+        yield from pairs
+        return
+
+    # Either direction can consume more slots immediately for legacy witnesses.
+    # Count even unlikely dependencies before scheduling any pixels in a window.
+    rows = evidence.rows
+    def cost(aid):
+        sid, _ = _legacy(rows[aid])
+        return len(sets[sid]) - 1 if sid else 0
+
+    with ThreadPoolExecutor(max_workers=min(4, hw.physical_cores), thread_name_prefix="otis-orb") as pool:
+        available = True
+        for window in batched(pairs, 12):
+            check(evidence.cancel)
+            keys = [(a, b) for a, b in window if (a, b) in admitted and (a, b) not in evidence.geometry
+                    and independent(rows[a]) and independent(rows[b])]
+            bound = sum(1 + cost(a) + cost(b) for a, b in keys)
+            try:
+                if available and len(keys) > 1 and evidence.attempts + bound <= evidence.budget:
+                    available = evidence.prepare_backgrounds(pool, keys)
+                yield from window
+            finally:
+                evidence.clear_prepared()
+
+
 def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,trace=None,*,strategy=None):
     """Prepare all drops, then publish atomically. Connectivity is ranking only."""
     from .delivery_context import _sync,clear_delivery
@@ -211,38 +249,39 @@ def apply_shoot_selector_v10(records,settings,identity=None,should_cancel=None,t
         incoming=defaultdict(set)
         neighbors=defaultdict(set)
         stats=Counter()
-        for a,b in retrieval.pairs:
-            check(should_cancel)
-            pair = (a, b)
-            source=("LOCAL_GLOBAL" if pair in retrieval.local_pairs and pair in retrieval.global_pairs
-                    else "LOCAL" if pair in retrieval.local_pairs else "GLOBAL")
-            admitted = pair in deep or pair in priority
-            if trace:
-                trace.emit("V10_RETRIEVAL",pair,source=source,state="QUEUED" if admitted else "HOLD",
-                           reason="CANDIDATE" if admitted else "ORB_BUDGET")
-            if not admitted:
-                stats["BUDGET_HOLD"]+=1
-                continue
-            if not independent(by_id[a]) or not independent(by_id[b]):
-                stats["PROTECTED_BASE"]+=1
-                continue
-            for x,y in ((a,b),(b,a)):
-                proof=evidence.editorial_pair(by_id[x],by_id[y])
-                stats[proof.reason]+=1
-                if proof.state=="ALTERNATIVE":
-                    if pair in priority and not _improves_focus(proof.measurements):
-                        stats["REPLACEMENT_QUALITY_HOLD"] += 1
-                        continue
-                    # Spend the same bounded budget on direct legacy dependencies
-                    # immediately after a positive candidate, before later ORB pairs.
-                    # No extra refill and no transitive witness substitution.
-                    sid,_=_legacy(by_id[x])
-                    if sid and any(_id(r)!=x and _legacy(r)[1]==x for r in sets[sid]):
-                        if _proof(by_id[x],by_id[y],evidence,sets,by_id) is None:
-                            stats["DEPENDENCY_HOLD"]+=1
+        with closing(_ordered_pairs(retrieval.pairs, deep | priority, sets, evidence, strategy)) as ordered:
+            for a,b in ordered:
+                check(should_cancel)
+                pair = (a, b)
+                source=("LOCAL_GLOBAL" if pair in retrieval.local_pairs and pair in retrieval.global_pairs
+                        else "LOCAL" if pair in retrieval.local_pairs else "GLOBAL")
+                admitted = pair in deep or pair in priority
+                if trace:
+                    trace.emit("V10_RETRIEVAL",pair,source=source,state="QUEUED" if admitted else "HOLD",
+                               reason="CANDIDATE" if admitted else "ORB_BUDGET")
+                if not admitted:
+                    stats["BUDGET_HOLD"]+=1
+                    continue
+                if not independent(by_id[a]) or not independent(by_id[b]):
+                    stats["PROTECTED_BASE"]+=1
+                    continue
+                for x,y in ((a,b),(b,a)):
+                    proof=evidence.editorial_pair(by_id[x],by_id[y])
+                    stats[proof.reason]+=1
+                    if proof.state=="ALTERNATIVE":
+                        if pair in priority and not _improves_focus(proof.measurements):
+                            stats["REPLACEMENT_QUALITY_HOLD"] += 1
                             continue
-                    incoming[y].add(x)
-                    neighbors[x].add(y);neighbors[y].add(x)
+                        # Spend the same bounded budget on direct legacy dependencies
+                        # immediately after a positive candidate, before later ORB pairs.
+                        # No extra refill and no transitive witness substitution.
+                        sid,_=_legacy(by_id[x])
+                        if sid and any(_id(r)!=x and _legacy(r)[1]==x for r in sets[sid]):
+                            if _proof(by_id[x],by_id[y],evidence,sets,by_id) is None:
+                                stats["DEPENDENCY_HOLD"]+=1
+                                continue
+                        incoming[y].add(x)
+                        neighbors[x].add(y);neighbors[y].add(x)
         ranked=[]
         seen=set()
         # Components are only a bounded ranking input; every drop must use its

@@ -211,6 +211,9 @@ class LeanPairEvidence:
         else:
             try:self.orb_cache_bytes=max(0,int(_orb_env))
             except ValueError:self.orb_cache_bytes=0
+        self._prepared_features = {}
+        self._prepared_geometry = {}
+        self._window_stop = None
         self._feature_bytes={};self._feature_bytes_total=0
         self.orb_stats=dict(extracts=0,hits=0,evictions=0,peak_bytes=0,peak_entries=0)
 
@@ -260,6 +263,72 @@ class LeanPairEvidence:
             total+=int(getattr(array,"nbytes",0) or 0)
         return total
 
+    def _nearby_people(self, first, second):
+        return (raw_quality_nearby(self.settings)
+                and 0 < first.face_count == second.face_count and near_capture(first, second))
+
+    def _wait_prepared(self, future):
+        from concurrent.futures import wait
+        while not future.done():
+            check(self.cancel)
+            wait((future,), timeout=.05)
+        check(self.cancel)
+        return future.result()
+
+    def prepare_backgrounds(self, pool, keys):
+        """Prepare only pixels and geometry. All admissions and source checks stay serial."""
+        from contextvars import copy_context
+        from threading import Event
+
+        # Only the coordinator may invoke the desktop cancellation/pause callback.
+        stop = self._window_stop = Event()
+        features = self._prepared_features
+
+        def measure(key):
+            a, b = key
+            first, second = features[a], features[b]
+            if first is None or second is None or stop.is_set():
+                return None
+            return direct_geometry(first, second, stop.is_set, nearby_people=nearby[key])
+
+        pending = {}
+        available = True
+        try:
+            for aid in dict.fromkeys(aid for key in keys for aid in key):
+                if aid in self.features:
+                    features[aid] = self.features[aid]
+                else:
+                    try:
+                        pending[aid] = pool.submit(copy_context().run, extract_background, self.rows[aid])
+                    except (RuntimeError, OSError):
+                        available = False
+                        break
+            for aid, future in pending.items():
+                features[aid] = self._wait_prepared(future)
+        finally:
+            for future in pending.values():
+                future.cancel()
+        if not available:
+            return False
+
+        nearby = {k: self._nearby_people(self.rows[k[0]], self.rows[k[1]]) for k in keys}
+        for key in keys:
+            try:
+                self._prepared_geometry[key] = pool.submit(copy_context().run, measure, key)
+            except (RuntimeError, OSError):
+                # Retain the submitted prefix. Only the missing suffix runs inline.
+                return False
+        return True
+
+    def clear_prepared(self):
+        if self._window_stop is not None:
+            self._window_stop.set()
+            self._window_stop = None
+        for future in self._prepared_geometry.values():
+            future.cancel()
+        self._prepared_features = {}
+        self._prepared_geometry = {}
+
     def _pair_features(self, first, second):
         # Only compute two confirmed misses. SQLite, LRU and stats stay on the caller.
         if (self.cached and first.asset.asset_id not in self.features
@@ -283,7 +352,8 @@ class LeanPairEvidence:
                 png=self.stored_preview(row)
                 self.features[k]=extract_background(row,png=png) if png is not None else None
             else:
-                self.features[k]=extract_background(row)
+                self.features[k] = (self._prepared_features[k] if k in self._prepared_features
+                                    else extract_background(row))
                 key=preview_key(row) if self.connection is not None and row.thumbnail_png else None
                 if key:self.pending[key]=row.thumbnail_png
             size=self._feature_size(self.features[k])
@@ -339,9 +409,12 @@ class LeanPairEvidence:
         else:
             self.attempts+=1
             first,second=self._pair_features(self.rows[key[0]], self.rows[key[1]])
-            nearby_people = (raw_quality_nearby(self.settings)
-                             and 0 < a.face_count == b.face_count and near_capture(a,b))
-            p=direct_geometry(first,second,self.cancel,nearby_people=nearby_people) if first is not None and second is not None else BackgroundProof(reason="BACKGROUND_FEATURES_MISSING",witness_ids=key)
+            if first is None or second is None:
+                p = BackgroundProof(reason="BACKGROUND_FEATURES_MISSING", witness_ids=key)
+            elif key in self._prepared_geometry:
+                p = self._wait_prepared(self._prepared_geometry[key])
+            else:
+                p = direct_geometry(first, second, self.cancel, nearby_people=self._nearby_people(a, b))
             if p.state==SAME and not all(self.source(r) for r in (a,b)):
                 p=BackgroundProof(reason="SOURCE_UNVERIFIED",witness_ids=key)
         self.geometry[key]=p

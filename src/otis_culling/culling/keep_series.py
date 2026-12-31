@@ -587,8 +587,22 @@ class SubjectEncoder:
         self._local = threading.local()
         self._futures = {}
         self._lock = threading.Lock()
+        self._shared_cpu = False
+
+    def enable_shared_cpu(self):
+        """Share one CPU inference session across the existing bounded lookahead."""
+        if self.workers != 4 or "OTIS_DINO_WORKERS" in os.environ:
+            return
+        from ..workflows.adaptive_prefetch import GIB, hardware_budget
+        hw = hardware_budget()
+        if (hw and (hw.physical_cores or 0) >= 12 and (hw.logical_cores or 0) >= 24
+                and hw.available_bytes >= 4 * GIB):
+            self.workers = 8
+            self._shared_cpu = True
 
     def _worker_session(self):
+        if self._shared_cpu:
+            return self.session
         session = getattr(self._local, "session", None)
         if session is None and not getattr(self._local, "unavailable", False):
             try:
@@ -623,11 +637,25 @@ class SubjectEncoder:
         with self._lock:
             if key in self.cache or key in self._futures:
                 return
-            if self._pool is None:
-                from concurrent.futures import ThreadPoolExecutor
-                self._pool = ThreadPoolExecutor(max_workers=self.workers,
-                                                thread_name_prefix="otis-dino")
-            self._futures[key] = self._pool.submit(self._compute, row, kind)
+            if self._pool is None and self._shared_cpu:
+                # Choose the pool size only after we know we can share the model.
+                try:
+                    self.session = _open_dino(8)
+                except Exception:
+                    self._shared_cpu = False
+                    self.workers = 4
+            try:
+                if self._pool is None:
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._pool = ThreadPoolExecutor(max_workers=self.workers,
+                                                    thread_name_prefix="otis-dino")
+                self._futures[key] = self._pool.submit(self._compute, row, kind)
+            except (RuntimeError, OSError):
+                # Drain accepted work. Unsubmitted rows use vector/layout inline.
+                self.workers = 1
+                if self._pool is not None:
+                    self._pool.shutdown()
+                    self._pool = None
 
     def _resolve(self, key, kind):
         with self._lock:

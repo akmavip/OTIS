@@ -6,6 +6,7 @@ from threading import Event
 
 import pytest
 
+from otis_culling.core import PhotoAsset
 from otis_culling.sources.fingerprints import capture_source_fingerprints, FingerprintCancelled
 from otis_culling.workflows import verified_apply as va
 from otis_culling.culling.preview_budget import PreviewBudget
@@ -14,7 +15,7 @@ from tests.test_keep_pose_logic import rec
 
 def row_at(path):
     path.write_bytes(b"read only sample")
-    return NS(asset=NS(path=path, companions=()),
+    return NS(asset=PhotoAsset(path.name, path, path.parent, path.name),
               source_fingerprints=capture_source_fingerprints([path]))
 
 

@@ -1,5 +1,7 @@
 # Trạng thái tích hợp · 29/12/2026
 
+**01/01/2027 · Chốt kết quả RAW** · [Kết quả đo](docs/superpowers/plans/2026-12-31-otis-performance-phase2.md#final-verification-and-dino-results) thay cho trạng thái chờ kiểm tra bên dưới đối với luồng đơn 576 RAW. Thời gian sau khi chấm giảm từ 57,982 giây ở EXE 6503002 xuống 50,868 rồi 40,107 giây qua hai đợt tối ưu. GUI từ mã nguồn hoàn tất trong 314,969 giây, giữ nguyên 576 quyết định và thứ tự ảnh. EXE mới, máy chính và 3.000–5.000 ảnh vẫn NOT_TESTED.
+
 **01/01/2027 · Theo dõi GPU** · [Cài đặt chung và tiến trình](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md) cho phép chọn ưu tiên GPU hoặc chỉ dùng CPU. Thay thế mặc định cũ bằng chuyển đổi một lần khi mở kho cài đặt. [Phạm vi đo](SPEC/04_MODELS_VA_THUAT_TOAN.md#phân-vùng-khuôn-mặt-trên-gpu) chỉ gồm phân vùng mặt.
 
 **01/01/2027 · v9/update** · Cấu hình mới ưu tiên DirectML cho phân vùng mặt trong luồng song song. Xem [tiến độ đóng gói](docs/superpowers/plans/2026-12-30-otis-smooth-ui-review-copy/PROGRESS.md) và [kết quả đối chiếu](docs/superpowers/plans/2026-12-31-otis-performance-phase2.md). Bản DEV dùng chung model trong checkout. Nghiệm thu GUI và chạy album trên EXE mới vẫn chờ kiểm tra.

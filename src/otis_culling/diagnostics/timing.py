@@ -13,13 +13,41 @@ _fields = ContextVar("otis_timing_fields", default=None)
 _capture = ContextVar("otis_timing_capture", default=None)
 _perf = ContextVar("otis_perf_counters", default=None)
 _write_lock = Lock()
+_writer = ContextVar("otis_timing_writer", default=None)
+
+
+class _RunWriter:
+    """One lazy append handle shared by this run's copied contexts."""
+    def __init__(self, path):
+        self.path = path
+        self.stream = None
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        if self.stream is not None:
+            try:
+                self.stream.close()
+            except OSError:
+                pass
 
 
 def append_jsonl(path, data):
-    """Serialize both run writers, including buffered flush on close."""
+    """Serialize both trace writers and keep every completed record visible."""
+    writer = _writer.get()
     with _write_lock:
-        with open(path, "ab") as handle:
-            handle.write(data)
+        if writer is None or writer.closed or path != writer.path:
+            with open(path, "ab") as handle:
+                handle.write(data)
+            return
+        if writer.stream is None:
+            writer.stream = open(path, "ab")
+        try:
+            writer.stream.write(data)
+            writer.stream.flush()
+        except OSError:
+            writer.close()
+            raise
 
 
 class PerfCounters:
@@ -124,10 +152,15 @@ def current_shoot_trace():
 @contextmanager
 def run_log(path):
     token = _run_path.set(path)
+    writer = _RunWriter(path)
+    scope = _writer.set(writer)
     try:
         yield
     finally:
+        _writer.reset(scope)
         _run_path.reset(token)
+        with _write_lock:
+            writer.close()
 
 def current_log_path():
     return _run_path.get()

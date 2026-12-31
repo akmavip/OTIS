@@ -285,3 +285,24 @@ real GPU request produced two CPU results matching the reference across two
 clients. These checks cover face crop inference only. Full album, GUI and
 target hardware are NOT_TESTED for this change. DEV build evidence belongs
 in the generated report. No push.
+
+### 01/01/2027 · Chốt kết quả 576 RAW
+
+[Đo hai lượt GUI](../2026-12-31-otis-performance-phase2.md#gui-tail-results)
+từ mã nguồn sau khi tối ưu so khớp nền và ghi checkpoint. Bản cuối giảm
+đoạn chờ sau khi chấm từ 57,982 còn 50,868 giây. Giữ nguyên 576 quyết định,
+các phép so khớp và thứ tự. Đã kiểm tra hủy, thiếu tài nguyên và lỗi tạo
+luồng trên fixture. 170 ca đạt, một lỗi cũ khi thay tệp cùng dung lượng
+và khôi phục mtime. Chưa build EXE mới. Dự báo thời gian trên GUI vẫn chỉ
+tính bước chấm ảnh.
+
+### 01/01/2027 · Kiểm tra cuối và DINO
+
+[Hai lượt xác nhận trên GUI](../2026-12-31-otis-performance-phase2.md#final-verification-and-dino-results)
+dùng hồ sơ trống, DirectML, tắt Xác thực ảnh. Sau khi thêm dự phòng cho lỗi
+mở phiên DINO và tạo luồng, thời gian chốt giảm từ 50,868 còn 40,107 giây.
+Tổng thời gian 314,969 giây. Cả 576 ảnh khớp thứ tự và quyết định so với
+mốc CPU và GPU. Phân vùng mặt dùng GPU 1.462 lượt, không chuyển về CPU.
+300 ca đạt, còn lỗi cũ tại test_stream_checkpoint_writes.py dòng 48 khi
+thay nội dung nhưng giữ dung lượng và mốc sửa tệp. Chưa build EXE mới
+hay đo trên máy chính và bộ 3.000–5.000 ảnh.

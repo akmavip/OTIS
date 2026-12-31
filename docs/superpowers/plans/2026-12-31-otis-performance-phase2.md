@@ -489,3 +489,146 @@ real GPU request produced two CPU results matching the reference across two
 clients. These checks cover face crop inference only. Full album, GUI and
 target hardware are NOT_TESTED for this change. DEV build evidence belongs
 in the generated report. No push.
+
+### 01/01/2027 · Shorten the tail of a fresh RAW run
+
+Baseline 6503002, GUI 354.437 s for 576 RAW with no analysis hits. Initial
+queue finished at 296.408 s after worker start, leaving 57.982 s until
+DONE_SHOWN. Final verification took 15.814 s, grouping 37.020 s. The selector
+spent 5.076 s extracting backgrounds and 5.661 s matching them in sequence.
+491 final checkpoint writes rewalked nested evidence. The GUI estimated 3 s
+remaining at 04:56. This task addresses elapsed time, not the estimate.
+
+1. Test byte-identical checkpoints without copying nested JSON trees.
+2. Test bounded CPU overlap for fresh V10 background measurements. Retain
+   canonical admission, legacy dependency priority, source rechecks, LRU,
+   cancellation, serial fallback, cache-only replay and model settings.
+3. Run focused and related suites. Run the actual Windows desktop from
+   launch.py with the verified DirectML overlay on 576 RAW, isolated empty
+   profile, same policy and source. Do not overwrite the packaged candidate.
+   Compare queue closure to DONE_SHOWN and individual stages. Keep a change
+   only with a measured benefit and no regression on the same 576 ordered
+   IDs, all ten receipt fields and counts 172/46/95/263. Record packaging
+   separately. No commit, push or export.
+
+### GUI tail results
+
+Keep bounded background overlap and shallow checkpoint projection. Four
+workers at most, windows of twelve ordered retrieval pairs, fresh parallel
+RAW only. Count possible legacy dependencies before launching work. Source
+checks, LRU, SQLite, direct witnesses and publication remain serial.
+Cancel queued requests, signal geometry workers on exit, and use the
+submitted prefix on partial launch failure. Test fixtures set an explicit
+cache budget for the parallel case.
+
+Windows desktop, same policy, verification off, Boost on, empty app caches.
+The baseline is a packaged DEV run. Both experiments used launch.py with
+DirectML. Elapsed times in seconds, with queue completion to DONE_SHOWN
+as the tail. Stage times for the selector are inside grouping.
+
+| Run | GUI | Tail | Final verification | Grouping | V10 selector | Keep budget |
+|---|---:|---:|---:|---:|---:|---:|
+| 6503002 EXE | 354.437 | 57.982 | 15.814 | 37.020 | 18.761 | 11.968 |
+| First source run | 341.531 | 50.405 | 14.766 | 31.216 | 13.236 | 11.933 |
+| Source after cancellation and partial submission changes | 328.422 | 50.868 | 14.831 | 31.241 | 13.354 | 11.853 |
+
+The final tail was 7.114 s shorter (12.3%). The rest of the difference
+includes startup and scoring variance. No packaged speedup claim.
+Both runs matched all ten fields for all 576 ordered assets and all
+1,174 retrieval events, 805 background proofs, 48 roster comparisons,
+1,610 directional content comparisons and 576 selection events.
+1,462 GPU parser calls, zero fallback per run. Checkpoint JSON matched
+byte for byte for identical inputs across both encoders. Across runs,
+worker IDs differed and two parser health diagnostics changed from OK
+to NOT_APPLICABLE. No other checkpoint fields changed.
+
+Isolated replay of 96 pairs and 134 records, three trials per mode in
+alternating order. Median geometry path 3.9604 to 2.2421 s, serialization
+0.4076 to 0.1807 s with equal proofs and bytes. Related tests 170 passed,
+one failure also reproduced on 6503002 at test_stream_checkpoint_writes.py
+line 48 (same size and restored mtime). No change to verification policy.
+All 11 new tests also passed with OTIS_ORB_CACHE_BYTES=0 in the environment.
+New package, target machine, verification-on album and 3,000-5,000 RAW
+remain NOT_TESTED. The GUI estimate still excludes finalization.
+
+### Subject measurements and final verification · 01/01/2027
+
+Baseline is the uncommitted GUI tail change on 6503002, not the old EXE.
+The second run took 328.422 s overall, 50.868 s after the queue,
+14.831 s verifying and 9.799 s waiting for subject measurements. Each
+diagnostic event reopens the same log. DINO workers also serialize PNG
+decode. Measure these costs separately before changing them.
+
+Use small fixtures and private read-only replay. Preserve model bytes,
+input pixels, source checks, timing records, checkpoint format and policy.
+Require repeated speed evidence, identical vectors on controlled inputs
+and a GUI run on 576 RAW from launch.py using DirectML, independent empty
+cache and the same policy. Compare ordered receipts, proofs, summaries,
+stage and end-to-end times. Verify related tests. Include the prior
+uncommitted tail work in one commit and push v9/update as requested.
+
+Review gate before push. The new shared DINO path returned three missing
+vectors after a simulated initialization error and propagated a simulated
+thread-start error. Require the previous four-worker path on shared
+initialization failure and ordered inline completion under thread pressure.
+Repeat the isolated 576 RAW GUI measurement on the final code because
+moving initialization to the coordinator changes where the cost is paid.
+
+### Final verification and DINO results
+
+Keep one lazy append handle per run with flush per log entry. Copied
+contexts can write through the same lock, late events fall back to opening
+the file. Copy cached evidence with the existing isolated copy helper. In
+fast mode only, reuse the full family metadata captured under read pins on
+exact match, then check again before releasing the pins.
+
+For a fresh V9 RAW budget with identity, use one CPU DINO session with eight
+intra-op threads across up to eight jobs in the existing lookahead window.
+Require automatic DINO worker selection, at least 12 physical and 24 logical
+cores, 4 GiB available and the prior four-worker configuration. Keep PNG
+decode locking. Fall back to four worker-local sessions if the shared
+session cannot start. Drain accepted work and finish inline if a thread
+cannot start. The coordinator now opens the session at first eligible
+prefetch, so compare whole budget time as well as subject wait time.
+
+On 60 real crops, alternating three runs per mode after the fallback fix,
+the four-worker baseline took 3.4603, 3.1591 and 3.1531 s. The shared
+session took 1.7512, 1.8424 and 1.8309 s. All 60 vector hashes matched
+in all six trials. An isolated replay of 96 cached rows reduced median
+verification time from 1.2775 to 0.8158 s with equal evidence. The log
+replay retained the same bytes for 4,526 events.
+
+Both injected failure tests failed before the fix and passed afterwards.
+10 focused cases passed. Related suite on the final code had 300 passes
+and one failure at test_stream_checkpoint_writes.py line 48, reproduced
+on 6503002. With verify_images enabled, changing bytes after discovery
+while preserving size and mtime can leave a stale SHA-256 in a checkpoint.
+This change keeps the existing final stat policy. The measured RAW runs
+use verify_images disabled. The verified-apply tests now use the actual
+PhotoAsset type so the source guards run on a complete fixture.
+
+Same GUI procedure and settings as above, with independent empty profiles.
+Times in seconds. Budget includes shared model initialization.
+
+| Source GUI | Total | Tail | Verify | Grouping | Budget | Subject wait |
+|---|---:|---:|---:|---:|---:|---:|
+| After first optimization pass | 328.422 | 50.868 | 14.831 | 31.241 | 11.853 | 9.799 |
+| Before DINO fallback fix | 323.937 | 40.681 | 10.317 | 25.755 | 7.925 | 5.955 |
+| Final code | 314.969 | 40.107 | 9.943 | 25.669 | 8.002 | 5.716 |
+
+The final tail was 10.761 s shorter than the first pass (21.2%) and
+17.875 s shorter than the original EXE run (30.8%). Total elapsed also
+includes variable startup and scoring. Both new runs matched all ten
+fields across 576 ordered rows against CPU and GPU baselines. Results
+were 172 keep, 46 review, 95 reject and 263 reserve. Each run matched the
+previous source GUI on all 1,174 retrievals, 805 background proofs, 48
+roster and 1,610 content comparisons, 576 selection events and both
+selection summaries, excluding times and trace IDs. The final ORB cache
+limit adapted to 400,350,617 rather than 402,653,184 bytes. All other
+preview counters matched, including 396 stored and zero evictions.
+Checkpoints only differed by worker PID across runs. Both encoders gave
+identical bytes on every saved row. The GPU parser completed 1,462 calls
+without CPU fallback in each run. No threshold or model changes.
+
+New EXE, main workstation, verification-on album and 3,000–5,000 photos
+remain NOT_TESTED.

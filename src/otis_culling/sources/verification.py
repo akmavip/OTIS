@@ -139,7 +139,7 @@ def pinned(paths, roots, saved=None, cancel=None):
             before = capture_fast(paths, roots, cancel)
             if saved is not None and before != saved:
                 raise OSError(CHANGED)
-        yield
+        yield before if roots else None
         if roots and before != capture_fast(paths, roots, cancel):
             raise OSError(CHANGED)
 

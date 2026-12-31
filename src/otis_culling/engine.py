@@ -197,7 +197,8 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
     DuplicateService().apply_groups(analyses, settings, provisional=provisional)
 
 
-def analyze_asset(asset, opts, **kwargs):
+def analyze_asset(asset, opts, *, stat_verify_prior=False, **kwargs):
+    kwargs["stat_verify_prior"] = stat_verify_prior
     if opts.verify_images:
         if asset.fast_roots:
             asset = replace(asset, fast_roots=())
@@ -209,8 +210,8 @@ def analyze_asset(asset, opts, **kwargs):
     paths = (asset.path, *asset.companions)
     names = set(map(str, paths))
     try:
-        with pinned(paths, asset.fast_roots, cancel=kwargs.get("should_cancel")):
-            row = _analyze_asset(asset, opts, **kwargs)
+        with pinned(paths, asset.fast_roots, cancel=kwargs.get("should_cancel")) as before:
+            row = _analyze_asset(asset, opts, pinned_before=before, **kwargs)
             if prior and any(row.source_fingerprints.get(k) != fp
                              for k, fp in prior.source_fingerprints.items() if k in names):
                 raise ValueError(CHANGED)
@@ -222,7 +223,7 @@ def analyze_asset(asset, opts, **kwargs):
 def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
                   on_sample=None, active_time=None, prepared=None, strategy=None,
-                  verified_fingerprints=None, stat_verify_prior=False, raw_crops=None):
+                  verified_fingerprints=None, stat_verify_prior=False, raw_crops=None, pinned_before=None):
     """Score one logical asset. Late sidecars only require new member fingerprints.
 
     ``verified_fingerprints`` is a run-local token: full SHA-256 family
@@ -273,7 +274,10 @@ def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, check
                 and prior.source_fingerprints
                 and set(prior.source_fingerprints) == {str(member) for member in family}):
             from .sources.fingerprints import preview_metadata_matches
-            if preview_metadata_matches(family, prior.source_fingerprints):
+            # Fast mode has just captured this exact family under the read pins.
+            # The context still checks it again after the measurement.
+            if ((pinned_before is not None and pinned_before == prior.source_fingerprints)
+                    or preview_metadata_matches(family, prior.source_fingerprints)):
                 # Final pass: family already hashed this run and size+mtime
                 # are unchanged; reuse instead of re-reading ~40MB per photo.
                 from copy import deepcopy as _deepcopy
@@ -343,7 +347,8 @@ def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, check
             if from_raw or cached is not prior:
                 origin = "CACHE"
             fingerprints = record.source_fingerprints
-            record = deepcopy(cached)
+            from .culling.evidence_copy import copy_records
+            record = copy_records([cached])[0]
             record.source_fingerprints = fingerprints
             if thumbnails is not None and not record.thumbnail_png:
                 record.thumbnail_png = thumbnails.get_analysis(asset, primary, direct=True)

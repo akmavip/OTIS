@@ -737,6 +737,10 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         cues = ks.Cues(records, looks, faces)
         cues.protect_framing = options["version"] == 9
         encoder = ks.SubjectEncoder(pixels, should_cancel)
+        if (options["version"] == 9 and getattr(settings, "source_mode", None) == "RAW_ONLY"
+                and identity is not None and not getattr(identity, "cached_only", False)
+                and preview is None):
+            encoder.enable_shared_cpu()
         mapping = None
         if key is not None and not look_stats["look_missing"] and not look_stats["look_source"]:
             mapping = preview.seed_vectors(encoder, pool)

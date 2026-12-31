@@ -47,3 +47,17 @@ SFace vẫn kiểm tra nguồn trước và sau khi đo. Chỉ dùng lại khi I
 Trong luồng phân tích song song, các worker dùng chung một phiên DirectML cho vùng mặt, tối đa tám yêu cầu chờ. Khi mở lần đầu, phiên bản có công tắc GPU chuyển tùy chọn chung cũ sang bật một lần. Lịch sử và các việc đã xếp hàng giữ cấu hình ban đầu. Khi người dùng tắt GPU, lượt mới dùng CPU và bỏ qua hiệu chuẩn GPU. Nếu phiên GPU không khởi động được, các worker dùng CPU. Khi suy luận GPU thất bại, worker thử lại cùng đầu vào bằng CPU và các yêu cầu sau chuyển sang CPU.
 
 `PARSER_SUMMARY` đếm các lượt suy luận thành công trên vùng mặt. Số lượt CPU dự phòng nằm trong tổng CPU. Một ảnh có thể có nhiều lượt hoặc không cần đo. Hiệu chuẩn, mặt nạ toàn khung và các model khác nằm ngoài bộ đếm. VRAM là mức sử dụng bộ nhớ cục bộ của tiến trình DirectML do DXGI báo, lấy mẫu tối đa một lần mỗi giây khi xử lý. Thiếu số đo được ghi là `null`. Kết quả đối chiếu trên 576 RAW chỉ áp dụng cho cấu hình và máy đã đo.
+
+### So khớp nền khi chốt kết quả V10
+
+Khi lọc RAW song song ở chế độ tự động, bộ chọn có thể đo đặc trưng ORB và hình học trên tối đa bốn luồng CPU. Mỗi đợt xét tối đa 12 cặp theo thứ tự truy tìm ban đầu. Chỉ chuẩn bị cặp đủ điều kiện sau khi tính cả số lượt tối đa có thể cần cho các ảnh phụ thuộc. Điều kiện chạy gồm ít nhất 4 nhân vật lý, 3 GiB RAM khả dụng và hạn mức bộ nhớ đệm ORB từ 64 MiB. Khi không đủ tài nguyên, bộ chọn tiếp tục tuần tự. Đường lọc lại chỉ dùng cache giữ cơ chế riêng.
+
+Luồng điều phối vẫn quản lý thứ tự xét cặp, bộ nhớ đệm, xác minh nguồn, truy cập SQLite và quyết định. Khi không thể gửi thêm công việc, bộ chọn dùng phần đã gửi và đo tuần tự phần còn thiếu. Khi hủy, bộ chọn bỏ các phép đo còn chờ và báo dừng cho các phép đo hình học đang chạy. Tệp checkpoint vẫn dùng cấu trúc JSON cũ, chỉ sao chép các phần cần chỉnh trước khi ghi.
+
+### Đo chủ thể và kiểm tra cuối
+
+Khi áp dụng hạn mức v9 cho lượt phân tích RAW mới, máy có ít nhất 12 nhân vật lý, 24 luồng logic và 4 GiB RAM khả dụng có thể dùng chung một phiên DINO trên CPU cho tối đa tám tác vụ trong cửa sổ đo trước. Mỗi lần suy luận vẫn nhận một ảnh. Giữ cách tính vùng cắt, chuẩn hóa vector, thứ tự so sánh và ngưỡng chọn ảnh. Cấu hình số luồng thủ công, máy không đạt điều kiện và lọc lại từ cache giữ cách chạy cũ.
+
+Nếu phiên dùng chung không mở được, bộ đo quay về bốn luồng với phiên riêng như trước. Nếu hệ điều hành từ chối tạo thêm luồng, bộ đo dùng các kết quả đã gửi theo thứ tự và tính phần còn lại trên luồng điều phối.
+
+Ở chế độ tắt Xác thực ảnh, nếu thông tin toàn bộ họ tệp vừa kiểm tra khi mở khớp với lượt chấm, bước kiểm tra cuối dùng lại kết quả đó ngay trong phạm vi giữ tệp. Trước khi nhả tệp vẫn đối chiếu lại thông tin nguồn. Chế độ này không phát hiện được mọi thay đổi nội dung khi thông tin tệp được giữ nguyên.
