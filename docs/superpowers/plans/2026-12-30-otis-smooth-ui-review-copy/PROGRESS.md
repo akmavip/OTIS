@@ -266,3 +266,22 @@ covers both the new default and a persisted CPU override. Focused checks
 passed 173 tests, including receipt rejection and admission. The environment
 check passed. Use the new candidate's build-report.json for package status.
 Native GUI and real-album checks on this build remain NOT_TESTED.
+
+### 01/01/2027 · GPU preference, progress and per-run diagnostics
+
+Migrate the global SQLite preference once when binding the catalog. A saved
+CPU choice made after migration survives restart. Existing jobs and history
+retain their inputs. Both single and queued analysis show completed face
+parser activity, with per-child counters and sampled DirectML process memory.
+A transport error disables the shared queue for subsequent requests so that
+a retired lane cannot leave a late reply for its replacement.
+
+149 focused tests passed. The migration changed only use_gpu on an in-memory
+copy of the existing preferences. Two isolated source runs on the same three
+RAW images matched decision snapshots. The GPU run logged ten successful
+DirectML calls, zero fallback and a sampled 149.9 MiB peak. CPU mode logged
+ten CPU calls and no GPU calibration. A synthetic transport failure after one
+real GPU request produced two CPU results matching the reference across two
+clients. These checks cover face crop inference only. Full album, GUI and
+target hardware are NOT_TESTED for this change. DEV build evidence belongs
+in the generated report. No push.

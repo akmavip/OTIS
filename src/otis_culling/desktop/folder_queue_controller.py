@@ -298,8 +298,10 @@ class FolderQueueController:
             attempt = self._active_attempt
             if attempt is None:
                 return None
+            activity = getattr(attempt, "parser_activity", None)
             return {
                 "job_id": attempt.ticket.job_id,
+                "parser": activity.label() if activity else "",
                 "speed": attempt.live_progress.speed_per_second,
                 "origin": attempt.live_progress.sample_origin,
             }

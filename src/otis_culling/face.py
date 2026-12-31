@@ -166,6 +166,7 @@ class LocalFaceAnalyzer:
         self.blinkcnn_path = Path(blinkcnn_path) if blinkcnn_path else None
         self.settings = settings or CullingSettings()
         self.gpu_client = gpu_client
+        self.parser_counters = None
         self.available = bool(self.landmarker_path and self.landmarker_path.is_file())
         self._detector = None
         self._locator = None
@@ -310,6 +311,7 @@ class LocalFaceAnalyzer:
             from .models.face_parsing import FaceParser
             if self._parser is None:
                 self._parser = FaceParser(gpu_client=self.gpu_client)
+                self._parser.counters = self.parser_counters
             if parse:
                 self._parser.analyze(rgb, item)
             if blink_scores:

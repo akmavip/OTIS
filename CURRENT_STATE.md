@@ -1,5 +1,7 @@
 # Trạng thái tích hợp · 29/12/2026
 
+**01/01/2027 · Theo dõi GPU** · [Cài đặt chung và tiến trình](SPEC/02_GIAO_DIEN_VA_TUONG_TAC.md) cho phép chọn ưu tiên GPU hoặc chỉ dùng CPU. Thay thế mặc định cũ bằng chuyển đổi một lần khi mở kho cài đặt. [Phạm vi đo](SPEC/04_MODELS_VA_THUAT_TOAN.md#phân-vùng-khuôn-mặt-trên-gpu) chỉ gồm phân vùng mặt.
+
 **01/01/2027 · v9/update** · Cấu hình mới ưu tiên DirectML cho phân vùng mặt trong luồng song song. Xem [tiến độ đóng gói](docs/superpowers/plans/2026-12-30-otis-smooth-ui-review-copy/PROGRESS.md) và [kết quả đối chiếu](docs/superpowers/plans/2026-12-31-otis-performance-phase2.md). Bản DEV dùng chung model trong checkout. Nghiệm thu GUI và chạy album trên EXE mới vẫn chờ kiểm tra.
 
 **Cập nhật 31/12/2026 trên v9/update** · [Tiến độ](docs/superpowers/plans/2026-12-30-otis-smooth-ui-review-copy/PROGRESS.md). Đã bỏ tooltip nhóm tạm thời, thống nhất khung dialog Studio và sửa xác minh báo cáo DEV để menu Lọc nhiều thư mục nhận bản dựng mới. Nghiệm thu GUI và album thật vẫn chờ kiểm tra.

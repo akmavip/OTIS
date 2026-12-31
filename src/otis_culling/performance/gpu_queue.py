@@ -7,6 +7,7 @@ from pathlib import Path
 from queue import Empty
 from threading import Lock
 import os
+from time import monotonic
 
 import numpy as np
 
@@ -15,8 +16,16 @@ class GpuQueueFallback(RuntimeError):
     """The shared GPU service is unavailable for this and later requests."""
 
 
+def _adapter(index):
+    try:
+        from .perf_probe import dxgi_adapters
+        return next((a for a in dxgi_adapters() if a["index"] == index), {})
+    except Exception:
+        return {}
+
+
 def _serve(requests, replies, ready, stop, model_path, adapter_index, thread_limit,
-           stats_path=None):
+           stats_path=None, peak=None):
     session = None
     disabled = False
     gpu_calls = 0
@@ -36,7 +45,8 @@ def _serve(requests, replies, ready, stop, model_path, adapter_index, thread_lim
         session.disable_fallback()
         input_name = session.get_inputs()[0].name
         output_name = session.get_outputs()[0].name
-        ready.put(("ready", session.get_providers()))
+        ready.put(("ready", _adapter(adapter_index).get("name")))
+        next_sample = 0.
         while not stop.is_set():
             try:
                 slot, raw = requests.get(timeout=.1)
@@ -50,17 +60,24 @@ def _serve(requests, replies, ready, stop, model_path, adapter_index, thread_lim
                 replies[slot].put(("fallback", "GPU_LATCHED"))
                 continue
             try:
-                gpu_calls += 1
                 array = np.frombuffer(raw, dtype=np.float32).reshape(1, 256, 256, 3)
                 values = np.asarray(session.run([output_name], {input_name: array})[0])
                 if (values.shape != (1, 256, 256, 6)
                         or values.dtype != np.float32 or not np.isfinite(values).all()):
                     raise RuntimeError("GPU_OUTPUT_SCHEMA")
                 replies[slot].put(("ok", values.tobytes()))
+                gpu_calls += 1
             except Exception as exc:
                 disabled = True
                 fallback_count += 1
                 replies[slot].put(("fallback", f"{type(exc).__name__}:{exc}"[:400]))
+            # DXGI returns usage for the calling process. Sample here, never
+            # from the desktop or calibration worker.
+            if peak is not None and monotonic() >= next_sample:
+                next_sample = monotonic() + 1
+                usage = (_adapter(adapter_index).get("local_memory") or {}).get("current_usage")
+                if isinstance(usage, int) and usage > peak.value:
+                    peak.value = usage
     except Exception as exc:
         try:
             ready.put(("failed", f"{type(exc).__name__}:{exc}"[:400]))
@@ -82,15 +99,21 @@ def _serve(requests, replies, ready, stop, model_path, adapter_index, thread_lim
 class GpuParserQueueClient:
     """Pickleable client owned by one analysis lane."""
 
-    def __init__(self, requests, reply, slot, timeout=30.0):
+    def __init__(self, requests, reply, slot, timeout=30.0, failed=None):
         self.requests = requests
         self.reply = reply
         self.slot = slot
         self.timeout = float(timeout)
         self.disabled = False
+        self.failed = failed
+
+    def _disable(self):
+        self.disabled = True
+        if self.failed is not None:
+            self.failed.value = True
 
     def run(self, inputs):
-        if self.disabled:
+        if self.disabled or (self.failed is not None and self.failed.value):
             raise GpuQueueFallback("GPU_LATCHED")
         try:
             array = np.asarray(inputs["input_29"], dtype=np.float32)
@@ -99,14 +122,14 @@ class GpuParserQueueClient:
             self.requests.put((self.slot, array.tobytes()), timeout=self.timeout)
             kind, payload = self.reply.get(timeout=self.timeout)
             if kind != "ok":
-                self.disabled = True
+                self._disable()
                 raise GpuQueueFallback(str(payload))
             values = np.frombuffer(payload, dtype=np.float32).reshape(1, 256, 256, 6)
             return [values]
         except GpuQueueFallback:
             raise
         except Exception as exc:
-            self.disabled = True
+            self._disable()
             raise GpuQueueFallback(f"GPU_TRANSPORT:{type(exc).__name__}") from exc
 
 
@@ -119,6 +142,9 @@ class GpuParserQueue:
         self.requests = ctx.Queue(maxsize=int(queue_size))
         self.replies = [ctx.Queue(maxsize=1) for _ in range(int(max_slots))]
         self.ready = ctx.Queue(maxsize=1)
+        self.peak_vram = ctx.RawValue("q", -1)
+        # Prevent a replacement lane consuming a late reply after a timeout.
+        self.failed = ctx.RawValue("b", False)
         self.stop = ctx.Event()
         self._slots = deque(range(int(max_slots)))
         self._lock = Lock()
@@ -126,7 +152,7 @@ class GpuParserQueue:
             target=_serve,
             args=(self.requests, self.replies, self.ready, self.stop,
                   str(model_path), int(adapter_index), int(thread_limit),
-                  os.environ.get("OTIS_GPU_QUEUE_STATS")),
+                  os.environ.get("OTIS_GPU_QUEUE_STATS"), self.peak_vram),
             name="OTIS DirectML parser queue", daemon=True,
         )
         self.process.start()
@@ -138,13 +164,14 @@ class GpuParserQueue:
         if kind != "ready":
             self.close()
             raise RuntimeError(f"GPU_QUEUE_START_FAILED:{detail}")
+        self.adapter_name = detail
 
     def acquire(self):
         with self._lock:
             if not self._slots:
                 return None
             slot = self._slots.popleft()
-        return GpuParserQueueClient(self.requests, self.replies[slot], slot)
+        return GpuParserQueueClient(self.requests, self.replies[slot], slot, failed=self.failed)
 
     def release(self, client):
         if client is None:
@@ -166,7 +193,7 @@ class GpuParserQueue:
                 process.kill()
                 process.join(2)
             process.close()
-        for queue in [getattr(self, "requests", None), *getattr(self, "replies", ())]:
+        for queue in [self.ready, self.requests, *self.replies]:
             try:
                 queue.close()
                 queue.join_thread()

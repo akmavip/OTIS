@@ -288,7 +288,13 @@ class LiveLanePanel(QWidget):
         body.addSpacing(10)
         self.progress_text = label('Đang chuẩn bị…', 'otisSummaryCaption')
         body.addWidget(self.progress_text)
-        body.addSpacing(22)
+        body.addSpacing(6)
+        self.parser_label = label('', 'otisParserStatus')
+        self.parser_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.parser_label.setWordWrap(True)
+        self.parser_label.setToolTip("Thiết bị phân vùng khuôn mặt trong lượt này. Các bước khác vẫn dùng CPU.")
+        body.addWidget(self.parser_label)
+        body.addSpacing(10)
         body.addWidget(rule())
         body.addSpacing(16)
 
@@ -391,6 +397,17 @@ class LiveLanePanel(QWidget):
             self.source_line.setText(text)
             self.source_line.setVisible(bool(text))
 
+    def show_parser_status(self, activity):
+        row = activity.snapshot() if activity else {}
+        status = row.get("status", "IDLE")
+        text = activity.label(row) if activity else "Đang chuẩn bị…"
+        if self.parser_label.property("status") != status:
+            self.parser_label.setProperty("status", status)
+            color = {"GPU": "#82c7a2", "MIXED": "#82c7a2", "CPU": "#94c6ff",
+                     "FALLBACK": "#efb369"}.get(status, "#b7c2d1")
+            self.parser_label.setStyleSheet(f"font:500 13px 'Segoe UI Variable';color:{color};")
+        self.parser_label.setText("Phân vùng mặt · " + text)
+
     def set_elapsed(self, seconds):
         if self.summary_only:
             from .elapsed_text import format_clock
@@ -476,6 +493,7 @@ class LiveLanePanel(QWidget):
             value.setText('—')
         if self.summary_only:
             self.progress_text.setText('Đang chuẩn bị…')
+            self.show_parser_status(None)
             self.percent_label.setText('0%')
             self.summary_bar.setValue(0)
             self._set_steps(RunPhase.INITIALIZING)

@@ -17,6 +17,7 @@ def prepare_settings(run_settings, preferences, *, configure, studio, fresh, res
     run_settings = studio(run_settings)
     if not resume_cached:
         run_settings = enable_raw_quality_revision(run_settings)
+        run_settings = replace(run_settings, use_gpu=preferences.use_gpu)
     return run_settings
 
 
@@ -73,11 +74,12 @@ def probe_hardware(worker):
             from ..performance.perf_probe import probe
             hardware=probe()
             timing.mark("V11_HARDWARE_PROBE",**hardware)
-            if worker.checkpoint_path is not None and not worker._cancel_requested():
+            if (worker.settings.use_gpu and not worker.cpu_fallback
+                    and worker.checkpoint_path is not None and not worker._cancel_requested()):
                 from ..performance.gpu_service import calibrate_once
                 profile=calibrate_once(hardware,worker.checkpoint_path.parent/"perf-profile.json",
                                        cancel=worker._cancel_requested)
-                timing.mark("V11_GPU_CALIBRATION",**profile,production_provider="CPUExecutionProvider")
+                timing.mark("V11_GPU_CALIBRATION", **profile, purpose="CALIBRATION_ONLY")
         except Exception as exc:
             timing.mark("V11_HARDWARE_PROBE_FAILED",reason=type(exc).__name__)
 
@@ -150,7 +152,13 @@ def measure_folder(worker, analyze, *, check_identity=None):
             # at the pipeline gates once that measurement has returned.
             should_cancel=worker._cancel_requested,
         )
-        results = analyze(analyzer, checkpoint)
+        from ..diagnostics.parser_activity import ParserActivity
+        activity = ParserActivity(worker.settings.use_gpu and not worker.cpu_fallback)
+        worker.parser_activity = analyzer.parser_activity = activity
+        try:
+            results = analyze(analyzer, checkpoint)
+        finally:
+            timing.mark("PARSER_SUMMARY", **activity.snapshot())
         worker.runtime_model_problems = runtime_problems(results, worker.model_health)
         if worker.model_health and not worker.should_cancel():
             current = check_model_health(worker.settings, probe=False, cpu_fallback=worker.cpu_fallback)

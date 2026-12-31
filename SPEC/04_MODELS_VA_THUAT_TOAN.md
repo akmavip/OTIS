@@ -44,4 +44,6 @@ SFace vẫn kiểm tra nguồn trước và sau khi đo. Chỉ dùng lại khi I
 
 ### Phân vùng khuôn mặt trên GPU
 
-Trong luồng phân tích song song, cấu hình mới ưu tiên một phiên DirectML dùng chung cho các vùng mặt, tối đa tám yêu cầu chờ. Cấu hình đã lưu `use_gpu=False` vẫn dùng CPU. Nếu phiên GPU không khởi động được, các worker dùng CPU. Khi suy luận GPU thất bại, worker thử lại cùng đầu vào bằng CPU. Các model khác giữ nguyên cách chạy. Kết quả đối chiếu trên 576 RAW chỉ áp dụng cho cấu hình và máy đã đo.
+Trong luồng phân tích song song, các worker dùng chung một phiên DirectML cho vùng mặt, tối đa tám yêu cầu chờ. Khi mở lần đầu, phiên bản có công tắc GPU chuyển tùy chọn chung cũ sang bật một lần. Lịch sử và các việc đã xếp hàng giữ cấu hình ban đầu. Khi người dùng tắt GPU, lượt mới dùng CPU và bỏ qua hiệu chuẩn GPU. Nếu phiên GPU không khởi động được, các worker dùng CPU. Khi suy luận GPU thất bại, worker thử lại cùng đầu vào bằng CPU và các yêu cầu sau chuyển sang CPU.
+
+`PARSER_SUMMARY` đếm các lượt suy luận thành công trên vùng mặt. Số lượt CPU dự phòng nằm trong tổng CPU. Một ảnh có thể có nhiều lượt hoặc không cần đo. Hiệu chuẩn, mặt nạ toàn khung và các model khác nằm ngoài bộ đếm. VRAM là mức sử dụng bộ nhớ cục bộ của tiến trình DirectML do DXGI báo, lấy mẫu tối đa một lần mỗi giây khi xử lý. Thiếu số đo được ghi là `null`. Kết quả đối chiếu trên 576 RAW chỉ áp dụng cho cấu hình và máy đã đo.

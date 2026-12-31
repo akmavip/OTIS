@@ -271,7 +271,7 @@ class QueueRow(QFrame):
     def _capture(self):
         self.pressed_card = self.card
 
-    def render(self, card, *, speed=None, origin="UNKNOWN"):
+    def render(self, card, *, speed=None, origin="UNKNOWN", parser=""):
         self.card = card
         mode = {"RAW_ONLY": "RAW", "JPG_PLUS_RAW": "JPG"}.get(card.mode, "")
         title = "  ·  ".join(filter(None, (card.folder, card.gu, mode)))
@@ -286,6 +286,8 @@ class QueueRow(QFrame):
         detail = _STATE[card.state]
         if card.state == "RUNNING":
             detail = _PHASE.get(card.phase, detail)
+            if parser:
+                detail += "  ·  Phân vùng mặt · " + parser
             if card.ticket.attempt > 1:
                 detail += " · quét lại sau khi tiếp tục"
             if speed is not None:
@@ -534,6 +536,7 @@ class QueuePanel(QFrame):
                 self.rows.addWidget(row)
             snapshot = progress if progress and progress.get("job_id") == key else None
             self.widgets[key].render(card,
+                                     parser=snapshot.get("parser", "") if snapshot else "",
                                      speed=snapshot.get("speed") if snapshot else None,
                                      origin=snapshot.get("origin", "UNKNOWN") if snapshot else "UNKNOWN")
         self.detail_count.setText(f"Tiến trình lọc · {terminal}/{total} thư mục")
@@ -541,7 +544,10 @@ class QueuePanel(QFrame):
         # activity at zero without inventing a percentage or starting a timer.
         self.count.setText(f"{value}% · {terminal}/{total}")
         self.compact_bar.setValue(value)
-        self.compact_bar.setAccessibleName(self.detail_count.text())
+        caption = self.detail_count.text()
+        if progress and progress.get("parser") and progress.get("job_id") in keys:
+            caption += " · Phân vùng mặt · " + progress["parser"]
+        self.compact_bar.setAccessibleName(caption)
         mark = "border-left:5px solid #D6B477;" if not value else ""
         if self.compact_bar.styleSheet() != mark:
             self.compact_bar.setStyleSheet(mark)
@@ -604,8 +610,9 @@ class QueueSession(QObject):
             w.notification_toast.show_notice(message)
             return
         try:
+            progress = self.controller.progress_snapshot()
             stamp = (q.db.execute("PRAGMA data_version").fetchone()[0], w._active_catalog_run_id,
-                     w.height() < 760, self.controller.work.delay)
+                     w.height() < 760, (progress or {}).get("parser"), self.controller.work.delay)
             if force or stamp != self._stamp:
                 self._cards = active_cards(q.db, q.cards())
                 self._stamp = stamp
@@ -625,7 +632,7 @@ class QueueSession(QObject):
                         guard_window(w)
                     except (OSError, ValueError):
                         message = "Phiên đang mở chỉ cho xem trong lúc thư mục còn trong hàng đợi."
-                self.panel.render(self._cards, message, self.controller.progress_snapshot())
+                self.panel.render(self._cards, message, progress)
             # Only committed notifications enter the existing UI signal path.
             # Never call TaskManager.notify here: it would insert a second row.
             if not self._notice_failed and q.db.execute(

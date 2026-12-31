@@ -60,6 +60,24 @@ def write_report(source, output, names=None):
                 starts["analysis"] = now
                 mode = "RAW" if row.get("source_mode") == "RAW_ONLY" else "ảnh"
                 note(f"Bắt đầu lọc {mode}." + (" Phân tích mới." if row.get("fresh") else ""))
+            elif event == "PARSER_SUMMARY":
+                gpu, cpu, fallback = (row[k] for k in ("gpu_calls", "cpu_calls", "fallback_calls"))
+                if not all(type(v) is int and v >= 0 for v in (gpu, cpu, fallback)) or fallback > cpu:
+                    raise ValueError
+                adapter = " ".join(str(row.get("adapter") or "").split())[:128]
+                peak = row.get("peak_vram_bytes")
+                device = f" ({adapter} · DirectML)" if adapter and gpu else ""
+                note(f"Phân vùng mặt · GPU {gpu} lượt{device}, CPU {cpu} lượt, "
+                     f"trong đó {fallback} lượt CPU dự phòng.")
+                if _number(peak):
+                    note(f"VRAM cục bộ cao nhất ghi nhận của tiến trình DirectML là {peak / 2**20:.1f} MiB.")
+                elif gpu:
+                    note("Không có số đo VRAM cho lượt này.")
+                reason = {"STARTUP": "Không khởi động được GPU.",
+                          "INFERENCE": "Gặp lỗi khi xử lý bằng GPU.",
+                          "POOL": "Luồng xử lý song song bị gián đoạn."}.get(row.get("failure"))
+                if reason:
+                    note(reason + " Đã chuyển sang CPU.", "CẢNH BÁO")
             elif event == "V11_ANALYSIS_MODE" and row.get("mode") == "SERIAL":
                 note("Đang xử lý lần lượt từng ảnh.")
             elif event == "V11_ANALYSIS_PLAN":

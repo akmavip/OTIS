@@ -456,3 +456,36 @@ the target 12 GB VRAM machine remains NOT_TESTED. Production packaging must use
 the existing `build.cmd --gpu-runtime` path to include DirectML. A CPU-only
 package will remain functionally safe through fallback, but cannot receive the
 GPU speedup.
+
+### GPU visibility and legacy settings · 01/01/2027
+
+Baseline d0d97ea. Existing desktop settings still contain use_gpu=false from
+before the switch existed. Calibration labels CPU regardless of parser usage.
+The prior 576 RAW comparison measured 1,462 GPU calls with unchanged decisions.
+A ready queue alone cannot establish actual inference.
+
+Acceptance. Migrate only global legacy preferences once, preserve later CPU
+choices and frozen jobs. Show observed face parser activity on single and
+queued runs, including idle and failure states. Record per-run counts and
+sampled DXGI process memory in JSONL and the Vietnamese report. Keep scoring,
+model inputs, cache validation and selection unchanged. Use isolated SQLite,
+synthetic parser inputs, failure injection and focused tests. No album rerun.
+
+### 01/01/2027 · GPU preference, progress and per-run diagnostics
+
+Migrate the global SQLite preference once when binding the catalog. A saved
+CPU choice made after migration survives restart. Existing jobs and history
+retain their inputs. Both single and queued analysis show completed face
+parser activity, with per-child counters and sampled DirectML process memory.
+A transport error disables the shared queue for subsequent requests so that
+a retired lane cannot leave a late reply for its replacement.
+
+149 focused tests passed. The migration changed only use_gpu on an in-memory
+copy of the existing preferences. Two isolated source runs on the same three
+RAW images matched decision snapshots. The GPU run logged ten successful
+DirectML calls, zero fallback and a sampled 149.9 MiB peak. CPU mode logged
+ten CPU calls and no GPU calibration. A synthetic transport failure after one
+real GPU request produced two CPU results matching the reference across two
+clients. These checks cover face crop inference only. Full album, GUI and
+target hardware are NOT_TESTED for this change. DEV build evidence belongs
+in the generated report. No push.

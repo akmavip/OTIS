@@ -107,7 +107,7 @@ class GeneralSettingsDialog(QDialog):
         from .otis_shell import icon
         from .switch_control import SettingsSwitch
         from .theme import dialog_card, dialog_layout
-        layout, footer = dialog_layout(self, 600, 492)
+        layout, footer = dialog_layout(self, 600, 540)
         folder = dialog_card(layout)
         label = QLabel('Thư mục xuất ảnh')
         label.setObjectName('studioLabel')
@@ -142,6 +142,16 @@ class GeneralSettingsDialog(QDialog):
         self.boost_performance.setObjectName('gsBoostPerformance')
         self.boost_performance.setToolTip('Bật: tự động tối ưu theo cấu hình máy ở mức cao nhất an toàn. Tắt: chế độ cân bằng, nhẹ máy hơn.')
         options.addWidget(self.boost_performance)
+        self.prefer_gpu = SettingsSwitch("Tự động ưu tiên GPU")
+        self.prefer_gpu.setObjectName("gsPreferGpu")
+        gpu_hint = ("Dùng DirectML để phân vùng mặt khi có thể. Tắt để chỉ dùng CPU. "
+                    "Áp dụng cho lượt mới và thư mục thêm sau khi lưu.")
+        self.prefer_gpu.setToolTip(gpu_hint)
+        self.prefer_gpu.setAccessibleDescription(gpu_hint)
+        self.prefer_gpu.setChecked(True)
+        self.prefer_gpu.toggled.connect(lambda on: self.prefer_gpu.setText(
+            "Tự động ưu tiên GPU" if on else "Ưu tiên GPU đã tắt · Chỉ dùng CPU"))
+        options.addWidget(self.prefer_gpu)
         self.verify_images = SettingsSwitch("Xác thực ảnh")
         self.verify_images.setObjectName("gsVerifyImages")
         options.addWidget(self.verify_images)
@@ -289,7 +299,9 @@ class GeneralSettingsDialog(QDialog):
         return boost_to_legacy(self.performance_boost())[1]
 
     def show_settings(self):
-        self.set_destination(self.review.session_store.load_settings().destination_root)
+        settings = self.review.session_store.load_settings()
+        self.set_destination(settings.destination_root)
+        self.prefer_gpu.setChecked(settings.use_gpu)
         self.boost_performance.setChecked(self.performance_boost())
         self.verify_images.setChecked(self.verification_enabled())
         self.open()
@@ -309,7 +321,7 @@ class GeneralSettingsDialog(QDialog):
 
     def save_destination(self):
         try:
-            self.review.save_destination_root(self.destination_root)
+            self.review.save_destination_root(self.destination_root, use_gpu=self.prefer_gpu.isChecked())
         except (ValueError, OSError, sqlite3.Error) as exc:
             self.notice.setText(str(exc))
             self.notice.show()
@@ -333,7 +345,7 @@ class GeneralSettingsDialog(QDialog):
             self.store.setValue('performance/auto',prev_auto)
             self.store.setValue('performance/max_resources',prev_max)
             self.store.sync()
-            self.notice.setText('Đã lưu thư mục xuất ảnh, nhưng không thể lưu hiệu năng và Xác thực ảnh.')
+            self.notice.setText('Đã lưu thư mục xuất và lựa chọn GPU. Không lưu được Boost và Xác thực ảnh.')
             self.notice.show()
             return
         if previous_verify != requested_verify:

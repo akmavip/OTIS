@@ -16,7 +16,7 @@ from .manifest import verify_model_manifest
 from .pilot_assets import blink_signature
 
 
-def _serve_face(connection, face_path: str, blink_path: str | None, settings: dict):
+def _serve_face(connection, face_path: str, blink_path: str | None, settings: dict, counters=None):
     """Only this child imports and initializes the native MediaPipe runtime."""
     analyzer = None
     try:
@@ -31,6 +31,7 @@ def _serve_face(connection, face_path: str, blink_path: str | None, settings: di
             Path(face_path), blink if identity else None,
             CullingSettings(**settings),
         )
+        analyzer.parser_counters = counters
         analyzer._ensure()
         if not analyzer.available:
             connection.send(("error", "MODEL_PROVIDER_UNAVAILABLE"))
@@ -76,10 +77,10 @@ def _serve_face(connection, face_path: str, blink_path: str | None, settings: di
         connection.close()
 
 
-def _serve_face_logged(connection, face_path, blink_path, settings, log):
+def _serve_face_logged(connection, face_path, blink_path, settings, counters, log):
     from ..diagnostics.timing import run_log
     with run_log(log):
-        _serve_face(connection,face_path,blink_path,settings)
+        _serve_face(connection,face_path,blink_path,settings,counters)
 
 
 class IsolatedFaceAnalyzer:
@@ -96,6 +97,7 @@ class IsolatedFaceAnalyzer:
         self.landmarker_path = Path(landmarker_path) if landmarker_path else None
         self.blinkcnn_path = Path(blinkcnn_path) if blinkcnn_path else None
         self.settings = settings or CullingSettings()
+        self.parser_activity = None
         self.should_cancel = should_cancel
         self.startup_timeout_s = max(0.01, float(startup_timeout_s))
         self.inference_timeout_s = max(0.01, float(inference_timeout_s))
@@ -146,7 +148,9 @@ class IsolatedFaceAnalyzer:
         self._connection = parent
         from ..diagnostics.timing import current_log_path
         log=current_log_path()
-        args=(child,str(self.landmarker_path),str(self.blinkcnn_path) if self.blinkcnn_path else None,asdict(self.settings))
+        counters = self.parser_activity.new_counters(context) if self.parser_activity is not None else None
+        args=(child,str(self.landmarker_path),str(self.blinkcnn_path) if self.blinkcnn_path else None,
+              asdict(self.settings),counters)
         # Separate files prevent interleaving two processes' JSONL writes.
         self._process = context.Process(
             target=_serve_face_logged if log else _serve_face,

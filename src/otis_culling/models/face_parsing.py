@@ -102,6 +102,7 @@ class FaceParser:
         self._model_data = None
         self.gpu_client = gpu_client
         self.gpu_disabled = False
+        self.counters = None
         self.status = "UNAVAILABLE"
         try:
             file = Path(path) if path is not None else model_path()
@@ -143,7 +144,7 @@ class FaceParser:
     def _run(self, inputs):
         if self.gpu_client is not None and not self.gpu_disabled:
             try:
-                return self.gpu_client.run(inputs)
+                result = self.gpu_client.run(inputs)
             except Exception as exc:
                 self.gpu_disabled = True
                 try:
@@ -151,7 +152,16 @@ class FaceParser:
                     timing.mark("V11_GPU_QUEUE_FALLBACK", reason=type(exc).__name__)
                 except Exception:
                     pass
-        return self._ensure_cpu_session().run(None, inputs)
+            else:
+                if self.counters is not None:
+                    self.counters[0] += 1
+                return result
+        result = self._ensure_cpu_session().run(None, inputs)
+        if self.counters is not None:
+            self.counters[1] += 1
+            if self.gpu_disabled:
+                self.counters[2] += 1
+        return result
 
     def frame_labels(self, rgb):
         if self.session is None and self.gpu_client is None:

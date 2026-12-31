@@ -156,6 +156,14 @@ class SessionStore:
             if not db.execute("SELECT 1 FROM ui_settings WHERE id=1").fetchone():
                 if not self.save_settings(self.load_settings()):
                     raise OSError("SETTINGS_MIGRATION_FAILED")
+            # Old builds wrote false even though there was no GPU switch.
+            # Only migrate the global preference, never history or frozen jobs.
+            if "gpu_preference_version" not in {r[1] for r in db.execute("PRAGMA table_info(ui_settings)")}:
+                db.execute("ALTER TABLE ui_settings ADD COLUMN gpu_preference_version INTEGER DEFAULT 0")
+            db.execute("""UPDATE ui_settings SET gpu_preference_version=1,
+                          payload=CASE WHEN json_type(payload,'$.use_gpu')='false'
+                                  THEN json_set(payload,'$.use_gpu',json('true')) ELSE payload END
+                          WHERE id=1 AND gpu_preference_version=0 AND json_valid(payload)""")
 
     def _settings_payload(self):
         row = (self.connection.execute("SELECT payload FROM ui_settings WHERE id=1").fetchone()
@@ -2979,6 +2987,9 @@ class MainWindow(QMainWindow):
             self._run_clock_timer.stop()
             return
         self.live_lanes.set_elapsed(self._run_clock_seconds())
+        activity = getattr(self._analysis_worker, "parser_activity", None)
+        if activity is not None and self.live_lanes.summary_only:
+            self.live_lanes.show_parser_status(activity)
 
     @Slot(str)
     def open_photo(self, asset_id: str, *, focus_issue: str | None = None, show_details=False):
@@ -3749,6 +3760,8 @@ class MainWindow(QMainWindow):
                 prior_global=self.session_store.load_settings()
                 global_draft=replace(draft,learn_preferences=prior_global.learn_preferences,
                                      studio_pitch_deg=prior_global.studio_pitch_deg)
+            # A historical run or a filter draft may predate the global GPU choice.
+            global_draft = replace(global_draft, use_gpu=self.session_store.load_settings().use_gpu)
             if not self.session_store.save_settings(global_draft):
                 raise OSError("Vui lòng kiểm tra quyền ghi và thử lại.")
             if self._active_catalog_run_id is not None and not scope_changed:
@@ -3813,7 +3826,7 @@ class MainWindow(QMainWindow):
             task_manager=self.task_manager if self.launch_workflow_version >= 3 else None)
         self._exec_transfer_dialog(dialog)
 
-    def save_destination_root(self, destination: Path | None):
+    def save_destination_root(self, destination: Path | None, *, use_gpu=None):
         if destination is not None:
             if not destination.is_absolute():
                 raise ValueError("Hãy chọn đường dẫn đầy đủ cho thư mục xuất ảnh.")
@@ -3821,6 +3834,8 @@ class MainWindow(QMainWindow):
                 raise ValueError("Không tìm thấy thư mục xuất ảnh. Hãy chọn một thư mục có sẵn.")
         with atomic_write(self.session_catalog.connection):
             current = self.session_store.load_settings()
+            if use_gpu is not None:
+                current = replace(current, use_gpu=use_gpu)
             if not self.session_store.save_settings(replace(current, destination_root=destination)):
                 raise OSError("Không thể lưu thư mục xuất ảnh. Hãy kiểm tra quyền ghi cài đặt.")
 

@@ -73,8 +73,10 @@ def test_busy_worker_not_closed_losing_photo():
     from otis_culling.performance.analysis_pool import OrderedAnalysisPool
     pool = object.__new__(OrderedAnalysisPool)
     closed = []
+    released = []
+    pool.gpu_service = SimpleNamespace(release=released.append)
     busy = SimpleNamespace(pending=3, close=lambda: closed.append("busy"))
-    idle = SimpleNamespace(pending=None, close=lambda: closed.append("idle"))
+    idle = SimpleNamespace(pending=None, close=lambda: closed.append("idle"), gpu_client="idle-client")
     pool.lanes = [busy, idle]
     pool._lanes_lock = Lock()
     pool.lane_telemetry = False
@@ -83,6 +85,7 @@ def test_busy_worker_not_closed_losing_photo():
     pool._target_durations = {}; pool._actual_durations = {}; pool._busy_durations = {}
     pool._pop_lanes(2, "ADAPTIVE")
     assert closed == ["idle"] and pool.lanes == [busy]
+    assert released == ["idle-client"]
 
 
 def test_cancel_while_waiting_for_lane_result():

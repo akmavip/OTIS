@@ -47,6 +47,10 @@ Hộp thoại do OTIS dựng dùng khung Studio viền 1 px, bo 12 px, lề 20 p
 
 Vùng tiến trình không hiện tooltip về nhóm tạm thời khi cập nhật kết quả chấm ảnh.
 
+Trong **Cài đặt chung**, bật **Tự động ưu tiên GPU** để dùng DirectML khi có thể. Tắt để chỉ dùng CPU. Lựa chọn áp dụng cho lần lọc mới và thư mục thêm sau khi lưu. Lần đầu mở bản có công tắc này, ứng dụng bật ưu tiên GPU cả với cấu hình cũ. Các lần sau giữ lựa chọn đã lưu.
+
+Ở trang tiến trình đơn và dòng thư mục đang lọc, mục **Phân vùng mặt** cho biết thiết bị đã xử lý trong lượt. Khi thu gọn hàng đợi, di chuột lên thanh để xem. Tên GPU chỉ hiện sau khi mô hình trả kết quả. Nhật ký lọc ảnh ghi số lượt trên mỗi thiết bị, số lượt CPU dự phòng và đỉnh VRAM lấy mẫu được.
+
 Header Studio giữ logo cũ và thứ tự nút. Chuông hiện tối đa **99+**, tên trợ năng và tooltip cho biết số chưa đọc thực tế. Trong bảng thông báo, vạch vàng bên trái đánh dấu mục chưa đọc, viền vàng bao quanh mục đang chọn và viền xanh đánh dấu focus bàn phím ở chế độ màu thường.
 
 Ở workflow 3, dùng nút cạnh tên OTIS Studio để **Thu thanh bên** hoặc **Mở thanh bên**. Lần đầu thanh bên hiện sẵn. Studio nhớ lựa chọn trong general-settings.ini ở khóa `gallery/sidebar-collapsed`, độc lập với cỡ ảnh `gallery/width-GRID`. Thu thanh bên chỉ ẩn vùng nguồn và lịch sử, giữ nguyên phiên đang xem.

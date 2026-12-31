@@ -50,7 +50,7 @@ class _FaceInWorker:
         self.analyzer.close()
 
 
-def _serve(conn,stop,face,blink,settings,strategy,gpu_client=None):
+def _serve(conn,stop,face,blink,settings,strategy,gpu_client=None,counters=None):
     analyzer=None
     try:
         # Native libraries otherwise create a full machine-sized pool per
@@ -83,6 +83,7 @@ def _serve(conn,stop,face,blink,settings,strategy,gpu_client=None):
         set_io_gate(getattr(strategy,"io_gate",None))
         from ..models.variant_landmarks import close_variant_worker
         analyzer=_FaceInWorker(face,blink,settings,gpu_client)
+        analyzer.analyzer.parser_counters = counters
         conn.send(("ready",os.getpid()))
         while not stop.is_set():
             if not conn.poll(.1):continue
@@ -119,11 +120,11 @@ class Result:
 
 
 class _Lane:
-    def __init__(self,ctx,face,blink,settings,strategy,gpu_client=None):
+    def __init__(self,ctx,face,blink,settings,strategy,gpu_client=None,counters=None):
         self.stop=ctx.Event()
         self.conn,other=ctx.Pipe()
         self.gpu_client=gpu_client
-        self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy,gpu_client),
+        self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy,gpu_client,counters),
                                  name="OTIS analysis lane",daemon=True)
         self.peak=0
         # v11.9 PD-01: per-asset peak and time-average (reset at dispatch), current RSS.
@@ -251,13 +252,18 @@ class OrderedAnalysisPool:
         self._max_outstanding=0
         self._closed=False
         self.gpu_service=None
-        if getattr(settings, "use_gpu", False):
+        self.activity = getattr(face_analyzer, "parser_activity", None)
+        if getattr(settings, "use_gpu", False) and (self.activity is None or self.activity.requested):
             try:
                 from .gpu_queue import GpuParserQueue
                 from ..models.face_parsing import model_path
                 self.gpu_service=GpuParserQueue(self.ctx, model_path(), queue_size=8,
                                                 max_slots=16, thread_limit=2)
+                if self.activity is not None:
+                    self.activity.ready(self.gpu_service.adapter_name, self.gpu_service.peak_vram)
             except Exception as exc:
+                if self.activity is not None:
+                    self.activity.failure = "STARTUP"
                 from ..diagnostics import timing
                 timing.mark("V11_GPU_QUEUE", status="DISABLED", reason=type(exc).__name__)
         # PR-02: enforce the planner's k concurrent spikes with a real
@@ -306,7 +312,8 @@ class OrderedAnalysisPool:
         except Exception:
             pass   # strategy without gate fields: lanes run ungated as before
         gpu_client=self.gpu_service.acquire() if self.gpu_service is not None else None
-        lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy,gpu_client)
+        counters = self.activity.new_counters(self.ctx) if self.activity is not None else None
+        lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy,gpu_client,counters)
         if self.resource_mode == "balanced":
             try:
                 import psutil
@@ -660,6 +667,8 @@ class OrderedAnalysisPool:
             self._dispatcher.start()
 
     def _fail(self,exc):
+        if self.activity is not None and self.gpu_service is not None:
+            self.activity.failure = "POOL"
         first=False
         with self._cond:
             if self._dispatch_error is None:
@@ -901,6 +910,8 @@ class OrderedAnalysisPool:
         for lane in idle:
             try:lane.close()
             except Exception:pass
+            if self.gpu_service is not None:
+                self.gpu_service.release(lane.gpu_client)
         self._pop_count+=len(idle)
         self._pop_cost_s+=monotonic()-started
         if idle:
