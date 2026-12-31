@@ -1,5 +1,7 @@
 # Trạng thái tích hợp · 29/12/2026
 
+**01/01/2027 · v9/update** · Cấu hình mới ưu tiên DirectML cho phân vùng mặt trong luồng song song. Xem [tiến độ đóng gói](docs/superpowers/plans/2026-12-30-otis-smooth-ui-review-copy/PROGRESS.md) và [kết quả đối chiếu](docs/superpowers/plans/2026-12-31-otis-performance-phase2.md). Bản DEV dùng chung model trong checkout. Nghiệm thu GUI và chạy album trên EXE mới vẫn chờ kiểm tra.
+
 **Cập nhật 31/12/2026 trên v9/update** · [Tiến độ](docs/superpowers/plans/2026-12-30-otis-smooth-ui-review-copy/PROGRESS.md). Đã bỏ tooltip nhóm tạm thời, thống nhất khung dialog Studio và sửa xác minh báo cáo DEV để menu Lọc nhiều thư mục nhận bản dựng mới. Nghiệm thu GUI và album thật vẫn chờ kiểm tra.
 
 **QC lần 1 · 29/12/2026** — [Kế hoạch](docs/superpowers/plans/2026-12-29-otis-studio-qc1/00-README.md) và [quyết định khóa](docs/superpowers/plans/2026-12-29-otis-studio-qc1/02-OWNER.md). Chủ dự án đã duyệt demo, bước 5–7 và code bước 8–11. [Bước 12 rà hồi quy](docs/superpowers/plans/2026-12-29-otis-studio-qc1/12-REGRESSION.md) đã đối chiếu B01–24. Theo phê duyệt sau bước 12, đã bỏ vùng bấm Giữ/Bỏ phụ (R1) và tách nhãn ảnh cùng cảnh khỏi nút điều hướng (R2). R3 giữ nguyên chờ kiểm chứng phục hồi. Đã push commit `7eaf982cadb78b30b19354587693e7b1e02bdfcd` và tạo DEV candidate tại `dist/dev-candidate-7eaf982-studio/`. Build report đạt `PACKAGE_CONTENTS_VERIFIED`, GUI smoke chưa chạy. Xem [checkpoint](docs/superpowers/plans/2026-12-29-otis-studio-qc1/PROGRESS.md).

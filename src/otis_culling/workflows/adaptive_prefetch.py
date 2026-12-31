@@ -59,6 +59,8 @@ class RunStrategy:
     max_resources: bool = False
     onnx_threads: int = 1
     decode_threads: int = 1
+    # Set by the UI preflight. The live pool may still shrink below this cap.
+    initial_lane_cap: int | None = None
 
 
 def hardware_budget():

@@ -34,7 +34,10 @@ class CullingSettings:
     output_reject_template: str = "{tên gốc} loi"
     collision_policy: CollisionPolicy = CollisionPolicy.RENAME_NEW
     learn_preferences: bool = True
-    use_gpu: bool = False
+    # GPU is the production default. The queue fails closed to CPU when the
+    # runtime or adapter cannot sustain DirectML, while an explicit false
+    # still provides a CPU-only override.
+    use_gpu: bool = True
     worker_count: int = 0
     show_face_boxes: bool = True
     allow_pair_keep_both: bool = False

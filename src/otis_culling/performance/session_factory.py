@@ -1,8 +1,8 @@
-"""Central ONNX runtime session construction; CPU is the safe production baseline.
+"""Central ONNX runtime session construction.
 
-A GPU candidate is explicitly scoped by verification. No process-global GPU flag,
-no mixed provider cache or silent session fallback. All current critical model
-callers use CPU until model/decision equivalence is established.
+Non-parser model callers remain on the CPU baseline. The production parser
+queue owns its DirectML session explicitly, verifies the provider and falls
+back to CPU at the parser boundary after a failure.
 """
 from __future__ import annotations
 import os

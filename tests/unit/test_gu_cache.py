@@ -58,7 +58,9 @@ def test_effective_gu_keys():
         assert all(a != b for a, b in zip(keys(replace(cfg, **{field: value})), baseline))
     from otis_culling.domain.settings import CullingSettings as DomainSettings
     domain = DomainSettings(**vars(cfg))
-    assert qp.config_key(domain) and qp.config_key(domain) != qp.config_key(replace(domain, use_gpu=True))
+    gpu_key = qp.config_key(replace(domain, use_gpu=True))
+    cpu_key = qp.config_key(replace(domain, use_gpu=False))
+    assert gpu_key and cpu_key and gpu_key != cpu_key
     for field, value in (("context_review_version", 1), ("raw_quality_version", 3),
                          ("delivery_selector_version", 3), ("policy_version", 0), ("version", 0),
                          ("unknown", 1), ("mode", "cautious"), ("id", FACTORY)):

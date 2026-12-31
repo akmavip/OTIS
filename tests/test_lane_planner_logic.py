@@ -188,3 +188,13 @@ def test_close_writes_only_with_enough_samples(tmp_path, machine):
     pool.close()
     got = lp.read_lane_profile(tmp_path / "lane-profile.json", lp.machine_key(), lp.media_class(assets))
     assert got["samples"] == 8 and got["typical"] == int(0.6 * GIB)
+
+
+def test_initial_admission_cap_is_never_exceeded(machine):
+    pool = _pool()
+    pool.initial_lane_cap = 2
+    pool.samples = deque([_s(0.6, 0.6, MP36)] * 10 + [_s(1.2, 1.2, MP36)], maxlen=128)
+    pool.peak = int(1.2 * GIB)
+    workers, reason = pool._target([_raw(1)])
+    assert workers <= 2
+    assert reason == "ADAPTIVE"

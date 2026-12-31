@@ -66,6 +66,19 @@ def test_excess_cut_to_ceiling_pose_dup_first_table_last():
     assert all(r.quality_evidence[kb.KEY6]["cause"] == "RANGE" for r in dropped)
 
 
+def test_range_trimming_scores_static_warnings_at_most_once(monkeypatch):
+    calls = []
+    original = kb._fit_warnings
+    def count(r):
+        calls.append(r.asset.asset_id)
+        return original(r)
+    monkeypatch.setattr(kb, "_fit_warnings", count)
+    rows = [row(str(i), "keep", str(i // 3), sharp=i) for i in range(40)]
+    hard(rows, rows, 40)
+    assert len(keeps(rows)) == 12
+    assert len(calls) == len(set(calls))
+
+
 def test_excess_never_cuts_manual_and_reports_series_table_lost():
     rows = [row("man", "protected", "s0", sharp=0, override=True)]
     rows += [row(f"k{i}", "keep", f"s{i+1}", sharp=50 - i) for i in range(5)]

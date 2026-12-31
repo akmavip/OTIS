@@ -74,7 +74,7 @@ class _FakePool:
 
     instances = []
 
-    def __init__(self, face_analyzer, settings, strategy, cancel, profile_path=None):
+    def __init__(self, face_analyzer, settings, strategy, cancel, profile_path=None, lane_experiment=None):
         from otis_culling import engine
 
         self.settings = settings

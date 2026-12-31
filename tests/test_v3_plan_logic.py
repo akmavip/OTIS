@@ -56,7 +56,7 @@ def test_late_companion(tmp_path, monkeypatch):
 def test_probe_context(tmp_path):
     file = tmp_path / 'test.jpg'
     file.write_bytes(b"p"*1073)
-    asset = SimpleNamespace(asset_id="1", path=file, companions=())
+    asset = SimpleNamespace(asset_id="1", path=file, companions=(), fast_roots=())
     store = SimpleNamespace(has_any_observation=lambda: True, observation_key_for=lambda *args: None)
     probe = CacheProbe(store, None, lambda: False)
     with timing.perf_run() as counts:

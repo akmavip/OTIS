@@ -1,6 +1,7 @@
 """Spawned CPU scoring lanes; ordered coordinator owns all DB and UI state.
 
-One in-flight source per lane; no decoded frames cross IPC. The first actual
+One in-flight source per lane; only bounded compressed crops may accompany
+the usual result, never full decoded frames. The first actual
 asset is the calibration witness, never a duplicate synthetic warm-up. Unknown
 resources, worker failure or memory pressure drain/fallback to the serial path.
 """
@@ -23,7 +24,7 @@ class _FaceInWorker:
     review_only=True
     model_diagnostic="MODEL_PROVIDER_UNCALIBRATED_REVIEW_ONLY"
 
-    def __init__(self,face_path,blink_path,settings):
+    def __init__(self,face_path,blink_path,settings,gpu_client=None):
         from ..models.manifest import verify_model_manifest
         from ..models.pilot_assets import blink_signature
         from ..face import LocalFaceAnalyzer
@@ -32,7 +33,8 @@ class _FaceInWorker:
         blink=Path(blink_path) if blink_path else None
         self.identity=blink_signature(blink)
         self.auth=auth.manifest
-        self.analyzer=LocalFaceAnalyzer(Path(face_path),blink if self.identity else None,settings)
+        self.analyzer=LocalFaceAnalyzer(Path(face_path),blink if self.identity else None,settings,
+                                        gpu_client=gpu_client)
         self.analyzer._ensure()
         if not self.analyzer.available:raise RuntimeError("MODEL_PROVIDER_UNAVAILABLE")
 
@@ -48,7 +50,7 @@ class _FaceInWorker:
         self.analyzer.close()
 
 
-def _serve(conn,stop,face,blink,settings,strategy):
+def _serve(conn,stop,face,blink,settings,strategy,gpu_client=None):
     analyzer=None
     try:
         # Native libraries otherwise create a full machine-sized pool per
@@ -80,19 +82,20 @@ def _serve(conn,stop,face,blink,settings,strategy):
         from ..sources.fingerprints import set_io_gate
         set_io_gate(getattr(strategy,"io_gate",None))
         from ..models.variant_landmarks import close_variant_worker
-        analyzer=_FaceInWorker(face,blink,settings)
+        analyzer=_FaceInWorker(face,blink,settings,gpu_client)
         conn.send(("ready",os.getpid()))
         while not stop.is_set():
             if not conn.poll(.1):continue
             request=conn.recv()
             if request is None:return
-            seq,asset=request
+            seq,asset=request[:2]
+            crops = [] if len(request) == 3 and request[2] else None
             started=monotonic()
             with timing.capture_events() as events:
                 row=analyze_asset(asset,settings,face_analyzer=analyzer,
                                   force_cold=True,publish_raw=False,should_cancel=stop.is_set,
-                                  strategy=strategy)
-            conn.send(("ok",seq,row,events,monotonic()-started))
+                                  strategy=strategy, raw_crops=crops)
+            conn.send(("ok",seq,row,events,monotonic()-started,crops[0] if crops else None))
     except (EOFError,BrokenPipeError,FingerprintCancelled):
         pass
     except Exception as exc:
@@ -112,13 +115,15 @@ class Result:
     events: list
     elapsed: float
     worker_pid: int
+    raw_crops: object = None
 
 
 class _Lane:
-    def __init__(self,ctx,face,blink,settings,strategy):
+    def __init__(self,ctx,face,blink,settings,strategy,gpu_client=None):
         self.stop=ctx.Event()
         self.conn,other=ctx.Pipe()
-        self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy),
+        self.gpu_client=gpu_client
+        self.process=ctx.Process(target=_serve,args=(other,self.stop,face,blink,settings,strategy,gpu_client),
                                  name="OTIS analysis lane",daemon=True)
         self.peak=0
         # v11.9 PD-01: per-asset peak and time-average (reset at dispatch), current RSS.
@@ -214,7 +219,10 @@ class OrderedAnalysisPool:
         self.face=str(face_analyzer.landmarker_path)
         self.blink=str(face_analyzer.blinkcnn_path) if face_analyzer.blinkcnn_path else None
         self.settings=settings
+        self.capture_crops = False
         self.strategy=strategy
+        cap=getattr(strategy, "initial_lane_cap", None)
+        self.initial_lane_cap=max(1, int(cap)) if isinstance(cap, int) and cap > 0 else None
         self.cancel=cancel
         self.lanes=[]
         self.peak=0
@@ -242,6 +250,16 @@ class OrderedAnalysisPool:
         self._serial_retries=0
         self._max_outstanding=0
         self._closed=False
+        self.gpu_service=None
+        if getattr(settings, "use_gpu", False):
+            try:
+                from .gpu_queue import GpuParserQueue
+                from ..models.face_parsing import model_path
+                self.gpu_service=GpuParserQueue(self.ctx, model_path(), queue_size=8,
+                                                max_slots=16, thread_limit=2)
+            except Exception as exc:
+                from ..diagnostics import timing
+                timing.mark("V11_GPU_QUEUE", status="DISABLED", reason=type(exc).__name__)
         # PR-02: enforce the planner's k concurrent spikes with a real
         # token gate around full-res decode, and bound concurrent lane
         # hash reads with an I/O budget separate from the CPU lane count.
@@ -287,7 +305,8 @@ class OrderedAnalysisPool:
                               onnx_threads=self._onnx_threads,decode_threads=self._decode_threads)
         except Exception:
             pass   # strategy without gate fields: lanes run ungated as before
-        lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy)
+        gpu_client=self.gpu_service.acquire() if self.gpu_service is not None else None
+        lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy,gpu_client)
         if self.resource_mode == "balanced":
             try:
                 import psutil
@@ -302,6 +321,8 @@ class OrderedAnalysisPool:
             # Pool closed while this lane was starting; do not leak it.
             try:lane.close()
             except Exception:pass
+            if self.gpu_service is not None:
+                self.gpu_service.release(gpu_client)
             raise RuntimeError("ANALYSIS_POOL_CLOSED")
         return lane
 
@@ -392,20 +413,22 @@ class OrderedAnalysisPool:
         owned=sum(getattr(l,"rss_now",0) or 0 for l in lanes)
         plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,
                         self.spikes_concurrent,mode=self.resource_mode,logical=self._logical)
+        planned_workers = (min(plan.workers, self.initial_lane_cap)
+                           if self.initial_lane_cap is not None else plan.workers)
         if plan.reason=="ADAPTIVE":
-            suggested,throughput_reason=self._throughput.limit_with_reason(plan.workers)
+            suggested,throughput_reason=self._throughput.limit_with_reason(planned_workers)
         else:
-            suggested,throughput_reason=plan.workers,"not_adaptive"
+            suggested,throughput_reason=planned_workers,"not_adaptive"
         may_shrink=self.lane_experiment!="D"
-        applied_workers=suggested if may_shrink else plan.workers
-        throughput_applied=applied_workers<plan.workers
-        if suggested<plan.workers:
+        applied_workers=suggested if may_shrink else planned_workers
+        throughput_applied=applied_workers<planned_workers
+        if suggested<planned_workers:
             self._throughput_suggested_shrinks+=1
         if throughput_applied:
             self._throughput_applied_shrinks+=1
-            timing.mark("LANE_THROUGHPUT_LIMIT", workers=applied_workers, planner=plan.workers)
+            timing.mark("LANE_THROUGHPUT_LIMIT", workers=applied_workers, planner=planned_workers)
         feedback=self._cpu_feedback if (self._cpu_feedback and plan.reason=="ADAPTIVE") else None
-        target=effective_lane_target(plan.workers,suggested,
+        target=effective_lane_target(planned_workers,suggested,
                                      throughput_may_shrink=may_shrink,
                                      feedback=feedback,active=len(lanes),
                                      now=monotonic(),sample=psutil.cpu_percent)
@@ -426,6 +449,7 @@ class OrderedAnalysisPool:
             window=self._throughput.last_window or {}
             fields.update(plan_seq=self._plan_seq,experiment=self.lane_experiment,
                           planner_workers=plan.workers,
+                          admission_workers=planned_workers,
                           throughput_suggested=suggested,
                           throughput_applied=throughput_applied,
                           throughput_applied_workers=applied_workers,
@@ -541,6 +565,8 @@ class OrderedAnalysisPool:
         if dispatcher is not None and dispatcher is not current_thread():
             dispatcher.join(timeout=5)
         self._close_lanes()
+        if self.gpu_service is not None:
+            self.gpu_service.close()
         with self._cond:
             self._cond.notify_all()
         from ..diagnostics import timing
@@ -621,6 +647,8 @@ class OrderedAnalysisPool:
         for lane in lanes:
             try:lane.close()
             except Exception:pass
+            if self.gpu_service is not None:
+                self.gpu_service.release(lane.gpu_client)
 
     def _ensure_dispatcher(self):
         with self._dispatch_lock:
@@ -717,7 +745,8 @@ class OrderedAnalysisPool:
         lane.asset_n=0
         lane.pending=seq
         lane.deadline=monotonic()+self.LANE_TIMEOUT_S
-        lane.conn.send((seq,asset))
+        capture = self.capture_crops and asset.media_type == "RAW"
+        lane.conn.send((seq,asset,True) if capture else (seq,asset))
         self._sent[seq]=asset
         self._sent_total+=1
         self._max_outstanding=max(self._max_outstanding,self._outstanding())
@@ -782,14 +811,15 @@ class OrderedAnalysisPool:
                     if message[0]!="ok" or message[1]!=seq:
                         self._fail(RuntimeError("ANALYSIS_LANE_RESULT_FAILED"))
                         return handled
-                    _,_,row,events,elapsed=message
+                    _,_,row,events,elapsed=message[:5]
+                    crops = message[5] if len(message) == 6 else None
                     asset=self._sent.get(seq)
                     if asset is None or row.asset.asset_id!=asset.asset_id:
                         self._fail(RuntimeError("ANALYSIS_ORDER_MISMATCH"))
                         return handled
                     self.peak=max(self.peak,lane.peak)
                     self._record_sample(lane,asset)
-                    result=Result(row,events,elapsed,lane.process.pid)
+                    result=Result(row,events,elapsed,lane.process.pid,crops)
                     # Let the serial reference path handle source/native failures.
                     if row.status!="OK" or any(x.startswith(("FACE_MODEL_ERROR","VARIANT_EVIDENCE_FAILED","MODEL_WORKER_")) for x in row.diagnostics):
                         self._serial_retries += 1

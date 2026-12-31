@@ -113,3 +113,7 @@ Các mã có dấu gạch nối dưới đây thuộc báo cáo đêm, khác b�
 Ghi ngày, mã đề xuất, commit gốc, trường hợp chậm hoặc sai, số đo ban đầu, tiêu chí giữ kết quả, liên kết kế hoạch và bằng chứng. Sau thử nghiệm ghi rõ **giữ / loại / hoãn**, lý do, phạm vi đã kiểm, phần chưa kiểm và bản build chứa thay đổi nếu có.
 
 Ghi chú 31/12/2026: chủ dự án đã dừng 1B/phương án C. Các công cụ thử nghiệm và pre-gate đã được gỡ khỏi working tree, kết quả chỉ còn trong báo cáo lịch sử.
+
+**31/12/2026 · Shadow triage 576 RAW · Loại**. Mốc 9d0424a. [Kế hoạch và điều kiện giữ](superpowers/plans/2026-12-31-otis-performance-phase2.md#shadow-triage-576-raw--31122026). Cắt theo nhóm chỉ tránh được 4 lần đọc cảm biến ở ngưỡng 5 giây, 80 bit và hai ảnh bảo vệ. Thử dùng JPEG nhúng thay 225 lần đọc cảm biến giảm 9,34% thời gian, dưới ngưỡng 10%, thay 9/172 ảnh giữ và giảm số cảnh có đại diện từ 165 xuống 164. Số chuỗi có đại diện phụ thuộc cách chia nhóm. Giữ nguyên sản phẩm. Chưa đo 5.000 RAW, chưa có bản build chứa thử nghiệm.
+
+**31/12/2026 · Tối ưu giữ nguyên kết quả · Giữ**. Mốc 9d0424a. [Kế hoạch và số đo](superpowers/plans/2026-12-31-otis-performance-phase2.md#results-for-unchanged-output--31122026). Giảm phần tính dư trên vùng mặt, bộ đệm JPEG và chi phí xử lý thumbnail, hạn mức. 576/576 kết quả giữ nguyên. Đo chốt nhóm giảm trung bình 2,43 giây. Chưa chứng minh tăng tốc đáng kể toàn lượt. SFace vẫn đọc lại 52 preview theo cơ chế kiểm nguồn hiện hành. Chưa build hoặc đo 5.000 RAW.

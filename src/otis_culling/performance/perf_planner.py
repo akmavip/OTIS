@@ -72,7 +72,8 @@ def analysis_memory_gate(photo_count, available_bytes, *,
                          record_bytes=ANALYSIS_GATE_RECORD_BYTES,
                          record_factor=ANALYSIS_GATE_RECORD_FACTOR,
                          reserve_bytes=ANALYSIS_GATE_RESERVE_BYTES,
-                         safety_factor=ANALYSIS_GATE_SAFETY_FACTOR):
+                         safety_factor=ANALYSIS_GATE_SAFETY_FACTOR,
+                         photo_floor=ANALYSIS_GATE_PHOTOS):
     """Check whether the fastest measured profile can start safely.
 
     The gate is intentionally independent of selection rules. It estimates
@@ -92,7 +93,7 @@ def analysis_memory_gate(photo_count, available_bytes, *,
                                   int(available_bytes) if isinstance(available_bytes, int) else 0,
                                   0, 0, 0, 0, lanes if isinstance(lanes, int) else 0,
                                   "UNKNOWN_RESOURCES")
-    photos = max(ANALYSIS_GATE_PHOTOS, photo_count)
+    photos = max(photo_floor, photo_count)
     spike = max(spike_bytes, typical_bytes)
     worker_bytes = lanes * typical_bytes + spikes_concurrent * (spike - typical_bytes)
     catalog_bytes = math.ceil(photos * record_bytes * float(record_factor))
@@ -103,6 +104,44 @@ def analysis_memory_gate(photo_count, available_bytes, *,
         worker_bytes, catalog_bytes, reserve_bytes, lanes,
         "PASS" if available_bytes >= required else "INSUFFICIENT_AVAILABLE_RAM",
     )
+
+@dataclass(frozen=True)
+class AdaptiveAnalysisAdmission:
+    allowed: bool
+    workers: int
+    gate: AnalysisMemoryGate
+    reason: str
+
+
+def adaptive_analysis_admission(photo_count, available_bytes, physical_cores=None):
+    """Choose a safe initial lane cap for this album and machine.
+
+    The selection algorithm never sees this result. It only controls how many
+    analysis workers may be admitted at startup. The pool can still shrink
+    after live RSS and CPU feedback.
+    """
+    if type(photo_count) is not int or photo_count < 1:
+        photo_count = 1
+    if type(available_bytes) is not int or available_bytes < 1:
+        gate = analysis_memory_gate(photo_count, available_bytes)
+        return AdaptiveAnalysisAdmission(False, 1, gate, gate.reason)
+    if type(physical_cores) is not int or physical_cores < 1:
+        max_workers = 1
+    else:
+        # Match the existing high-performance ceiling on capable machines while
+        # leaving a small CPU reserve for the desktop and decode work.
+        max_workers = min(8, max(1, physical_cores - 2))
+    gate = analysis_memory_gate(
+        photo_count, available_bytes, lanes=max_workers,
+        spikes_concurrent=min(ANALYSIS_GATE_SPIKES_CONCURRENT, max_workers),
+        photo_floor=1,
+    )
+    if not gate.allowed:
+        # Performance-first policy. A machine that cannot sustain the measured
+        # high-performance profile is stopped at preflight instead of being
+        # admitted into an unvalidated low-lane production mode.
+        return AdaptiveAnalysisAdmission(False, 1, gate, gate.reason)
+    return AdaptiveAnalysisAdmission(True, max_workers, gate, "PERFORMANCE_FIRST")
 
 
 def plan_analysis(total,available,cores,peak_worker,extra_bytes=0):

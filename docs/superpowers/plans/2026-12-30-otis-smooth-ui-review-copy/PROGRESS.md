@@ -165,3 +165,104 @@ Focused checks 10 passed. Related suite including these checks 169 passed. Nativ
 - M? h?nh d?ng 8 lane nhanh nh?t ?? ?o, p90 worker 576.165.666 byte, p90 spike 729.833.472 byte, b?n spike ??ng th?i, 1 GiB d? ph?ng h? th?ng, p90 payload 91.701 byte/?nh nh?n 1,5 v? bi?n an to?n 10%.
 - V?i gi? ??nh t?i thi?u 5.000 ?nh, y?u c?u l? 7,156 GiB RAM kh? d?ng, hi?n th? tr?n UI l?m tr?n 7,2 GB. M?y hi?n t?i c? 8,55 GiB kh? d?ng tr?n 15,91 GiB RAM v?t l? n?n c?a ch?n PASS t?i th?i ?i?m ?o.
 - 29 test planner/adaptive/gate ??t. `py_compile` cho `app.py` v? `perf_planner.py` ??t. `git diff --check` ch? c?n c?nh b?o kho?ng tr?ng ? c?c thay ??i c? ngo?i ph?n c?a ch?n. GUI native v? EXE ch?a ch?y l?i, gi? `NOT_TESTED`.
+
+### 31/12/2026 · Shadow triage trên 576 RAW
+
+- Đã loại phương án bỏ phân tích sớm ở bước mô phỏng. Giữ hai ảnh nét nhất mỗi nhóm gần trùng chỉ đưa được 4 ảnh ra khỏi hàng đợi ở ngưỡng 5 giây và 80 bit.
+- Đã thử riêng việc đổi nguồn đo chi tiết mặt. Hai lượt lọc mới từ đầu mất 407,628 và 369,555 giây. Giảm 9,34% và thay 9/172 ảnh giữ. Đã xem 33 ảnh đổi trạng thái và đối chiếu các ảnh giữ gần nhất. Không đủ căn cứ cải thiện chất lượng. Giữ ứng dụng hiện tại.
+- [Kế hoạch và số đo](../2026-12-31-otis-performance-phase2.md#decision-on-shadow-triage--31122026). 113 kiểm tra đạt, bao gồm hai kiểm tra riêng cho nguyên mẫu. GUI, EXE và 5.000 RAW đều là `NOT_TESTED`.
+
+### 31/12/2026 · Tối ưu giữ nguyên kết quả
+
+- Giảm tính xác suất ở ngoài vùng mặt cần đo, tránh sao chép JPEG không cần thiết, xử lý thumbnail theo đợt và tái sử dụng thứ hạng khi cắt hạn mức. Giữ quy tắc chọn, model, cửa RAM và số lane.
+- [Bốn lượt đối chiếu](../2026-12-31-otis-performance-phase2.md#results-for-unchanged-output--31122026) khớp 576/576 ID, quyết định, nhóm, quan sát mặt và thumbnail. Chốt sau xác minh giảm trung bình 55,56 xuống 53,13 giây. Chênh lệch toàn lượt 1,39% nằm trong độ dao động của máy.
+- 303 kiểm tra đạt, 7 bỏ qua do thiếu RAW mẫu. Chưa build. GUI và album 5.000 RAW vẫn là `NOT_TESTED`.
+
+### 31/12/2026 · Thử DirectML cho parser trên 576 RAW
+
+- Chạy A/B cold trên cùng 576 RAW, cùng policy và profile riêng. Chỉ model phân vùng mặt dùng `DmlExecutionProvider` trên overlay QC, không sửa source sản phẩm.
+- CPU 395,180 giây, GPU 334,962 giây, nhanh hơn 60,218 giây (15,24%). Peak RSS mẫu tăng từ 4,64 lên 5,79 GiB.
+- Cả hai hoàn tất 576/576 và cùng 172 giữ, 263 dự phòng, 46 duyệt, 95 bỏ. Nhãn nội bộ `reject` gộp 263 dự phòng và 95 bỏ. Ordered IDs, snapshot quyết định, lý do, nhóm, thumbnail, face observations, subject quality, policy và budget khớp 576/576.
+- Có 3 khác biệt ở `provider_health.parser` và 1 ở `parser_status`, không ảnh hưởng action hoặc output. Bộ test parser/body-edge đạt 20, bỏ qua 1 ca vì thiếu fixture.
+- Giữ làm ứng viên tối ưu. Chưa bật mặc định, chưa build EXE. Cần thử queue GPU có giới hạn, đo VRAM và fallback CPU trước khi tích hợp.
+- Biên nhận riêng `BAO_CAO_GPU_576.md` lưu ngoài Git.
+
+### 31/12/2026 · Hàng đợi GPU giới hạn và phục hồi CPU trên 576 RAW
+
+- Một phiên DirectML, tối đa 8 yêu cầu chờ, chạy 1.471 lần trong 341,422 giây toàn lượt. Giảm 53,758 giây (13,60%) so với CPU. Đỉnh DXGI riêng dịch vụ 149,89 MiB, P95 chờ 21,05 ms. Giữ làm ứng viên QC.
+- Ép lỗi lần 600 trên một phiên và gặp lỗi thật 80004005 lần 129 trên hai phiên. CPU thử lại đúng đầu vào, khớp mã băm. Ba lượt có biên nhận đầy đủ đều khớp CPU 576/576 trên 10 trường. Dịch vụ vẫn giữ VRAM sau lỗi.
+- Bốn phiên gặp lỗi tiến trình trong amdxc64.dll. Ghi nhận 590,30 MiB trước sự cố. Worker hoàn tất 576 ảnh và khớp nhật ký chọn, bộ đếm ngân sách cùng dữ liệu đo. Thiếu biên nhận cuối do kiểm tra mã thoát dịch vụ. Loại cấu hình này. Cần báo lỗi chung cho mọi worker, giải phóng VRAM và lưu biên nhận khi dịch vụ dừng.
+- Hai lượt đọc lại cache từ bản sao CPU gốc và bản sao sau sự cố đều dùng lại 576 ảnh và khớp nhau hoàn toàn. So với phân tích mới, bốn danh sách không đổi nhưng 3 ảnh Dự phòng khác dữ liệu quyết định và ngân sách, 28 ảnh khác mã băm quan sát mặt, 482 ảnh khác mã băm chất lượng chủ thể. Cần điều tra riêng đường đọc cache.
+- 49/49 kiểm tra tập trung đạt. Bộ mở rộng đạt 74, bỏ qua 1 do thiếu ảnh mẫu, 3 lỗi câu chữ có sẵn ở test phân loại lại. Chưa tích hợp vào app. Build, GUI và 5.000 RAW là `NOT_TESTED`. Báo cáo riêng `BAO_CAO_QUEUE_576.md` nằm ngoài Git.
+
+### 31/12/2026 · Đợt 1 và 2 trên CPU
+
+- Đã dùng lại vùng mặt nén không mất dữ liệu trong RAM theo từng lượt RAW và thêm chỉ mục cho bảng SQLite tạm. SFace mở lại 8 thay vì 52 ảnh. Giữ nguyên kiểm tra nguồn, ngưỡng và 247 ảnh cần đọc cảm biến.
+- Mốc 395,180 giây. Hai lượt 376,833 và 370,196 giây. Kiểm tra cuối và phân nhóm giảm từ 73,315 xuống 51,467 giây ở bản cuối. Mười trường đầu ra khớp 576/576. Hai bản ghi đo lường khác trạng thái khởi tạo parser ở lần cuối, không khác số đo.
+- Đã kiểm tra chặn vùng bao trọn ảnh nhỏ, vector nhận diện, bộ nhớ, lỗi giải nén và thứ tự ghi. 296 ca đạt, 4 kiểm tra con đạt, 2 lỗi đã tái hiện bằng mã cũ. Một lỗi giữ SHA cũ khi tệp bị sửa nhưng kích thước và mtime giữ nguyên. Ca kia kiểm tra tham số có tên trong hàm nhận `**kwargs`. Chưa đổi chính sách kiểm tra nguồn.
+- Chạy CPU tại máy dev, Boost, 25–30%, tắt Xác thực ảnh. GUI, EXE, 5.000 RAW, máy khác và chạy cả bộ với xác thực bật là `NOT_TESTED`. [Chi tiết](../2026-12-31-otis-performance-phase2.md#cpu-results--576-raw).
+
+### 31/12/2026 · Phase 3 adaptive CPU/RAM admission
+
+- The previous startup gate assumed 5,000 photos and eight lanes for every new album. The app now derives a safe initial lane cap from the actual album count, available RAM and physical CPU count. The legacy gate remains unchanged for existing callers. Live RSS and throughput controls can still reduce lanes after startup.
+- The 576 RAW run on the dev machine admitted eight lanes at 8.24 GiB available RAM and 14 physical cores. New streaming runs keep the 5,000-photo floor until a manifest exists, so discovery cannot understate a large album. It completed 576/576 without errors in 368.642 seconds versus 370.196 seconds for the phase 1-2 final run. Peak sampled summed RSS was 5,230,317,568 bytes.
+- The saved 576-record receipt comparator reported zero differences across name, action, decision, reserve, PNG, face, count, subject, policy result and budget. Raw observations, sensor IDs and source fingerprints were not in this receipt and remain NOT_VERIFIED for this phase. Counts stayed 172 keep, 263 reserve, 46 review and 95 reject. Focused planner/pool/admission checks passed 55. Full suite is not an acceptance result because the pre-existing dirty worktree produced unrelated failures before the run was interrupted. No commit, push, GUI acceptance, build or 5,000-photo run.
+
+
+
+### 31/12/2026 · Owner steering toward performance-first admission
+
+- Production target is 3,000–5,000 RAW images on roughly 32 GiB RAM and 12 GiB VRAM machines.
+- Keep the preflight resource gate as a hard stop. Supported machines use the maximum safe lane count that has evidence, capped at the measured fastest 8 lanes. Do not silently accept an underpowered machine by reducing lanes and changing the expected throughput profile.
+- Quality and selection logic remain unchanged. This steering supersedes the earlier choice to admit lower-RAM machines with fewer lanes.
+
+### 31/12/2026 · Performance-first gate applied
+
+- Admission now requires the maximum safe profile for the detected physical CPU count, capped at the measured fastest eight lanes. It blocks when that profile cannot fit in available RAM instead of silently running a lower-lane production mode.
+- The current dev machine remains at eight lanes with 8.24 GiB available RAM. A 5 GiB example is blocked. The 576 RAW parity run is still representative because it already used eight lanes.
+- Focused planner, pool and admission checks passed 56. A fresh full-album rerun after this policy-only change is NOT_TESTED. GPU integration remains deferred because DirectML stress runs retained VRAM and one multi-session configuration crashed.
+
+### 31/12/2026 · DirectML dev-runtime repair and verified single-session GPU run
+
+- The dev venv was missing DirectML. Installed `onnxruntime-directml==1.24.4`, restored the pinned NumPy and runtime dependency versions, and verified `pip check` with providers `DmlExecutionProvider` and `CPUExecutionProvider`.
+- The exact-environment 576 RAW run used one DirectML session with an eight-slot waiting queue. It completed 576/576 in 334.462 seconds. All 1,471 parser calls used DirectML, with zero errors and zero CPU fallbacks. Process RSS peaked at 5.17 GiB and DXGI local usage at 149.9 MiB. Median parser latency was 25.59 ms and P95 30.18 ms.
+- The run matched the CPU receipt across all ten checked fields for 576/576. Counts were 172 keep, 263 reserve, 46 review and 95 reject. The two-session trial hit DirectML 80004005 and fell back to CPU. Four sessions remain rejected after an AMD driver process crash. Keep one GPU session plus bounded queue as the QC candidate. The product default remains CPU until that queue is integrated into the production worker.
+- Added the reproducible `vision-gpu` extra and `requirements-windows-gpu.txt`. GPU telemetry and receipts remain private outside Git. No source selection semantics, commit or push was made.
+
+### 31/12/2026 · GPU scaling follow-up
+
+- One DirectML session with queue 32 and four internal threads completed 576/576 in 332.779 seconds. All 1,471 parser calls stayed on GPU and parity remained exact. Actual queue depth peaked at four, so the larger queue did not improve utilization.
+- Two DirectML sessions with one thread each and spin-wait disabled suspended the GPU at call 53 with native `887A0005`. The run fell back for 1,420 calls and finished in 392.368 seconds. Reject multi-session scaling even when VRAM is available.
+- The parser accepts batch 1. Keep one bounded session as the safe GPU candidate. Additional VRAM on the main target machine is not evidence that concurrent DirectML sessions are safe.
+
+### 31/12/2026 · Production one-session GPU queue integrated
+
+- Added a production DirectML parser service behind `CullingSettings.use_gpu`. The parent owns one bounded queue and one DirectML session. Parser failures latch the service and retry through CPU in the lane.
+- Real 576 RAW production-path run completed 576/576 in 328.401 seconds versus 368.642 seconds CPU control. Telemetry recorded 1,462 GPU parser calls, zero fallback, queue depth four and no disabled latch. All ten receipt fields matched 576/576.
+- Focused queue, pool, planner and admission tests passed 59. Default remains CPU. Multi-session DirectML remains rejected after native device suspension.
+
+### 01/01/2027 - Local GPU build in dist
+
+New profiles prefer GPU. Explicit false remains CPU. The standard DEV build
+rejected uncommitted inputs. A local PyInstaller snapshot from the current
+working files used the existing spec and pinned DirectML overlay. The local
+report is deliberately ineligible for the multi-folder queue. No commit or push.
+
+Verified x64 EXE SHA-256
+`928a4fad7eb607040a72fe77a3533e3d3983758e802174daaa806784d992e768`,
+four DirectML runtime files, both frozen GPU defaults, archive resources,
+and shared model layout. 14 focused tests passed. A source-level probe ran
+DirectML and retried the same input on CPU after an injected failure. GUI
+and album inference from this unsigned EXE remain NOT_TESTED.
+
+### 01/01/2027 - Standard GPU DEV build requested
+
+Owner authorized a local commit and a new DEV_CANDIDATE using the shared
+checkout models. No push. The old local snapshot lacks a valid DEV receipt.
+Build with `build.cmd --gpu-runtime` and verify the resulting executable
+and report against the commit with the multi-folder admission checks.
+The cache test now compares explicit CPU and GPU settings. A queue test
+covers both the new default and a persisted CPU override. Focused checks
+passed 173 tests, including receipt rejection and admission. The environment
+check passed. Use the new candidate's build-report.json for package status.
+Native GUI and real-album checks on this build remain NOT_TESTED.

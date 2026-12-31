@@ -998,23 +998,32 @@ def _hard_range(candidates, records, total, options, ranked, mark, should_cancel
     delta = Counter()
     series_lost = table_lost = 0
     if keep > hi:
-        while keep > hi:
+        # Only the remaining pose/series counts change after each removal.
+        # Keep the original ranking and tie order, including protected members.
+        check(should_cancel)
+        pose_keeps = Counter(marker(r).get("pose_id") for r in candidates
+                             if marker(r)["role"] != "reserve" and marker(r).get("pose_id"))
+        pool = [(r, series_of(r), marker(r).get("pose_id"), marker(r)["role"] == "table",
+                 (-_fit_warnings(r), -order.get(_id(r), len(order)), _id(r)))
+                for r in candidates if marker(r)["role"] in ("keep", "table")]
+
+        def trim_key(index):
+            _, sid, pose, table, tie = pool[index]
+            count = keeps[sid]
+            if table:
+                tier = 3
+            elif pose_keeps.get(pose, 0) >= 2:
+                tier = 0
+            else:
+                tier = 1 if count >= 2 else 2
+            return tier, -count, tie
+
+        while keep > hi and pool:
             check(should_cancel)
-            pose_keeps = Counter(marker(r).get("pose_id") for r in candidates
-                                 if marker(r)["role"] != "reserve" and marker(r).get("pose_id"))
-            def tier(r):
-                if marker(r)["role"] == "table":
-                    return 3
-                if pose_keeps.get(marker(r).get("pose_id"), 0) >= 2:
-                    return 0
-                return 1 if keeps[series_of(r)] >= 2 else 2
-            pool = [r for r in candidates if marker(r)["role"] in ("keep", "table")]
-            if not pool:
-                break
-            row = min(pool, key=lambda r: (tier(r), -keeps[series_of(r)], -_fit_warnings(r),
-                                           -order.get(_id(r), len(order)), _id(r)))
-            sid = series_of(row)
-            if marker(row)["role"] == "table":
+            row, sid, pose, table, _ = pool.pop(min(range(len(pool)), key=trim_key))
+            if pose:
+                pose_keeps[pose] -= 1
+            if table:
                 table_lost += 1
             keeps[sid] -= 1
             if keeps[sid] == 0:

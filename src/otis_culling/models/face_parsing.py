@@ -65,8 +65,6 @@ def region_fractions(logits, regions, tile, size):
     values = np.asarray(logits)
     if values.shape != (256,256,6) or not np.isfinite(values).all():
         return {}
-    exp = np.exp(values - values.max(axis=-1, keepdims=True))
-    probs = exp / exp.sum(axis=-1, keepdims=True)
     W, H = size
     left, top, right, bottom = tile
     result = {}
@@ -84,7 +82,11 @@ def region_fractions(logits, regions, tile, size):
         du, dv = 256*W*w/(right-left), 256*H*h/(bottom-top)
         if u < 0 or v < 0 or u+du > 256 or v+dv > 256 or min(du,dv) < 3:
             continue
-        patch = probs[int(v):int(np.ceil(v+dv)), int(u):int(np.ceil(u+du))]
+        # Each pixel is normalized over its six classes independently.
+        # Keep the full-frame finite check above, even outside these regions.
+        roi = values[int(v):int(np.ceil(v+dv)), int(u):int(np.ceil(u+du))]
+        exp = np.exp(roi - roi.max(axis=-1, keepdims=True))
+        patch = exp / exp.sum(axis=-1, keepdims=True)
         hair = float(np.mean(patch[:,:,1] >= .75))
         # Foreign appearance can be skin of a hand, an accessory, clothes,
         # or background. Its exact source is deliberately left unspecified.
@@ -95,8 +97,11 @@ def region_fractions(logits, regions, tile, size):
 
 
 class FaceParser:
-    def __init__(self, path=None):
+    def __init__(self, path=None, gpu_client=None):
         self.session = None
+        self._model_data = None
+        self.gpu_client = gpu_client
+        self.gpu_disabled = False
         self.status = "UNAVAILABLE"
         try:
             file = Path(path) if path is not None else model_path()
@@ -106,6 +111,10 @@ class FaceParser:
                 data = stream.read(MODEL_SIZE + 1)
             if len(data) != MODEL_SIZE or sha256(data).hexdigest() != MODEL_SHA256:
                 self.status = "DIGEST_MISMATCH"
+                return
+            self._model_data = data
+            if self.gpu_client is not None:
+                self.status = "READY"
                 return
             import onnxruntime as ort
             options = ort.SessionOptions()
@@ -118,8 +127,34 @@ class FaceParser:
             # Optional native runtimes expose provider errors through platform-specific classes.
             self.status = "MODEL_ERROR"
 
+    def _ensure_cpu_session(self):
+        if self.session is not None:
+            return self.session
+        if self._model_data is None:
+            raise RuntimeError("MODEL_UNAVAILABLE")
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        from ..performance.session_factory import make_session
+        self.session = make_session(self._model_data, "parser", options)
+        return self.session
+
+    def _run(self, inputs):
+        if self.gpu_client is not None and not self.gpu_disabled:
+            try:
+                return self.gpu_client.run(inputs)
+            except Exception as exc:
+                self.gpu_disabled = True
+                try:
+                    from ..diagnostics import timing
+                    timing.mark("V11_GPU_QUEUE_FALLBACK", reason=type(exc).__name__)
+                except Exception:
+                    pass
+        return self._ensure_cpu_session().run(None, inputs)
+
     def frame_labels(self, rgb):
-        if self.session is None:
+        if self.session is None and self.gpu_client is None:
             return None
         try:
             from ..diagnostics.timing import measure_call
@@ -131,7 +166,7 @@ class FaceParser:
             return None
 
     def analyze(self, rgb, face):
-        if self.session is None:
+        if self.session is None and self.gpu_client is None:
             return
         box = face.get("face_region")
         if not box or face.get("face_width_px",0) < 55:
@@ -144,7 +179,7 @@ class FaceParser:
         inputs = (np.asarray(crop, dtype=np.float32) / 255.)[None]
         try:
             from ..diagnostics.timing import measure_call
-            logits = measure_call("SELFIE_FACE",self.session.run,["Identity"],{"input_29":inputs})[0][0]
+            logits = measure_call("SELFIE_FACE",self._run,{"input_29":inputs})[0][0]
         except Exception:
             self.status = "INFERENCE_ERROR"
             self.session = None

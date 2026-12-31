@@ -222,7 +222,7 @@ def analyze_asset(asset, opts, **kwargs):
 def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
                   on_sample=None, active_time=None, prepared=None, strategy=None,
-                  verified_fingerprints=None, stat_verify_prior=False):
+                  verified_fingerprints=None, stat_verify_prior=False, raw_crops=None):
     """Score one logical asset. Late sidecars only require new member fingerprints.
 
     ``verified_fingerprints`` is a run-local token: full SHA-256 family
@@ -560,13 +560,18 @@ def _analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, check
         from .workflows.events import progress_outcome
 
         on_sample((asset.asset_id, started, active_time(), progress_outcome(record), origin))
+    if raw_crops is not None and origin == "INFERENCE" and canonical_thumbnail_verified:
+        from .models.face_identity import pack_raw_crops
+        item = pack_raw_crops(record, rgb)
+        if item is not None:
+            raw_crops.append(item)
     timing.mark("ASSET_DONE", origin=origin, status=record.status, elapsed_ms=round((perf_counter()-stage_start)*1000,3),
                 **({"analysis_pass":"final_verify" if publish_raw else "initial"} if selector_version==4 else {}))
     return record
 
 
 def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on_group_progress=None,
-                    *, force_cold=False, strategy=None, streamed_scenes=None):
+                    *, force_cold=False, strategy=None, streamed_scenes=None, raw_crops=None):
     from .culling.groups import DuplicateService
     from .models.embeddings import CandidateVerifier
     verifier = (CandidateVerifier.configured(store=checkpoint_store, should_cancel=should_cancel,
@@ -577,6 +582,7 @@ def finalize_groups(results, opts, checkpoint_store=None, should_cancel=None, on
     if delivery_enabled(opts):
         from .models.face_identity import IdentityRun
         identity = IdentityRun(checkpoint_store, should_cancel=should_cancel)
+        identity.crops = raw_crops
         if (force_cold and strategy and strategy.auto and strategy.parallel_analysis
                 and opts.source_mode == "RAW_ONLY"
                 and (opts.decision_policy or {}).get("delivery_selector_version") == 4):

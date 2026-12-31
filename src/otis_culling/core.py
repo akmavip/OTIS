@@ -35,6 +35,10 @@ class CullingSettings:
     tilt_enabled: bool = False
     dark_warning_enabled: bool = False
     learn_preferences: bool = True
+    # Production prefers one bounded DirectML parser queue and falls back to
+    # the CPU parser after a provider or transport failure. An explicit false
+    # remains available for machines that need CPU-only operation.
+    use_gpu: bool = True
     transfer_target: str = "KEEP"
     workflow_version: int = 2
     minimum_eye_openness: float = .13

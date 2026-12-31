@@ -203,6 +203,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         from ..models.isolated_face import IsolatedFaceAnalyzer
         analyzer_ok=type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available
     mode=pool_mode(cold_prep,force_cold,resume_cached,parallel,selector,analyzer_ok)
+    raw_crops = None
     if mode is not None:
         from ..performance.analysis_pool import OrderedAnalysisPool
         store_path=getattr(checkpoint_store,"path",None)
@@ -212,6 +213,13 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
                                  profile_path=(store_path.parent/"lane-profile.json") if store_path else None,
                                  lane_experiment=_lane_experiment)
+        if settings.source_mode == "RAW_ONLY":
+            from ..models.face_identity import RawCropBank
+            from .adaptive_prefetch import hardware_budget, GIB
+            hw = hardware_budget()
+            if hw and hw.available_bytes >= 3 * GIB:
+                raw_crops = RawCropBank()
+                pool.capture_crops = True
         # v11.10 PD-02/PD-03: ordinary runs keep cache hits on the serial reuse path.
         if mode=="ORDINARY" and getattr(checkpoint_store,"raw_observations_configured",False):
             from ..performance.cache_probe import CacheProbe
@@ -247,6 +255,10 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         with timing.scoped_fields(**fields):
             if scored is not None and prior is None and not final:
                 row=scored.row
+                if raw_crops is not None:
+                    raw_crops.add(row, getattr(scored, "raw_crops", None))
+                    if not raw_crops.accepting:
+                        pool.capture_crops = False
                 for event,values in scored.events:
                     timing.mark(event,**values,worker_pid=scored.worker_pid)
                 timing.mark("V11_WORKER_RESULT",worker_pid=scored.worker_pid,elapsed_ms=scored.elapsed*1000)
@@ -365,6 +377,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
             on_phase(RunPhase.GROUPING)
         finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
                         force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
+                        **({"raw_crops":raw_crops} if raw_crops is not None else {}),
                         streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
         if not settings.verify_images:
             from .reclassification_evidence import SourceFamilyScope, source_matches_saved
@@ -666,6 +679,8 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
     except FingerprintCancelled:
         return []
     finally:
+        if raw_crops is not None:
+            raw_crops.close()
         if probe is not None and hasattr(probe, "close"):
             probe.close()
         if pool is not None:

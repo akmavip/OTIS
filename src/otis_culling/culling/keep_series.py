@@ -193,13 +193,51 @@ class Pixels:
         return self.fetch(row)[0]
 
 
+def _thumbnail_look(row):
+    """Pure work only. Missing or invalid PNGs take the normal fallback on the caller."""
+    from .shoot_evidence_v2 import _thumbnail
+    try:
+        rgb = _thumbnail(row)
+        return None if rgb is None else look_from_rgb(row, rgb)
+    except Exception:
+        return None
+
+
+def _look_jobs(rows, pixels, memo, should_cancel):
+    from concurrent.futures import ThreadPoolExecutor
+    from .lean_retrieval_v10 import check
+
+    if type(pixels) is not Pixels or not isinstance(rows, (list, tuple)) or len(rows) < 16:
+        for row in rows:
+            yield row, None
+        return
+    # Never send a connection, source fallback or memo mutation to a worker.
+    # Limit outstanding work even for a very large album.
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="otis-look") as pool:
+        parallel = True
+        for start in range(0, len(rows), 8):
+            check(should_cancel)
+            jobs = []
+            for row in rows[start:start + 8]:
+                future = None
+                if (parallel and getattr(row, "thumbnail_png", None)
+                        and (memo is None or row.asset.asset_id not in memo.looks)):
+                    try:
+                        future = pool.submit(_thumbnail_look, row)
+                    except RuntimeError:
+                        # Thread creation can fail on a constrained machine.
+                        parallel = False
+                jobs.append((row, future))
+            yield from jobs
+
+
 def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False, pixels=None, memo=None):
     """{id(row): Look} from Pixels; v5 calls it without the source fallback (unchanged behaviour)."""
     from .lean_retrieval_v10 import check
     pixels = pixels or Pixels(connection, source_fallback)
     looks, stats = {}, Counter()
     start = perf_counter()
-    for row in rows:
+    for row, future in _look_jobs(rows, pixels, memo, should_cancel):
         check(should_cancel)
         aid = row.asset.asset_id
         if memo is not None and aid in memo.looks:
@@ -207,6 +245,14 @@ def collect_looks(rows, connection, should_cancel=None, *, source_fallback=False
             stats["look_thumbnail"] += 1
             memo.stats["look_hits"] += 1
             continue
+        if future is not None:
+            look = future.result()
+            if look is not None:
+                looks[id(row)] = look
+                if memo is not None:
+                    memo.looks[aid] = look
+                stats["look_thumbnail"] += 1
+                continue
         rgb, source = pixels.fetch(row)
         if rgb is None:
             stats["look_missing"] += 1

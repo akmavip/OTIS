@@ -200,3 +200,259 @@ Decision. Eight is not proven optimal for the current build. Six is the safer ef
 **Acceptance criterion.** Before a new analysis worker is created, the UI must reject a run when available RAM is below the conservative requirement for at least 5,000 photos and show the required/current values. The calculation must be deterministic, use the measured p90 profile plus explicit reserve and safety margin, never change selection semantics, and pass focused tests. Runs at or above the gate must continue to the existing adaptive path.
 
 **Implementation decision.** Use 8 lanes as the fastest target, four concurrent transient spikes, 1 GiB OS/app reserve, 1.5x p90 result-memory allowance and 10% safety margin. The gate uses available RAM, not installed RAM, because that is the resource the planner can actually admit. 
+
+### Shadow triage 576 RAW · 31/12/2026
+Owner requested an isolated evaluation, allowing changed selections for better output. Baseline 9d0424a, 396.102 s worker, 247 sensor decodes, 172 keeps, 46 reviews. Expensive measurements precede selection, including on redundant shots.
+1. Simulate from a read-only copy of the prior run. Only use early fields (time, source, pHash, sharpness, preview size) for routing. Replaced face observations and final dispositions are evaluation only.
+2. Measure cold AnalysisWorker A and experimental B on all 576 RAW in separate private profiles. Use Boost, verification off, 25–30%, current adaptive lanes, RAM gate, identical settings. Instrument real preview triggers, RAW, pose, timings and failures. Test a cheaper detail source for eligible frames if warranted. Repeat with a focused alternative if results warrant it.
+3. Compare ordered IDs, decisions, groups, reserve, review, selected coverage and safety. Inspect changed images locally. Stop for unsafe resources, cache contamination or invalid comparisons. Keep as a review candidate only for >=10% lower elapsed, valid completion, no clear quality or coverage loss and defensible changes. Confirm a promising gain with a repeat before recommending. No deployment, source writes, catalog publication, production edits, GUI or 1B revival.
+
+#### Decision on shadow triage · 31/12/2026
+
+**Reject both shortcuts for this release.** The initial simulation used a read-only cache copy after fingerprint validation. Analysis keys and all 576 decision snapshots were checked against A once it finished. Risk labels and wider stress tests used A. Within stream and dimensions, a five-second window with pairwise pHash distance at most 80/256 and two sharpest shots protected leaves just 4/576 outside the deep queue (two reserves, two rejects). One protected shot instead exposes 3 keeps and 6 reviews. Darkness and global blur flags isolate zero. The bottom 5% by global sharpness includes seven keeps. Reject image skipping at simulation, including deferral of pose and hands on this basis.
+
+One sequential pair of isolated, cold AnalysisWorker runs with the same diagnostic hooks, Boost, 25–30% budget and verification off. Fresh OTIS profiles, no OS cache flush. The trial retained the upright 3504-pixel embedded JPEG intermediate for eligible face crops instead of re-decoding the sensor. It checked dimensions, orientation and correlation and kept the original sensor fallback. Both ran face and pose/hand stacks on 576, requested detail on the same 247 IDs and produced identical thumbnails. Both passed RAM admission and lane guard, with zero stale or retried tasks.
+
+| Measurement | Current A | Trial B |
+|---|---:|---:|
+| Available RAM before start (GiB) | 8.349 | 8.446 |
+| Worker harness elapsed (s) | 407.628 | 369.555 |
+| Sensor / embedded detail calls | 247 / 0 | 22 / 225 |
+| Face detail incl. sensor, summed worker seconds | 596.067 | 216.499 |
+| Keep / reserve / review / other reject | 172 / 263 / 46 / 95 | 172 / 263 / 47 / 94 |
+| Represented scenes on fixed A membership | 165 | 164 |
+| Represented series on fixed A membership (220) | 170 | 167 |
+| Represented series on fixed B membership (225) | 170 | 171 |
+
+The single measured saving was 38.074 s (9.34%), below the predeclared 10% floor. Only 163 keeps overlapped. Of 33 four-way status changes, 30 changed the three-way action. All 33 and the nearest retained alternatives for the nine displaced keeps were inspected locally. A ritual and a guest interaction lacked a comparable nearby replacement. Scene assignments matched, but series membership changed for 132 IDs, so the direction of the series count depends on the partition. All 9 previously represented table clusters remained represented. This is insufficient evidence of better output. No repeat or promotion. The existing production flow stays unchanged. No GUI, EXE, 5,000 RAW or independent quality labels were tested. Private per-ID evidence stays outside the repository.
+
+### Exact-output follow-up · 31/12/2026
+
+Baseline 9d0424a with prior documentation only. A1 took 407.628 s on 576 RAW with Boost, verification off, budget 25–30%, including 55.426 s after verification. Initial face stack and preview decode took 539.586 and 342.860 cumulative worker seconds. Full-tile softmax computes unused pixels, large previews incur RGB conversion and allocation, and grouping reopens 52 previews (18.78 s summed) and serially examines 434 thumbnails.
+
+1. Check localized semantic measurements against the full six-channel calculation, including invalid inputs and threshold boundaries. Keep full-frame validity checks.
+2. Measure lossless preview decode candidates on small samples. Reject any pixel difference, weakened file validation or absent gain.
+3. Inspect redundant grouping work. Test bounded concurrency only for independent operations, with ordered consumption, unchanged cancellation, cache ownership and fallback.
+4. Require focused comparisons, relevant tests, then fresh AnalysisWorker on all 576 in isolated profiles matching A1. Confirm any promising combined gain with a second measurement and a current control if needed. Stop on safety, parity failure or no useful repeatable benefit. Compare all ordered IDs, decisions, thumbnails, face observations, subject evidence and group membership. No change to thresholds, models, verification, selection or lane policy. No UI, COPY or publication.
+
+#### Results for unchanged output · 31/12/2026
+
+Retain the four local optimizations. The face parser checks the complete tensor before normalizing only the sampled pixels over all classes. Preserve JPEG decoding, orientation and Lanczos, release the large RGB frame after reduction and avoid a copy for upright single JPEG previews. Reject the slower OpenCV experiment (4.39 vs 4.26 s over 13 samples) and larger decoder blocks. Compute thumbnail looks in ordered batches of eight with four workers and serial fallback. Preserve fast-key SFace restrictions. The hard range trim reuses fixed warning and ranking fields, decrementing counts on each removal.
+
+| Seconds | Current A1 | Optimized E1 | Optimized E2 | Current A2 |
+|---|---:|---:|---:|---:|
+| AnalysisWorker harness | 407.628 | 397.003 | 394.252 | 394.809 |
+| After verification | 55.426 | 53.626 | 52.630 | 55.696 |
+| Budget | 13.851 | 11.889 | 11.808 | 13.812 |
+| Thumbnail looks | 3.088 | 1.313 | 1.328 | 3.053 |
+| Range fit | 0.346 | 0.123 | 0.105 | 0.332 |
+
+A1 reused the pre-triage control. A2 loaded the four original modules from 9d0424a. Both pairs used the same isolated cold-worker harness, Boost and 25–30% budget. Verification off. 576 ordered decisions, group membership, thumbnails, observed faces, sharpness, subject quality, policy and budget matched. Process IDs and optional parser initialization metadata differed. Same 247 sensor IDs, no stale rows or retries. Mean 401.219 to 395.627 s (1.39%). The second pair differed by only 0.557 s and the older 396.102 s run is near the optimized mean. Total savings are within machine variation. Mean grouping improved by 2.433 s. No claim of general speedup.
+
+Focused checks against the original code matched 120 region comparisons and 120 synthetic range cases. An isolated 5,000-row synthetic trim took 17.248 vs 2.889 s with identical markers. This does not measure a real album. 303 tests passed, 7 missing camera fixtures skipped. Fresh reviewer found no blockers. Cancellation can wait for one batch of submitted thumbnail tasks. No EXE, GUI, 5,000 RAW, COPY or publication tested. Private QA measurements stay outside Git.
+
+### GPU parser trial · 576 RAW · 2026-12-31
+
+**Baseline.** A cold CPU `AnalysisWorker` run used the saved 576-asset session,
+Boost, `RAW_ONLY`, verification off, 25–30% keep budget and a private profile.
+It completed 576/576 in 395.180 s with 172 keep, 263 reserve, 46 review and
+95 reject. The internal reject action includes the 263 reserves.
+
+**Trial.** A separate private run changed only `FaceParser` session creation to
+DirectML on adapter 0. All other models, decode, pose/hand, grouping, policy and
+budget code used the current path. No production source or EXE was changed.
+
+**Acceptance.** Require complete 576/576 execution and exact parity for ordered
+IDs, decisions, reasons, grouping, face observations, thumbnails, subject
+quality, policy result and budget markers. Reject the trial on any such change.
+
+**Evidence.** GPU completed in 334.962 s, saving 60.218 s (15.24%) in this pair.
+Peak sampled RSS was 5.79 GiB versus 4.64 GiB on CPU. All parity fields matched
+576/576. Parser health metadata differed on three rows and `parser_status`
+on one. No action or selection evidence changed. Focused parser and body-edge checks
+passed 20 tests with one model-fixture skip.
+
+**Decision.** Retain the GPU parser path as a candidate only. Do not enable it in
+the application yet. The next gate is a controlled queue-limited trial with VRAM
+telemetry and CPU fallback. Full details and private artifacts are outside Git in
+`OTIS_QC_20261231/gpu-check/BAO_CAO_GPU_576.md`.
+
+### Bounded DirectML follow-up · 2026-12-31
+
+Owner requested full 576 RAW queue, VRAM and CPU recovery trials. Reference CPU
+395.180 s, unbounded parser 334.962 s. Discard the first directory-lock trials. Both
+recorded V11_ANALYSIS_FALLBACK, the error injection missed the retry handler and
+coordinator memory missed child allocations. Use an isolated DirectML process with
+eight waiting positions, one session per consumer and same-input CPU recovery.
+Exercise 1, 2 and 4 consumers on separate cold profiles and force a mid-run failure
+in a separate run. Record process-local DXGI usage, queue occupancy, provider counts
+and timing including startup. Require all 576 ordered CPU snapshots, reserves,
+thumbnails, measured evidence, source fingerprints and policy markers, complete
+parser work, no pool fallback and an observed successful CPU retry after injection.
+Keep private evidence outside Git. No production or catalog changes.
+
+**Crash recovery check.** With four consumers the GPU process exited in the AMD driver.
+Reject this configuration. Do not trigger another driver crash. If the QC teardown
+guard prevents writing the final receipt, compare the original selection trace
+and saved checkpoints directly and replay only a private copy of the checkpoints
+through the CPU resume path. Require 576 cache hits and zero fresh parser calls
+for the replay. Report this separately from a complete cold measurement.
+
+The cache replay preserved all four output lists but changed three decision
+and budget digests. Use one CPU-only cache control on a copy of the original
+CPU database to separate a resume-path difference from the GPU process exit.
+Compare ordered records, require 576 cache hits and no new parser inference.
+
+**Result.** Keep the single-session, eight-waiting-slot design for further QC
+only. One cold run completed all 1,471 parser calls in 341.422 s end to end,
+saving 53.758 s (13.60%) against CPU. Sampled process-local DXGI usage peaked
+at 149.89 MiB. At most four requests were observed waiting, P95 21.05 ms.
+Injecting a fault at call 600 yielded 599 DML and 872 CPU completions in
+372.347 s. With two sessions, DirectML returned 80004005 at call 129, yielding
+128 DML and 1,343 CPU completions in 391.858 s (297.02 MiB). Both retries
+matched the failing input hash. All three runs matched all ten checked fields
+on 576 ordered records. Neither fallback released GPU allocations early.
+
+Four sessions reached 590.30 MiB before a native amdxc64.dll process crash.
+The workers finished with 82 DML and 1,389 CPU completions. The original 576
+selection events, budget counters, observations and checkpoint evidence matched,
+but the QC shutdown assertion prevented a full receipt. Reject this configuration.
+No whole-pool fallback occurred. Before integration, share the disabled state,
+release GPU resources after draining, and preserve receipts on service failure.
+
+**Separate cache finding.** Both CPU-only replays had 576 cache hits, zero new
+parser calls, and identical records to each other. Compared with cold CPU,
+the same three reserves had changed decision and budget digests. Face and
+subject digests differed on 28 and 482 records respectively. Output membership
+and order stayed unchanged. Strict cold-to-resume parity remains open.
+Focused tests 49 passed. Expanded suite 74 passed, one missing-fixture skip and
+three failures on existing reclassification message wording. No product source
+or EXE changes. GUI, build and 5,000 RAW are NOT_TESTED. Evidence remains private.
+
+### CPU follow-up · RAW and finalization
+
+Owner requested stages 1 and 2 with unchanged filter output. Baseline is the
+current CPU worker on 576 ARW, Boost, 25–30%, verification off, 395.180 s.
+SFace reopens 52 previews for 19.009 s. The final pass takes 20.74 s including
+7.06 s in observation writes. Pending SQLite rows have no access index.
+
+1. Avoid redundant RAW preview decoding at grouping using exact bounded crops
+   from the original verified preview. Never send full frames, persist crops,
+   relax source checks or replace the sensor detail path. Fall back on any miss.
+2. Reduce final SQLite scans without changing batch durability, LRU order or
+   cancellation. Measure on synthetic entries before cold validation.
+3. Run focused tests, then the real AnalysisWorker on 576 RAW with private fresh
+   profiles, comparing to the saved CPU run. Repeat with a contemporary control
+   if timing is ambiguous. Require unchanged ordered snapshots, measurements,
+   thumbnails, reserve flags, policy, budget, raw observations and sensor IDs.
+   Reject any selection drift. No GUI, build, GPU, publication or commits.
+
+#### CPU results · 576 RAW
+
+Retained both changes. A lane may send lossless SFace tiles from the original
+preview, capped at 384 KiB uncompressed per photo. The run keeps an estimated
+96 MiB at most and stops requesting tiles near the limit. No full frames or
+persistent crops. The same source checks bracket inference. Misses follow the
+original decode path. A covering index on the temporary observation table
+removes repeated payload scans for access order and size. For 384 synthetic
+rows the two serial controls took 2.503 and 2.375 s, indexed 0.128 and 0.124 s
+with identical ordered keys, payload digests and access values.
+
+| Worker measurement | Prior CPU | Trial 1 | Final revision |
+|---|---:|---:|---:|
+| Total seconds | 395.180 | 376.833 | 370.196 |
+| Before final verification | 320.725 | 323.742 | 317.607 |
+| Final verification | 20.741 | 15.286 | 15.208 |
+| Observation writes within verification | 7.061 | 1.584 | 1.570 |
+| Finalization | 52.574 | 36.617 | 36.259 |
+| SFace preview reopens | 52 | 8 | 8 |
+| Peak sampled summed RSS GiB | 4.642 | 4.766 | 4.624 |
+
+One prior CPU reference and two independent fresh profiles on one machine.
+OS caches, load and adaptive lane mix varied. The final revision includes a
+small-frame guard and explicit cleanup. Both runs matched all ten fields on
+576 ordered records, 247 sensor IDs, 99 SFace vectors, 345 grouping vectors,
+396 stored preview digests and the selection trace. No stale work or retries.
+Raw observation byte matches were 576 then 574. The only two differences were
+lazy parser health OK versus NOT_APPLICABLE. Checkpoints also differ by PID.
+
+Review caught a small preview whose expanded box covered the entire frame.
+Added a rejection test, positive off-center vector and cache comparison,
+multi-face limit and cleanup checks. Updated two stale coordinator test doubles.
+Expanded tests 296 passed, 2 failed, 4 subtests passed. Replacing the five
+changed production modules in memory with 9d0424a reproduced both failures.
+The same-size, same-mtime replacement case in test_stream_checkpoint_writes
+retains an old digest. test_tail_stat_verify_logic expects a named public
+parameter passed through `**kwargs` today. Leave the existing verification
+policy unchanged. Full-album verification-on, 5,000 RAW, GUI, packaging and
+other machines remain NOT_TESTED. Private receipts outside Git.
+
+### Phase 3 · Adaptive CPU/RAM admission · 31/12/2026
+
+Baseline and failure case. `start_analysis` always reserved the conservative 5,000-photo, 8-lane memory profile even for small albums. A 576-photo run therefore used the same admission shape as a 5,000-photo run. The existing selection and scoring path was left unchanged.
+
+Acceptance. Choose a safe initial lane cap from album size, available RAM and physical CPU count. Keep the legacy 5,000-photo gate for callers that use it. The pool may still shrink after live RSS and throughput feedback. Ordered decisions, observations, thumbnails, sensor IDs and policy output must remain identical on the 576 RAW fixture.
+
+Implementation. Added `adaptive_analysis_admission`, a `RunStrategy.initial_lane_cap`, and pool enforcement of that cap. Resume, retry and CPU-fallback paths keep their existing behavior. New streaming runs retain the proven 5,000-photo floor until a manifest exists, avoiding under-admission before discovery. On the dev machine, 8.24 GiB available RAM and 14 physical cores admitted 8 lanes for 576 photos. Example simulated caps are 2 lanes at 3 GiB, 5 lanes at 5 GiB and a blocked admission at 1 GiB.
+
+Verification. The focused planner/pool/admission suite passed 55 tests. `py_compile` passed for the four changed production modules. A fresh 576 RAW run completed 576/576 with no errors in 368.642 s versus 370.196 s for the phase 1-2 final run. The run used 8 admitted lanes and peak sampled summed RSS was 5,230,317,568 bytes. The saved receipt contains 576 ordered records with those ten fields and the comparator reported zero differences. Raw observation payloads, sensor IDs and source fingerprints were not included in this phase receipt and remain NOT_VERIFIED here. Counts remained 172 keep, 263 reserve, 46 review and 95 reject. Full-suite execution was started but produced many unrelated pre-existing failures in the dirty worktree and was interrupted, so it is not an acceptance result. No commit or push was made.
+
+
+
+### Owner steering · performance-first admission · 31/12/2026
+
+New priority. Daily production albums are 3,000–5,000 RAW files on machines around 32 GiB RAM and 12 GiB VRAM. Speed and analysis quality take priority across supported machines. Keep the preflight gate as a hard stop for a machine that cannot sustain the measured high-performance profile. Do not silently convert an unsupported machine into a slower low-lane production mode.
+
+Acceptance for the next adjustment. A machine that passes admission receives the maximum safe lane count for its physical CPU profile, capped at the empirically fastest 8 lanes. A machine that cannot sustain that profile is blocked with a clear RAM message. Selection rules, model inputs and output ordering remain unchanged.
+
+### Performance-first admission result · 31/12/2026
+
+Changed `adaptive_analysis_admission` to require the maximum safe lane profile for the detected physical CPU count, capped at the measured fastest 8 lanes. It no longer admits a machine at a lower lane count when that profile fails the RAM gate. The app keeps the existing hard stop and the streaming 5,000-photo floor before manifest discovery.
+
+A 14-physical-core machine with 8.24 GiB available RAM still passes 8 lanes. A 5 GiB machine for the same RAW profile is now blocked instead of being admitted at 5 lanes. This follows the owner priority for speed and quality on production-class machines around 32 GiB RAM and 12 GiB VRAM. The GPU provider remains a separate candidate because prior DirectML stress runs showed instability and VRAM retention.
+
+Focused planner/pool/admission checks passed 56 tests after this change. The earlier 576 RAW parity run remains representative because its admission was already 8 lanes. A fresh full-album rerun after this policy-only change is NOT_TESTED.
+
+### DirectML dev-runtime repair and single-session queue result · 31/12/2026
+
+The dev environment was missing the DirectML runtime. Before repair, `onnxruntime.get_available_providers()` returned only `AzureExecutionProvider` and `CPUExecutionProvider`, and a DirectML session failed with `PROVIDER_UNAVAILABLE`. Installed `onnxruntime-directml==1.24.4` and restored the pinned build dependencies (`numpy==2.2.6`, `flatbuffers==25.12.19`, `packaging==26.3`, `protobuf==7.36.2`, `sympy==1.14.0`). `pip check` is clean and the environment now reports `DmlExecutionProvider` plus `CPUExecutionProvider`.
+
+A current exact-environment run used one DirectML session with eight waiting positions on the 576 RAW fixture. It completed 576/576 in 334.462 s versus the current CPU receipt at 368.642 s, a 34.180 s (9.28%) saving on this pair. All 1,471 parser inferences ran on DirectML with zero inference errors and zero CPU fallbacks. Peak process RSS was 5.17 GiB. Process-local DXGI usage peaked at 149.9 MiB. Median parser inference was 25.59 ms and P95 was 30.18 ms. Actions remained 172 keep, 358 reject (263 reserve), and 46 review. All ten receipt fields matched the CPU baseline at 576/576.
+
+The two-session run remains rejected. It hit native DirectML `80004005` after 72 successful GPU inferences and latched to CPU for the remainder. It still preserved output parity but finished slower than CPU. Four sessions remain rejected because the AMD driver process crashed. The retained GPU shape for future integration is therefore one DirectML session with a bounded queue and CPU fallback. The product default remains CPU until that queue is integrated into the production worker rather than creating one GPU session per analysis lane.
+
+Added the reproducible `vision-gpu` optional dependency and `requirements-windows-gpu.txt`. The GPU trial receipt and telemetry remain outside Git in `OTIS_QC_20261231/gpu576-q1c.json` and `OTIS_QC_20261231/gpu576-q1c/log-1800.jsonl`. No production selection rule, threshold, model input or output was changed.
+
+### GPU scaling follow-up · 31/12/2026
+
+- q1d used one DirectML session, queue 32 and four intra/inter-op threads. It completed 576/576 with 1,471 GPU inferences, zero fallback and full receipt parity in 332.779 seconds. The observed queue depth peaked at four, so the larger queue did not add GPU work. DXGI usage stayed at 149.9 MiB.
+- q2d used two DirectML sessions, one thread per session and spin-wait disabled. The device was suspended with native error `887A0005` at call 53. The run fell back to CPU for 1,420 calls, finished in 392.368 seconds and peaked at 297 MiB DXGI usage. Reject this configuration.
+- The parser has a fixed batch-1 input. One bounded session is the current safe maximum. Extra VRAM on the main machine does not justify parallel DirectML sessions until the AMD driver path is stable. Queue scaling and session scaling remain NOT_ACCEPTED.
+
+### Production GPU queue integration and 576 RAW verification · 31/12/2026
+
+Implemented a production opt-in queue. `CullingSettings.use_gpu=True` starts one DirectML parser service from `OrderedAnalysisPool`. Eight bounded requests are allowed, while one DirectML session serializes all parser inference. Startup failure, provider error, output-schema error or transport failure latches the queue and retries through a per-lane CPU parser. Default settings stay CPU.
+
+The real production path ran the 576 RAW fixture with no QC overlay. Receipt `gpu576-q1prod2` completed 576/576 in 328.401 s versus the 368.642 s CPU control, saving 10.92%. Queue telemetry recorded 1,462 DirectML parser calls, zero fallback calls, queue depth four, and `disabled=false`. Actions stayed 172 keep, 263 reserve, 46 review and 95 reject. All ten checked receipt fields matched 576/576.
+
+Focused GPU queue, pool, planner and admission tests passed 59. `py_compile` passed for `core.py`, `gpu_queue.py`, `analysis_pool.py`, `face_parsing.py` and `face.py`. Two-session DirectML remains rejected after native device suspension. Production GPU is therefore opt-in through `use_gpu` and intentionally single-session.
+
+### GPU default decision · 01/01/2027
+
+Baseline. The production queue was validated but both settings dataclasses still
+defaulted to CPU, so new runs did not use the validated path unless a caller
+explicitly set `use_gpu=True`.
+
+Decision. New settings now default to GPU-first operation. The existing queue
+startup gate, one-session DirectML design and per-parser CPU retry remain in
+place. An explicit `use_gpu=False` continues to select CPU-only operation, and
+saved profiles that already contain `use_gpu=False` are preserved rather than
+silently rewritten.
+
+Acceptance. The default value is true in both domain and worker settings,
+explicit false remains false, and the focused queue, pool, planner and
+admission suite continues to pass. Cross-machine 3,000–5,000 RAW validation on
+the target 12 GB VRAM machine remains NOT_TESTED. Production packaging must use
+the existing `build.cmd --gpu-runtime` path to include DirectML. A CPU-only
+package will remain functionally safe through fallback, but cannot receive the
+GPU speedup.

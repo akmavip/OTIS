@@ -31,3 +31,17 @@ Muốn giải thích vì sao một ảnh được chọn, bắt đầu tại [co
 | Model đi kèm gói và model dùng chung | [package_windows.py](../tools/package_windows.py), [quy tắc tìm model](../src/otis_culling/models/installed.py) |
 
 Danh sách tài nguyên của gói không chứng minh mọi model đã chạy trong một lượt. Để đánh giá hiệu năng, cần thông tin backend, cache, lỗi và thời gian của lượt tương ứng. Thay đổi model, tiền xử lý, tiêu chí ghép, ngưỡng hoặc mặc định phải có phạm vi được duyệt, quyết định tương thích cache và kiểm tra hồi quy. Không đưa vector nhận dạng, ảnh cắt hoặc mã nguồn ảnh thật vào Git.
+
+## Tối ưu giữ nguyên kết quả · 31/12/2026
+
+Bản đồ phân vùng khuôn mặt vẫn cần đủ sáu lớp và hữu hạn trên toàn khung. Từng điểm trong vùng đo được chuẩn hóa trên đúng sáu lớp. Đọc JPEG nhúng giữ nguyên hướng và dữ liệu đầu vào mô hình. Khi xử lý nhiều thumbnail trong bộ nhớ, nhận kết quả theo thứ tự ban đầu, giữ việc tra kho và đọc nguồn dự phòng trên luồng điều phối. Khi giảm về hạn mức, thứ hạng và số cảnh báo cố định trong lượt, số ảnh còn giữ của từng tư thế và chuỗi được cập nhật sau mỗi lần loại. [Đối chiếu](../docs/superpowers/plans/2026-12-31-otis-performance-phase2.md#results-for-unchanged-output--31122026).
+
+### Dùng lại vùng ảnh RAW trong cùng lượt
+
+Trong đường phân tích song song V10 ở chế độ `RAW_ONLY`, khi có ít nhất 3 GiB RAM khả dụng, worker có thể gửi kèm vùng RGB nén không mất dữ liệu từ ảnh xem trước đã kiểm tra. Chỉ giữ vùng cần cho SFace, tối đa 384 KiB pixel trước nén mỗi ảnh, loại vùng bao trọn khung. Ngân sách lưu tạm ước tính 96 MiB cho cả lượt. Không đưa các vùng này vào checkpoint, lịch sử, giao diện hay log. Giải phóng khi kết thúc hoặc hủy lượt.
+
+SFace vẫn kiểm tra nguồn trước và sau khi đo. Chỉ dùng lại khi ID, khóa nguồn và tọa độ vùng khớp. Khi thiếu vùng hoặc không giải nén được, mở lại ảnh theo đường cũ. Giữ nguyên kích thước khung tham chiếu, ngưỡng, kiểm tra hình học và đường đọc dữ liệu cảm biến. Chỉ mục SQLite trên bảng tạm phục vụ xếp thứ tự truy cập và tính dung lượng, không thay đổi cách công bố dữ liệu.
+
+### Phân vùng khuôn mặt trên GPU
+
+Trong luồng phân tích song song, cấu hình mới ưu tiên một phiên DirectML dùng chung cho các vùng mặt, tối đa tám yêu cầu chờ. Cấu hình đã lưu `use_gpu=False` vẫn dùng CPU. Nếu phiên GPU không khởi động được, các worker dùng CPU. Khi suy luận GPU thất bại, worker thử lại cùng đầu vào bằng CPU. Các model khác giữ nguyên cách chạy. Kết quả đối chiếu trên 576 RAW chỉ áp dụng cho cấu hình và máy đã đo.

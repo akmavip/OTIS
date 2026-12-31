@@ -48,7 +48,7 @@ from .workflows.work_scheduler import Foreground, scheduler
 from .desktop.folder_queue_controller import (
     _resources, interrupt_worker, later, release_when_idle, start_worker, worker_busy,
 )
-from .performance.perf_planner import ANALYSIS_GATE_PHOTOS, GIB, analysis_memory_gate
+from .performance.perf_planner import ANALYSIS_GATE_PHOTOS, GIB, adaptive_analysis_admission
 
 
 _FONT_READY = False
@@ -551,7 +551,7 @@ class AnalysisWorker(QThread):
             except OSError:
                 pass
         # V11: performance/auto is a run-scoped strategy, not a saved Gu setting.
-        # Provider selection remains CPU until a model decision-equivalence gate passes.
+        # The verified parser queue honors use_gpu; other model providers stay CPU.
         try:
             trace = None
             if (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4):
@@ -1647,9 +1647,8 @@ class MainWindow(QMainWindow):
         if not streaming and (self._active_source_folder() is None
                               or not self.preview_complete or not self._preview_assets):
             return
-        estimated_photo_count = max(
-            ANALYSIS_GATE_PHOTOS, self._found_count, len(self._preview_assets)
-        )
+        estimated_photo_count = max(1, self._found_count, len(self._preview_assets))
+        initial_lane_cap = None
         if streaming:
             if self._history_loading or self.cancel_button.isEnabled() or self._active_workers():
                 return
@@ -1701,10 +1700,9 @@ class MainWindow(QMainWindow):
             self._preview_assets = []
             self._found_count = 0
             self._scan_diagnostics = []
-        # A normal new run must have enough currently free RAM to sustain the
-        # fastest measured profile for a 5,000-photo album. Resume/fallback
-        # paths retain their existing recovery behavior and do not represent a
-        # new full analysis admission.
+        # A normal new run must have enough currently free RAM for this album's
+        # measured worker profile. Resume/fallback paths retain their existing
+        # recovery behavior and do not represent a new full analysis admission.
         if not (resume_cached or cpu_fallback or retry_current):
             try:
                 import psutil
@@ -1713,15 +1711,30 @@ class MainWindow(QMainWindow):
                 self.status_label.setText("Không xác định được RAM khả dụng. Hãy kiểm tra tài nguyên rồi thử lại.")
                 self.analyze_button.setEnabled(True)
                 return
-            gate = analysis_memory_gate(estimated_photo_count, available_bytes)
-            if not gate.allowed:
+            try:
+                physical_cores = psutil.cpu_count(logical=False)
+            except Exception:
+                physical_cores = None
+            # Streaming discovery resets the provisional counters below before
+            # the worker starts. Keep the proven 5,000-photo floor until a
+            # manifest exists instead of admitting a large album as one photo.
+            admission_photo_count = (
+                max(ANALYSIS_GATE_PHOTOS, estimated_photo_count)
+                if streaming and not (resume_cached or cpu_fallback or retry_current)
+                else estimated_photo_count
+            )
+            admission = adaptive_analysis_admission(
+                admission_photo_count, available_bytes, physical_cores)
+            initial_lane_cap = admission.workers
+            gate = admission.gate
+            if not admission.allowed:
                 required_gib = gate.required_available_bytes / GIB
                 available_gib = gate.available_bytes / GIB
                 photo_label = f"{gate.photo_count:,}".replace(",", ".")
                 required_label = f"{required_gib:.1f}".replace(".", ",")
                 available_label = f"{available_gib:.1f}".replace(".", ",")
                 self.status_label.setText(
-                    f"Chưa đủ RAM trống để phân tích nhanh {photo_label} ảnh. "
+                    f"Chưa đủ RAM trống để phân tích {photo_label} ảnh. "
                     f"Cần ít nhất {required_label} GB khả dụng, hiện có {available_label} GB. "
                     "Hãy đóng ứng dụng khác rồi bấm Phân tích lại."
                 )
@@ -1765,7 +1778,12 @@ class MainWindow(QMainWindow):
         if (streaming and not (resume_cached or cpu_fallback or retry_current)
                 and (self.settings.decision_policy or {}).get("delivery_selector_version") in (3,4)):
             from .workflows.adaptive_prefetch import RunStrategy
-            self._analysis_worker.strategy=RunStrategy(self.general_settings_dialog.performance_auto(),(self.settings.decision_policy or {}).get("delivery_selector_version")==4,parallel_analysis=True,max_resources=self.general_settings_dialog.performance_max_resources())
+            self._analysis_worker.strategy=RunStrategy(
+                self.general_settings_dialog.performance_auto(),
+                (self.settings.decision_policy or {}).get("delivery_selector_version")==4,
+                parallel_analysis=True,
+                max_resources=self.general_settings_dialog.performance_max_resources(),
+                initial_lane_cap=initial_lane_cap)
         self._analysis_worker.source_roots = (self.source_folder, self.raw_folder)
         self._analysis_worker.run_generation = self._live_generation
         if streaming:

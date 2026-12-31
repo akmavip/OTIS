@@ -132,6 +132,10 @@ class AnalysisCheckpointStore:
             ON raw_observations_v1(last_access, observation_key)""")
         if defer_observations:
             self.connection.execute(f"CREATE TEMP TABLE {_PENDING_OBSERVATIONS}{_OBSERVATION_SCHEMA}")
+            # MAX(last_access) runs per insert. Keep access order and size accounting
+            # on small index pages instead of scanning every pending payload.
+            self.connection.execute(f"CREATE INDEX temp.pending_raw_access "
+                                    f"ON {_PENDING_OBSERVATIONS}(last_access, observation_key, payload_bytes)")
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             old = self.connection.execute(

@@ -160,10 +160,12 @@ class LocalFaceAnalyzer:
         landmarker_path: Path | None = None,
         blinkcnn_path: Path | None = None,
         settings: CullingSettings | None = None,
+        gpu_client=None,
     ):
         self.landmarker_path = Path(landmarker_path) if landmarker_path else None
         self.blinkcnn_path = Path(blinkcnn_path) if blinkcnn_path else None
         self.settings = settings or CullingSettings()
+        self.gpu_client = gpu_client
         self.available = bool(self.landmarker_path and self.landmarker_path.is_file())
         self._detector = None
         self._locator = None
@@ -307,7 +309,7 @@ class LocalFaceAnalyzer:
             item.update(measure_face(rgb, pts, left_points, right_points, item["face_region"], yaw, pitch))
             from .models.face_parsing import FaceParser
             if self._parser is None:
-                self._parser = FaceParser()
+                self._parser = FaceParser(gpu_client=self.gpu_client)
             if parse:
                 self._parser.analyze(rgb, item)
             if blink_scores:

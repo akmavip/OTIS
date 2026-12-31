@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..sources.verification import primary_key, fast_key
 from contextvars import copy_context
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 from math import isfinite
@@ -10,6 +11,7 @@ from pathlib import Path
 import os
 import sqlite3
 import threading
+import zlib
 import numpy as np
 
 from .installed import model_directory
@@ -25,6 +27,7 @@ MAX_RUN_VECTORS = 20000
 MAX_SOURCE_PIXELS = 40_000_000
 MAX_SMALL_FACE_PX = 96
 _NO_MATCH = "sface_no_match_v1"
+MAX_CROP_BYTES = 384 * 1024
 
 
 def _attempt_key(record, keys):
@@ -48,6 +51,103 @@ def valid_box(box):
             and all(type(v) in (int, float) and isfinite(v) for v in box)
             and 0 <= box[0] < 1 and 0 <= box[1] < 1 and 0 < box[2] <= 1 and 0 < box[3] <= 1
             and box[0]+box[2] <= 1.001 and box[1]+box[3] <= 1.001)
+
+
+def _bounds(box, w, h):
+    x, y, bw, bh = box
+    return (max(0, int((x-.35*bw)*w)), max(0, int((y-.35*bh)*h)),
+            min(w, int((x+1.35*bw)*w)), min(h, int((y+1.35*bh)*h)))
+
+
+@dataclass(frozen=True)
+class _FaceCrop:
+    height: int
+    width: int
+    pixels: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class _PackedCrops:
+    height: int
+    width: int
+    regions: dict
+    size: int
+
+    def unpack(self, boxes):
+        images = {}
+        try:
+            for box in boxes:
+                key = tuple(box)
+                left, top, right, bottom = _bounds(box, self.width, self.height)
+                data = self.regions[key]
+                if min(self.width*box[2], self.height*box[3]) < 48:
+                    pixels = None
+                else:
+                    pixels = np.frombuffer(zlib.decompress(data), dtype=np.uint8)
+                    pixels = pixels.reshape(bottom-top, right-left, 3)
+                images[key] = _FaceCrop(self.height, self.width, pixels)
+        except (KeyError, ValueError, zlib.error, MemoryError):
+            return None
+        return images
+
+
+def pack_raw_crops(record, rgb):
+    """Keep only small, lossless SFace inputs, separate from persisted evidence."""
+    faces = record.face_evidence.get("face_observations", ())
+    if (record.asset.media_type != "RAW" or record.status != "OK" or not faces
+            or len(faces) > MAX_FACES or rgb is None or rgb.dtype != np.uint8
+            or rgb.ndim != 3 or rgb.shape[2] != 3):
+        return None
+    h, w = rgb.shape[:2]
+    regions = {}
+    remaining = MAX_CROP_BYTES
+    try:
+        for face in faces:
+            box = face.get("face_region")
+            if face.get("validity") != "VALID" or not valid_box(box):
+                continue
+            key = tuple(box)
+            if min(w*box[2], h*box[3]) < 48:
+                regions[key] = None
+                continue
+            left, top, right, bottom = _bounds(box, w, h)
+            tile = rgb[top:bottom, left:right]
+            remaining -= tile.nbytes
+            if remaining < 0 or tile.shape == rgb.shape:
+                return None
+            regions[key] = tile
+        if regions:
+            packed = {k: zlib.compress(v.tobytes(), 1) if v is not None else b""
+                      for k, v in regions.items()}
+            size = 512 + sum(256 + len(data) for data in packed.values())
+            return _PackedCrops(h, w, packed, size)
+    except (MemoryError, zlib.error):
+        return None
+
+
+class RawCropBank:
+    """One analysis run only. Never part of a row, checkpoint or GUI message."""
+    def __init__(self, limit=96 * 1024**2):
+        self.remaining = limit
+        self.entries = {}
+
+    def add(self, row, item):
+        if item is not None and item.size <= self.remaining:
+            source = primary_key(row)
+            if source:
+                self.entries[row.asset.asset_id, source] = item
+                self.remaining -= item.size
+
+    @property
+    def accepting(self):
+        return self.remaining >= MAX_CROP_BYTES
+
+    def get(self, row):
+        return self.entries.get((row.asset.asset_id, primary_key(row)))
+
+    def close(self):
+        self.entries.clear()
+        self.remaining = 0
 
 
 class SFaceAdapter:
@@ -87,14 +187,14 @@ class SFaceAdapter:
             return None
         try:
             import cv2
-            h,w = rgb.shape[:2]
+            h,w = (rgb.height, rgb.width) if isinstance(rgb, _FaceCrop) else rgb.shape[:2]
             x,y,bw,bh = box
             if min(w*bw,h*bh) < 48:
                 self.no_match = True
                 return None
-            left,top = max(0,int((x-.35*bw)*w)),max(0,int((y-.35*bh)*h))
-            right,bottom = min(w,int((x+1.35*bw)*w)),min(h,int((y+1.35*bh)*h))
-            crop = cv2.cvtColor(rgb[top:bottom,left:right],cv2.COLOR_RGB2BGR)
+            left,top,right,bottom = _bounds(box, w, h)
+            tile = rgb.pixels if isinstance(rgb, _FaceCrop) else rgb[top:bottom,left:right]
+            crop = cv2.cvtColor(tile,cv2.COLOR_RGB2BGR)
             self.detector.setInputSize((crop.shape[1],crop.shape[0]))
             _, detections = self.detector.detect(crop)
             if detections is None:
@@ -130,6 +230,7 @@ class IdentityRun:
     def __init__(self, store=None, *, should_cancel=None, cached_only=False):
         self.should_cancel=should_cancel
         self.cached_only=cached_only
+        self.crops = None
         self.adapter=None
         self.cache=None
         self.count=0
@@ -310,10 +411,17 @@ class IdentityRun:
 
         if not measured("SHOOT_SFACE_SOURCE_VERIFY",source_matches_saved,record,should_cancel=self.should_cancel):
             return done({})
-        try:
-            rgb=measured("SHOOT_SFACE_PREVIEW_DECODE",load_rgb,record.asset.path)
-        except (OSError,ValueError,RuntimeError,MemoryError):
-            return done({})
+        packed = self.crops.get(record) if self.crops is not None and record.asset.media_type == "RAW" else None
+        tiles = packed.unpack(box for fid, (_, _, box) in keys.items() if fid not in result) if packed else None
+        if tiles is None:
+            try:
+                rgb=measured("SHOOT_SFACE_PREVIEW_DECODE",load_rgb,record.asset.path)
+            except (OSError,ValueError,RuntimeError,MemoryError):
+                return done({})
+            h,w=rgb.shape[:2]
+        else:
+            h,w=packed.height,packed.width
+            timing.mark("SFACE_RAW_CROP_REUSE", count=len(tiles))
         pending={}
         no_match = []
         full=None
@@ -321,10 +429,9 @@ class IdentityRun:
         for fid,(key,fallback,box) in keys.items():
             self.check()
             if fid not in result:
-                v=adapter.vector(rgb,box)
+                v=adapter.vector(tiles[tuple(box)] if tiles is not None else rgb,box)
                 used_key=key
-                h,w=rgb.shape[:2]
-                if v is None and fallback and min(w*box[2],h*box[3])<MAX_SMALL_FACE_PX:
+                if v is None and fallback and tiles is None and min(w*box[2],h*box[3])<MAX_SMALL_FACE_PX:
                     if not attempted_full:
                         attempted_full=True
                         full=measured("SHOOT_SFACE_FULL_JPEG",self._full_jpeg,record,rgb,**({"compatible_media":True} if compatible_media else {}))

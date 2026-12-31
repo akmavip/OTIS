@@ -164,8 +164,15 @@ def _decode_raw_preview(path: Path, max_side: int = 0) -> Image.Image:
                             # Complete 2x2 blocks have the same integer sum in any EXIF
                             # orientation. Leave the final upright Lanczos pass unchanged.
                             reduced = embedded.reduce(2)
+                            # Release the full RGB buffer before allocating a rotated frame.
+                            embedded.close()
                             ImageOps.exif_transpose(reduced, in_place=True)
                             return reduced
+                        if embedded.mode == "RGB" and embedded.format == "JPEG":
+                            # This decoder owns the single frame. Load before leaving the
+                            # stream context and avoid copying an already upright image.
+                            ImageOps.exif_transpose(embedded, in_place=True)
+                            return embedded
                         image = ImageOps.exif_transpose(embedded)
                         return image if image.mode == "RGB" else image.convert("RGB")
                 if thumb.format == rawpy.ThumbFormat.BITMAP:
