@@ -275,13 +275,13 @@ class ReclassificationWorker(QThread):
             if (not context.matches(record) or unsigned_pose
                     or "METRICS_CACHE_STALE_REANALYZE" in record.diagnostics):
                 self.evidence_unavailable = True
-                raise ValueError("Phép đo đã lưu không còn khớp với ảnh nguồn hoặc mô hình.")
+                raise ValueError("Dữ liệu phân tích không còn phù hợp. Hãy chọn Phân tích mới.")
         from ..models.health import blocking_problems, check_model_health, runtime_problems
 
         health = check_model_health(self._settings, probe=False)
         if blocking_problems(health) or runtime_problems(self._records, health):
             self.evidence_unavailable = True
-            raise ValueError("Thiếu dữ liệu hợp lệ từ mô hình bắt buộc.")
+            raise ValueError("Thiếu dữ liệu nhận diện. Hãy chọn Phân tích mới.")
 
     @Slot()
     def _publish_outcome(self):

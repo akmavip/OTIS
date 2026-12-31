@@ -29,7 +29,9 @@ def _review(qtbot, tmp_path, *, duplicates):
 def _check_counts(window, rejected, kept):
     assert window.rej_btn.text() == f"Bỏ {rejected}"
     assert window.keep_btn.text() == f"Đạt {kept}"
-    assert f"Bỏ {rejected} · Đạt {kept}" in window.status_label.text()
+    rate = f"{100 * kept / len(window.model.analyses):.1f}".removesuffix(".0").replace(".", ",")
+    assert f"Tỷ lệ Đạt {rate}%" in window.status_label.text()
+    assert "V10" not in window.status_label.text()
 
 
 def test_completed_summary_tracks_single_batch_undo_and_redo(qtbot, tmp_path):

@@ -605,7 +605,7 @@ def prompt_restart(window, controller):
         details = [f"{label} ({stages.count(stage)})" for stage, label in RECOVERY_LABELS.items() if stage in stages]
         if any(stage in ("SCAN", "VERIFY") for stage in stages):
             compatible = False
-            message = ("Thiếu mốc đối chiếu nguồn. Chọn Để sau để hủy riêng thẻ thiếu mốc rồi thêm lại. "
+            message = ("Không thể xác minh thư mục nguồn. Chọn Để sau để hủy riêng thẻ này rồi thêm lại. "
                        "Hủy sẽ bỏ tất cả thư mục chưa xong.")
         elif not compatible:
             message = "Phiên bản hoặc mô hình đã đổi. Hãy hủy và thêm lại."

@@ -580,7 +580,7 @@ class PhotoDetailDialog(DetailOverlay):
         if peer is not None and self._review_model is not None:
             peer = self._lookup(peer.asset.asset_id)
         self._update_peer(peer)
-        self.summary.setText(detail_summary(rec, peer))
+        self.summary.setText(detail_summary(rec, peer, self._lookup))
         self.evidence_button.setText("Ẩn chi tiết" if self.evidence_button.isChecked() else "Xem chi tiết")
         name = display_name(rec)
         self.main_caption.setText("Ảnh đang xem · " + name)

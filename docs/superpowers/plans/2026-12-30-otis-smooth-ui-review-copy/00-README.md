@@ -168,3 +168,10 @@ Revert only the approved commit or guarded presentation/policy change. Preserve 
 - [x] Test late quota routing, verified comparison recovery and history rollback before implementation. Use the existing validation boundaries in Try and refilter.
 - [x] Preserve display and analysis separation, eliminate repeated viewport delays, make budget outcomes visible and update the owner-requested colors.
 - [x] Run the focused suite and record remaining acceptance checks in PROGRESS and QA-MANIFEST.
+
+## 31/12 · Owner-approved QC-09 and Studio wording
+
+Baseline a4f78dd. QC-09 can claim an anchor was kept after it moved to reserve (84/168 targeted prompts). The completed footer shows selector IDs and duplicates tab counts. Filter settings expose two diagnostic actions and the log picker shows trace suffixes.
+1. Verify with small synthetic records, then use the current anchor ID and disposition for detail text. Keep the shared tooltip neutral. Never change decisions, ranking or the budget.
+2. Apply UI-01–32 with footer B. Preserve active progress, scan warnings and diagnostic data. Remove both filter menu report entries. Resolve committed trace IDs through the catalog and show leaf names only, with unique choices even for identical timestamps.
+3. Check focused cases and relevant suites. Record GUI and packaged acceptance separately.

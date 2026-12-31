@@ -126,7 +126,7 @@ class StudioPreferences:
     def _require_learning(self, run_id):
         settings = self.settings(run_id)
         if not self.enabled(settings):
-            raise ValueError("Bật học gu trong cài đặt của phiên v3 để ghi lựa chọn.")
+            raise ValueError("Bật Học gu trong Cài đặt để ghi nhận lựa chọn của bạn.")
         return settings
 
     def shoot(self, run_id):

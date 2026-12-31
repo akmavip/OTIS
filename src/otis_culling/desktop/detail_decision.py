@@ -107,7 +107,6 @@ _QUESTIONS = {
     "POSSIBLE_OUTSIDER": "Người tách khỏi nhóm có thuộc cảnh chụp?",
     "EDGE_INTRUDER": "Người hoặc tay lọt mép khung có làm hỏng ảnh?",
     "MOTION_BLUR": "Ảnh có rung / nhòe quá mức để giao?",
-    "CAUTIOUS_POSE_REVIEW": "Cùng tư thế với ảnh đã giữ nhưng khác khoảnh khắc. Có giữ thêm tấm này?",
 }
 
 
@@ -151,7 +150,23 @@ def uncertain_blur_region(record):
             and _uncertain_detection(face, role))
 
 
-def detail_summary(record, peer):
+def _pose_question(record, lookup):
+    anchor_id = record.quality_evidence["keep_budget_v6"].get("anchor_id")
+    anchor = lookup(anchor_id) if lookup and anchor_id and anchor_id != record.asset.asset_id else None
+    if anchor is not None and anchor.status == "OK":
+        action, reason = policy_disposition(anchor.status, anchor.decision, anchor.quality_evidence)
+        if reason == "KEEP_BUDGET_RESERVE":
+            return "Ảnh cùng tư thế đang ở Dự phòng. Bạn muốn giữ ảnh này?"
+        if action == "keep":
+            return "Đã giữ một ảnh cùng tư thế. Bạn muốn giữ thêm ảnh này?"
+        if action == "review":
+            return "Có ảnh cùng tư thế đang chờ duyệt."
+        if action == "reject":
+            return "Ảnh đại diện cùng tư thế đã bị bỏ. Bạn muốn giữ ảnh này?"
+    return "Cùng tư thế, khác khoảnh khắc. Bạn muốn giữ ảnh này?"
+
+
+def detail_summary(record, peer, lookup=None):
     if record.status == "PENDING":
         return {None: "Đang chờ phân tích.", True: "Giữ theo lựa chọn của bạn.",
                 False: "Bỏ theo lựa chọn của bạn."}[record.decision.override]
@@ -175,7 +190,7 @@ def detail_summary(record, peer):
     if quality.get("merge_protected"):
         return "Giữ làm nguồn ghép ảnh."
     if action == "review":
-        question = _QUESTIONS.get(reason)
+        question = _pose_question(record, lookup) if reason == "CAUTIOUS_POSE_REVIEW" else _QUESTIONS.get(reason)
         if reason == "BLUR" and uncertain_blur_region(record):
             question = "Vùng được đánh dấu có phải là khuôn mặt không? Hãy kiểm tra độ nét của chủ thể."
         alternative = quality.get("subject_context", {}).get("eye_alternative") or {}
@@ -209,7 +224,7 @@ def detail_summary(record, peer):
                 return "Dự phòng · Cắt theo trần đầu ra (đoạn nhiều ảnh Đạt). Bấm Giữ để đưa về Đạt."
             marker = quality.get("keep_budget_v1", {})
             kept = marker.get("anchor_name")
-            return "Dự phòng · Dư so với ngân sách giữ ảnh." + (f" Đã giữ {kept}." if kept else "") + " Bấm Giữ để đưa về Đạt."
+            return "Dự phòng · Vượt giới hạn số ảnh." + (f" Đã giữ {kept}." if kept else "") + " Bấm Giữ để đưa về Đạt."
         if reason in {"SMALL_POSE_VARIANT","CONTEXT_CAP","DELIVERY_BUDGET","SHOOT_CONTEXT_REDUNDANT"}:
             from .issue_presentation import DELIVERY_LABELS
             return "Bỏ · " + DELIVERY_LABELS[reason] + ". Đã giữ " + quality.get("delivery_v9",{}).get("replacement_name","")
@@ -217,7 +232,7 @@ def detail_summary(record, peer):
         if reason in {"CONFIRMED_DUPLICATE","SAME_MOMENT"} and not delivery.get("suspended") and delivery.get("legacy_representative_id"):
             return "Bỏ ảnh dư · Đã giữ " + delivery.get("replacement_name","")
         if reason == "COMPACT_SHOOT":
-            return "Bỏ · Thu gọn cùng lượt chụp. Đã giữ " + rel.get("replacement_name","")
+            return "Bỏ · Giảm ảnh chụp liên tiếp. Đã giữ " + rel.get("replacement_name","")
         kept_peer = (rel.get("state") in ("CONFIRMED", "MOMENT") and peer is not None
                      and peer.asset.asset_id == rel.get("representative_id") and record_outcome(peer) is True)
         if reason in {"BLUR", "EYES_CLOSED"}:

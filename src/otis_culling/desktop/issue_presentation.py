@@ -235,7 +235,7 @@ DELIVERY_LABELS = {
     "SMALL_POSE_VARIANT": "Biến thể nhỏ cùng dáng chụp",
     "CONTEXT_CAP": "Thu gọn theo hạn mức cụm chụp",
     "DELIVERY_BUDGET": "Thu gọn ảnh bổ sung theo mục tiêu giao ảnh",
-    "KEEP_BUDGET_RESERVE": "Dư so với ngân sách giữ ảnh",
+    "KEEP_BUDGET_RESERVE": "Vượt giới hạn số ảnh",
 }
 
 
@@ -263,7 +263,8 @@ def policy_explanation(record):
              "STALE_MEASUREMENTS":"Phép đo cần cập nhật", "PENDING":"Chờ phân tích"}
     relation = record.quality_evidence.get("burst_v3", {})
     names.update(DELIVERY_LABELS)
-    names["COMPACT_SHOOT"] = relation.get("compact_reason") or "Thu gọn cùng lượt chụp (tối đa 2 ảnh)"
+    names["CAUTIOUS_POSE_REVIEW"] = "Cùng tư thế, khác khoảnh khắc"
+    names["COMPACT_SHOOT"] = relation.get("compact_reason") or "Giảm ảnh chụp liên tiếp"
     lines = [action + " · " + names.get(reason, reason)]
     if reason == "NO_CONFIRMED_DEFECT":
         from ..diagnostics.delivery_patch import keep_explanation
@@ -275,10 +276,8 @@ def policy_explanation(record):
         lines.append("Đã giữ " + record.quality_evidence.get("burst_v3",{}).get("replacement_name",""))
     from ..otis_profiles import mode_key
     profile_info = [profile.get("name"), MODE_LABELS.get(mode_key(profile))]
-    if profile.get("version") is not None:
-        profile_info.append(f"v{profile['version']}")
     if parts := list(filter(None, profile_info)):
-        lines.append("Hồ sơ · " + " · ".join(parts))
+        lines.append("Gu lọc · " + " · ".join(parts))
     for row in result.get("rules", ()):
         code = row["code"]
         text = names.get(code, code) + " · " + ACTIONS.get(row["action"], row["action"])
@@ -358,6 +357,8 @@ def record_explanation_parts(record, lookup=None):
     if rel.get("set_id"):
         technical.append("Mã nhóm trùng · " + rel["set_id"])
     if text := rel.get("reason"):
+        if text.startswith("V9:"):
+            text = "Cùng người và hành động với ảnh được đối chiếu."
         technical.append(text)
     peer = lookup(rel["peer_id"]) if lookup and rel.get("peer_id") else None
     peer_name = (peer.quality_evidence.get("burst_v3", {}).get("display_name")

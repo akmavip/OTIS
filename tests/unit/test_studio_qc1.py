@@ -66,7 +66,7 @@ def test_tag_priority():
         "DARK_IMAGE", "DUPLICATE", "VARIANT", "POSE", "KEEP_BUDGET_RESERVE",
     ]
     assert tags[2].color == "#EF5350" and tags[6].color == "#F2C94C"
-    assert tags[-1].label.casefold() == "vượt ngân sách giữ ảnh"
+    assert tags[-1].label.casefold() == "vượt giới hạn số ảnh"
     assert ordered_tags(reversed(signs), manual=True, relation="Khác nét mặt", variant=True) == tags
     assert ordered_tags([], manual=False)[0].code == "MANUAL_REJECT"
     assert ordered_tags([], relation="Bỏ · Trùng với A")[0].label == "Trùng với A"

@@ -258,7 +258,7 @@ def test_summary_explains_retained_group_gesture_and_unconfirmed_subject_quality
     detail = open_detail(qtbot, [bow, uncertain])
     assert "đồng loạt" in detail.summary.text() and "duyệt" not in detail.summary.text()
     detail.next_photo()
-    assert "Chưa đủ bằng chứng xác nhận lỗi" in detail.summary.text() and "duyệt" not in detail.summary.text()
+    assert "Chưa phát hiện lỗi rõ ràng" in detail.summary.text() and "duyệt" not in detail.summary.text()
     detail.close()
 
 

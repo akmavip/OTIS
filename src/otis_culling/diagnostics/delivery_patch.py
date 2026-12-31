@@ -18,7 +18,7 @@ def keep_explanation(policy):
         label=_LABELS.get(rule.get("code"))
         if label and (not rule.get("sufficient",True) or not rule.get("applies",True)):
             reasons.append(label + (" (không áp dụng cho bối cảnh)" if not rule.get("applies",True) else ""))
-    return "Chưa đủ bằng chứng loại ảnh: " + "; ".join(dict.fromkeys(reasons)) if reasons else "Chưa đủ bằng chứng xác nhận lỗi; không đồng nghĩa ảnh hoàn hảo."
+    return "Chưa đủ cơ sở để bỏ ảnh: " + "; ".join(dict.fromkeys(reasons)) if reasons else "Chưa phát hiện lỗi rõ ràng."
 
 def fresh_cache_path(root, token=None):
     if token is None:

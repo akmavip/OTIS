@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..sources.verification import VERIFY_KEY, enabled
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -42,6 +43,54 @@ def resolve_boost(stored):
 def boost_to_legacy(boost):
     """Planner inputs for a Boost state: (auto, max_resources)."""
     return True, bool(boost)
+
+
+def _log_folder(path, connection):
+    # A completed run links the trace to its own catalog entry, never the open gallery.
+    try:
+        with path.open("rb") as stream:
+            # Refilter starts with the commit. Analysis ends with it. Bound reads
+            # so opening the chooser does not load every album's complete trace.
+            size = stream.seek(0, 2)
+            start = 0 if path.name.startswith("v9-refilter-") else max(0, size - 65536)
+            stream.seek(start)
+            for line in reversed(stream.read(65536).splitlines()):
+                if b'"RUN_COMMITTED"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("event") != "RUN_COMMITTED":
+                    continue
+                if not isinstance(row.get("run_id"), str):
+                    continue
+                roots = connection.execute(
+                    "SELECT source_root, raw_root FROM session_catalog WHERE run_id=?", (row["run_id"],)
+                ).fetchone()
+                if roots:
+                    return " + ".join(Path(root).name for root in roots if root)
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    return ""
+
+
+def report_choices(traces, connection):
+    from datetime import datetime
+
+    choices = {}
+    for modified, path in traces:
+        kind = "Lọc lại" if path.name.startswith("v9-refilter-") else "Phân tích"
+        when = datetime.fromtimestamp(modified).strftime("%d/%m/%Y %H:%M:%S")
+        folder = _log_folder(path, connection) or "Chưa rõ thư mục"
+        label = f"{folder} · {kind} · {when}"
+        key = label
+        number = 1
+        while key in choices:
+            number += 1
+            key = f"{label} ({number})"
+        choices[key] = path
+    return choices
 
 
 class GeneralSettingsDialog(QDialog):
@@ -116,7 +165,7 @@ class GeneralSettingsDialog(QDialog):
         tools = QHBoxLayout()
         layout.addLayout(tools)
         self.report_button = command(tools, "Tạo và mở nhật ký lọc ảnh…", "gsReport", self._choose_report)
-        self.report_button.setToolTip("Chọn một lượt theo thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
+        self.report_button.setToolTip("Chọn lượt lọc theo thư mục và thời gian. Bản tiếng Việt có thể chứa tên tệp ảnh.")
         self.report_ready.connect(self._show_report)
         self.report_button.setIcon(icon("list"))
         storage = command(tools, "Quản lý bộ nhớ…", "gsStorage", self._show_storage)
@@ -164,7 +213,6 @@ class GeneralSettingsDialog(QDialog):
         dialog.deleteLater()
 
     def _choose_report(self):
-        from datetime import datetime
         from ..diagnostics.readable_log import export_report
 
         if self.review._active_workers():
@@ -183,12 +231,8 @@ class GeneralSettingsDialog(QDialog):
             self.notice.setText("Chưa có nhật ký lọc ảnh trên máy này.")
             self.notice.show()
             return
-        choices = {}
-        for modified, path in traces:
-            kind = "Lọc lại" if path.name.startswith("v9-refilter-") else "Phân tích"
-            when = datetime.fromtimestamp(modified).strftime("%d/%m/%Y %H:%M:%S")
-            choices[f"{when} · {kind} · {path.stem[-10:]}"] = path
-        selected, ok = QInputDialog.getItem(self, "Nhật ký lọc ảnh", "Chọn lượt theo giờ cập nhật gần nhất",
+        choices = report_choices(traces, self.review.session_catalog.connection)
+        selected, ok = QInputDialog.getItem(self, "Nhật ký lọc ảnh", "Chọn lượt lọc (mới nhất trước)",
                                              list(choices), 0, False)
         if not ok:
             return

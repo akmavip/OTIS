@@ -138,6 +138,31 @@ def variant_hidden(current, asset_id):
 DEFAULT_KEEP_EXCLUSIONS = frozenset()
 
 
+def completed_footer(title, total, kept, records):
+    from ..culling.keep_budget import SUMMARY_KEY6
+
+    text = f"{title} {total:,} ảnh".replace(",", ".")
+    if not total:
+        return text
+    rate = f"{100 * kept / total:.1f}".removesuffix(".0").replace(".", ",")
+    text += f" · Tỷ lệ Đạt {rate}%"
+    summary = next((r.quality_evidence[SUMMARY_KEY6] for r in records
+                    if r.quality_evidence.get(SUMMARY_KEY6)), {})
+    if (summary.get("fit_mode") == "range" and isinstance(summary.get("target_min"), int)
+            and isinstance(summary.get("target_max"), int)):
+        maximum = summary["target_max"]
+        limit = summary.get("range_hi", total * maximum // 100)
+        target = f"{summary['target_min']}–{maximum}%"
+    elif isinstance(summary.get("fit_target"), int):
+        limit = summary["fit_target"]
+        target = f"{limit} ảnh"
+    else:
+        return text
+    if kept > limit:
+        return text + f" · Vượt mục tiêu {kept - limit} ảnh"
+    return text + f" · Mục tiêu {target}"
+
+
 def reset_keep_exclusions(current, *, preserve_variant=False):
     """Reset the mask for a new display session or for a changed snapshot.
 
@@ -156,7 +181,7 @@ LABELS = {
     "MERGE_PROTECTED": "Nguồn ghép", "MERGE_SOURCE": "Nguồn ghép",
     "VARIANT": "Biến thể khác", "COORDINATED_POSE": "Động tác đồng loạt",
     "NO_ISSUE": "Ảnh đơn đạt", "NO_CONFIRMED_DEFECT": "Ảnh đơn đạt",
-    "KEEP_BUDGET_RESERVE": "Dự phòng · vượt ngân sách giữ ảnh",
+    "KEEP_BUDGET_RESERVE": "Dự phòng · vượt giới hạn số ảnh",
     "CAUTIOUS_POSE_REVIEW": "Cùng tư thế, khác khoảnh khắc · Thận trọng",
     "SHARP_SUBJECT": "Mặt chủ thể đủ nét", "OPEN_EYES": "Chủ thể mở mắt",
     "REVIEW_PAIR": "Cần chọn 1 trong nhóm", "SIMILAR_REVIEW": "Cần chọn 1 trong nhóm",
@@ -172,8 +197,8 @@ MEANINGS = {
     **ISSUE_MEANINGS,
     "TABLE_TOAST_UNCERTAIN": "Ảnh mời bàn được giữ, nhưng chưa xác minh được đôi chính hoặc chất lượng vùng mặt.",
     "COMPACT_SHOOT": "Đã giữ ảnh thay thế trong cùng lượt chụp được xác minh.",
-    "KEEP_BUDGET_RESERVE": "Ảnh đạt nhưng trùng với một ảnh đã giữ, hoặc đã đủ ảnh cho phiên chụp, hoặc bị cắt theo trần đầu ra. Bấm Giữ để đưa về Đạt.",
-    "CAUTIOUS_POSE_REVIEW": "Thận trọng: ảnh cùng tư thế nhưng khác khoảnh khắc với ảnh đã giữ; bạn chọn giữ hay bỏ.",
+    "KEEP_BUDGET_RESERVE": "Ảnh tương tự hoặc vượt giới hạn số lượng. Bấm Giữ để đưa về Đạt.",
+    "CAUTIOUS_POSE_REVIEW": "Cùng tư thế, khác khoảnh khắc. Bạn muốn giữ ảnh này?",
     "SHARP_SUBJECT": "Độ nét các vùng mặt chủ thể đã đo đều đạt ngưỡng của phiên.",
     "OPEN_EYES": "Các chủ thể được xét đều có phép đo mặt hợp lệ và tín hiệu mắt mở.",
     "MANUAL_KEEP": "Có lựa chọn Giữ đã lưu cho tấm này.",

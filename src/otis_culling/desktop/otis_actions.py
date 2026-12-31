@@ -193,7 +193,7 @@ class GalleryActions(QObject):
 
         # v11.18 PD-03: no duplicate entries ("Phân tích lại" = the Lọc lại button,
         # "Thư mục JPG / RAW" = the source bar, glossary = filter tooltips).
-        # Three groups: Gu / analysis / errors and recovery.
+        # Three groups: Gu / analysis / recovery.
         if window.launch_workflow_version >= 3:
             from PySide6.QtWidgets import QWidgetAction
             profiles = window.profiles
@@ -215,8 +215,6 @@ class GalleryActions(QObject):
             add("settings", "Cài đặt lọc…", window.open_settings)
         add("source", "Mở thư mục đang lọc", self.open_source)
         self.menu.addSeparator()
-        add("errors", "Kiểm tra lỗi…", lambda: window.open_errors())
-        add("report", "Lưu báo cáo lỗi", lambda: window.export_error_report())
         add("return", "Trả ảnh đạt về chỗ cũ", self.recover)
         self.menu.aboutToShow.connect(self.prepare_menu)
         window.settings_button.setMenu(self.menu)

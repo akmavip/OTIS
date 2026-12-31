@@ -131,3 +131,9 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 
 - DEV source fe4b0701db29944e2d9cbb0c52bb7b2556e141e7 produced dist/dev-candidate-fe4b0701db29-32218-23456/OTIS_CULLING.exe. PACKAGE_CONTENTS_VERIFIED, 164317550 bytes, NotSigned. The measured SHA-256 a8bf764ecd7a8d2941d7ce56d68cb1026117352d5c425991ddc4e18b03540cb9 matched the receipt.
 - In isolated Python, loaded 15 modules from the packaged PYZ with repository dependencies. The packaged queue receipt verifier accepted this build under simulated frozen paths. Six focused cases passed against the extracted modules. This does not establish native GUI acceptance or real-album performance.
+
+### 31/12/2026 · QC-09 and approved Studio wording
+
+Implemented QC-09, UI-01–32 and footer B on v9/update from a4f78dd. Detail uses the live same-pose anchor by ID with neutral wording if unavailable. Footer uses live counts. No selection or quota algorithm change. Removed Kiểm tra lỗi and Lưu báo cáo lỗi from filter settings. General settings uses RUN_COMMITTED and session_catalog to show source leaf names, kind and time. Duplicate labels receive an ordinal. Missing links show Chưa rõ thư mục. No new paths in logs.
+
+Focused checks 10 passed. Related suite including these checks 169 passed. Native GUI, packaged EXE, exact reported Gu error on screen and real albums NOT_TESTED.

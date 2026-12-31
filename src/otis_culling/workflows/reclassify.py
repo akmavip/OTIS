@@ -66,7 +66,7 @@ def require_replay_evidence(rows, settings, metrics):
     if policy.get("delivery_selector_version") != 4:
         return
     if type(policy.get("raw_quality_version")) is not int or policy["raw_quality_version"] != 4:
-        raise ValueError("Phiên thiếu phép đo v4. Hãy chọn Phân tích mới.")
+        raise ValueError("Phiên này thiếu dữ liệu. Hãy chọn Phân tích mới.")
     if metrics.get("missing_v10"):
         raise ValueError(f"Thiếu dữ liệu so sánh bố cục của {metrics['missing_v10']} ảnh. "
                          "Kết quả chưa thay đổi. Hãy chọn Phân tích mới để tạo lại dữ liệu.")

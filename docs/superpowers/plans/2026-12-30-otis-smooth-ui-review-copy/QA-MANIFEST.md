@@ -37,3 +37,9 @@ Exact paths, album names, identifiers, screenshots and raw timing logs stay outs
 - Automated checks cover late review limits, protected overflow, verified recovery versus corrupt data, preview and refilter parity, budget notices, history rollback, direct display cache hits and viewport debounce.
 - Native acceptance pending. On an existing run, compare Try with Save then refilter at a count target. Check exact counts for Đạt, Duyệt and Dự phòng and whether retaining one photo per series prevented the target. Check Ctrl/Shift selection in temporary history, cancel and delete. Compare icon contrast, yellow guidance, startup grid and reopened history scroll on the same machine.
 - Recognition accuracy requires independently labeled table and merge examples. A successful source verification or a retained photo is not an identity accuracy measurement.
+
+### 31/12 · QC-09 and Studio text
+
+- PASS · tests/test_studio_wording.py (10). Four-frame range fixture through keep budget, manual choices and missing anchor, footer and progress, Gu errors, JPG/RAW, duplicate log labels and missing history.
+- PASS · 169 tests including the above plus keep pose/session/range/fit/series/decor, budgets v1/v2, context review, Studio QC1, dialog and profile contracts, R3 and Studio preferences. Syntax and menu source inspection passed.
+- NOT_TESTED · Native GUI and EXE. Inspect long Gu labels, actual error dialogs, footer, same-pose detail, removed menu actions and correct log selection for duplicate names. No full-album run.

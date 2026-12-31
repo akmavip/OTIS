@@ -35,7 +35,7 @@ from .engine import PhotoAnalysis, analyze_folder
 from .photo_grid import PhotoGrid, PhotoListModel
 from .media.thumbnail_service import ThumbnailService
 from .workflows.cancel import CancelToken
-from .desktop.error_messages import analysis_message
+from .desktop.error_messages import analysis_message, profile_message
 from .desktop.review_controller import ReviewHistory
 from .desktop.switch_control import SwitchControl
 from .desktop.progress_page import LiveProgressController, ProgressCadence, measurement_text, percent_text, progress_value
@@ -1576,7 +1576,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"{count} Ảnh sẵn sàng — bấm Phân tích để chấm ảnh.")
         if self._scan_diagnostics:
             self.status_label.setText(
-                self.status_label.text() + " Có lỗi quét thư mục; mở Kiểm tra lỗi để xem và thử lại."
+                self.status_label.text() + " Có lỗi quét thư mục. Kiểm tra quyền đọc và quét lại."
             )
         self._refresh_counters()
         if retry_scan and count > 0:
@@ -2337,24 +2337,15 @@ class MainWindow(QMainWindow):
             summary_note is not None or self.status_label.text().startswith(("Đã lọc ", "Đã mở lại "))
         ):
             title = "Đã mở lại" if self._history_active else "Đã lọc"
-            summary = f"{title} {total} ảnh · Bỏ {rejected} · Đạt {kept} · Cần duyệt {review}"
-            if reserve:
-                summary += f" · Dự phòng {reserve}"
+            from .desktop.review_filters import completed_footer
+            summary = completed_footer(title, total, kept, self.model.analyses)
             unclassified = total - rejected - kept - review - reserve
             if unclassified:
                 summary += f" · Chưa phân loại {unclassified}"
             if self._scan_diagnostics:
-                summary += " · Có lỗi quét thư mục; mở Kiểm tra lỗi"
+                summary += " · Có lỗi quét thư mục. Kiểm tra quyền đọc và quét lại."
             if summary_note:
                 summary += f" · {summary_note}"
-            from .diagnostics.delivery_patch import delivery_status
-            delivery_note = delivery_status(self.model.analyses)
-            if delivery_note:
-                summary += " · " + delivery_note
-            from .culling.keep_budget import budget_status
-            budget_note = budget_status(self.model.analyses)
-            if budget_note:
-                summary += " · " + budget_note
             self.status_label.setText(summary)
         run_id = self._active_catalog_run_id or ""
         asset_ids = self._legacy_review_asset_ids()
@@ -3570,16 +3561,16 @@ class MainWindow(QMainWindow):
             self._commit_settings(draft, reclassify=True, prior_settings=preferences,
                                   require_current_evidence=True, refilter_metrics=metrics)
         except SavedEvidenceUnavailable as exc:
-            self.status_label.setText(f"Chưa lưu. {exc}")
+            self.status_label.setText(f"Chưa lưu. {profile_message(exc)}")
             return False
         except (ValueError, OSError, sqlite3.Error) as exc:
-            message = f"Chưa lưu kết quả lọc lại. {exc}"
+            message = f"Chưa lưu kết quả lọc lại. {profile_message(exc)}"
             self.status_label.setText(message)
             if not self._close_pending:
                 self.notification_toast.show_notice(message)
             return None
         self._clear_completed_progress()
-        self._refresh_counters(summary_note="Lọc lại từ phép đo đã lưu")
+        self._refresh_counters(summary_note="Đã dùng kết quả phân tích đã lưu")
         self._restore_refilter_position(anchor, scroll, on_screen)
         if (self.launch_workflow_version >= 3 and run_id and self.analysis_finished
                 and self._active_catalog_run_id == run_id):

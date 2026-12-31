@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .error_messages import profile_message
 from .theme import dialog_layout
 from .profile_save import write_profile
 from ..otis_profiles import (
@@ -31,8 +32,8 @@ DELIVERY_FIELDS = {
     "group_scene_cap": ("Tối đa ảnh nhóm hoặc cảnh / cụm", 1, 10, " ảnh"),
     "context_gap_s": ("Khoảng gián đoạn cụm", 5, 90, " giây"),
     "context_max_span_s": ("Thời lượng tối đa cụm", 30, 600, " giây"),
-    "target_min_percent": ("Mục tiêu đầu ra tối thiểu", 1, 100, "%"),
-    "target_max_percent": ("Mục tiêu đầu ra tối đa", 1, 100, "%"),
+    "target_min_percent": ("Tỷ lệ ảnh Đạt tối thiểu", 1, 100, "%"),
+    "target_max_percent": ("Tỷ lệ ảnh Đạt tối đa", 1, 100, "%"),
 }
 
 
@@ -121,7 +122,7 @@ def keep_budget_lines(options):
         return []
     warn = options.get("version") in (5, 6, 7)
     fit = "fit_mode" in options   # v11.19 PD-F2: the old marks are hidden in v8
-    lines = ["Ngân sách giữ ảnh: " + ("Bật" if options["enabled"] else "Tắt")] + [
+    lines = ["Giới hạn ảnh Đạt: " + ("Bật" if options["enabled"] else "Tắt")] + [
         f"{WARNING_CEILING_LABEL if warn and key == 'target_max_percent' else label}: {options[key]}{unit}"
         for key, (label, _, __, unit) in KEEP_BUDGET_FIELDS.items() if key in options
         and not (fit and key in ("target_max_percent", "target_min_percent"))]
@@ -148,13 +149,13 @@ def keep_budget_lines(options):
 def delivery_lines(options, shoot=None, *, budget=None, v10=False):
     if shoot is not None:
         # v11.14 PD-06: same name as the editor row; the keep budget lines carry the real target.
-        return ["Thu gọn theo cụm nội dung: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
+        return ["Giảm ảnh cùng nội dung: " + ("Bật" if shoot["enabled"] else "Tắt")] + [
             f"{label}: {shoot[key]}{unit}" for key,(label,_,__,unit) in SHOOT_FIELDS.items()
             if not (v10 and key in TIME_FIELDS and not shoot.get("limit_context_time"))] + (
-            [] if budget else ["Mục tiêu cứng 25–30% khi bật Ngân sách giữ ảnh (thừa vào Dự phòng, thiếu lấy thêm)."])
+            [] if budget else ["Mục tiêu 25–30% khi bật Giới hạn ảnh Đạt."])
     if options is None:
         return []
-    return ["Thu gọn theo cụm nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
+    return ["Giảm ảnh cùng nội dung: " + ("Bật" if options["enabled"] else "Tắt")] + [
         f"{label}: {options[key]}{unit}" for key,(label,_,__,unit) in DELIVERY_FIELDS.items()]
 
 
@@ -167,8 +168,8 @@ NUMERIC = {
     "duplicate_sensitivity": ("Độ nhạy ảnh tương tự", 0, 100, 1, "/100", "Tăng để xét nhiều cặp hơn."),
     "dark_fraction": ("Diện tích tối · đề xuất", 0., 1., .01, "", "Tỷ lệ 0–1. Tăng để đòi hỏi nhiều điểm ảnh tối hơn."),
     "dark_pixel_level": ("Ngưỡng sáng điểm ảnh · đề xuất", 0, 255, 1, "/255", "Tăng để tính nhiều điểm ảnh vào diện tích tối hơn."),
-    "cluster_min": ("Cụm chính tối thiểu · đề xuất", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
-    "cluster_gap": ("Tách khỏi cụm · đề xuất", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
+    "cluster_min": ("Số người tối thiểu trong nhóm chính", 2, 12, 1, " người", "Luôn cần thêm ít nhất một người ngoài cụm."),
+    "cluster_gap": ("Khoảng cách với nhóm chính", .5, 10., .1, " bề ngang", "Tăng để đòi hỏi khoảng cách lớn hơn, tính theo bề ngang người điển hình."),
     "review_quota_percent": ("Hạn mức Duyệt", 5, 10, 1, "%", "Tối đa 80 ảnh nghi ngờ. Ảnh bảo vệ có thể vượt hạn mức."),
     "edge_reject_min_area": ("Diện tích thân lọt khung", .01, 1., .01, "", "Chỉ xét loại khi có đủ bằng chứng người ngoài nhóm và cản khung."),
     "burst_gap_s": ("Khoảng cách trong một loạt", 1., 4., .5, " giây", "Hai tấm cách nhau không quá số giây này được coi là chụp liền."),
@@ -220,11 +221,11 @@ def describe_diff(old, new):
             or old.get("shoot_options") != new.get("shoot_options")):
         lines.extend(delivery_lines(new.get("delivery_options"),new.get("shoot_options"),
                                     budget=new.get("keep_budget"),v10=new.get("delivery_selector_version")==4)
-                     or ["Không dùng thu gọn theo cụm nội dung."])
+                     or ["Không giảm ảnh cùng nội dung."])
     if old.get("keep_budget") != new.get("keep_budget"):
         lines.extend(keep_budget_lines(new.get("keep_budget")))
     if old.get("v9_recipe_version", 0) != new.get("v9_recipe_version", 0):
-        lines.append("Thu gọn cùng lượt chụp: " +
+        lines.append("Giảm ảnh chụp liên tiếp: " +
                      ("Bật" if new.get("v9_recipe_version") else "Tắt"))
     if compact_cap(old) != compact_cap(new):
         lines.append(f"Số ảnh tối đa mỗi lượt: {compact_cap(old)} → {compact_cap(new)}")
@@ -413,7 +414,7 @@ class ProfileController:
             return
         saved = self.archived
         lines = [] if saved.get("delivery_selector_version") in (2, 3, 4) else [
-            "Thu gọn cùng lượt chụp: " + ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
+            "Giảm ảnh chụp liên tiếp: " + ("Bật" if saved.get("v9_recipe_version") else "Tắt"),
             f"Số ảnh tối đa mỗi lượt: {compact_cap(saved)}"]
         lines.extend(delivery_lines(saved.get("delivery_options"),saved.get("shoot_options"),
                                     budget=saved.get("keep_budget"),v10=saved.get("delivery_selector_version")==4))
@@ -519,7 +520,7 @@ class ProfileEditor(QDialog):
             row.addWidget(note, 1)
             form.addRow(label, row)
             self._advanced_rows.append(form.rowCount() - 1)
-        heading = QLabel("Tùy chọn và cách chọn đại diện")
+        heading = QLabel("Cách chọn ảnh đại diện")
         heading.setObjectName("sectionTitle")
         form.addRow(heading)
         for key, label in TOGGLES.items():
@@ -535,20 +536,20 @@ class ProfileEditor(QDialog):
         form.addRow(heading)
         self.v9_compact = QCheckBox("Bật")
         self.v9_compact.setToolTip("Chỉ thu gọn các lượt chụp đã xác minh. Giữ nguyên lựa chọn của bạn.")
-        form.addRow("Thu gọn cùng lượt chụp", self.v9_compact)
+        form.addRow("Giảm ảnh chụp liên tiếp", self.v9_compact)
         self.v9_cap = combo({1: "1 ảnh", 2: "2 ảnh"}, GuardedComboBox)
         self.v9_cap.setObjectName("otis-compact-shoot-cap")
-        self.v9_cap.setToolTip("1 ảnh: giữ ảnh chất lượng tốt nhất. 2 ảnh: thêm ảnh khác biệt phù hợp. Lựa chọn tay được ưu tiên.")
+        self.v9_cap.setToolTip("Giữ ảnh tốt nhất hoặc thêm một ảnh khác biệt. Luôn ưu tiên lựa chọn của bạn.")
         form.addRow("Số ảnh tối đa mỗi lượt", self.v9_cap)
         self.upgrade_button = button("Cập nhật cách chọn ảnh", self.upgrade_profile)
         self.upgrade_button.setToolTip("Giữ nguyên quy tắc của gu và thêm giới hạn riêng cho ảnh đơn, đôi, nhóm và ảnh tĩnh. Bấm Lưu gu để xác nhận.")
         form.addRow("Bộ chọn ảnh", self.upgrade_button)
         self.delivery_enabled = QCheckBox("Bật")
         self.delivery_enabled.setToolTip("Bật để chỉnh giới hạn cụm của Gu này.")
-        form.addRow("Thu gọn theo cụm nội dung", self.delivery_enabled)
+        form.addRow("Giảm ảnh cùng nội dung", self.delivery_enabled)
         self.limit_time = QCheckBox("Giới hạn theo thời gian chụp")
         self.limit_time.setToolTip("Chỉ so sánh ảnh chụp gần nhau trong cùng thư mục và có cùng nguồn giờ chụp. Ảnh thiếu giờ chụp được xét riêng.")
-        form.addRow("Thời gian cụm", self.limit_time)
+        form.addRow("Giới hạn thời gian chụp", self.limit_time)
         self.delivery_form = form
         self.delivery_inputs = {}
         self.shoot_inputs = {}
@@ -559,11 +560,11 @@ class ProfileEditor(QDialog):
                 spin.setSuffix(unit)
                 controls[key] = spin
                 form.addRow(label, spin)
-        self.shoot_reference = QLabel("Chỉnh tỷ lệ trong Ngân sách giữ ảnh")
-        form.addRow("Mục tiêu đầu ra",self.shoot_reference)
+        self.shoot_reference = QLabel("Điều chỉnh trong Giới hạn ảnh Đạt")
+        form.addRow("Tỷ lệ ảnh Đạt",self.shoot_reference)
         self.keep_budget_enabled = QCheckBox("Bật")
         self.keep_budget_enabled.setToolTip("Ảnh Đạt trùng với một ảnh đã giữ vào Dự phòng; phiên tạo dáng dài (từ 20 ảnh cùng người) giữ tối đa số ảnh đã đặt; nếu vẫn vượt trần đầu ra thì cắt ở đoạn nhiều ảnh Đạt nhất. Ảnh giữ tay được bảo vệ; ảnh đi bàn giữ 1 mỗi khoảnh khắc. Vượt trần hoặc dưới mốc sẽ có cảnh báo.")
-        form.addRow("Ngân sách giữ ảnh", self.keep_budget_enabled)
+        form.addRow("Giới hạn ảnh Đạt", self.keep_budget_enabled)
         self.budget_tooltip_v3 = self.keep_budget_enabled.toolTip()
         self.keep_budget_inputs = {}
         for key, (label, lo, hi, unit) in KEEP_BUDGET_FIELDS.items():
@@ -784,7 +785,7 @@ class ProfileEditor(QDialog):
         try:
             self.original = self.store.upgrade_delivery(self.draft())
         except ValueError as exc:
-            QMessageBox.warning(self, "Không thể nâng cấp Gu", str(exc))
+            QMessageBox.warning(self, "Không thể nâng cấp Gu", profile_message(exc))
             return
         self.fill(self.original)
 
@@ -1010,7 +1011,7 @@ class ProfileEditor(QDialog):
         self.changes.setPlainText("\n".join(text))
 
         if self.preview_button.isEnabled():
-            self.impact.setText("Chọn Thử để xem trước và Áp dụng cho phiên này, hoặc Lưu gu rồi chọn Lọc lại.")
+            self.impact.setText("Chọn Thử để xem trước kết quả hoặc Lưu gu để dùng cho lần lọc sau.")
         else:
             self.impact.setText("Mở một phiên đã lọc để thử gu trên ảnh của phiên đó.")
 
@@ -1067,7 +1068,7 @@ class ProfileEditor(QDialog):
             validate_decision_policy(snapshot)
             delivery_only = factory_delivery_only(self.original, snapshot)
         except ValueError as exc:
-            QMessageBox.warning(self,"Không thể lưu gu",str(exc))
+            QMessageBox.warning(self,"Không thể lưu gu",profile_message(exc))
             return False
         custom_factory = snapshot["id"] == FACTORY and snapshot != self.original and not delivery_only
         needs_name = new or custom_factory or title == "Đổi tên"
@@ -1081,7 +1082,7 @@ class ProfileEditor(QDialog):
                 preferences=self.win.session_store, saved_learning=self.saved_learning,
                 learn_preferences=learn_preferences)
         except (ValueError, OSError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Không thể lưu gu", str(exc))
+            QMessageBox.warning(self, "Không thể lưu gu", profile_message(exc))
             return False
         if learn_preferences is not None:
             self.saved_learning = learn_preferences
@@ -1101,7 +1102,7 @@ class ProfileEditor(QDialog):
             try:
                 draft = self.store.upgrade_delivery(draft)
             except ValueError as exc:
-                QMessageBox.warning(self, "Không thể nhân bản Gu", str(exc))
+                QMessageBox.warning(self, "Không thể nhân bản Gu", profile_message(exc))
                 return
         self.persist(draft, "Nhân bản gu", new=True)
 
@@ -1117,7 +1118,7 @@ class ProfileEditor(QDialog):
         try:
             self.store.delete(self.original)
         except (ValueError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Không thể xóa", str(exc))
+            QMessageBox.warning(self, "Không thể xóa", profile_message(exc))
             return
         if self.c.identifier == self.original["id"]:
             self.c.identifier, self.c.mode = self.store.default()
@@ -1209,7 +1210,7 @@ class ProfileEditor(QDialog):
                 operation=operation)
         except (OSError, ValueError, sqlite3.Error) as exc:
             trace.write("failed_or_cancelled")
-            QMessageBox.warning(self, "Không thể thử", str(exc))
+            QMessageBox.warning(self, "Không thể thử", profile_message(exc))
             return
         run_id = state.run_id
         dialog = QDialog(self)
@@ -1217,9 +1218,9 @@ class ProfileEditor(QDialog):
         layout, footer = dialog_layout(dialog, 720, 540, filter_controls=True)
         from .review_filters import LABELS as filter_labels
         reason_labels = {**filter_labels, **RULES, "MANUAL": "Bạn đã chọn thủ công",
-                         "KEEP_BUDGET_RESERVE": "Chuyển vào Dự phòng theo ngân sách giữ ảnh",
-                         "KEEP_BUDGET_FIT": "Điều chỉnh theo mục tiêu số ảnh Đạt",
-                         "SHOOT_CONTEXT_REDUNDANT": "Đã đủ ảnh trong cụm"}
+                         "KEEP_BUDGET_RESERVE": "Đưa vào Dự phòng do giới hạn số ảnh",
+                         "KEEP_BUDGET_FIT": "Điều chỉnh theo mục tiêu đã đặt",
+                         "SHOOT_CONTEXT_REDUNDANT": "Đã đủ ảnh trong nhóm"}
         counts, changes, missing, rejected = Counter(), [], [], []
         for row in updated:
             prior = self.win.model.find(row.asset.asset_id)
@@ -1227,7 +1228,7 @@ class ProfileEditor(QDialog):
             result = row.quality_evidence.get("policy_result", {})
             why = result.get("final_reason") or result.get("winning") or sorted(row.decision.issues)
             reasons = [why] if isinstance(why, str) else why
-            why = ", ".join(reason_labels.get(str(k), str(k)) for k in reasons)
+            why = ", ".join(reason_labels.get(str(k), "Theo gu lọc") for k in reasons)
             name = row.asset.relative_path
             counts[after] += 1
             if before != after:
@@ -1236,7 +1237,7 @@ class ProfileEditor(QDialog):
                 rejected.append(f"{name} · {why}")
             absent = result.get("needs_reanalysis", [])
             if absent or "METRICS_CACHE_STALE_REANALYZE" in row.diagnostics:
-                missing.append(f"{name} · " + (", ".join(reason_labels.get(k, k) for k in absent) or "Ảnh nguồn hoặc cách đo đã thay đổi"))
+                missing.append(f"{name} · " + (", ".join(reason_labels.get(k, "Cần phân tích lại") for k in absent) or "Ảnh nguồn hoặc cách đo đã thay đổi"))
         summary = f"{len(changes)} ảnh đổi nhóm · " + " · ".join(f"{label}: {counts[k]}" for k,label in LABELS.items())
         self.impact.setText("Kết quả thử · " + summary)
         headline = QLabel(summary)
@@ -1342,7 +1343,7 @@ class ProfileEditor(QDialog):
             if proof is not None:
                 proof.close()
             trace.write("failed_or_cancelled")
-            QMessageBox.warning(self, "Không thể áp dụng", str(exc))
+            QMessageBox.warning(self, "Không thể áp dụng", profile_message(exc))
             return
         finally:
             if proof is not None:

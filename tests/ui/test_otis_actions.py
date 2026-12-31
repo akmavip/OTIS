@@ -42,32 +42,31 @@ def completed(window, source):
 def test_menu_uses_real_folder_and_native_recovery(window, tmp_path, monkeypatch):
     actions = window.otis_actions
     menu = window.settings_button.menu()
-    commands = [item for item in menu.actions() if not item.isSeparator()]
-    assert [item.text() for item in commands] == [
-        "Phân tích lại", "Mở thư mục đang lọc", "Thư mục JPG / RAW…", "Cài đặt lọc…",
-        "Kiểm tra lỗi…", "Lưu báo cáo lỗi", "Trả ảnh đạt về chỗ cũ",
-    ]
+    labels = {item.text() for item in menu.actions()}
+    assert {"Kiểm tra lỗi…", "Lưu báo cáo lỗi"}.isdisjoint(labels)
+    source = actions.menu_actions["source"]
+    recovery = actions.menu_actions["return"]
     actions.prepare_menu()
-    assert not commands[0].isEnabled()
-    assert not commands[1].isEnabled()
+    assert not source.isEnabled()
+    assert not recovery.isEnabled()
     completed(window, tmp_path / "photos")
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
     monkeypatch.setattr(window, "open_recovery", lambda *, album_only: opened.append("recovery") if album_only else None)
     monkeypatch.setattr(window, "start_analysis", lambda: opened.append("analysis"))
     actions.prepare_menu()
-    commands[0].trigger()
-    commands[1].trigger()
-    commands[-1].trigger()
+    actions.analyze()
+    source.trigger()
+    recovery.trigger()
     assert opened == ["analysis", window.source_folder, "recovery"]
     # State can change while a native popup is open.
     with monkeypatch.context() as busy:
         busy.setattr(window, "_active_workers", lambda: [object()])
-        commands[0].trigger()
-        commands[-1].trigger()
+        actions.analyze()
+        recovery.trigger()
         assert len(opened) == 3
         actions.prepare_menu()
-        assert not commands[0].isEnabled() and not commands[-1].isEnabled()
+        assert not recovery.isEnabled()
 
 
 @pytest.mark.parametrize("kind", ["jpg", "raw"])
@@ -155,7 +154,8 @@ def test_direct_report_and_history_use_the_active_catalog(window, tmp_path, monk
 
     destination = tmp_path / "diagnostic.json"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(destination), "JSON (*.json)"))
-    widget.menu_actions["report"].trigger()
+    assert {"report", "errors"}.isdisjoint(widget.menu_actions)
+    window.export_error_report()
     report = json.loads(destination.read_text(encoding="utf-8"))
     assert report["run_id"] == report["details"]["trace"]["run_id"] == entry.run_id
 

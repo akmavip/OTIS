@@ -369,7 +369,7 @@ def test_detail_text_v3_session():
     trimmed = next(g for g in groups if mark3(g)["cause"] == "CEILING")
     assert detail_summary(trimmed, None) == (
         "Dự phòng · Cắt theo trần đầu ra (đoạn nhiều ảnh Đạt). Bấm Giữ để đưa về Đạt.")
-    assert "hoặc đã đủ ảnh cho phiên chụp" in MEANINGS["KEEP_BUDGET_RESERVE"]
+    assert "Ảnh tương tự hoặc vượt giới hạn số lượng" in MEANINGS["KEEP_BUDGET_RESERVE"]
 
 
 def test_budget_status_v3():
@@ -460,7 +460,7 @@ def test_factory_v4_seeds_from_v3_once():   # v11.14 test; the factory is v5 sin
 def test_editor_text_matches_budget():
     from otis_culling.desktop.profile_editor import delivery_lines, keep_budget_lines
     lines = delivery_lines({}, dict(SHOOT), budget=V4, v10=True)
-    assert lines[0] == "Thu gọn theo cụm nội dung: Bật"
+    assert lines[0] == "Giảm ảnh cùng nội dung: Bật"
     assert "Tối đa ảnh đơn / cụm: 1 ảnh" in lines
     assert not any("tham khảo" in x or "không ép" in x for x in lines)
     assert not any("gián đoạn" in x or "Thời lượng" in x for x in lines)        # V10 has no time boundary
