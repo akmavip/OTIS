@@ -80,9 +80,9 @@ def test_parallel_final_fingerprints_order_and_errors(tmp_path):
     for i in range(6):
         photo = tmp_path / f"{i}.jpg"
         Image.new("RGB", (64, 48), (i * 30, 90, 60)).save(photo)
-        assets.append(SimpleNamespace(asset_id=str(i), path=photo, companions=()))
+        assets.append(SimpleNamespace(asset_id=str(i), path=photo, companions=(), fast_roots=()))
     missing = SimpleNamespace(asset_id="missing", path=tmp_path / "nope.jpg",
-                              companions=())
+                              companions=(), fast_roots=())
     from otis_culling.diagnostics import timing
     with timing.perf_run() as counters:
         result = _parallel_final_fingerprints([*assets, missing], workers=3,

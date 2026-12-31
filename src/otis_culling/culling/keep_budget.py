@@ -750,12 +750,14 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
                     for r in pool
                 }
         series = ks.build_series(cues, pool, should_cancel)
+        decor_layout = options.get("decor_layout", False)
+        window = ks.pose_window(series, encoder, decor_layout)
         group_of, kept_rows, pose_total = {}, [], 0
         for number, members in enumerate(series, 1):
             check(should_cancel)
             sid = f"ks-{number:04d}"
             groups = ks.pose_groups(cues, members, encoder, options["keep_orientations"],
-                                    options.get("decor_layout", False))
+                                    decor_layout, window=window)
             pose_total += len(groups)
             for gi, group in enumerate(groups):
                 for row in group:

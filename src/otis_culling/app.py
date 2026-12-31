@@ -48,6 +48,7 @@ from .workflows.work_scheduler import Foreground, scheduler
 from .desktop.folder_queue_controller import (
     _resources, interrupt_worker, later, release_when_idle, start_worker, worker_busy,
 )
+from .performance.perf_planner import ANALYSIS_GATE_PHOTOS, GIB, analysis_memory_gate
 
 
 _FONT_READY = False
@@ -1166,6 +1167,7 @@ class MainWindow(QMainWindow):
         self._history_generation = 0
         self._history_loading = False
         self._history_demand = ()
+        self._history_pixels = set()
         self._history_terminal = set()
         self._history_ready_emitted = False
         self._history_first_thumbnail = False
@@ -1645,6 +1647,9 @@ class MainWindow(QMainWindow):
         if not streaming and (self._active_source_folder() is None
                               or not self.preview_complete or not self._preview_assets):
             return
+        estimated_photo_count = max(
+            ANALYSIS_GATE_PHOTOS, self._found_count, len(self._preview_assets)
+        )
         if streaming:
             if self._history_loading or self.cancel_button.isEnabled() or self._active_workers():
                 return
@@ -1696,6 +1701,32 @@ class MainWindow(QMainWindow):
             self._preview_assets = []
             self._found_count = 0
             self._scan_diagnostics = []
+        # A normal new run must have enough currently free RAM to sustain the
+        # fastest measured profile for a 5,000-photo album. Resume/fallback
+        # paths retain their existing recovery behavior and do not represent a
+        # new full analysis admission.
+        if not (resume_cached or cpu_fallback or retry_current):
+            try:
+                import psutil
+                available_bytes = int(psutil.virtual_memory().available)
+            except Exception:
+                self.status_label.setText("Không xác định được RAM khả dụng. Hãy kiểm tra tài nguyên rồi thử lại.")
+                self.analyze_button.setEnabled(True)
+                return
+            gate = analysis_memory_gate(estimated_photo_count, available_bytes)
+            if not gate.allowed:
+                required_gib = gate.required_available_bytes / GIB
+                available_gib = gate.available_bytes / GIB
+                photo_label = f"{gate.photo_count:,}".replace(",", ".")
+                required_label = f"{required_gib:.1f}".replace(".", ",")
+                available_label = f"{available_gib:.1f}".replace(".", ",")
+                self.status_label.setText(
+                    f"Chưa đủ RAM trống để phân tích nhanh {photo_label} ảnh. "
+                    f"Cần ít nhất {required_label} GB khả dụng, hiện có {available_label} GB. "
+                    "Hãy đóng ứng dụng khác rồi bấm Phân tích lại."
+                )
+                self.analyze_button.setEnabled(True)
+                return
         if not resume_cached:
             self.set_show_filter_results(False)
         self.analysis_finished = False
@@ -3181,6 +3212,7 @@ class MainWindow(QMainWindow):
             self._history_first_thumbnail = False
             self._history_terminal.clear()
             self._history_demand = ()
+            self._history_pixels = set()
             self.grid.scrollToTop()
             self.grid.set_history_tracking(self._history_generation)
             # The snapshot is ready to browse. Leave mutation gates in place
@@ -3202,6 +3234,7 @@ class MainWindow(QMainWindow):
         self._history_pending_entry = None
         self._history_loading = False
         self._history_demand = ()
+        self._history_pixels = set()
         self._history_terminal.clear()
         self._history_ready_emitted = False
         self.grid.set_history_tracking(None)
@@ -3264,6 +3297,13 @@ class MainWindow(QMainWindow):
             key for key in dict.fromkeys((*asset_ids, *self._history_demand))
             if view.intersects(self.grid.visualRect(self.model.visible_index(key)))
         )
+        if not self._history_ready_emitted:
+            self._history_pixels.intersection_update(self._history_demand)
+            for key, ready in painted_pixels.items():
+                if ready:
+                    self._history_pixels.add(key)
+                else:
+                    self._history_pixels.discard(key)
         worker = self._history_preview_worker
         if (isinstance(worker, HistoryThumbnailWorker)
                 and worker.generation == generation):
@@ -3274,9 +3314,11 @@ class MainWindow(QMainWindow):
         if missing:
             self._start_history_batch(missing)
         elif not self._history_ready_emitted and (asset_ids or self.model.rowCount() == 0):
-            if any(key not in painted_pixels or (key not in self._history_terminal and not painted_pixels[key])
+            if any(key not in self._history_pixels and key not in self._history_terminal
                    for key in self.grid.history_visible_ids()):
-                self.grid.viewport().update()
+                decoder = self.grid.card_delegate.decoder
+                if not decoder.active and not decoder.pending:
+                    self.grid.viewport().update()
                 return
             self._history_ready_emitted = True
             self._history_loading = False

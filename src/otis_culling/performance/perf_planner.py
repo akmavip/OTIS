@@ -5,6 +5,43 @@ import math
 import os
 GIB=1024**3
 
+# Preflight profile from the controlled 576-photo RAW_ONLY runs on the owner
+# machine. These are p90 values, so the gate does not depend on one lucky
+# minimum sample. The worker remains adaptive after admission.
+ANALYSIS_GATE_PHOTOS = 5000
+ANALYSIS_GATE_LANES = 8
+ANALYSIS_GATE_TYPICAL_BYTES = 576_165_666
+ANALYSIS_GATE_SPIKE_BYTES = 729_833_472
+ANALYSIS_GATE_SPIKES_CONCURRENT = 4
+ANALYSIS_GATE_RECORD_BYTES = 91_701
+ANALYSIS_GATE_RECORD_FACTOR = 1.5
+ANALYSIS_GATE_RESERVE_BYTES = GIB
+ANALYSIS_GATE_SAFETY_FACTOR = 1.10
+
+
+def lane_guard(actual_durations, busy_durations, *, serial_retries=0, stale=0,
+               spawn_cost_s=0.0, pop_cost_s=0.0):
+    """Classify lane telemetry without changing admission or filter decisions.
+
+    This is deliberately a reporting gate. A run must show that workers were
+    busy and did not lose work before its timing can be treated as evidence.
+    """
+    total = float(sum(actual_durations.values()))
+    busy = float(sum(busy_durations.values()))
+    occupancy = busy / total if total > 0 else 0.0
+    churn = (float(spawn_cost_s) + float(pop_cost_s)) / total if total > 0 else 0.0
+    if serial_retries or stale:
+        status, reason = "INVESTIGATE", "retries_or_stale"
+    elif occupancy < 0.85:
+        status, reason = "INVESTIGATE", "idle_lanes"
+    elif churn > 0.05:
+        status, reason = "INVESTIGATE", "lane_churn"
+    else:
+        status, reason = "PASS", "lanes_busy"
+    return dict(status=status, reason=reason,
+                occupancy=round(occupancy, 4), churn=round(churn, 4),
+                measured_seconds=round(total, 3))
+
 @dataclass(frozen=True)
 class AnalysisPlan:
     workers: int
@@ -12,6 +49,60 @@ class AnalysisPlan:
     budget_bytes: int
     per_worker_bytes: int
     reason: str
+
+
+@dataclass(frozen=True)
+class AnalysisMemoryGate:
+    allowed: bool
+    photo_count: int
+    available_bytes: int
+    required_available_bytes: int
+    worker_bytes: int
+    catalog_bytes: int
+    reserve_bytes: int
+    lanes: int
+    reason: str
+
+
+def analysis_memory_gate(photo_count, available_bytes, *,
+                         lanes=ANALYSIS_GATE_LANES,
+                         typical_bytes=ANALYSIS_GATE_TYPICAL_BYTES,
+                         spike_bytes=ANALYSIS_GATE_SPIKE_BYTES,
+                         spikes_concurrent=ANALYSIS_GATE_SPIKES_CONCURRENT,
+                         record_bytes=ANALYSIS_GATE_RECORD_BYTES,
+                         record_factor=ANALYSIS_GATE_RECORD_FACTOR,
+                         reserve_bytes=ANALYSIS_GATE_RESERVE_BYTES,
+                         safety_factor=ANALYSIS_GATE_SAFETY_FACTOR):
+    """Check whether the fastest measured profile can start safely.
+
+    The gate is intentionally independent of selection rules. It estimates
+    bounded worker memory plus the result/catalog footprint for at least 5,000
+    photos and reports a pass or a fail before an AnalysisWorker is created.
+    ``available_bytes`` is used because installed RAM can be occupied by other
+    applications and cannot be admitted by the planner.
+    """
+    valid = all(isinstance(value, int) and not isinstance(value, bool) and value > 0
+                for value in (available_bytes, lanes, typical_bytes, spike_bytes,
+                              spikes_concurrent, record_bytes, reserve_bytes))
+    valid = valid and isinstance(photo_count, int) and not isinstance(photo_count, bool)
+    valid = valid and isinstance(record_factor, (int, float)) and record_factor > 0
+    valid = valid and isinstance(safety_factor, (int, float)) and safety_factor > 0
+    if not valid:
+        return AnalysisMemoryGate(False, ANALYSIS_GATE_PHOTOS,
+                                  int(available_bytes) if isinstance(available_bytes, int) else 0,
+                                  0, 0, 0, 0, lanes if isinstance(lanes, int) else 0,
+                                  "UNKNOWN_RESOURCES")
+    photos = max(ANALYSIS_GATE_PHOTOS, photo_count)
+    spike = max(spike_bytes, typical_bytes)
+    worker_bytes = lanes * typical_bytes + spikes_concurrent * (spike - typical_bytes)
+    catalog_bytes = math.ceil(photos * record_bytes * float(record_factor))
+    raw_required = worker_bytes + catalog_bytes + reserve_bytes
+    required = math.ceil(raw_required * float(safety_factor))
+    return AnalysisMemoryGate(
+        available_bytes >= required, photos, available_bytes, required,
+        worker_bytes, catalog_bytes, reserve_bytes, lanes,
+        "PASS" if available_bytes >= required else "INSUFFICIENT_AVAILABLE_RAM",
+    )
 
 
 def plan_analysis(total,available,cores,peak_worker,extra_bytes=0):

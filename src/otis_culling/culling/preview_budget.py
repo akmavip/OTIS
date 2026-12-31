@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from hashlib import sha256
 import json
 from pickle import dumps, PickleError
+from .evidence_copy import copy_records
 
 from .preview_keys import CAPS, needs_publication, set_profile, stage_key, without_label
 
@@ -126,7 +127,7 @@ def preview_scenes(records, settings, service, compute):
         return compute()
     if cache.scenes is not None and cache.scenes[0] == key:
         _, saved, groups = cache.scenes
-        restored = deepcopy(saved)
+        restored = copy_records(saved)
         for row, old in zip(records, restored, strict=True):
             # Keep the caller's objects and current thumbnail buffers. The policy
             # report embeds the draft name and caps even though scenes ignore them.
@@ -141,7 +142,7 @@ def preview_scenes(records, settings, service, compute):
         saved = [copy(row) for row in records]
         for row in saved:
             row.thumbnail_png = b""
-        cache.scenes = (key, deepcopy(saved), deepcopy(result))
+        cache.scenes = (key, copy_records(saved), deepcopy(result))
         cache.scene_hit = False
     cache.scene_ms = round((perf_counter() - start) * 1000, 2)
     return result

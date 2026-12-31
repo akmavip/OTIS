@@ -137,3 +137,31 @@ After owner approval, re-read this checkpoint, the approved scope in `00-README.
 Implemented QC-09, UI-01–32 and footer B on v9/update from a4f78dd. Detail uses the live same-pose anchor by ID with neutral wording if unavailable. Footer uses live counts. No selection or quota algorithm change. Removed Kiểm tra lỗi and Lưu báo cáo lỗi from filter settings. General settings uses RUN_COMMITTED and session_catalog to show source leaf names, kind and time. Duplicate labels receive an ordinal. Missing links show Chưa rõ thư mục. No new paths in logs.
 
 Focused checks 10 passed. Related suite including these checks 169 passed. Native GUI, packaged EXE, exact reported Gu error on screen and real albums NOT_TESTED.
+
+### 31/12/2026 · Gallery display phase 1 · source 47b0421 plus local changes
+
+- Decoded QImages use 64/128/256/384 MiB tiers capped by available RAM (24 MiB floor) and 512 entries. Two background readers operate on immutable display PNGs. Visible requests precede at most 32 nearby PNGs after 65 ms. No speculative source reads. Recheck asset, row, rendering state and PNG key before caching. History batches up to eight visible records with only two concurrent verified reads and tracks painted cards across partial repaints.
+- 64 synthetic 512×341 images, forward then reverse, isolated offscreen delegate. Five-run medians on solid PNGs. Old inline 24 MiB vs new adaptive 121 MiB. First batch 112.88 vs 78.39 ms, foreground submission 112.87 vs 1.57 ms, reverse 42.73 vs 0.51 ms, 36 vs 64 cached. Seed 42 noise, three-run medians, first 195.72 vs 126.89 ms, reverse 75.95 vs 0.57 ms. First attempt using threaded fromData slowed completion. QBuffer and QImageReader improved it. No inference or native scroll timing inferred.
+- No selection changes. Read-only sensitivity probe on 80 cached records from one 576-image session. Three matched is_table_photo. Ignoring all SOURCE_CROP observations changed table eligibility for all three. Removing only refined observations below half the highest normalized sharpness in that frame changed one of three and removed five SUBJECT observations on table images plus fourteen on other images. These are final measurements, not original JPEG detector outputs. This does not establish an early gate or ground truth. Existing RAW frame lease can share a decode. No face skipping deployed.
+
+### 31/12/2026 · Đợt 1 chốt phạm vi và bắt đầu đợt 2
+
+- Đợt 1 hoàn thành phần mã đã được duyệt cho hiển thị gallery, lịch sử, QC-09 và wording Studio. Phần nghiệm thu GUI native, hiệu năng album thật và EXE chứa toàn bộ thay đổi vẫn `NOT_TESTED`.
+- Đợt 1B/phương án C đã dừng theo quyết định của chủ dự án. Không triển khai pre-gate chủ thể, không đổi rule khuôn mặt và đã gỡ các công cụ thử nghiệm riêng.
+- PERF-01 đã tối ưu sao chép dữ liệu phân tích. Trên 576 RAW tắt xác thực, kết quả khớp từng ID ở cả bốn ca. Bỏ số liệu 12 ảnh vì vòng đo chưa kiểm tra cache có trả kết quả. GUI và EXE vẫn chưa đo.
+- Kế hoạch đợt 2: [2026-12-31-otis-performance-phase2.md](../2026-12-31-otis-performance-phase2.md).
+- PERF-01 tiếp theo cho DINO tính trước tối đa tám ảnh qua các nhóm nhiều ảnh. Bốn lượt trên 576 RAW khớp 260 vector và toàn bộ quyết định. Trung bình chờ DINO giảm 1,74 giây, tổng Lọc lại giảm 0,76 giây. 171 kiểm thử đạt. Xem số đo trong kế hoạch đợt 2.
+- PERF-01 nhóm cảnh và V10 giảm lần lượt 10,42% và 9,69% trên hai cặp đo 576 RAW. Lọc lại trung bình 63,38 xuống 60,54 giây. Khớp từng ảnh và dữ liệu chất lượng chủ thể, 274 kiểm thử đạt. Chưa đo lọc RAW mới, GUI và EXE. Chi tiết ở kế hoạch đợt 2.
+- PERF-01 đọc thumbnail và trích đặc trưng ORB song song. Lọc lại 576 RAW trung bình từ 60,085 xuống 55,996 giây. Năm lượt khớp 576 quyết định, 576 kết quả chất lượng chủ thể và 764 phép so hình học, kể cả ca thiếu một thumbnail. 285 kiểm thử đạt. Chi tiết và giới hạn ở kế hoạch đợt 2.
+
+- PERF-02 lọc mới 576 RAW, bật Boost và tắt xác thực. Một cặp đo giảm từ 573,135 xuống 538,608 giây. Khớp 576 quyết định và PNG, giữ nguyên 247 lượt giải mã cảm biến. Số tiến trình và thông tin chẩn đoán có khác biệt. 149 kiểm thử đạt. [Chi tiết](../2026-12-31-otis-performance-phase2.md).
+- Audit lane: lượt 3 lane bận 99,22%, không retry/stale/CPU trim, RAM là giới hạn ở 570/570 plan event. Không ép tăng lane. Thêm lane_guard chỉ báo cáo PASS/INVESTIGATE, không đổi quyết định lọc. 25 test planner/adaptive đạt.
+- Đối chứng 8 lane và 6 lane cùng cấu hình 576 RAW. 8 lane 386,524s, 6 lane 386,652s, chênh 0,03% không đáng kể. 8 lane RSS đỉnh 4,96 GiB và churn 5,31%, 6 lane RSS 4,04 GiB và guard PASS. Khớp 576/576, không đổi cap toàn cục.
+
+
+### 31/12/2026 ? C?a ch?n RAM tr??c Ph?n t?ch cho album 5.000 ?nh
+
+- Th?m h?m thu?n `analysis_memory_gate` v? n?i ki?m tra v?o `start_analysis` tr??c khi t?o `AnalysisWorker`. Ch? phi?n ph?n t?ch m?i b? ch?n. Resume, retry v? CPU fallback gi? nguy?n ???ng kh?i ph?c hi?n t?i.
+- M? h?nh d?ng 8 lane nhanh nh?t ?? ?o, p90 worker 576.165.666 byte, p90 spike 729.833.472 byte, b?n spike ??ng th?i, 1 GiB d? ph?ng h? th?ng, p90 payload 91.701 byte/?nh nh?n 1,5 v? bi?n an to?n 10%.
+- V?i gi? ??nh t?i thi?u 5.000 ?nh, y?u c?u l? 7,156 GiB RAM kh? d?ng, hi?n th? tr?n UI l?m tr?n 7,2 GB. M?y hi?n t?i c? 8,55 GiB kh? d?ng tr?n 15,91 GiB RAM v?t l? n?n c?a ch?n PASS t?i th?i ?i?m ?o.
+- 29 test planner/adaptive/gate ??t. `py_compile` cho `app.py` v? `perf_planner.py` ??t. `git diff --check` ch? c?n c?nh b?o kho?ng tr?ng ? c?c thay ??i c? ngo?i ph?n c?a ch?n. GUI native v? EXE ch?a ch?y l?i, gi? `NOT_TESTED`.

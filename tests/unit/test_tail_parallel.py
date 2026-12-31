@@ -179,3 +179,53 @@ def test_timing_concurrent_marks_no_corrupt_lines(tmp_path):
     assert len(lines) == 400
     for line in lines:
         json.loads(line)
+
+
+def test_pose_window_crosses_small_series_without_singletons(monkeypatch):
+    from otis_culling.culling import keep_series as ks
+
+    rows = list(range(13))
+    calls = []
+    encoder = SimpleNamespace(workers=4, prefetch=lambda r, k: calls.append((r, k)))
+    monkeypatch.setattr(ks, "subject_box", lambda r: None if r % 2 else (0, 0, 1, 1))
+    series = [[0, 1], [2], rows[3:]]
+    window = ks.pose_window(series, encoder, True)
+    assert calls == []
+    next(window)
+    assert len(calls) == 9
+    assert calls[:3] == [(0, "subject"), (1, "layout"), (3, "layout")]
+    list(window)
+    assert [r for r, _ in calls] == [0, 1, *rows[3:]]
+    encoder.workers = 1
+    calls.clear()
+    list(ks.pose_window(series, encoder, False))
+    assert calls == []
+
+
+def test_shared_pose_window_preserves_groups_and_cached_rows(monkeypatch):
+    from otis_culling.culling import keep_series as ks
+
+    rows = [_row(str(i)) for i in range(5)]
+    cues = SimpleNamespace(position={id(row): i for i, row in enumerate(rows)})
+    series = [rows[:2], rows[2:3], rows[3:]]
+    monkeypatch.setenv("OTIS_DINO_WORKERS", "2")
+    monkeypatch.setattr(ks, "frame", lambda row: (None, None))
+    monkeypatch.setattr(ks, "subject_box", lambda row: None)
+    encoder = ks.SubjectEncoder(SimpleNamespace())
+    calls = []
+
+    def compute(row, kind):
+        calls.append((row.asset.asset_id, kind))
+        return np.array([0., 1.] if row is rows[-1] else [1., 0.], np.float32)
+
+    monkeypatch.setattr(encoder, "_compute", compute)
+    encoder.cache[("layout", id(rows[0]))] = np.array([1., 0.], np.float32)
+    window = ks.pose_window(series, encoder, True)
+    try:
+        groups = [ks.pose_groups(cues, members, encoder, True, True, window=window)
+                  for members in series]
+        assert groups == [[rows[:2]], [rows[2:3]], [[rows[3]], [rows[4]]]]
+        assert sorted(calls) == [(i, "layout") for i in ("1", "3", "4")]
+    finally:
+        if encoder._pool is not None:
+            encoder._pool.shutdown()

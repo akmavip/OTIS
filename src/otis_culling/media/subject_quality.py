@@ -115,6 +115,20 @@ def linked_focus_state(selected, bodies, faces):
     return "VALID"
 
 
+def _copy_subjects(selected):
+    """Copy integer histograms in bulk while isolating each derived view."""
+    memo = {}
+    for item in selected.values():
+        regions = item.get("regions")
+        if not isinstance(regions, dict):
+            continue
+        for exposure in (item.get("exposure"), *regions.values()):
+            histogram = exposure.get("luma_histogram") if isinstance(exposure, dict) else None
+            if type(histogram) is list and all(type(v) is int for v in histogram):
+                memo[id(histogram)] = histogram.copy()
+    return deepcopy(selected, memo)
+
+
 def measure_subject_quality(record, rgb=None):
     """Capture each ROI once, then derive a fresh view from current subject selection.
 
@@ -136,7 +150,7 @@ def measure_subject_quality(record, rgb=None):
         raw=q.get("subject_quality_raw_v5",{})
     # Legacy measurements may supply raw focus/eye values, but never invented
     # ROI pixel measurements; the original raw record remains untouched.
-    measurements=deepcopy(raw.get("regions",{}))
+    measurements=dict(raw.get("regions",{}))
     for face in faces:
         key=face["face_id"]
         if key not in measurements or measurements[key].get("box")!=face.get("face_region"):
@@ -153,7 +167,7 @@ def measure_subject_quality(record, rgb=None):
     face_ids=list(dict.fromkeys(key for key in face_ids if key in face_lookup and
                    face_lookup[key].get("significance") not in {"BACKGROUND","PICTURED"}))
     body_ids=list(dict.fromkeys(key for key in body_ids if key in {f"body-{i}" for i in range(len(bodies))}))
-    selected={key:measurements[key] for key in [*face_ids,*body_ids]}
+    selected=_copy_subjects({key:measurements[key] for key in [*face_ids,*body_ids]})
     for key in face_ids:
         f=face_lookup[key]
         selected[key]["eyes"]["observed_status"]=f.get("eye_status","UNKNOWN")
@@ -185,11 +199,16 @@ def modern_subject_quality(settings):
 
 def measured_blur_faces(record, settings):
     """Return only measured, selected, genuine participants; preserve exact ROI."""
+    return _blur_faces(record, settings, None)
+
+
+def _blur_faces(record, settings, view):
     from ..analysis import blur_threshold
     limit = blur_threshold(settings.blur_sensitivity)
     if limit is None:
         return []
-    view = measure_subject_quality(record)
+    if view is None:
+        view = measure_subject_quality(record)
     roles = record.quality_evidence.get("subject_roles_v5", {})
     selected = view["subjects"]
     result = []
@@ -209,7 +228,7 @@ def subject_quality_summary(record, settings):
     """
     view = measure_subject_quality(record)
     roles = record.quality_evidence.get("subject_roles_v5", {})
-    defects = {f["face_id"]: ["BLUR"] for f in measured_blur_faces(record, settings)}
+    defects = {f["face_id"]: ["BLUR"] for f in _blur_faces(record, settings, view)}
     for key, entry in view["subjects"].items():
         entry["role"] = roles.get(key, {}).get("role", "UNKNOWN")
         entry["defects"] = defects.get(key, [])

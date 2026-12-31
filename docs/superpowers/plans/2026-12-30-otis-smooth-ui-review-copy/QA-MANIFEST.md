@@ -43,3 +43,7 @@ Exact paths, album names, identifiers, screenshots and raw timing logs stay outs
 - PASS · tests/test_studio_wording.py (10). Four-frame range fixture through keep budget, manual choices and missing anchor, footer and progress, Gu errors, JPG/RAW, duplicate log labels and missing history.
 - PASS · 169 tests including the above plus keep pose/session/range/fit/series/decor, budgets v1/v2, context review, Studio QC1, dialog and profile contracts, R3 and Studio preferences. Syntax and menu source inspection passed.
 - NOT_TESTED · Native GUI and EXE. Inspect long Gu labels, actual error dialogs, footer, same-pose detail, removed menu actions and correct log selection for duplicate names. No full-album run.
+
+### 31/12 · Display performance phase 1
+
+106 passed in the repository environment (Qt offscreen). Gallery tests cover adaptive memory, history concurrency and cancellation, stale arrivals, navigation, corrupted data, RGB/L/P/RGBA and dimmed pixels, partial viewport readiness and unchanged decisions. Updated older RAW cache fixtures to use PhotoAsset and forward saved fingerprints. Suites include thumbnail LRU, hydration, invalidation, cancellation, QC1, Studio wording, pose, table coverage, table toast, RAW performance and refilter previews. Synthetic A/B asserted cached pixel equality and unchanged decisions. Native scroll, album-wide parity, end-to-end history time, packaged EXE and real hardware acceptance NOT_TESTED.

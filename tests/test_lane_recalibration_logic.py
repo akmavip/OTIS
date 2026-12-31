@@ -1,6 +1,6 @@
 """Non-Qt tests: D014 second recalibration (owner 2026-12-25 fix package, part 2)."""
 from otis_culling.performance.perf_planner import (
-    GIB, ThroughputWindows, io_workers_for, lane_cap, plan_lanes)
+    GIB, ThroughputWindows, io_workers_for, lane_cap, lane_guard, plan_lanes)
 
 
 def test_lane_cap_max_capped_at_8_never_below_balanced():
@@ -31,6 +31,15 @@ def test_io_workers_by_mode():
     assert io_workers_for(14, "max") == 6
     assert io_workers_for(4, "max") == 2
     assert io_workers_for(None, "max") == 2
+
+
+def test_lane_guard_requires_busy_workers_and_no_lost_work():
+    result = lane_guard({"3": 100.0}, {"3": 99.0})
+    assert result["status"] == "PASS"
+    assert result["occupancy"] == .99
+    assert lane_guard({"3": 100.0}, {"3": 60.0})["reason"] == "idle_lanes"
+    assert lane_guard({"3": 100.0}, {"3": 99.0}, serial_retries=1)["status"] == "INVESTIGATE"
+    assert lane_guard({"3": 100.0}, {"3": 99.0}, spawn_cost_s=6)["reason"] == "lane_churn"
 
 
 def _windows(tw, lanes, rate_per_s, count=3, start_completed=0, start_now=0.0):

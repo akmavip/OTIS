@@ -1,7 +1,7 @@
 """Volatile preview data for a single verified session and policy family."""
 from ..sources.verification import member_key
 from collections import Counter, OrderedDict
-from copy import deepcopy
+from .evidence_copy import copy_records
 from hashlib import sha256
 from time import perf_counter
 
@@ -144,7 +144,7 @@ class QuantityPreview:
         if self.before_caps is None or key is None or len(rows) > 12000:
             return
         # A matching pre-fit base also accelerates a new target on old caps.
-        self.recent[key] = (deepcopy(tuple(map(detached, rows))), base)
+        self.recent[key] = (copy_records(tuple(map(detached, rows))), base)
         self.recent.move_to_end(key)
         # Bound retained mutable result shells independently of the PNG budget.
         while len(self.recent) > min(6, 12000 // max(1, len(rows))):
@@ -167,7 +167,7 @@ class QuantityPreview:
         rows = []
         for row in self.recent[key][0]:
             check(cancel)
-            result = deepcopy(row)
+            result, = copy_records((row,))
             set_profile(result, settings)
             rows.append(result)
         return rows

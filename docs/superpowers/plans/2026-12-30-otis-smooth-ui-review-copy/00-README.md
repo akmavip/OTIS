@@ -175,3 +175,11 @@ Baseline a4f78dd. QC-09 can claim an anchor was kept after it moved to reserve (
 1. Verify with small synthetic records, then use the current anchor ID and disposition for detail text. Keep the shared tooltip neutral. Never change decisions, ranking or the budget.
 2. Apply UI-01–32 with footer B. Preserve active progress, scan warnings and diagnostic data. Remove both filter menu report entries. Resolve committed trace IDs through the catalog and show leaf names only, with unique choices even for identical timestamps.
 3. Check focused cases and relevant suites. Record GUI and packaged acceptance separately.
+
+## Phase 1 · 47b0421 · owner-approved display performance
+
+Baseline: paint decodes missing PNGs inline. 64 synthetic 512x341 PNGs, reverse pass 36 hits, 39.5 ms. History creates a pool every two rows. Failures to prevent: blocked paint, cache churn, stale pixels, read-ahead stealing analysis work.
+1. Test delayed results and unchanged record evidence. Bound cache by memory and entry count. Decode immutable display PNGs outside paint, prioritize current rows, warm a small directional window. Do not read source files for speculative work.
+2. Amortize history dispatch with at most two verified reads simultaneously. Keep cancellation, viewport and session checks.
+3. Require identical pixels and policy outcomes on fixtures, no record mutation and no stale results. Measure synthetic reverse hits. No whole-album runs. Native scrolling and EXE acceptance separate.
+4. Evaluate a face sharpness gate on cached samples only. Do not deploy if subject evidence or table eligibility changes.

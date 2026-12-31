@@ -547,6 +547,7 @@ class OrderedAnalysisPool:
         self._note_lane_state()
         summary={}
         if self.lane_telemetry:
+            from .perf_planner import lane_guard
             summary=dict(experiment=self.lane_experiment,plan_events=self._plan_seq,
                          spawn_count=self._spawn_count,
                          spawn_cost_ms=round(self._spawn_cost_s*1000,1),
@@ -560,6 +561,10 @@ class OrderedAnalysisPool:
                          target_durations_s={str(k):round(v,2) for k,v in sorted(self._target_durations.items())},
                          actual_durations_s={str(k):round(v,2) for k,v in sorted(self._actual_durations.items())},
                          busy_durations_s={str(k):round(v,2) for k,v in sorted(self._busy_durations.items())})
+            summary["lane_guard"] = lane_guard(
+                self._actual_durations, self._busy_durations,
+                serial_retries=self._serial_retries, stale=self._abandoned_total,
+                spawn_cost_s=self._spawn_cost_s, pop_cost_s=self._pop_cost_s)
         timing.mark("PERF_LANE_SUMMARY",submitted=self._seq,
                     completed=self._completed_total,serial_retries=self._serial_retries,stale=self._abandoned_total,
                     max_inflight=self._max_outstanding,workers_io=self.io_workers,

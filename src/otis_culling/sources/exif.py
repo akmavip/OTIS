@@ -80,12 +80,14 @@ def inspect_jpeg(path: Path, fallback_mtime: float) -> ExifObservation:
         camera = exif.get_ifd(34665) if 34665 in exif else {}
         from .capture_timeline import capture_clock
         clock = capture_clock(exif, camera)
+        # Only DateTimeOriginal plus OffsetTimeOriginal is capture evidence.
+        # DateTime/OffsetTime describe a later edit/export and must not be
+        # promoted to a trusted capture clock for pairing.
         raw_time = camera.get(36867) or exif.get(36867)
-        if raw_time is not None:
-            raw_offset = camera.get(36881) or exif.get(36881)
-        else:
-            raw_time = exif.get(306)
-            raw_offset = camera.get(36880) or exif.get(36880)
+        raw_offset = (
+            camera.get(36881) or exif.get(36881)
+            if raw_time is not None else None
+        )
         if isinstance(raw_time, str) and isinstance(raw_offset, str):
             try:
                 parsed = datetime.strptime(
@@ -107,5 +109,5 @@ def inspect_jpeg(path: Path, fallback_mtime: float) -> ExifObservation:
         return ExifObservation(
             width, height, orientation,
             datetime.fromtimestamp(fallback_mtime,timezone.utc),
-            "FALLBACK_MTIME", clock,
+            "FALLBACK_MTIME", clock if raw_time is not None else None,
         )

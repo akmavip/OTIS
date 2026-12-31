@@ -32,7 +32,8 @@ from .desktop.review_filters import (
     gallery_tags, keep_excluded, matches, reset_keep_exclusions,
 )
 from .engine import PhotoAnalysis
-from .ui import original_removed_image, source_border_kind
+from .ui import source_border_kind
+from .desktop.display_decode import DisplayDecoder, decode
 from .desktop.issue_presentation import (
     ISSUE_ORDER, ISSUE_MEANINGS, decision_label, displayed_outcome, dominant_issue, issue_badges, measured_face_rectangles,
     raw_preview_label,
@@ -393,6 +394,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
         self.max_cache_bytes = 24 * 1024 * 1024
         self.max_cache_entries = 512
         self._cache_bytes = 0
+        self.bad_png = set()
+        self.decoder = DisplayDecoder(self)
+        self.decoder.refresh_budget()
         self.card_width = self.CARD_W
         self.card_height = self.CARD_H
         self.image_height = self.IMAGE_HEIGHT
@@ -620,29 +624,41 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 image = self.cache.pop(key)
                 self._cache_bytes -= image.sizeInBytes()
 
-    def _thumbnail_image(self, item: PhotoAnalysis) -> QImage:
-        # Only legacy non-grid views use a dimmed display copy.
+    def image_key(self, item):
         original = self.parent().display_mode == "GRID" or displayed_outcome(item) is not False
-        key = (item.asset.asset_id, original, hash(item.thumbnail_png))
-        image = self.cache.get(key)
-        if image is not None:
-            self.cache.move_to_end(key)
-            return image
+        return item.asset.asset_id, original, hash(item.thumbnail_png)
 
-        image = QImage.fromData(item.thumbnail_png, "PNG")
-        if image.isNull():
+    def display_image(self, item, row):
+        key = self.image_key(item)
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        if key not in self.bad_png:
+            self.decoder.request(key, row)
+        return QImage()
+
+    def _thumbnail_image(self, item: PhotoAnalysis) -> QImage:
+        """Synchronous access for explicit requests outside viewport painting."""
+        key = self.image_key(item)
+        if key not in self.cache:
+            image = decode(item.thumbnail_png, key[1])
+            self.store_image(key, image)
             return image
-        if not original:
-            image = original_removed_image(image, QColor("#0a0b0f"))
+        self.cache.move_to_end(key)
+        return self.cache[key]
+
+    def store_image(self, key, image):
         size = image.sizeInBytes()
-        if size > self.max_cache_bytes or self.max_cache_entries <= 0:
-            return image
+        if image.isNull() or size > self.max_cache_bytes or self.max_cache_entries <= 0 or key in self.cache:
+            return
         self.cache[key] = image
         self._cache_bytes += size
+        self.trim_cache()
+
+    def trim_cache(self):
         while self._cache_bytes > self.max_cache_bytes or len(self.cache) > self.max_cache_entries:
             _, evicted = self.cache.popitem(last=False)
             self._cache_bytes -= evicted.sizeInBytes()
-        return image
 
     def sizeHint(self, option, index):
         grid = self.parent()
@@ -693,7 +709,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
             painter.fillRect(inner, QColor("#000000" if high_contrast else STUDIO.background if compact else "#101113"))
             target = None
-            image = self._thumbnail_image(item) if item.thumbnail_png else QImage()
+            image = self.display_image(item, index.row()) if item.thumbnail_png else QImage()
+            if grid._paint_rows is not None and grid.viewport().rect().intersects(option.rect):
+                grid._paint_rows.append(index.row())
             if not image.isNull():
                 scaled = image.size()
                 scaled.scale(inner.size(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -715,13 +733,18 @@ class PhotoCardDelegate(QStyledItemDelegate):
                 history_status = grid.history_preview_status(item.asset.asset_id)
                 if history_status is not None:
                     placeholder = history_status
+                if item.thumbnail_png:
+                    placeholder = ("Không tải được ảnh xem trước" if self.image_key(item) in self.bad_png
+                                   else "Đang tải ảnh…")
                 if compact:
                     placeholder = painter.fontMetrics().elidedText(
                         placeholder, Qt.TextElideMode.ElideRight, max(0, inner.width() - 4))
                 painter.drawText(inner, Qt.AlignmentFlag.AlignCenter,
                                  "—" if list_mode and history_status is None else placeholder)
             if grid._history_paint_ids is not None and grid.viewport().rect().intersects(option.rect):
-                grid._history_paint_ids.append((item.asset.asset_id, not image.isNull()))
+                # An invalid PNG is terminal too. Do not loop forever on its placeholder.
+                complete = not image.isNull() or (bool(item.thumbnail_png) and self.image_key(item) in self.bad_png)
+                grid._history_paint_ids.append((item.asset.asset_id, complete))
 
             owner = self.parent()
             hovered = (bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -1079,6 +1102,12 @@ class PhotoGrid(QListView):
         self._pressed_action = None
         self._hover_row: int | None = None
         self.card_delegate = PhotoCardDelegate(self)
+        self._paint_rows = None
+        self._scroll_position = None
+        self._ahead = QTimer(self)
+        self._ahead.setSingleShot(True)
+        self._ahead.timeout.connect(self._warm_display)
+        model.modelReset.connect(self._reset_display_requests)
         self._gallery_width = None
         self._gallery_resize_timer = QTimer(self)
         self._gallery_resize_timer.setSingleShot(True)
@@ -1157,13 +1186,54 @@ class PhotoGrid(QListView):
                      for row in range(self.model().rowCount())
                      if self.visualRect(index := self.model().index(row, 0)).intersects(viewport))
 
+    def _reset_display_requests(self):
+        self._ahead.stop()
+        self._scroll_position = None
+        self.card_delegate.decoder.pending.clear()
+        self.card_delegate.decoder.warm.clear()
+        self.card_delegate.bad_png.clear()
+
+    def _warm_display(self):
+        delegate = self.card_delegate
+        # Reserve most of the cache for visible rows, including on low-memory PCs.
+        average = delegate._cache_bytes // max(1, len(delegate.cache))
+        limit = min(32, delegate.max_cache_bytes // (4 * max(1, average)))
+        for row in self._ahead_rows[:limit]:
+            if not 0 <= row < self.model().rowCount():
+                break
+            item = self.model().get(self.model().index(row, 0))
+            if item is not None and item.thumbnail_png:
+                key = delegate.image_key(item)
+                if key not in delegate.cache and key not in delegate.bad_png:
+                    delegate.decoder.request(key, row, ahead=True)
+
     def paintEvent(self, event):
+        position = self.verticalScrollBar().value()
+        previous = self._scroll_position
+        if previous != position:
+            # A scroll can repaint just the newly exposed strip. Retain
+            # pending rows in the overlapping part of the viewport.
+            self._ahead.stop()
+            decoder = self.card_delegate.decoder
+            decoder.warm.clear()
+            for key, row in tuple(decoder.pending.items()):
+                if not self.viewport().rect().intersects(self.visualRect(self.model().index(row, 0))):
+                    decoder.pending.pop(key)
+            self._scroll_position = position
+        self.card_delegate.decoder.refresh_budget()
+        self._paint_rows = []
         generation = self._history_generation
         self._history_paint_ids = [] if generation is not None else None
         try:
             super().paintEvent(event)
             ids = tuple(dict.fromkeys(self._history_paint_ids or ()))
+            if self._paint_rows and previous != position:
+                step = -1 if previous is not None and position < previous else 1
+                edge = min(self._paint_rows) if step < 0 else max(self._paint_rows)
+                self._ahead_rows = range(edge + step, edge + 33 * step, step)
+                self._ahead.start(65)
         finally:
+            self._paint_rows = None
             self._history_paint_ids = None
         if generation is not None:
             self.historyViewportPainted.emit(generation, ids)

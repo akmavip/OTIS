@@ -96,18 +96,22 @@ def extract_background(row, png=None):
         return None
 
 
+def _mask_center(mask):
+    # boundingRect uses exclusive upper bounds. Preserve inclusive pixel centers.
+    x, y, w, h = cv2.boundingRect(np.ascontiguousarray(mask, dtype=np.uint8))
+    return (x + (w - 1) / 2, y + (h - 1) / 2) if w > 1 and h > 1 else None
+
+
 def _spread(points, support):
-    ys, xs = np.where(support)
-    if not len(xs):
+    center = _mask_center(support)
+    if center is None:
         return 0
-    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
-    if x0 == x1 or y0 == y1:
-        return 0
+    xmid, ymid = center
     bins = set()
     for x,y in points:
         ix, iy = round(float(x)), round(float(y))
         if 0 <= iy < support.shape[0] and 0 <= ix < support.shape[1] and support[iy,ix]:
-            bins.add((x > (x0+x1)/2, y > (y0+y1)/2))
+            bins.add((x > xmid, y > ymid))
     return len(bins)
 
 
@@ -119,24 +123,25 @@ def masked_agreement(left, right, support):
     size = (round(200*w/max(h,w)), round(200*h/max(h,w)))
     left,right = (cv2.resize(im,size,interpolation=cv2.INTER_AREA) for im in (left,right))
     mask = cv2.resize(support.astype(np.float32),size,interpolation=cv2.INTER_AREA)>=1.-1e-6
-    if not mask.any():
+    center = _mask_center(mask)
+    if center is None:
         return None
     color = float(np.abs(left[mask].mean(axis=0)-right[mask].mean(axis=0)).max())
     a,b = (cv2.cvtColor(im,cv2.COLOR_RGB2GRAY) for im in (left,right))
     scores, bins, conflicts = [], set(), set()
     height,width = a.shape
-    ys,xs = np.where(mask)
+    xmid, ymid = center
     for y in range(4,height-19,20):
         for x in range(4,width-19,20):
             tile = a[y:y+20,x:x+20]
             y0,x0 = max(0,y-4),max(0,x-4)
             bounds = np.s_[y0:y+24,x0:x+24]
-            if tile.std()<7 or not mask[bounds].all():
+            if not mask[bounds].all() or tile.std()<7:
                 continue
             area = b[bounds]
             _,score,_,(dx,dy) = cv2.minMaxLoc(cv2.matchTemplate(area,tile,cv2.TM_CCOEFF_NORMED))
             scores.append(float(score))
-            bins.add((x+10>(xs.min()+xs.max())/2,y+10>(ys.min()+ys.max())/2))
+            bins.add((x+10>xmid,y+10>ymid))
             if score<.53:
                 best=area[dy:dy+20,dx:dx+20]
                 if np.quantile(np.abs(tile.astype(np.int16)-best.astype(np.int16)),.85)>55:

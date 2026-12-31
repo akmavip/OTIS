@@ -62,7 +62,7 @@ def test_two_roots_companions_one_logical_jpg_and_unmodified_sources(tmp_path):
     assert _sha(tmp_path)==before
 
 
-def test_separate_roots_same_name_but_different_shoot_time_not_merged(tmp_path):
+def test_separate_roots_same_name_with_only_mtime_still_pair_by_stable_path(tmp_path):
     SourceRoot, SourceRoots, _, Scanner, Options, _ = _api()
     jpg, raw=tmp_path/"jpg",tmp_path/"raw"
     jpg.mkdir();raw.mkdir()
@@ -72,9 +72,9 @@ def test_separate_roots_same_name_but_different_shoot_time_not_merged(tmp_path):
     report=Scanner().scan(
         SourceRoots(jpg_root=SourceRoot("A",jpg,"JPG"),
                     raw_root=SourceRoot("B",raw,"RAW")),Options())
-    assert len(report.assets)==2
-    assert len(report.pairing.families)==2
-    assert any("PAIR_TIME_CONFLICT" in message for message in report.pairing.conflicts)
+    assert len(report.assets)==1
+    assert len(report.pairing.families)==1
+    assert report.pairing.conflicts == ()
 
 
 def test_real_exif_datetime_with_timezone_and_orientation_is_extracted(tmp_path):

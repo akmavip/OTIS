@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..sources.verification import member_key, pinned, saved_roots
-from copy import deepcopy
+from ..culling.evidence_copy import copy_records
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 from ..core import CullingSettings, update_face_check_issue
@@ -87,6 +87,38 @@ def require_replay_evidence(rows, settings, metrics):
             raise ValueError("Thiếu dữ liệu so sánh bố cục. Hãy chọn Phân tích mới.")
 
 
+def _cached_thumbnails(service, missing, should_cancel, *, parallel):
+    """Bound speculative reads. Source decoding and publication stay on the caller."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(item):
+        record, fingerprint = item
+        try:
+            png = service.get_analysis(record.asset, fingerprint, direct=False)
+            if png is None:
+                png = service.get_analysis(record.asset, fingerprint, direct=True)
+        except (OSError, ValueError, KeyError):
+            png = None
+        return record, fingerprint, png
+
+    def check():
+        if should_cancel and should_cancel():
+            raise FingerprintCancelled()
+
+    if not parallel or len(missing) < 4:
+        for item in missing:
+            check()
+            yield read(item)
+        return
+
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="otis-png") as pool:
+        for start in range(0, len(missing), 8):
+            check()
+            for result in pool.map(read, missing[start:start + 8]):
+                check()
+                yield result
+
+
 class CachedReclassifier:
     def __init__(self, thumbnail_service=None, *, replay_metrics=None):
         self.replay_metrics = replay_metrics
@@ -159,16 +191,8 @@ class CachedReclassifier:
             service = ThumbnailService()
         hydrated = set()
         total_bytes = 0
-        for record, fingerprint in missing:
-            if should_cancel and should_cancel():
-                raise FingerprintCancelled()
-            png = None
-            try:
-                png = service.get_analysis(record.asset, fingerprint, direct=False)
-                if png is None:
-                    png = service.get_analysis(record.asset, fingerprint, direct=True)
-            except (OSError, ValueError, KeyError):
-                png = None
+        for record, fingerprint, png in _cached_thumbnails(
+                service, missing, should_cancel, parallel=self._thumbnail_service is None):
             if self.replay_metrics is not None:
                 counter = "thumbnail_decode" if png is None else "thumbnail_hit"
                 self.replay_metrics[counter] = self.replay_metrics.get(counter, 0) + 1
@@ -228,7 +252,7 @@ class CachedReclassifier:
                 preview.vectors.clear()
         from time import perf_counter
         started = perf_counter()
-        updated=deepcopy(list(cached))
+        updated = copy_records(list(cached))
         for record in updated:
             if should_cancel and should_cancel():
                 raise FingerprintCancelled()

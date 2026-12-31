@@ -133,7 +133,19 @@ def scan_folder(folder: Path, mode: str = "JPG_PLUS_RAW", *, recursive: bool = T
     return sorted(result, key=lambda asset: asset.relative_path.casefold())
 
 
-def _decode_raw_preview(path: Path) -> Image.Image:
+def _reduce_before_orientation(size: tuple[int, int], max_side: int) -> bool:
+    """Only move Pillow's existing 2x2 box reduction across a flip/rotation."""
+    short, long = sorted(size)
+    if max_side <= 0 or long % 2 or short % 2 or not 4 * max_side <= long < 6 * max_side:
+        return False
+    # thumbnail rounds the short edge up or down to preserve aspect ratio.
+    # With reducing_gap=2 both choices must give floor(input / output / 2) == 2.
+    lower, remainder = divmod(short * max_side, long)
+    upper = lower + bool(remainder)
+    return 4 * upper <= short < 6 * lower
+
+
+def _decode_raw_preview(path: Path, max_side: int = 0) -> Image.Image:
     """Use local rawpy if installed. Prefer embedded JPEG preview when present."""
     try:
         import rawpy
@@ -148,8 +160,12 @@ def _decode_raw_preview(path: Path) -> Image.Image:
             if thumb is not None:
                 if thumb.format == rawpy.ThumbFormat.JPEG:
                     with Image.open(BytesIO(thumb.data)) as embedded:
-                        # exif_transpose already returns a detached image;
-                        # convert/copy only when the mode actually changes.
+                        if embedded.mode == "RGB" and _reduce_before_orientation(embedded.size, max_side):
+                            # Complete 2x2 blocks have the same integer sum in any EXIF
+                            # orientation. Leave the final upright Lanczos pass unchanged.
+                            reduced = embedded.reduce(2)
+                            ImageOps.exif_transpose(reduced, in_place=True)
+                            return reduced
                         image = ImageOps.exif_transpose(embedded)
                         return image if image.mode == "RGB" else image.convert("RGB")
                 if thumb.format == rawpy.ThumbFormat.BITMAP:
@@ -231,7 +247,7 @@ def load_rgb(path: Path, max_side: int = 1600) -> np.ndarray:
     from .diagnostics import timing as _timing
     _timing.perf_count("decode_calls", kind="raw_preview" if is_raw else "raster",
                        frame="full" if max_side == 0 else "preview")
-    with (_decode_raw_preview(source) if is_raw else Image.open(source)) as image:
+    with (_decode_raw_preview(source, max_side) if is_raw else Image.open(source)) as image:
         if not is_raw:
             # Decode before resizing, preserving the original upright Lanczos input.
             ImageOps.exif_transpose(image, in_place=True)

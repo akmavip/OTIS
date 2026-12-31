@@ -659,7 +659,19 @@ class SubjectEncoder:
         return value
 
 
-def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
+def pose_window(series, encoder, decor_layout):
+    """Queue the current row and up to eight ahead across non-singleton series."""
+    if getattr(encoder, "workers", 1) <= 1:
+        return
+    rows = (row for members in series if len(members) > 1 for row in members)
+    for index, row in enumerate(rows):
+        kind = "layout" if decor_layout and subject_box(row) is None else "subject"
+        encoder.prefetch(row, kind)
+        if index >= 8:
+            yield
+
+
+def pose_groups(c, members, encoder, keep_orientations, decor_layout=False, *, window=None):
     """PD-03: best-fit pose groups in file order; a missing cue abstains (never splits).
     v11.17 PD-04: with decor_layout, photos without people form their own groups by whole-frame layout."""
     def decor(row):
@@ -702,14 +714,10 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
     if len(ordered) == 1:
         # No pose comparison can consume a subject or layout vector.
         return [ordered]
-    # Round2 đợt 2B lookahead: bounded window, same request set/order.
-    lookahead = 8 if getattr(encoder, "workers", 1) > 1 else 0
-    for row in ordered[:lookahead]:
-        encoder.prefetch(row, "layout" if decor(row) else "subject")
-    for index, row in enumerate(ordered):
-        if lookahead and index + lookahead < len(ordered):
-            nxt = ordered[index + lookahead]
-            encoder.prefetch(nxt, "layout" if decor(nxt) else "subject")
+    if window is None:
+        window = pose_window([ordered], encoder, decor_layout)
+    for row in ordered:
+        next(window, None)
         scored = [(f, g) for g in groups[-POSE_OPEN:] for f in (fits(g, row),) if f is not None]
         if scored:
             max(scored, key=lambda t: t[0])[1].append(row)

@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from otis_culling import analysis
+from otis_culling.core import PhotoAsset
 from otis_culling.media.thumbnail_cache import ThumbnailCache
 from otis_culling.media.thumbnail_service import ThumbnailService
 from otis_culling.sources.fingerprints import capture_source_fingerprints
@@ -17,7 +18,7 @@ def _raw_row(tmp_path):
     companion = tmp_path / "photo.jpg"
     source.write_bytes(b"synthetic RAW")
     companion.write_bytes(b"companion")
-    asset = SimpleNamespace(asset_id="photo", path=source, companions=(companion,))
+    asset = PhotoAsset("photo", source, tmp_path, source.name, media_type="RAW", companions=(companion,))
     return SimpleNamespace(asset=asset, source_fingerprints=capture_source_fingerprints((source, companion)))
 
 
@@ -46,9 +47,9 @@ def test_history_reuses_analysis_bytes_and_verifies_entire_family(tmp_path, monk
 
     hash_calls = []
 
-    def count_hash(paths, should_cancel):
+    def count_hash(paths, should_cancel, *, saved):
         hash_calls.append(tuple(paths))
-        return capture_source_fingerprints(paths, should_cancel)
+        return capture_source_fingerprints(paths, should_cancel, saved=saved)
 
     monkeypatch.setattr(thumbnail_service, "capture_source_fingerprints", count_hash)
     cache.clear_memory()

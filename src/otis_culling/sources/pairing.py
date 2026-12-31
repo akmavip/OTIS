@@ -61,23 +61,25 @@ class RawPairer:
             time_conflict = False
             if separate_roots:
                 left, right = jpg[0], raw[0]
-                if left.captured_at_utc is not None and right.captured_at_utc is not None:
-                    # Fallback mtime is weak evidence; a huge mismatch is a
-                    # strong reason to avoid assuming a cross-root pairing.
-                    both_fallback = (
-                        left.timestamp_confidence == "FALLBACK_MTIME"
-                        and right.timestamp_confidence == "FALLBACK_MTIME"
-                    )
-                    both_exif = (
-                        left.timestamp_confidence == "EXIF"
-                        and right.timestamp_confidence == "EXIF"
-                    )
-                    if (both_fallback or both_exif) and abs(
-                        (left.captured_at_utc-right.captured_at_utc).total_seconds()
-                    ) > 300:
+                # Filesystem mtime and a JPEG edit timestamp are not capture
+                # evidence. Stable root-relative path identity is the primary
+                # pairing signal. Only two explicit original UTC clocks may
+                # stop an otherwise exact path pair for confirmation.
+                trusted_clocks = (
+                    left.timestamp_confidence == "EXIF"
+                    and right.timestamp_confidence == "EXIF"
+                    and isinstance(left.capture_clock, dict)
+                    and isinstance(right.capture_clock, dict)
+                    and left.capture_clock.get("kind") == "UTC"
+                    and right.capture_clock.get("kind") == "UTC"
+                    and left.captured_at_utc is not None
+                    and right.captured_at_utc is not None
+                )
+                if trusted_clocks:
+                    if abs((left.captured_at_utc-right.captured_at_utc).total_seconds()) > 300:
                         time_conflict = True
             if time_conflict:
-                conflicts.append("PAIR_TIME_CONFLICT:" + "/".join(key))
+                conflicts.append("PAIR_CONFIRMATION_REQUIRED:" + "/".join(key))
                 for primary in (jpg + raw):
                     companion = [primary] + [x for x in xmp if x.root_id == primary.root_id]
                     if normalized_mode != SourceMode.RAW_ONLY or primary.media_type == "RAW":

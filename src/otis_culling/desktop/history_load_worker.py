@@ -39,7 +39,8 @@ class HistoryLoadWorker(QThread):
 
 class HistoryThumbnailWorker(QThread):
     """Own at most two viewport reads and emit each result independently."""
-    MAX_BATCH = 2
+    MAX_BATCH = 8
+    MAX_READS = 2
     resultReady = Signal(str, str, bytes)
 
     def __init__(self, run_id, generation, records, parent=None):
@@ -72,7 +73,7 @@ class HistoryThumbnailWorker(QThread):
         if self.is_cancelled() or not self.records:
             return
         service = ThumbnailService()
-        with ThreadPoolExecutor(max_workers=len(self.records), thread_name_prefix="history-thumb") as pool:
+        with ThreadPoolExecutor(max_workers=min(self.MAX_READS, len(self.records)), thread_name_prefix="history-thumb") as pool:
             jobs = {
                 pool.submit(service.get_verified, row, cancel=self._tokens[row.asset.asset_id]): row.asset.asset_id
                 for row in self.records

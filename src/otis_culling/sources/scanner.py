@@ -15,7 +15,7 @@ from ..domain.contracts import (
     SourceFingerprint, SourceMode, SourceRoots,
 )
 from ..domain.ids import compute_asset_id
-from .exif import inspect_jpeg
+from .exif import inspect_jpeg, inspect_raw_capture
 from .pairing import RawPairer
 from .raw_decoder import RAW_EXTENSIONS
 
@@ -225,7 +225,48 @@ class SourceScanner:
         return pair_physical(physical, mode, diagnostics)
 
 
+def _enrich_raw_pair_candidates(physical):
+    """Read a RAW header only for a unique, clock-bearing cross-root pair."""
+    by_name = {}
+    for item in physical:
+        relative = Path(item.relative_path)
+        key = (relative.parent.as_posix().casefold(), relative.stem.casefold())
+        by_name.setdefault(key, []).append(item)
+    enriched = list(physical)
+    by_id = {item.asset_id: index for index, item in enumerate(enriched)}
+    for entries in by_name.values():
+        jpg = [item for item in entries if item.media_type == "JPG"]
+        raw = [item for item in entries if item.media_type == "RAW"]
+        if len(jpg) != 1 or len(raw) != 1 or jpg[0].root_id == raw[0].root_id:
+            continue
+        jpg_clock = jpg[0].capture_clock
+        if not (
+            jpg[0].timestamp_confidence == "EXIF"
+            and isinstance(jpg_clock, dict)
+            and jpg_clock.get("kind") == "UTC"
+            and raw[0].timestamp_confidence == "FALLBACK_MTIME"
+        ):
+            continue
+        try:
+            observation = inspect_raw_capture(
+                raw[0].source_path, raw[0].captured_at_utc.timestamp()
+            )
+        except (OSError, ValueError, TypeError, RuntimeError, OverflowError):
+            observation = None
+        if observation is None:
+            continue
+        index = by_id[raw[0].asset_id]
+        enriched[index] = replace(
+            raw[0],
+            captured_at_utc=observation.captured_at_utc,
+            timestamp_confidence=observation.timestamp_confidence,
+            capture_clock=observation.capture_clock,
+        )
+    return tuple(enriched)
+
+
 def pair_physical(physical, mode, diagnostics=()):
+    physical = _enrich_raw_pair_candidates(physical)
     paired = RawPairer().pair(physical, mode=mode)
     by_id = {asset.asset_id: asset for asset in physical}
     selected = tuple(

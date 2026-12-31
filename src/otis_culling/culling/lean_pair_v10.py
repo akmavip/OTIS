@@ -15,7 +15,7 @@ from ..sources.capture_timeline import clock_for
 from ..workflows.reclassification_evidence import source_matches_saved, source_stat_matches_saved
 from ..diagnostics import timing
 from ..storage.v10_preview_store import V10PreviewStore,preview_key
-from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread
+from .shoot_background_v3 import BackgroundProof,SAME,extract_background,masked_agreement,_spread,_mask_center
 from .shoot_selector_v3 import EditorialProof,_focus
 from .shoot_selector_v2 import _base
 from .scenes import has_deliverable_source
@@ -61,10 +61,11 @@ def _dense_agreement(a,b,support):
     size=(round(200*w/max(h,w)),round(200*h/max(h,w)))
     a,b=(cv2.resize(im,size,interpolation=cv2.INTER_AREA) for im in (a,b))
     mask=cv2.resize(support.astype(np.float32),size,interpolation=cv2.INTER_AREA)>=1.-1e-6
-    if not mask.any():return None
+    center = _mask_center(mask)
+    if center is None:return None
     gray=[cv2.cvtColor(im,cv2.COLOR_RGB2GRAY).astype(np.float32) for im in (a,b)]
     scores=[];bins=set();conflicts=0
-    ys,xs=np.where(mask)
+    xmid, ymid = center
     for y in range(0,size[1]-11,12):
         for x in range(0,size[0]-11,12):
             roi=np.s_[y:y+12,x:x+12]
@@ -74,7 +75,7 @@ def _dense_agreement(a,b,support):
             c=float(np.corrcoef(p,q)[0,1])
             if not isfinite(c):continue
             scores.append(c)
-            bins.add((x+6>(xs.min()+xs.max())/2,y+6>(ys.min()+ys.max())/2))
+            bins.add((x+6>xmid,y+6>ymid))
             if c<.53 and np.quantile(np.abs(p-q),.85)>55:conflicts+=1
     if len(scores)<8 or len(bins)<3:return None
     return dict(median=float(np.median(scores)),p12=float(np.quantile(scores,.12)),
@@ -259,11 +260,26 @@ class LeanPairEvidence:
             total+=int(getattr(array,"nbytes",0) or 0)
         return total
 
-    def feature(self,row):
+    def _pair_features(self, first, second):
+        # Only compute two confirmed misses. SQLite, LRU and stats stay on the caller.
+        if (self.cached and first.asset.asset_id not in self.features
+                and second.asset.asset_id not in self.features):
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import copy_context
+            png = self.stored_preview(second)
+            if png is not None:
+                with ThreadPoolExecutor(max_workers=1, thread_name_prefix="otis-orb") as pool:
+                    future = pool.submit(copy_context().run, extract_background, second, png=png)
+                    return self.feature(first), self.feature(second, prepared=future)
+        return self.feature(first), self.feature(second)
+
+    def feature(self,row,*,prepared=None):
         k=row.asset.asset_id
         if k not in self.features:
             self.orb_stats["extracts"]+=1
-            if self.cached:
+            if prepared is not None:
+                self.features[k]=prepared.result()
+            elif self.cached:
                 png=self.stored_preview(row)
                 self.features[k]=extract_background(row,png=png) if png is not None else None
             else:
@@ -322,7 +338,7 @@ class LeanPairEvidence:
             return BackgroundProof(reason="ORB_BUDGET",witness_ids=key)
         else:
             self.attempts+=1
-            first,second=(self.feature(self.rows[k]) for k in key)
+            first,second=self._pair_features(self.rows[key[0]], self.rows[key[1]])
             nearby_people = (raw_quality_nearby(self.settings)
                              and 0 < a.face_count == b.face_count and near_capture(a,b))
             p=direct_geometry(first,second,self.cancel,nearby_people=nearby_people) if first is not None and second is not None else BackgroundProof(reason="BACKGROUND_FEATURES_MISSING",witness_ids=key)
