@@ -632,3 +632,26 @@ without CPU fallback in each run. No threshold or model changes.
 
 New EXE, main workstation, verification-on album and 3,000–5,000 photos
 remain NOT_TESTED.
+
+### Clean install regression · 01/01/2027
+
+The owner reports Runtime error (at 11:314), Type Mismatch, after choosing
+clean installation and clicking Next on the bc0152e installer. The earlier
+portable extraction skipped this interactive branch. Reproduce with Inno
+Setup, isolate the failing expression and test the correction before packaging.
+Exercise the installer wizard through the confirmation on the actual package
+without installing into the owner profile. Use a disposable installer and
+synthetic data for the backup, cancellation and update paths. Verify the new
+Setup payload against all 71 original hashes including the two-page guide.
+No application, model or selection changes.
+
+The Inno runtime probe failed with Type Mismatch for the original timestamp
+assignment. Passing one character for each separator fixed it. Five targeted
+checks passed including the timestamp, archive resources and queue receipt.
+On the rebuilt fix1 wizard, declining returned to the options page and
+accepting showed the dated backup path on Ready. Cancelled before writing
+to the real profile. A separate installer with the same backup logic and
+a disposable root moved both sample files intact for clean install,
+left both in place on update and handled a missing data directory.
+All 71 extracted files matched the previous SHA-256 list. Full interactive
+installation on the target machine is NOT_TESTED.

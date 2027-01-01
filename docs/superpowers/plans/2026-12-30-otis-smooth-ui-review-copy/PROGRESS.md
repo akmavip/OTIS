@@ -306,3 +306,10 @@ mốc CPU và GPU. Phân vùng mặt dùng GPU 1.462 lượt, không chuyển v�
 300 ca đạt, còn lỗi cũ tại test_stream_checkpoint_writes.py dòng 48 khi
 thay nội dung nhưng giữ dung lượng và mốc sửa tệp. Chưa build EXE mới
 hay đo trên máy chính và bộ 3.000–5.000 ảnh.
+
+### 01/01/2027 · Cài đặt sạch
+
+[Setup 2](../2026-12-31-otis-performance-phase2.md#clean-install-regression--01012027)
+sửa lỗi Type Mismatch khi tạo tên bản sao lưu. Đã thử tới trang xác nhận
+cài đặt của gói fix1 và kiểm tra sao lưu bằng dữ liệu giả cách ly. Giữ
+nguyên ứng dụng bc0152e, model và PDF hai trang. Chưa cài trên máy chính.

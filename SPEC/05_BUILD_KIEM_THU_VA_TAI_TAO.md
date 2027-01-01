@@ -37,6 +37,11 @@ Packager kiểm tra định dạng report bằng cùng bộ kiểm tra của hà
 
 ## Chọn kiểm tra phù hợp
 
+Khi sửa bộ cài, chạy `tests/packaging/test_clean_install.py` với Inno Setup 6
+để kiểm tra cách đặt tên thư mục sao lưu. Giải nén bằng `/PORTABLEDIR` bỏ
+qua trang chọn dữ liệu. Cần kiểm tra riêng thao tác Cài đặt sạch → Tiếp theo
+và dùng dữ liệu giả cách ly để thử sao lưu, cập nhật và cài lần đầu.
+
 Khi sửa logic hàng đợi, cân nhắc các ca cụ thể trong [unit](../tests/unit/test_folder_queue.py), [catalog](../tests/integration/test_folder_queue_catalog.py) và [xác thực](../tests/unit/test_image_verification.py). Chọn node bị tác động trong QA manifest, không chạy toàn bộ theo danh sách này. GUI, album và hiệu năng do chủ dự án nghiệm thu. Xem [quy chuẩn build](../docs/engineering-contract/03-BUILD-HANDOFF.md) và [hướng dẫn bằng chứng](../docs/engineering-contract/02-LEAN-QA-LOGS.md).
 
 Bàn giao portable chỉ thực hiện khi có yêu cầu cụ thể. Không coi việc chép EXE DEV ra ngoài checkout là một bản bàn giao.

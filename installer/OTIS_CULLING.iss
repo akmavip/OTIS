@@ -118,7 +118,8 @@ begin
   if CurPageID <> DataPage.ID then Exit;
   CleanConfirmed := False;
   if DataPage.SelectedValueIndex <> 1 then Exit;
-  BackupDir := DataDir + '.backup-' + GetDateTimeString('yyyymmdd-hhnnss', '', '');
+  { Inno requires single-character separators even for a literal date format. }
+  BackupDir := DataDir + '.backup-' + GetDateTimeString('yyyymmdd-hhnnss', '-', '-');
   Result := MsgBox(FmtMessage(CustomMessage('DataConfirm'), [BackupDir]),
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   CleanConfirmed := Result;
